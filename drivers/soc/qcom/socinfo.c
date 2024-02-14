@@ -678,6 +678,14 @@ static const struct soc_id soc_id[] = {
 	{ qcom_board_id(VIENNA) },
 	{ qcom_board_id(VIENNAP) },
 	{ qcom_board_id(CHORA) },
+	{ qcom_board_id(PARROT) },
+	{ qcom_board_id(PARROTP) },
+	{ qcom_board_id(PARROT7) },
+	{ qcom_board_id(PARROT7P) },
+	{ qcom_board_id(PARROTQ) },
+	{ qcom_board_id(SG_PARROT) },
+	{ qcom_board_id(SG_PARROTP) },
+	{ qcom_board_id(PARROTPRO) },
 };
 
 static struct attribute *msm_custom_socinfo_attrs[MAX_SOCINFO_ATTRS];
