@@ -1,6 +1,7 @@
 sun_perf_config = {
     # keep sorted
     "CONFIG_ARCH_SUN": "y",
+    "CONFIG_ARCH_TUNA": "y",
     "CONFIG_ARM_QCOM_CPUFREQ_NVMEM": "n",
     "CONFIG_ARM_QCOM_CPUFREQ_THERMAL": "m",
     "CONFIG_ARM_SMMU": "m",
