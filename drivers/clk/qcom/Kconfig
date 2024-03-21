@@ -630,4 +630,13 @@ config QCOM_MINIDUMP_CLK
 	  Say Y if you want to register the clocks with minidump framework and
 	  collect their info in minidump.
 
+config SM_GCC_PARROT
+	tristate "PARROT Global Clock Controller"
+	depends on COMMON_CLK_QCOM
+	help
+	  Support for the global clock controller on Qualcomm Technologies, Inc
+	  PARROT devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI, I2C,
+	  USB, UFS, SD/eMMC, PCIe, etc.
+
 endif
