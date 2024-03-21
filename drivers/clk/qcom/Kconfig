@@ -675,4 +675,13 @@ config SM_VIDEOCC_PARROT
 	  Say Y if you want to support video devices and functionality such as
 	  video encode/decode.
 
+config SM_DEBUGCC_PARROT
+	tristate "PARROT Debug Clock Controller"
+	depends on SM_GCC_PARROT
+	help
+	  Support for the debug clock controller on Qualcomm Technologies, Inc.
+	  PARROT devices.
+	  Say Y if you want to support the debug clocks such as clock measurement
+	  functionality.
+
 endif
