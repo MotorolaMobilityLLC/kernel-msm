@@ -22,6 +22,8 @@ memory_dump_v2.ko
 qcom-dload-mode.ko
 pinctrl-msm.ko
 pinctrl-sun.ko
+pinctrl-tuna.ko
+qti_thermal_vendor_hooks.ko
 qcom_tsens.ko
 qcom_dma_heaps.ko
 qcom_iommu_util.ko
