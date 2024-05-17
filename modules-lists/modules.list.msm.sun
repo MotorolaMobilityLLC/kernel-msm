@@ -51,6 +51,7 @@ nvmem_qcom-spmi-sdam.ko
 rtc-pm8xxx.ko
 pmic-pon-log.ko
 gcc-sun.ko
+gcc-tuna.ko
 gpucc-sun.ko
 secure_buffer.ko
 dispcc-sun.ko
@@ -58,6 +59,7 @@ camcc-sun.ko
 evacc-sun.ko
 stub-regulator.ko
 tcsrcc-sun.ko
+tcsrcc-tuna.ko
 sg.ko
 gdsc-regulator.ko
 cqhci.ko
