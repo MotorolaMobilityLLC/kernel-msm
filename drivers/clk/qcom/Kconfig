@@ -558,4 +558,22 @@ config SM_GPUCC_TUNA
 	  Say Y if you want to support graphics controller devices and
 	  functionality such as 3D graphics.
 
+config SM_CAMCC_TUNA
+        tristate "TUNA Camera Clock Controller"
+        depends on SM_GCC_TUNA
+        help
+          Support for the camera clock controller on Qualcomm Technologies, Inc
+          Tuna devices.
+          Say Y if you want to support camera devices and functionality such as
+          capturing pictures.
+
+config SM_CAMBISTMCLKCC_TUNA
+	tristate "TUNA CAMBISTMCLK Clock Controller"
+	depends on SM_GCC_TUNA
+	help
+	  Support for the CAMBISTMCLK clock controller on Qualcomm Technologies,
+	  Inc Tuna devices.
+	  Say Y if you want to support camera devices for a better low-latency
+	  clock.
+
 endif
