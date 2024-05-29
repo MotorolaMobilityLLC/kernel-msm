@@ -316,6 +316,7 @@ sun_perf_config = {
     "CONFIG_SM_GCC_SUN": "m",
     "CONFIG_SM_GCC_TUNA": "m",
     "CONFIG_SM_GPUCC_SUN": "m",
+    "CONFIG_SM_GPUCC_TUNA": "m",
     "CONFIG_SM_TCSRCC_SUN": "m",
     "CONFIG_SM_TCSRCC_TUNA": "m",
     "CONFIG_SM_VIDEOCC_SUN": "m",
