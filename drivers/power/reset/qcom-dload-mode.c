@@ -311,8 +311,12 @@ static int qcom_dload_reboot(struct notifier_block *this, unsigned long event,
 	set_edl_cookie(poweroff, 0);
 	if (cmd) {
 		if (!strcmp(cmd, "edl")) {
+#if 0
 			set_download_mode(QCOM_DOWNLOAD_EDL);
 			set_edl_cookie(poweroff, QCOM_EDL_COOKIE);
+#else
+			pr_err("EDL mode disabled\n");
+#endif
 		} else if (!strcmp(cmd, "qcom_dload"))
 			msm_enable_dump_mode(true);
 	}
