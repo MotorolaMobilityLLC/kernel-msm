@@ -524,7 +524,7 @@ config SM_GCC_TUNA
 
 config SM_TCSRCC_TUNA
 	tristate "Tuna Top-Level CSR Clock Controller"
-	depends on SM_GCC_TUNA
+	depends on SM_GCC_TUNA || SM_GCC_KERA
 	help
 	  Support for the TCSR clock controller on Qualcomm Technologies, Inc
 	  Tuna devices.
