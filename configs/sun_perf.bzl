@@ -314,6 +314,7 @@ sun_perf_config = {
     "CONFIG_SM_CAMCC_TUNA": "m",
     "CONFIG_SM_DEBUGCC_SUN": "m",
     "CONFIG_SM_DISPCC_SUN": "m",
+    "CONFIG_SM_DISPCC_TUNA": "m",
     "CONFIG_SM_EVACC_SUN": "m",
     "CONFIG_SM_EVACC_TUNA": "m",
     "CONFIG_SM_GCC_SUN": "m",
