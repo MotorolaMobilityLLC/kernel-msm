@@ -55,6 +55,7 @@ gcc-tuna.ko
 gpucc-sun.ko
 secure_buffer.ko
 dispcc-sun.ko
+dispcc-tuna.ko
 camcc-sun.ko
 camcc-tuna.ko
 evacc-sun.ko
