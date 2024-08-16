@@ -1629,6 +1629,12 @@ static int battery_psy_get_prop(struct power_supply *psy,
 		if (rc >= 0)
 			pval->intval = rc;
 		break;
+	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT:
+		pval->intval = bcdev->curr_thermal_level;
+		break;
+	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX:
+		pval->intval = bcdev->num_thermal_levels;
+		break;
 	default:
 		pval->intval = pst->prop[prop_id];
 		break;
@@ -2668,7 +2674,7 @@ static int battery_chg_parse_dt(struct battery_chg_dev *bcdev)
 		if (rc < 0)
 			return 0;
 
-		if (val < 500000 || val >= pst->prop[BATT_CHG_CTRL_LIM_MAX]) {
+		if (val < 100000 || val >= pst->prop[BATT_CHG_CTRL_LIM_MAX]) {
 			pr_err("thermal_fcc_step %d is invalid\n", val);
 			return -EINVAL;
 		}
