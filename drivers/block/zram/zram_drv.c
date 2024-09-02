@@ -1350,7 +1350,8 @@ static int zram_read_from_zspool(struct zram *zram, struct page *page,
 				ret = 0;
 			}
 		} else {
-			ret = zcomp_decompress(zstrm, src, size, dst);
+			ret = zcomp_decompress(zram->comps[prio], zstrm,
+					       src, size, dst);
 		}
 
 		kunmap_local(dst);
@@ -1439,7 +1440,8 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
 compress_again:
 	zstrm = zcomp_stream_get(zram->comps[ZRAM_PRIMARY_COMP]);
 	src = kmap_local_page(page);
-	ret = zcomp_compress(zstrm, src, &comp_len);
+	ret = zcomp_compress(zram->comps[ZRAM_PRIMARY_COMP], zstrm,
+			     src, &comp_len);
 	kunmap_local(src);
 
 	if (unlikely(ret)) {
@@ -2105,7 +2107,8 @@ static int zram_recompress(struct zram *zram, u32 index, struct page *page,
 		num_recomps++;
 		zstrm = zcomp_stream_get(zram->comps[prio]);
 		src = kmap_local_page(page);
-		ret = zcomp_compress(zstrm, src, &comp_len_new);
+		ret = zcomp_compress(zram->comps[prio], zstrm,
+				     src, &comp_len_new);
 		kunmap_local(src);
 
 		if (ret) {
