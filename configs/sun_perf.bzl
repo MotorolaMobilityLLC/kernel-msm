@@ -137,6 +137,7 @@ sun_perf_config = {
     "CONFIG_QCOM_COMMAND_DB": "m",
     "CONFIG_QCOM_CPUCP": "m",
     "CONFIG_QCOM_CPUCP_FAST": "m",
+    "CONFIG_QCOM_CPUSS_SLEEP_STATS": "m",
     "CONFIG_QCOM_CPU_PHYS_LOG_MAP": "m",
     "CONFIG_QCOM_CPU_VENDOR_HOOKS": "m",
     "CONFIG_QCOM_CRM_V2": "m",
