@@ -2615,6 +2615,7 @@ static const struct adsp_data tuna_wpss_resource = {
 	.firmware_name = "wpss.mdt",
 	.pas_id = 6,
 	.minidump_id = 4,
+	.load_state = "wpss",
 	.uses_elf64 = true,
 	.ssr_name = "wpss",
 	.sysmon_name = "wpss",
