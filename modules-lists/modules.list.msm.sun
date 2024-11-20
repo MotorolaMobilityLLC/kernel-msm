@@ -54,6 +54,7 @@ pmic-pon-log.ko
 gcc-sun.ko
 gcc-tuna.ko
 gpucc-sun.ko
+gpucc-tuna.ko
 secure_buffer.ko
 dispcc-sun.ko
 dispcc-tuna.ko
