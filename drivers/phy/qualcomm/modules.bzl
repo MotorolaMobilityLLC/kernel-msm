@@ -59,6 +59,22 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/phy/qualcomm/phy-qcom-ufs-qmp-v4-niobe",
+        out = "phy-qcom-ufs-qmp-v4-niobe.ko",
+        config = "CONFIG_PHY_QCOM_UFS_V4_NIOBE",
+        srcs = [
+            # do not sort
+            "drivers/phy/qualcomm/phy-qcom-ufs-i.h",
+            "drivers/phy/qualcomm/phy-qcom-ufs-qmp-v4-niobe.c",
+            "drivers/phy/qualcomm/phy-qcom-ufs-qmp-v4-niobe.h",
+        ],
+        deps = [
+            # do not sort
+            "drivers/phy/qualcomm/phy-qcom-ufs",
+        ],
+    )
+
+    registry.register(
         name = "drivers/phy/qualcomm/phy-qcom-ufs-qrbtc-sdm845",
         out = "phy-qcom-ufs-qrbtc-sdm845.ko",
         config = "CONFIG_PHY_QCOM_UFS_QRBTC_SDM845",
