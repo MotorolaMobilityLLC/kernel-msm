@@ -66,12 +66,25 @@
 #define WLS_FW_BUF_SIZE			128
 #define CPS_WLS_FW_BUF_SIZE		256
 #define DEFAULT_RESTRICT_FCC_UA		1000000
+#define RADIO_MAX_LEN 33
 
 enum usb_connector_type {
 	USB_CONNECTOR_TYPE_TYPEC,
 	USB_CONNECTOR_TYPE_MICRO_USB,
 };
 static bool wls_fw_updating = false;
+
+enum mmi_charger_sku_type
+{
+	MMI_CHARGER_SKU_PRC = 0x01,
+	MMI_CHARGER_SKU_ROW,
+	MMI_CHARGER_SKU_NA,
+	MMI_CHARGER_SKU_VZW,
+	MMI_CHARGER_SKU_JPN,
+	MMI_CHARGER_SKU_ITA,
+	MMI_CHARGER_SKU_NAE,
+	MMI_CHARGER_SKU_SUPERSET,
+};
 
 enum psy_type {
 	PSY_TYPE_BATTERY,
@@ -2725,6 +2738,203 @@ static void battery_chg_add_debugfs(struct battery_chg_dev *bcdev)
 static void battery_chg_add_debugfs(struct battery_chg_dev *bcdev) { }
 #endif
 
+static int mmi_get_wls_coil_id(const char **coilid_buf)
+{
+	struct device_node *np = of_find_node_by_path("/chosen");
+	int retval;
+
+	*coilid_buf = NULL;
+
+	if (!np)
+		return -ENODEV;
+
+	retval = of_property_read_string(np, "mmi,wireless_coil_id",
+			coilid_buf);
+	if (retval < 0 || !*coilid_buf) {
+		pr_err("Coilid unused\n");
+		of_node_put(np);
+		return -EINVAL;
+	}
+
+	pr_err("Coilid = %s\n", *coilid_buf);
+	of_node_put(np);
+
+	return 0;
+}
+
+static int mmi_get_bootarg_dt(const char *key, char *out_val, size_t out_len, const char *prop, const char *spl_flag)
+{
+	const char *bootargs_tmp = NULL;
+	char *idx = NULL;
+	char *kvpair = NULL;
+	char *value = NULL;
+	int err = -ENOENT;
+	struct device_node *n = of_find_node_by_path("/chosen");
+	size_t bootargs_tmp_len = 0;
+	char *bootargs_str = NULL;
+
+	if (n == NULL)
+		return -ENODEV;
+
+	if (of_property_read_string(n, prop, &bootargs_tmp) != 0)
+		goto putnode;
+
+	bootargs_tmp_len = strlen(bootargs_tmp);
+	bootargs_str = kzalloc(bootargs_tmp_len + 1, GFP_KERNEL);
+	if (!bootargs_str) {
+		err = -ENOMEM;
+		goto putnode;
+	}
+	strscpy(bootargs_str, bootargs_tmp, bootargs_tmp_len + 1);
+
+	idx = strnstr(bootargs_str, key, strlen(bootargs_str));
+	if (idx) {
+		kvpair = strsep(&idx, " ");
+		if (kvpair) {
+			if (strsep(&kvpair, "=")) {
+				value = strsep(&kvpair, spl_flag);
+				if (value) {
+					strscpy(out_val, value, out_len);
+					err = 0;
+				}
+			}
+		}
+	}
+
+	kfree(bootargs_str);
+
+putnode:
+	of_node_put(n);
+	return err;
+}
+
+static int mmi_get_bootarg(const char *key, char *out_val, size_t out_len)
+{
+#ifdef CONFIG_BOOT_CONFIG
+	return mmi_get_bootarg_dt(key, out_val, out_len, "mmi,bootconfig", "\n");
+#else
+	return mmi_get_bootarg_dt(key, out_val, out_len, "bootargs", " ");
+#endif
+}
+
+static int mmi_get_sku_type(u32 *sku_type)
+{
+	char androidboot_radio_str[RADIO_MAX_LEN] = {0};
+
+	if (mmi_get_bootarg("androidboot.radio=", androidboot_radio_str, RADIO_MAX_LEN) == 0) {
+		if (!strncmp("PRC", androidboot_radio_str, 3)) {
+			*sku_type = MMI_CHARGER_SKU_PRC;
+		} else if (!strncmp("ROW", androidboot_radio_str, 3)) {
+			*sku_type = MMI_CHARGER_SKU_ROW;
+		} else if (!strncmp("NA", androidboot_radio_str, 2)) {
+			*sku_type = MMI_CHARGER_SKU_NA;
+		} else if (!strncmp("VZW", androidboot_radio_str, 3)) {
+			*sku_type = MMI_CHARGER_SKU_VZW;
+		} else if (!strncmp("JP", androidboot_radio_str, 2)) {
+			*sku_type = MMI_CHARGER_SKU_JPN;
+		} else if (!strncmp("ITA", androidboot_radio_str, 3)) {
+			*sku_type = MMI_CHARGER_SKU_ITA;
+		} else if (!strncmp("NAE", androidboot_radio_str, 3)) {
+			*sku_type = MMI_CHARGER_SKU_NAE;
+		} else if (!strncmp("SUPERSET", androidboot_radio_str, 8)) {
+			*sku_type = MMI_CHARGER_SKU_SUPERSET;
+		} else {
+			*sku_type = 0;
+		}
+		pr_info("SKU type: %s, 0x%02x\n", androidboot_radio_str, *sku_type);
+		return 0;
+	} else {
+		pr_err("Could not get radio bootarg\n");
+		return -1;
+	}
+}
+
+static void battery_chg_parse_2nd_wls_fw(struct battery_chg_dev *bcdev)
+{
+	struct device_node *node = bcdev->dev->of_node;
+	bool wls_2nd_fw_en_by_sku = false;
+	bool wls_2nd_fw_en_by_coil_id = false;
+	const char *wls_fw_name_2nd;
+	const char *wls_coil_hw;
+	const char *wls_coil_id;
+	const char *wls_coil_id_2nd;
+	u32 sku;
+	u32 *sku_use_2nd_fw;
+	int i, rc, len;
+
+	wls_2nd_fw_en_by_sku = of_property_read_bool(node, "mmi,wls-2nd-fw-by-sku");
+	wls_2nd_fw_en_by_coil_id = of_property_read_bool(node, "mmi,wls-2nd-fw-by-coil-id");
+
+	if (wls_2nd_fw_en_by_coil_id) {
+		rc = of_property_read_string(node, "qcom,wireless-coil-id",
+					&wls_coil_id);
+		if (rc)
+			wls_coil_id = NULL;
+
+		rc = of_property_read_string(node, "qcom,wireless-fw-name-2nd",
+					&wls_fw_name_2nd);
+		if (rc)
+			wls_fw_name_2nd = NULL;
+
+		rc = of_property_read_string(node, "qcom,wireless-coil-id-2nd",
+					&wls_coil_id_2nd);
+		if (rc)
+			wls_coil_id_2nd = NULL;
+
+		if (wls_fw_name_2nd && wls_coil_id_2nd) {
+			rc = mmi_get_wls_coil_id(&wls_coil_hw);
+			if (rc == 0 && wls_coil_hw) {
+				pr_info("coid hw id %s, coil fw id: %s, coil fw id 2nd: %s\n",
+						wls_coil_hw, wls_coil_id, wls_coil_id_2nd);
+				if (!strcmp(wls_coil_id_2nd, wls_coil_hw)) {
+					of_property_read_string(node, "qcom,wireless-fw-name-2nd",
+						&bcdev->wls_fw_name);
+				}
+			} else {
+				pr_err("Failed to get wireless coil hw id or it is NULL, rc=%d\n", rc);
+			}
+		}
+	} else if (wls_2nd_fw_en_by_sku) {
+		rc = of_property_read_string(node, "qcom,wireless-fw-name-2nd",
+					&wls_fw_name_2nd);
+		if (rc)
+			wls_fw_name_2nd = NULL;
+
+		if (wls_fw_name_2nd) {
+			rc = mmi_get_sku_type(&sku);
+			if (rc == 0) {
+				len = of_property_count_elems_of_size(node, "mmi,wls-2nd-fw-sku",
+									sizeof(u32));
+				if (len <= 0)
+					return;
+
+				sku_use_2nd_fw = devm_kcalloc(bcdev->dev, len,
+						sizeof(*sku_use_2nd_fw),
+						GFP_KERNEL);
+				if (!sku_use_2nd_fw)
+					return;
+
+				rc = of_property_read_u32_array(node, "mmi,wls-2nd-fw-sku",
+					&sku_use_2nd_fw[0], len);
+				if (rc < 0) {
+					pr_err("Error in reading mmi,wls-2nd-fw-sku, rc=%d\n", rc);
+					return;
+				}
+
+				for (i = 0; i < len; i++) {
+					if (sku == sku_use_2nd_fw[i]) {
+						pr_info("match sku[%d]: %02x\n", i, sku_use_2nd_fw[i]);
+						of_property_read_string(node, "qcom,wireless-fw-name-2nd",
+								&bcdev->wls_fw_name);
+						break;
+					}
+				}
+			}
+		}
+	}
+	pr_info("wlc firmware name: %s\n", bcdev->wls_fw_name ? bcdev->wls_fw_name : "default");
+}
+
 static int battery_chg_parse_dt(struct battery_chg_dev *bcdev)
 {
 	struct device_node *node = bcdev->dev->of_node;
@@ -2746,6 +2956,8 @@ static int battery_chg_parse_dt(struct battery_chg_dev *bcdev)
 	if (bcdev->wls_fw_name && strstr(bcdev->wls_fw_name, "cps")) {
 		bcdev->wls_fw_vendor = WLS_CPS;
 	}
+
+	battery_chg_parse_2nd_wls_fw(bcdev);
 
 	rc = read_property_id(bcdev, pst, BATT_CHG_CTRL_LIM_MAX);
 	if (rc < 0) {
