@@ -278,6 +278,7 @@
 #define QCOM_ID_SUNP			639
 #define QCOM_ID_TUNA			655
 #define QCOM_ID_TUNA7			681
+#define QCOM_ID_TUNAP                   694
 #define QCOM_ID_IPQ5300			624
 #define QCOM_ID_IPQ5321			650
 #define QCOM_ID_CANOE			660
