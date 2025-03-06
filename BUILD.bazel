@@ -8,6 +8,13 @@ load(":kleaf-scripts/ddk_uapi_headers_cc_library.bzl", "ddk_uapi_headers_cc_libr
 load(":kleaf-scripts/dtbs.bzl", "define_qcom_dtb_setup")
 load(":kleaf-scripts/generic_qtvm.bzl", "define_qtvm")
 load(
+    ":kleaf-scripts/targets/art.bzl",
+    "define_art",
+    "define_art_oemvm",
+    "define_art_tuivm",
+)
+load(":kleaf-scripts/targets/art_vms.bzl", "define_art_vms")
+load(
     ":kleaf-scripts/targets/canoe.bzl",
     "define_canoe",
     "define_canoe_oemvm",
@@ -254,3 +261,11 @@ define_canoe_oemvm()
 define_canoe_vms()
 
 define_vienna()
+
+define_art()
+
+#define_art_tuivm()
+
+#define_art_oemvm()
+
+#define_art_vms()

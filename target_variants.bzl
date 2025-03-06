@@ -1,5 +1,6 @@
 targets = [
     # keep sorted
+    "art",
     "canoe",
     #"gen3auto",
     "sun",
@@ -28,8 +29,8 @@ vm_types = [
 ]
 
 vm_target_bases = [
-    "sun",
     "canoe",
+    "sun",
 ]
 
 vm_targets = ["{}-{}".format(t, vt) for t in vm_target_bases for vt in vm_types]
