@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2010-2015,2019 The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 #ifndef __QCOM_SCM_INT_H
 #define __QCOM_SCM_INT_H
@@ -219,6 +219,7 @@ struct qcom_tzmem_pool *qcom_scm_get_tzmem_pool(void);
 #define QCOM_SCM_QUERY_ENCR_LOG_FEAT_ID		0x0b
 #define QCOM_SCM_REQUEST_ENCR_LOG_ID		0x0c
 #define QCOM_SCM_QUERY_LOG_STATUS		0x0F
+#define QCOM_SCM_QUERY_TZ_TIME_ID		0x11
 
 #define QCOM_SCM_SVC_SMCINVOKE			0x06
 #define QCOM_SCM_SMCINVOKE_INVOKE_LEGACY	0x00
