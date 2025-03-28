@@ -1,6 +1,8 @@
 art_perf_config = {
     # keep sorted
     "CONFIG_ARCH_ART": "y",
+    "CONFIG_COMMON_CLK_QCOM": "m",
+    "CONFIG_INTERCONNECT_CLK": "m",
     "CONFIG_QCOM_SMEM": "m",
     "CONFIG_REGULATOR_DEBUG_CONTROL": "m",
     "CONFIG_REGULATOR_PROXY_CONSUMER": "m",
