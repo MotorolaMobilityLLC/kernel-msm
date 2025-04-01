@@ -1,0 +1,11 @@
+art_consolidate_config = {
+    # keep sorted",
+    "CONFIG_ATOMIC64_SELFTEST": "m",
+    "CONFIG_DEBUG_PAGEALLOC": "y",
+    "CONFIG_DEBUG_PAGEALLOC_ENABLE_DEFAULT": "y",
+    "CONFIG_DEBUG_SPINLOCK": "y",
+    "CONFIG_DETECT_HUNG_TASK": "y",
+    "CONFIG_LKDTM": "m",
+    "CONFIG_PAGE_OWNER": "y",
+    "CONFIG_RUNTIME_TESTING_MENU": "y",
+}
