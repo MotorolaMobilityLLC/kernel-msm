@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/of_platform.h>
@@ -209,7 +209,7 @@ static long gunyah_qtvm_attach(struct gunyah_vm *ghvm, struct gunyah_auth_desc *
 
 	list_add(&vm->list, &gunyah_qtvm_list);
 	mutex_unlock(&gunyah_qtvm_lock);
-	return -EINVAL;
+	return 0;
 }
 
 static void gunyah_qtvm_detach(struct gunyah_vm *ghvm)
