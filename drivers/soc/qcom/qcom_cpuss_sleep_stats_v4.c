@@ -1,15 +1,32 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2024-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/debugfs.h>
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <soc/qcom/cpuss_telemetry.h>
 
+#define CPUNAME_SZ 6
+#define CLUSTERNAME_SZ 10
+#define MAX_POSSIBLE_CPUS 8
+#define MAX_POSSIBLE_CLUSTERS 2
 #define NAME_LENGTH 0x12
 #define REGS_MAX 3
+
+#define QCOM_CORE_SLEEP_STATS_SHOW(name)	\
+static int qcom_stats_core_##name##_show(struct seq_file *s, void *d)	\
+{									\
+	u32 *id = s->private;						\
+	u32 val;							\
+	val = get_telemetry_counter_value(*id);				\
+	seq_printf(s, "%u\n", val);					\
+									\
+	return 0;							\
+}									\
+DEFINE_SHOW_ATTRIBUTE(qcom_stats_core_##name)				\
 
 struct regs_config {
 	void __iomem *base;
@@ -23,12 +40,28 @@ struct stats_config {
 	struct regs_config residency_regs[REGS_MAX];
 };
 
+struct core_stats_id {
+	u32 c2_count_id;
+	u32 c2_residency_id;
+	u32 c4_count_id;
+	u32 c4_residency_id;
+};
+
 struct qcom_stats_prvdata {
 	struct platform_device *pdev;
+	int ncpu;
+	int ncluster;
 	void __iomem *base;
 	struct stats_config *offset;
+	struct core_stats_id *core_id;
 	struct dentry *rootdir;
+	struct dentry *cpu_dir[MAX_POSSIBLE_CPUS];
+	struct dentry *cluster_dir[MAX_POSSIBLE_CLUSTERS];
+	struct dentry *cpuss_dir;
 };
+
+QCOM_CORE_SLEEP_STATS_SHOW(count);
+QCOM_CORE_SLEEP_STATS_SHOW(residency);
 
 static int qcom_stats_count_show(struct seq_file *s, void *d)
 {
@@ -60,12 +93,31 @@ static void qcom_create_count_file(struct qcom_stats_prvdata *pdata)
 {
 	int i;
 	struct stats_config *config = pdata->offset;
+	char reg_name[3] = {0};
 
 	for (i = 0; i < ARRAY_SIZE(config->count_regs); i++) {
 		pdata->offset->count_regs[i].base = pdata->base;
-		debugfs_create_file(pdata->offset->count_regs[i].name, 0400, pdata->rootdir,
-				(void *)&pdata->offset->count_regs[i],
+		snprintf(reg_name, sizeof(reg_name), pdata->offset->count_regs[i].name);
+		if (!strcmp(reg_name, "CL"))
+			debugfs_create_file(pdata->offset->count_regs[i].name, 0400,
+				pdata->cluster_dir[i], (void *)&pdata->offset->count_regs[i],
 				&qcom_stats_count_fops);
+		else if (!strcmp(reg_name, "SS"))
+			debugfs_create_file(pdata->offset->count_regs[i].name, 0400,
+				pdata->cpuss_dir, (void *)&pdata->offset->count_regs[i],
+				&qcom_stats_count_fops);
+	}
+
+	for (i = 0; i < pdata->ncpu; i++) {
+		pdata->core_id[i].c2_count_id = i * 2;
+		debugfs_create_file("C2_Count", 0400, pdata->cpu_dir[i],
+				(void *)&pdata->core_id[i].c2_count_id,
+				&qcom_stats_core_count_fops);
+
+		pdata->core_id[i].c4_count_id = 16 + i * 2;
+		debugfs_create_file("C4_Count", 0400, pdata->cpu_dir[i],
+				(void *)&pdata->core_id[i].c4_count_id,
+				&qcom_stats_core_count_fops);
 	}
 }
 
@@ -73,16 +125,54 @@ static void qcom_create_resindency_file(struct qcom_stats_prvdata *pdata)
 {
 	int i;
 	struct stats_config *config = pdata->offset;
+	char reg_name[3] = {0};
 
 	for (i = 0; i < ARRAY_SIZE(config->residency_regs); i++) {
 		pdata->offset->residency_regs[i].base = pdata->base;
-		debugfs_create_file(pdata->offset->residency_regs[i].name, 0400, pdata->rootdir,
-				(void *)&pdata->offset->residency_regs[i],
+		snprintf(reg_name, sizeof(reg_name), pdata->offset->residency_regs[i].name);
+		if (!strcmp(reg_name, "CL"))
+			debugfs_create_file(pdata->offset->residency_regs[i].name, 0400,
+				pdata->cluster_dir[i], (void *)&pdata->offset->residency_regs[i],
 				&qcom_stats_residency_fops);
+		else if (!strcmp(reg_name, "SS"))
+			debugfs_create_file(pdata->offset->residency_regs[i].name, 0400,
+				pdata->cpuss_dir, (void *)&pdata->offset->residency_regs[i],
+				&qcom_stats_residency_fops);
+	}
+
+	for (i = 0; i < pdata->ncpu; i++) {
+		pdata->core_id[i].c2_residency_id = 1 + i * 2;
+		debugfs_create_file("C2_Residency", 0400, pdata->cpu_dir[i],
+				(void *)&pdata->core_id[i].c2_residency_id,
+				&qcom_stats_core_residency_fops);
+
+		pdata->core_id[i].c4_residency_id = 17 + i * 2;
+		debugfs_create_file("C4_Residency", 0400, pdata->cpu_dir[i],
+				(void *)&pdata->core_id[i].c4_residency_id,
+				&qcom_stats_core_residency_fops);
 	}
 }
 
-static int qcom_cpuss_sleep_stats_probe(struct platform_device *pdev)
+static void qcom_create_cpuss_dir(struct qcom_stats_prvdata *pdata)
+{
+	int i;
+	char cpu_name[CPUNAME_SZ] = {0};
+	char cluster_name[CLUSTERNAME_SZ] = {0};
+
+	for (i = 0; i < pdata->ncpu; i++) {
+		snprintf(cpu_name, sizeof(cpu_name), "pcpu%u", i);
+		pdata->cpu_dir[i] = debugfs_create_dir(cpu_name, pdata->rootdir);
+	}
+
+	for (i = 0; i < pdata->ncluster; i++) {
+		snprintf(cluster_name, sizeof(cluster_name), "cluster%u", i);
+		pdata->cluster_dir[i] = debugfs_create_dir(cluster_name, pdata->rootdir);
+	}
+
+	pdata->cpuss_dir = debugfs_create_dir("cpuss", pdata->rootdir);
+}
+
+static int qcom_cpuss_sleep_stats_v4_probe(struct platform_device *pdev)
 {
 	struct qcom_stats_prvdata *pdata;
 
@@ -101,6 +191,22 @@ static int qcom_cpuss_sleep_stats_probe(struct platform_device *pdev)
 	pdata->offset = (struct stats_config *)of_device_get_match_data(&pdev->dev);
 	if (!pdata->offset)
 		return -EINVAL;
+
+	if (of_device_is_compatible(pdev->dev.of_node, "qcom,cpuss-sleep-stats-v6")) {
+		int ret = 0;
+
+		pdata->ncpu = nr_cpu_ids;
+		ret = of_property_read_u32(pdev->dev.of_node, "num-clusters", &pdata->ncluster);
+		if (ret < 0)
+			return -ENODEV;
+
+		pdata->core_id = devm_kcalloc(&pdev->dev, pdata->ncpu,
+						sizeof(*pdata->core_id), GFP_KERNEL);
+		if (!pdata->core_id)
+			return -ENOMEM;
+
+		qcom_create_cpuss_dir(pdata);
+	}
 
 	qcom_create_count_file(pdata);
 	qcom_create_resindency_file(pdata);
@@ -151,21 +257,22 @@ struct stats_config qcom_cpuss_cntr_offsets = {
 	},
 };
 
-static const struct of_device_id qcom_cpuss_stats_table[] = {
+static const struct of_device_id qcom_cpuss_stats_v4_table[] = {
 	{ .compatible = "qcom,cpuss-sleep-stats-v4", .data = &qcom_cpuss_cntr_offsets },
+	{ .compatible = "qcom,cpuss-sleep-stats-v6", .data = &qcom_cpuss_cntr_offsets },
 	{ },
 };
 
-static struct platform_driver qcom_cpuss_sleep_stats = {
-	.probe = qcom_cpuss_sleep_stats_probe,
+static struct platform_driver qcom_cpuss_sleep_stats_v4 = {
+	.probe = qcom_cpuss_sleep_stats_v4_probe,
 	.remove = qcom_cpuss_sleep_stats_remove,
 	.driver	= {
-		.name = "qcom_cpuss_sleep_stats",
-		.of_match_table	= qcom_cpuss_stats_table,
+		.name = "qcom_cpuss_sleep_stats_v4",
+		.of_match_table	= qcom_cpuss_stats_v4_table,
 	},
 };
 
-module_platform_driver(qcom_cpuss_sleep_stats);
+module_platform_driver(qcom_cpuss_sleep_stats_v4);
 
 MODULE_DESCRIPTION("Qualcomm Technologies, Inc. (QTI) CPUSS sleep stats v4 driver");
 MODULE_LICENSE("GPL");

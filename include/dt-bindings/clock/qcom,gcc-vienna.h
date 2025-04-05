@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
 /*
- * Copyright (c) 2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2024-2025, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _DT_BINDINGS_CLK_QCOM_GCC_VIENNA_H
@@ -158,14 +158,6 @@
 #define GCC_VIDEO_VENUS_CTL_CLK					148
 #define GCC_VIDEO_XO_CLK					149
 
-/* GCC power domains */
-#define GCC_CAMSS_TOP_GDSC					0
-#define GCC_PCIE_0_GDSC						1
-#define GCC_PCIE_0_PHY_GDSC					2
-#define GCC_USB30_PRIM_GDSC					3
-#define GCC_VCODEC0_GDSC					4
-#define GCC_VENUS_GDSC						5
-
 /* GCC resets */
 #define GCC_CAMSS_OPE_BCR					0
 #define GCC_CAMSS_TFE_BCR					1
@@ -198,5 +190,6 @@
 #define GCC_VIDEO_INTERFACE_BCR					28
 #define GCC_VENUS_CTL_AXI_CLK_ARES				29
 #define GCC_VIDEO_VENUS_CTL_CLK_ARES				30
+#define GCC_USB_PHY_CFG_AHB2PHY_BCR				31
 
 #endif

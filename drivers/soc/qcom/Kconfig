@@ -57,6 +57,15 @@ config QCOM_COMMAND_DB
 	  resource on a RPM-hardened platform must use this database to get
 	  SoC specific identifier and information for the shared resources.
 
+config QCOM_CPUSS_SLEEP_STATS
+	tristate "Qualcomm Technologies, Inc. (QTI) CPUSS sleep stats driver"
+	depends on DEBUG_FS
+	help
+	 Qualcomm Technologies, Inc. (QTI) CPUSS sleep stats driver to get
+	 hardware LPM counts and residency for particular core/cluster
+	 low power modes. This driver creates debugfs entry which provide
+	 provision to read those counters.
+
 config QCOM_CPUSS_SLEEP_STATS_V4
 	tristate "Qualcomm Technologies, Inc. (QTI) CPUSS sleep stats v4 driver"
 	depends on DEBUG_FS
@@ -161,6 +170,16 @@ config QCOM_LLCC_PERFMON
 	  interface. sysfs interface is used to configure and dump the LLCC
 	  performance events.
 
+config QCOM_LLCC_HEURISTICS
+	tristate "Qualcomm Technologies, Inc. LLCC HEURISTICS Driver"
+	depends on QCOM_LLCC
+	help
+	  This option enables driver for LLCC Heuristics support to pass the
+	  parameter input to heuristics algorithm parameters to control CPU
+	  HEURISTICS SCID. Parameters taken from DTB and can determine feature
+	  enablement from DTB itself. Also Provide the capability to disable,
+	  enable HERISTIC SCID functionality from SYSFS.
+
 config QCOM_MDT_LOADER
 	tristate
 	select QCOM_SCM
@@ -219,6 +238,7 @@ config QCOM_QMI_HELPERS
 	depends on NET
 
 source "$(KCONFIG_EXT_PREFIX)drivers/soc/qcom/memshare/Kconfig"
+source "$(KCONFIG_EXT_PREFIX)drivers/soc/qcom/hab/Kconfig"
 
 config QCOM_RPMH
 	tristate "Qualcomm RPM-Hardened (RPMH) Communication"
@@ -230,6 +250,15 @@ config QCOM_RPMH
 	  internal bus to transmit state requests for shared resources. A set
 	  of hardware components aggregate requests for these resources and
 	  help apply the aggregated state on the resource.
+
+config QCOM_RPMH_TIMEOUT
+	int "Timeout for RPMH and CRM communication"
+	default 5000
+	depends on QCOM_RPMH || QCOM_CRM || QCOM_CRM_V2
+	help
+	  The amount of time, in milliseconds that should enough to get
+	  response from RPMh for the resource request from APSS.
+	  Wait this much time before a warning is emitted.
 
 config QCOM_SMEM
 	tristate "Qualcomm Shared Memory Manager (SMEM)"
@@ -256,6 +285,15 @@ config QCOM_DYNAMIC_MEMORY_DUMP
 	  dump entry via sysfs node, the memory reserved for the entry
 	  can be reclaimed if this dump entry is not enabled at running
           time.
+
+config QCOM_QFPROM_SYS
+	tristate "Qualcomm Technologies, Inc. QFPROM_SYS driver "
+	depends on NVMEM_QCOM_QFPROM
+	help
+	 Qualcomm Technologies, Inc. QFPROM_SYS driver. The QFPROM SYS driver
+	 provides access to the child nodes of QFPROM to user space. The cell
+	 values are exported as sysfs entries.
+	 Say y here to enable QFPROM SYS support.
 
 config QCOM_SMP2P
 	tristate "Qualcomm Shared Memory Point to Point support"
@@ -295,6 +333,15 @@ config QSEE_IPC_IRQ_BRIDGE
 	  Qualcomm Technologies, Inc. Secure Execution Environment(QSEE) to
 	  userspace. The interrupt will be propagated through a character device
 	  that userspace clients can poll on.
+
+config QCOM_GLINK
+	tristate "GLINK Probe Helper"
+	depends on RPMSG_QCOM_GLINK_SMEM
+	help
+	  This enables the GLINK Probe module. This is designed to set up
+	  other edges in the system. It will initialize all the transports for
+	  all the edges present in the device.
+	  Say M if you want to enable this module.
 
 config QTI_SYS_PM_VX
 	tristate "Qualcomm Technologies, Inc. (QTI) System PM Violators driver"
@@ -486,6 +533,18 @@ config QCOM_CPU_VENDOR_HOOKS
           CPU vendor hooks driver registers with andriod vendor hooks
           provided by core kernel to extend kernel functionality.
 
+config QTI_PMIC_LPM
+        tristate "QTI PMIC LPM support"
+        depends on MFD_SPMI_PMIC
+        help
+          Say Y here to enable the Qualcomm Technologies, Inc. low power mode
+          driver which reports the entry and exit of PMIC's low power modes
+          DeepSleep/Hibernate/TWM to a companion chip through the SDAM
+          interface.
+
+          To compile this driver as a module, choose M here: the
+          module will be called qti-pmic-lpm.
+
 config MSM_BOOT_STATS
 	tristate "Use MSM boot stats reporting"
 	help
@@ -645,6 +704,15 @@ config QCOM_MINIDUMP_PSTORE
 	  (non-volatile memory) and during warm reboot these
 	  dump will be copied outside the system on panic.
 
+config MINIDUMP_ALL_TASK_INFO
+	bool "Minidump All task info"
+	depends on QCOM_MINIDUMP
+	help
+	  Minidump runqueue dump only collect running task
+	  info by default, this enables all task info
+	  collection during panic. This can provide more
+	  debug info.
+
 config MINIDUMP_MAX_ENTRIES
 	int "Minidump Maximum num of entries"
 	default 200
@@ -756,6 +824,15 @@ config QCOM_PANEL_EVENT_NOTIFIER
 	  can use these notifications for power saving or align its operations
 	  with display panel power state.
 
+config RENAME_DEVICES
+	tristate "Rename  block and network device names"
+	depends on VIRTIO_BLK
+	default n
+	help
+	  This option is to rename the block and network devices names
+	  which is needed during android verified boot process and it
+	  also maps to physical partition names on gvm side which help
+	  identify the block and network devices.
 
 config QTI_PMIC_GLINK
 	tristate "Enable support for PMIC GLINK"
@@ -881,6 +958,16 @@ config MSM_PERFORMANCE
           fmin and fmax. The user space can request  the cpu freq change by
           writing cpu#:freq values
 
+config SHOW_SUSPEND_EPOCH
+        tristate "Show epoch values in suspend resume cycles"
+        depends on ARCH_QCOM
+        help
+          Show epoch values when device enter and exit out of suspend
+          and resume. These epoch values are useful to know how long
+          the device is in suspend state. These values can be used to
+          synchronize various subsystem timestamps and have an unique
+          timestamp to correlate between various subsystems.
+
 config QCOM_DYNAMIC_RAMOOPS
 	tristate "Enable Dynamic Ramoops Device support"
 	depends on ARCH_QCOM
@@ -915,4 +1002,31 @@ config QTI_DMOF_SCMI
 
 	  It is intended to be used by clients familiar with
 	  Memcpy Optimization Feature on Qualcomm Technologies, Inc. SOCs.
+
+config QCOM_CACHE_ALLOCATION
+	tristate "Qualcomm Technologies Inc. Cache Allocation"
+	default n
+	help
+	  This is a cache allocation driver. It realizes a governor that is to configure
+	  cache with different size for cpu/gpu dynamically according to cpu/gpu load
+	  varies in runtime, like freq and bandwidth varies. This driver also provides
+	  sysfs nodes to enable/disable this governor and to set thresholds for control.
+
+config QCOM_CPUSS_TELEMETRY
+	tristate "Qualcomm CPUSS Telemetry driver"
+	depends on QTI_SCMI_VENDOR_PROTOCOL
+	default n
+	help
+	  This is a cpuss telemetry driver. It realizes that to get cpuss telemetry data
+	  exposed in shared memory location from CPUCP. This data is the LPM statistics
+	  of cpu cores, clusters and cpu subsystem. And the data is exposed via debugfs
+	  nodes for utilization.
+
+config QCOM_PMIC_ECID
+	tristate "QCOM PMIC ECID driver"
+	help
+	  This driver provides information on PMIC chipset ECID (Exclusive Chip Identifier).
+	  This driver reads the chipset ECID details from the respective address and
+	  exposes the details via sysfs interface.
+	  This helps in identification of PMIC part information.
 endmenu

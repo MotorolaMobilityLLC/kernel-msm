@@ -86,13 +86,10 @@ qcom_ice.ko
 ufs-qcom.ko
 gh_arm_drv.ko
 gh_dbl.ko
+gh_mem_notifier.ko
 gh_msgq.ko
 gh_rm_drv.ko
-gunyah.ko
-gunyah_hypercall.ko
 gunyah_loader.ko
-gunyah_platform_hooks.ko
-gunyah_rsc_mgr.ko
 mdt_loader.ko
 cambistmclkcc-sun.ko
 videocc-sun.ko
@@ -102,3 +99,4 @@ qcom_wdt_core.ko
 qcom-cpufreq-thermal.ko
 gh_virt_wdt.ko
 bcl_pmic5.ko
+deferred-free-helper.ko

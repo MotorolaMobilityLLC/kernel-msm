@@ -1,10 +1,11 @@
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
-load("//build:msm_kernel_extensions.bzl", "get_gki_ramdisk_prebuilt_binary", "get_vendor_ramdisk_binaries")
+load("//build:msm_kernel_extensions.bzl", "define_extras", "get_gki_ramdisk_prebuilt_binary", "get_vendor_ramdisk_binaries")
 load("//build/bazel_common_rules/dist:dist.bzl", "copy_to_dist_dir")
 load("//build/kernel/kleaf:hermetic_tools.bzl", "hermetic_genrule")
 load(
     "//build/kernel/kleaf:kernel.bzl",
-    "kernel_build",
+    "ddk_headers",
     "kernel_build_config",
     "kernel_images",
     "merged_kernel_uapi_headers",
@@ -48,10 +49,20 @@ def define_single_android_build(
         variant,
         config_fragment,
         base_kernel,
+        build_img_opts = None,
         dtb_target = None,
-        build_img_opts = None):
+        ddk_config_deps = None,
+        implicit_config_fragment = None,
+        config_path = None):
     stem = "{}_{}".format(name, variant)
-    modules = registry.define_modules(stem, config_fragment, base_kernel)
+    modules = registry.define_modules(
+        stem,
+        config_fragment,
+        base_kernel,
+        ddk_config_deps,
+        implicit_config_fragment,
+        config_path = config_path,
+    )
 
     hermetic_genrule(
         name = "{}_vendor_dlkm_modules_list_generated".format(stem),
@@ -70,6 +81,7 @@ def define_single_android_build(
             stem = stem,
             target = dtb_target,
             defconfig = "//common:arch/arm64/configs/gki_defconfig",
+            cmdline = build_img_opts.kernel_vendor_cmdline_extras if build_img_opts else [""],
         )
     else:
         dtb_list = None
@@ -114,6 +126,12 @@ def define_single_android_build(
                 """.format(board_bc_extras),
             )
 
+    copy_file(
+        name = "{}_system_dlkm_blocklist".format(stem),
+        src = "modules-lists/modules.systemdlkm_blocklist.msm.{}".format(name),
+        out = "{}/system_dlkm.modules.blocklist".format(stem),
+    )
+
     kernel_images(
         name = "{}_images".format(stem),
         kernel_modules_install = ":{}_modules_install".format(stem),
@@ -126,6 +144,7 @@ def define_single_android_build(
         build_initramfs = True,
         build_dtbo = True,
         build_vendor_dlkm = True,
+        dedup_dlkm_modules = True,  # removes system_dlkm modules from vendor_dlkm
         modules_list = "modules-lists/modules.list.msm.{}".format(name),
         vendor_dlkm_modules_list = ":{}_vendor_dlkm_modules_list_generated".format(stem),
         system_dlkm_modules_blocklist = "modules-lists/modules.systemdlkm_blocklist.msm.{}".format(name),
@@ -141,12 +160,13 @@ def define_single_android_build(
     avb_sign_boot_image(
         name = "{}_avb_sign_boot_image".format(stem),
         artifacts = "{}_gki_artifacts".format(base_kernel),
-        avbtool = "//prebuilts/kernel-build-tools:linux-x86/bin/avbtool",
+        avbtool = "//prebuilts/kernel-build-tools:avbtool",
         key = "//tools/mkbootimg:gki/testdata/testkey_rsa4096.pem",
         props = [
             "com.android.build.boot.os_version:13",
             "com.android.build.boot.security_patch:2023-05-05",
         ],
+        boot_partition_size = build_img_opts.boot_partition_size,
     )
 
     native.filegroup(
@@ -165,7 +185,7 @@ def define_single_android_build(
         name = "{}_super_image".format(stem),
         system_dlkm_image = ":{}_system_dlkm_image_file".format(stem),
         vendor_dlkm_image = ":{}_vendor_dlkm_image_file".format(stem),
-        super_img_size = 0x11000000,
+        super_img_size = 0x22000000,
     )
 
     unsparsed_image(
@@ -229,6 +249,7 @@ def define_single_android_build(
         "{}_merge_msm_uapi_headers".format(stem),
         "{}_dtb_build_config".format(stem),
         "{}_tar_kernel_headers".format(stem),
+        "{}_system_dlkm_blocklist".format(stem),
     ] + [
         ":{}/{}".format(stem, module)
         for module in modules
@@ -277,6 +298,8 @@ def define_single_android_build(
 
     define_dtc_dist(stem, name, variant)
 
+    define_extras(stem, kbuild_config = base_kernel)
+
 def define_android_build(
         name,
         configs,
@@ -321,6 +344,14 @@ def define_typical_android_build(
     if consolidate_kwargs == None:
         consolidate_kwargs = dict()
 
+    # See b/370450569#comment34
+    common_info = "{}_common_info".format(name)
+    ddk_headers(
+        name = common_info,
+        kconfigs = [":kconfig.msm.generated"],
+        defconfigs = [":{}_perf_defconfig".format(name)],
+    )
+
     define_android_build(
         name,
         configs = {
@@ -328,11 +359,14 @@ def define_typical_android_build(
                 "config_fragment": perf_config,
                 "base_kernel": "//common:kernel_aarch64",
                 "build_img_opts": perf_build_img_opts,
+                "ddk_config_deps": [common_info],
             } | perf_kwargs,
             "consolidate": {
                 "config_fragment": consolidate_config,
                 "base_kernel": "//soc-repo:kernel_aarch64_consolidate",
                 "build_img_opts": consolidate_build_img_opts,
+                "ddk_config_deps": [common_info],
+                "implicit_config_fragment": perf_config,
             } | consolidate_kwargs,
         },
         dtb_target = name,

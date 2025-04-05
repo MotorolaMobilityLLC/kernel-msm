@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2021-2025, Qualcomm Innovation Center, Inc. All rights reserved.
  */
+
 #define pr_fmt(fmt) "%s:%s " fmt, KBUILD_MODNAME, __func__
 
 #include <linux/module.h>
@@ -40,14 +41,12 @@
 #define BCL_IBAT_SCALING_REV4_UA  93753
 
 #define BCL_VBAT_READ         0x76
-#define BCL_VBAT_ADC_LOW      0x48
-#define BCL_VBAT_COMP_LOW     0x49
-#define BCL_VBAT_COMP_TLOW    0x4A
 #define BCL_VBAT_CONV_REQ     0x72
 
 #define BCL_GEN3_MAJOR_REV    4
 #define BCL_PARAM_HAS_ADC      BIT(0)
 #define BCL_PARAM_HAS_IBAT_ADC BIT(2)
+#define ADC_CMN_BG_ADC_DVDD_SPARE1 0x3050
 
 #define BCL_IRQ_L0       0x1
 #define BCL_IRQ_L1       0x2
@@ -75,7 +74,7 @@
 #define BCL_IBAT_THRESH_SCALING_REV5_UA   156255 /* 610.37uA * 256 */
 #define BCL_VBAT_TRIP_CNT     3
 
-#define MAX_PERPH_COUNT       2
+#define MAX_PERPH_COUNT       3
 #define IPC_LOGPAGES          2
 
 #define BCL_IPC(dev, msg, args...)      do { \
@@ -98,6 +97,26 @@ enum bcl_dev_type {
 	BCL_2S_IBAT_LVL0,
 	BCL_2S_IBAT_LVL1,
 	BCL_TYPE_MAX,
+};
+
+enum bcl_monitor_type {
+	BCL_MON_DEFAULT,
+	BCL_MON_VBAT_ONLY,
+	BCL_MON_IBAT_ONLY,
+	BCL_MON_MAX,
+};
+
+enum {
+	BCLBIG_COMP_VCMP_L0_THR,
+	BCLBIG_COMP_VCMP_L1_THR,
+	BCLBIG_COMP_VCMP_L2_THR,
+	REG_MAX,
+};
+
+struct bcl_desc {
+	bool vadc_type;
+	u32 vbat_regs[REG_MAX];
+	bool vbat_zone_enabled;
 };
 
 static char bcl_int_names[BCL_TYPE_MAX][25] = {
@@ -150,15 +169,29 @@ struct bcl_device {
 	uint8_t				bcl_param_1;
 	uint8_t				bcl_type;
 	void				*ipc_log;
+	int				bcl_monitor_type;
 	bool				ibat_ccm_enabled;
 	bool				ibat_use_qg_adc;
 	bool				no_bit_shift;
 	uint32_t			ibat_ext_range_factor;
 	struct bcl_peripheral_data	param[BCL_TYPE_MAX];
+	const struct bcl_desc		*desc;
+	struct notifier_block		nb;
 };
 
 static struct bcl_device *bcl_devices[MAX_PERPH_COUNT];
 static int bcl_device_ct;
+static BLOCKING_NOTIFIER_HEAD(bcl_pmic5_notifier);
+
+void bcl_pmic5_notifier_register(struct notifier_block *n)
+{
+	blocking_notifier_chain_register(&bcl_pmic5_notifier, n);
+}
+
+void bcl_pmic5_notifier_unregister(struct notifier_block *n)
+{
+	blocking_notifier_chain_unregister(&bcl_pmic5_notifier, n);
+}
 
 static int bcl_read_multi_register(struct bcl_device *bcl_perph, int16_t reg_offset,
 				unsigned int *data, size_t len)
@@ -229,16 +262,16 @@ static int bcl_write_register(struct bcl_device *bcl_perph,
 	return ret;
 }
 
-static void convert_adc_to_vbat_thresh_val(struct bcl_device *bcl_perph, int *val)
+static void convert_vbat_thresh_val_to_adc(struct bcl_device *bcl_perph, int *val)
 {
 	/*
 	 * Threshold register can be bit shifted from ADC MSB.
 	 * So the scaling factor is half in those cases.
 	 */
 	if (bcl_perph->no_bit_shift)
-		*val = (*val * BCL_VBAT_SCALING_UV) / 1000;
+		*val = (*val * 1000) / BCL_VBAT_SCALING_UV;
 	else
-		*val = (*val * BCL_VBAT_SCALING_UV) / 2000;
+		*val = (*val * 2000) / BCL_VBAT_SCALING_UV;
 }
 
 /* Common helper to convert nano unit to milli unit */
@@ -250,6 +283,14 @@ static void convert_adc_nu_to_mu_val(unsigned int *val, unsigned int scaling_fac
 static void convert_adc_to_vbat_val(int *val)
 {
 	*val = (*val * BCL_VBAT_SCALING_UV) / 1000;
+}
+static void convert_vbat_to_vcmp_val(int vbat, int *val)
+{
+	if (vbat > BCL_VBAT_MAX_MV)
+		vbat = BCL_VBAT_MAX_MV;
+	else if (vbat < BCL_VBAT_THRESH_BASE)
+		vbat = BCL_VBAT_THRESH_BASE;
+	*val = (vbat - BCL_VBAT_THRESH_BASE) / BCL_VBAT_INC_MV;
 }
 
 static void convert_ibat_to_adc_val(struct bcl_device *bcl_perph, int *val, int scaling_factor)
@@ -424,48 +465,6 @@ static int bcl_read_ibat(struct thermal_zone_device *tz, int *adc_value)
 	return ret;
 }
 
-static struct thermal_trip *bcl_get_vbat_trip(struct bcl_peripheral_data *bat_data)
-{
-	int ret = 0, i;
-	unsigned int val = 0;
-	int16_t addr[BCL_VBAT_TRIP_CNT] = {BCL_VBAT_ADC_LOW, BCL_VBAT_COMP_LOW,
-				BCL_VBAT_COMP_TLOW};
-	struct thermal_trip *zone_trips;
-	int trip;
-	struct bcl_device *bcl_perph = bat_data->dev;
-
-	zone_trips = devm_kzalloc(bcl_perph->dev,
-		       (sizeof(*zone_trips) * BCL_VBAT_TRIP_CNT), GFP_KERNEL);
-	if (!zone_trips) {
-		ret = -ENOMEM;
-		return NULL;
-	}
-
-	for (i = 0; i < BCL_VBAT_TRIP_CNT; i++) {
-		ret = bcl_read_register(bat_data->dev, addr[i], &val);
-		if (ret)
-			return NULL;
-
-		if (addr[i] == BCL_VBAT_ADC_LOW) {
-			trip = val;
-			convert_adc_to_vbat_thresh_val(bat_data->dev, &trip);
-			pr_debug("vbat trip: %d mV ADC:0x%02x\n", trip, val);
-		} else {
-			trip = BCL_VBAT_THRESH_BASE + val * 25;
-			if (trip > BCL_VBAT_MAX_MV)
-				trip = BCL_VBAT_MAX_MV;
-			pr_debug("vbat-%s-low trip: %d mV ADC:0x%02x\n",
-					(addr[i] == BCL_VBAT_COMP_LOW) ?
-					"too" : "critical",
-					trip, val);
-		}
-		zone_trips[i].temperature = trip;
-		zone_trips[i].type = THERMAL_TRIP_PASSIVE;
-	}
-
-	return zone_trips;
-}
-
 static int bcl_read_vbat_tz(struct thermal_zone_device *tzd, int *adc_value)
 {
 	int ret = 0;
@@ -504,21 +503,85 @@ static int bcl_read_vbat_tz(struct thermal_zone_device *tzd, int *adc_value)
 	return ret;
 }
 
+static int bcl_set_adc_value(struct bcl_device *bcl_perph,
+				int addr_idx, int temp, int *val)
+{
+	int ret = 0;
+	int16_t addr;
+	int thresh = temp;
+
+	if (temp <= 0) {
+		pr_debug("Invalid input temp\n");
+		return -EINVAL;
+	} else if (temp < BCL_VBAT_THRESH_BASE) {
+		pr_debug("input temp is %d, lower than MIN\n", temp);
+		return -EINVAL;
+	} else if (temp > BCL_VBAT_MAX_MV) {
+		pr_debug("input temp is %d, higher than MAX\n", temp);
+		return -EINVAL;
+	}
+
+	addr = bcl_perph->desc->vbat_regs[addr_idx];
+	if ((addr_idx == BCLBIG_COMP_VCMP_L0_THR) &&
+				bcl_perph->desc->vadc_type) {
+		convert_vbat_thresh_val_to_adc(bcl_perph, &thresh);
+		*val = thresh;
+	} else {
+		convert_vbat_to_vcmp_val(temp, val);
+	}
+
+	ret = bcl_write_register(bcl_perph, addr, *val);
+	BCL_IPC(bcl_perph, "threshold:%d mV ADC:0x%x\n", temp, *val);
+	return ret;
+}
+
+static int bcl_config_vph_cb(struct notifier_block *nb,
+				unsigned long val, void *data)
+{
+	int ret = NOTIFY_OK;
+	int *temp = (int *)data;
+	int reg_data = 0;
+	struct bcl_device *bcl_priv =
+			container_of(nb, struct bcl_device, nb);
+
+	ret = bcl_set_adc_value(bcl_priv, val, *temp, &reg_data);
+	if (ret < 0)
+		pr_err("Fail to set vph regs, err: %d\n", ret);
+
+	pr_debug("trip_id: %lu, vph:%d mV, ADC: 0x%x\n", val, *temp, reg_data);
+
+	return ret;
+}
+
+static int bcl_write_vbat_tz(struct thermal_zone_device *tzd,
+					const struct thermal_trip *trip, int temp)
+{
+	int ret = 0, val = 0, trip_id = 0;
+	struct bcl_peripheral_data *bat_data =
+		(struct bcl_peripheral_data *)tzd->devdata;
+
+	trip_id = trip_to_trip_desc(trip) - tzd->trips;
+
+	mutex_lock(&bat_data->state_trans_lock);
+	ret = bcl_set_adc_value(bat_data->dev, trip_id, temp, &val);
+	if (ret < 0) {
+		pr_err("Fail to set vbat regs, err: %d\n", ret);
+		goto exit;
+	}
+
+	if (bat_data->dev->desc->vbat_zone_enabled)
+		blocking_notifier_call_chain(&bcl_pmic5_notifier, trip_id, (void *)&temp);
+
+	pr_debug("trip_id: %d, vbat:%d mV, ADC: 0x%x\n", trip_id, temp, val);
+
+exit:
+	mutex_unlock(&bat_data->state_trans_lock);
+	return ret;
+}
+
 static struct thermal_zone_device_ops vbat_tzd_ops = {
 	.get_temp = bcl_read_vbat_tz,
-};
-
-static struct thermal_zone_params vbat_tzp = {
-	.governor_name = "step_wise",
-	.no_hwmon = true,
-	.sustainable_power = 0,
-	.k_po = 0,
-	.k_pu = 0,
-	.k_i = 0,
-	.k_d = 0,
-	.integral_cutoff = 0,
-	.slope = 1,
-	.offset = 0
+	.set_trip_temp = bcl_write_vbat_tz,
 };
 
 static int bcl_get_trend(struct thermal_zone_device *tz, const struct thermal_trip *trips,
@@ -722,6 +785,13 @@ static int bcl_get_devicetree_data(struct platform_device *pdev,
 	ret = bcl_get_ibat_ext_range_factor(pdev,
 					&bcl_perph->ibat_ext_range_factor);
 
+	if (of_property_read_bool(dev_node, "qcom,bcl-mon-vbat-only"))
+		bcl_perph->bcl_monitor_type = BCL_MON_VBAT_ONLY;
+	else if (of_property_read_bool(dev_node, "qcom,bcl-mon-ibat-only"))
+		bcl_perph->bcl_monitor_type = BCL_MON_IBAT_ONLY;
+	else
+		bcl_perph->bcl_monitor_type = BCL_MON_DEFAULT;
+
 	return ret;
 }
 
@@ -779,9 +849,9 @@ static void bcl_vbat_init(struct platform_device *pdev,
 		if (ret || !val)
 			return;
 	}
-	vbat->tz_dev = thermal_zone_device_register_with_trips("vbat",
-			bcl_get_vbat_trip(vbat), 3, vbat,
-			&vbat_tzd_ops, &vbat_tzp, 0, 0);
+	vbat->ops = vbat_tzd_ops;
+	vbat->tz_dev = devm_thermal_of_zone_register(&pdev->dev,
+				type, vbat, &vbat->ops);
 	if (IS_ERR(vbat->tz_dev)) {
 		pr_debug("vbat[%s] register failed. err:%ld\n",
 				bcl_int_names[type],
@@ -920,7 +990,7 @@ static void bcl_probe_lvls(struct platform_device *pdev,
 	bcl_lvl_init(pdev, BCL_LVL2, BCL_IRQ_L2, bcl_perph);
 }
 
-static int bcl_version_init(struct bcl_device *bcl_perph)
+static int bcl_version_init_and_check(struct bcl_device *bcl_perph)
 {
 	int ret = 0;
 	unsigned int val = 0;
@@ -948,6 +1018,26 @@ static int bcl_version_init(struct bcl_device *bcl_perph)
 		bcl_perph->bcl_type = 0;
 	}
 
+	if ((bcl_perph->bcl_monitor_type == BCL_MON_VBAT_ONLY) ||
+			(bcl_perph->bcl_monitor_type == BCL_MON_IBAT_ONLY)) {
+		ret = regmap_read(bcl_perph->regmap, ADC_CMN_BG_ADC_DVDD_SPARE1, &val);
+		if (ret < 0) {
+			pr_err("Error read reg ADC_CMN_BG_ADC_DVDD_SPARE1, err:%d\n", ret);
+			return ret;
+		}
+
+		if ((val != 0x71) && (val != 0xF1)) {
+			if (bcl_perph->bcl_monitor_type == BCL_MON_VBAT_ONLY) {
+				bcl_perph->bcl_monitor_type = BCL_MON_DEFAULT;
+				return 0;
+			} else if (bcl_perph->bcl_monitor_type == BCL_MON_IBAT_ONLY) {
+				pr_debug("BCL monitor Ibat only is not required, value:%d\n",
+					val);
+				return -ENODEV;
+			}
+		}
+	}
+
 	return 0;
 }
 
@@ -966,6 +1056,9 @@ static void bcl_remove(struct platform_device *pdev)
 		if (!bcl_perph->param[i].tz_dev)
 			continue;
 	}
+
+	if (!bcl_perph->desc->vbat_zone_enabled)
+		bcl_pmic5_notifier_unregister(&bcl_perph->nb);
 }
 
 static int bcl_probe(struct platform_device *pdev)
@@ -984,6 +1077,9 @@ static int bcl_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	bcl_perph = bcl_devices[bcl_device_ct];
 	bcl_perph->dev = &pdev->dev;
+	bcl_perph->desc = of_device_get_match_data(&pdev->dev);
+	if (!bcl_perph->desc)
+		return -EINVAL;
 
 	bcl_perph->regmap = dev_get_regmap(pdev->dev.parent, NULL);
 	if (!bcl_perph->regmap) {
@@ -997,15 +1093,35 @@ static int bcl_probe(struct platform_device *pdev)
 		bcl_device_ct--;
 		return err;
 	}
-	err = bcl_version_init(bcl_perph);
+	err = bcl_version_init_and_check(bcl_perph);
 	if (err) {
 		bcl_device_ct--;
 		return err;
 	}
-	bcl_probe_vbat(pdev, bcl_perph);
-	bcl_probe_ibat(pdev, bcl_perph);
+
+	switch (bcl_perph->bcl_monitor_type) {
+	case BCL_MON_DEFAULT:
+		bcl_probe_vbat(pdev, bcl_perph);
+		bcl_probe_ibat(pdev, bcl_perph);
+		break;
+	case BCL_MON_VBAT_ONLY:
+		bcl_probe_vbat(pdev, bcl_perph);
+		break;
+	case BCL_MON_IBAT_ONLY:
+		bcl_probe_ibat(pdev, bcl_perph);
+		break;
+	default:
+		bcl_device_ct--;
+		return -EINVAL;
+	}
+
 	bcl_probe_lvls(pdev, bcl_perph);
 	bcl_configure_bcl_peripheral(bcl_perph);
+
+	if (!bcl_perph->desc->vbat_zone_enabled) {
+		bcl_pmic5_notifier_register(&bcl_perph->nb);
+		bcl_perph->nb.notifier_call = bcl_config_vph_cb;
+	}
 
 	dev_set_drvdata(&pdev->dev, bcl_perph);
 
@@ -1022,12 +1138,42 @@ static int bcl_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static const struct of_device_id bcl_match[] = {
-	{
-		.compatible = "qcom,bcl-v5",
+static const struct bcl_desc pmih010x_data = {
+	.vadc_type = true,
+	.vbat_regs = {
+		[BCLBIG_COMP_VCMP_L0_THR]		= 0x48,
+		[BCLBIG_COMP_VCMP_L1_THR]		= 0x49,
+		[BCLBIG_COMP_VCMP_L2_THR]		= 0x4A,
 	},
-	{},
+	.vbat_zone_enabled = true,
 };
+
+static const struct bcl_desc pm8550_data = {
+	.vadc_type = false,
+	.vbat_regs = {
+		[BCLBIG_COMP_VCMP_L0_THR]		= 0x47,
+		[BCLBIG_COMP_VCMP_L1_THR]		= 0x49,
+		[BCLBIG_COMP_VCMP_L2_THR]		= 0x4A,
+	},
+	.vbat_zone_enabled = false,
+};
+
+static const struct bcl_desc pmh0101_data = {
+	.vadc_type = false,
+	.vbat_regs = {
+		[BCLBIG_COMP_VCMP_L0_THR]		= 0x47,
+		[BCLBIG_COMP_VCMP_L1_THR]		= 0x49,
+		[BCLBIG_COMP_VCMP_L2_THR]		= 0x4A,
+	},
+	.vbat_zone_enabled = false,
+};
+
+static const struct of_device_id bcl_match[] = {
+	{ .compatible = "qcom,bcl-v5", .data = &pmih010x_data},
+	{ .compatible = "qcom,pmh0101-bcl-v5", .data = &pmh0101_data},
+	{ }
+};
+MODULE_DEVICE_TABLE(of, bcl_match);
 
 static struct platform_driver bcl_driver = {
 	.probe  = bcl_probe,

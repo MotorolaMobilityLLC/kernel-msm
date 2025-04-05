@@ -5,11 +5,12 @@
  * Copyright (C) 2016 Linaro Ltd
  * Copyright (C) 2014 Sony Mobile Communications AB
  * Copyright (c) 2012-2013, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/clk.h>
 #include <linux/delay.h>
+#include <linux/debugfs.h>
 #include <linux/dma-mapping.h>
 #include <linux/firmware.h>
 #include <linux/interrupt.h>
@@ -34,6 +35,7 @@
 #include <trace/hooks/remoteproc.h>
 #include <linux/iopoll.h>
 #include <linux/refcount.h>
+#include <linux/string.h>
 #include <linux/timer.h>
 #include <trace/events/rproc_qcom.h>
 #include <linux/interconnect.h>
@@ -400,6 +402,7 @@ static int adsp_load(struct rproc *rproc, const struct firmware *fw)
 	if (adsp->lite_pas_id)
 		ret = qcom_scm_pas_shutdown(adsp->lite_pas_id);
 
+	qcom_q6v5_pas_set_bw(&adsp->q6v5, UINT_MAX, UINT_MAX);
 	if (adsp->dtb_pas_id) {
 		ret = request_firmware(&adsp->dtb_firmware, adsp->dtb_firmware_name, adsp->dev);
 		if (ret) {
@@ -435,6 +438,7 @@ release_dtb_firmware:
 
 exit_load:
 	trace_rproc_qcom_event(dev_name(adsp->dev), "adsp_load", "exit");
+	qcom_q6v5_pas_set_bw(&adsp->q6v5, 0, 0);
 
 	return ret;
 }
@@ -619,6 +623,8 @@ static int adsp_start(struct rproc *rproc)
 	if (ret)
 		goto disable_px_supply;
 
+	qcom_q6v5_pas_set_bw(&adsp->q6v5, UINT_MAX, UINT_MAX);
+
 	trace_rproc_qcom_event(dev_name(adsp->dev), "dtb_auth_reset", "enter");
 
 	if (adsp->dtb_pas_id) {
@@ -714,6 +720,7 @@ exit_start:
 		qcom_scm_pas_metadata_release(&adsp->dtb_pas_metadata, dev);
 
 	release_firmware(adsp->dtb_firmware);
+	qcom_q6v5_pas_set_bw(&adsp->q6v5, 0, 0);
 	/* Remove pointer to the loaded firmware, only valid in adsp_load() & adsp_start() */
 	adsp->firmware = NULL;
 	trace_rproc_qcom_event(dev_name(adsp->dev), "adsp_start", "exit");
@@ -1089,6 +1096,7 @@ static int adsp_stop(struct rproc *rproc)
 	if (ret == -ETIMEDOUT)
 		dev_err(adsp->dev, "timed out on wait\n");
 
+	qcom_q6v5_pas_set_bw(&adsp->q6v5, UINT_MAX, UINT_MAX);
 	ret = qcom_scm_pas_shutdown(adsp->pas_id);
 	if (ret && adsp->decrypt_shutdown)
 		ret = adsp_shutdown_poll_decrypt(adsp);
@@ -1102,6 +1110,7 @@ static int adsp_stop(struct rproc *rproc)
 			panic("Panicking, remoteproc %s dtb failed to shutdown.\n", rproc->name);
 	}
 
+	qcom_q6v5_pas_set_bw(&adsp->q6v5, 0, 0);
 	handover = qcom_q6v5_unprepare(&adsp->q6v5);
 	if (handover)
 		qcom_pas_handover(&adsp->q6v5);
@@ -1203,7 +1212,9 @@ static int adsp_attach(struct rproc *rproc)
 		if (ret) {
 			dev_err(adsp->dev, "Timed out on ping/pong, assuming device crashed\n");
 			rproc->state = RPROC_CRASHED;
+			panic("Panicking, timed out on ping/pong for %s\n", rproc->name);
 		}
+		adsp->q6v5.running = true;
 	}
 
 	return ret;
@@ -1444,7 +1455,7 @@ static void rproc_recovery_set(struct rproc *rproc)
 	adsp->subsys_recovery_disabled = rproc->recovery_disabled;
 }
 
-void qcom_rproc_update_recovery_status(struct rproc *rproc, bool enable)
+void qcom_rproc_update_recovery_status(struct rproc *rproc, bool enable, bool locked)
 {
 	struct qcom_adsp *adsp;
 
@@ -1452,7 +1463,8 @@ void qcom_rproc_update_recovery_status(struct rproc *rproc, bool enable)
 		return;
 
 	adsp = (struct qcom_adsp *)rproc->priv;
-	mutex_lock(&rproc->lock);
+	if (locked)
+		mutex_lock(&rproc->lock);
 	if (enable) {
 		/* Save recovery flag */
 		adsp->subsys_recovery_disabled = rproc->recovery_disabled;
@@ -1463,9 +1475,112 @@ void qcom_rproc_update_recovery_status(struct rproc *rproc, bool enable)
 		rproc->recovery_disabled = adsp->subsys_recovery_disabled;
 		pr_info("qcom rproc: %s: recovery disabled by kernel client\n", rproc->name);
 	}
-	mutex_unlock(&rproc->lock);
+
+	if (locked)
+		mutex_unlock(&rproc->lock);
 }
 EXPORT_SYMBOL_GPL(qcom_rproc_update_recovery_status);
+
+static ssize_t q6v5_read_debugfs(struct file *file, char __user *buf,
+				 size_t count, loff_t *ppos)
+{
+	struct qcom_q6v5 *q6v5 = file->private_data;
+	struct string_node *node;
+	char *kbuf;
+	ssize_t len = 0;
+	size_t buf_size = count;
+	ssize_t ret = 0;
+
+	kbuf = kmalloc(buf_size, GFP_KERNEL);
+	if (!kbuf)
+		return -ENOMEM;
+
+	list_for_each_entry(node, &q6v5->always_ssr_reasons->list, list) {
+		len += snprintf(kbuf + len, buf_size - len, "%s\n", node->str);
+		if (len >= buf_size)
+			break;
+	}
+	ret = len;
+
+	if (*ppos >= len) {
+		ret = 0;
+		goto free_kbuf;
+	}
+
+	if (simple_read_from_buffer(buf, len, ppos, kbuf, buf_size) < 0) {
+		ret = -EFAULT;
+		goto free_kbuf;
+	}
+
+free_kbuf:
+	kfree(kbuf);
+
+	return ret;
+}
+
+static ssize_t q6v5_write_debugfs(struct file *file, const char __user *buf,
+				  size_t count, loff_t *ppos)
+{
+	struct qcom_q6v5 *q6v5 = file->private_data;
+	struct string_node *node;
+	struct string_node *next;
+	size_t trimmed_count = count;
+
+	node = kmalloc(sizeof(*node) + count + 1, GFP_KERNEL);
+	if (!node)
+		return -ENOMEM;
+
+	if (copy_from_user(node->str, buf, count)) {
+		kfree(node);
+		return -EFAULT;
+	}
+
+	list_add(&node->list, &q6v5->always_ssr_reasons->list);
+
+	if ('\n' == *(node->str + count - 1)) {
+		*(node->str + count - 1) = '\0';
+		trimmed_count--;
+	}
+
+	if (!trimmed_count) {
+		dev_info(q6v5->dev,
+			"Empty string entered, clearing always SSR list\n");
+		list_for_each_entry_safe(
+			node, next, &q6v5->always_ssr_reasons->list, list) {
+			list_del(&node->list);
+			kfree(node);
+		}
+	}
+
+	return count;
+}
+
+static const struct file_operations q6v5_debugfs_ops = {
+	.read = q6v5_read_debugfs,
+	.write = q6v5_write_debugfs,
+	.open = simple_open,
+};
+
+static int q6v5_debugfs_init(struct qcom_q6v5 *q6v5)
+{
+	struct dentry *dentry;
+	char head_string[] = "";
+	size_t len = strlen(head_string) + 1;
+
+	dentry = debugfs_create_file("ssr_reasons", 0644, q6v5->rproc->dbg_dir,
+				     q6v5, &q6v5_debugfs_ops);
+	if (!dentry)
+		return -ENOMEM;
+
+	q6v5->always_ssr_reasons = kmalloc(sizeof(*q6v5->always_ssr_reasons) + len, GFP_KERNEL);
+	if (!q6v5->always_ssr_reasons)
+		return -ENOMEM;
+
+	strscpy(q6v5->always_ssr_reasons->str, head_string, len);
+	INIT_LIST_HEAD(&q6v5->always_ssr_reasons->list);
+
+	return 0;
+}
 
 static int adsp_probe(struct platform_device *pdev)
 {
@@ -1598,6 +1713,7 @@ static int adsp_probe(struct platform_device *pdev)
 	}
 
 	qcom_q6v5_register_ssr_subdev(&adsp->q6v5, &adsp->ssr_subdev.subdev);
+	qcom_q6v5_register_glink_subdev(&adsp->q6v5, &adsp->glink_subdev.subdev);
 
 	qcom_add_glink_subdev(rproc, &adsp->glink_subdev, desc->ssr_name);
 	qcom_add_smd_subdev(rproc, &adsp->smd_subdev);
@@ -1639,6 +1755,11 @@ static int adsp_probe(struct platform_device *pdev)
 	if (ret)
 		goto destroy_minidump_dev;
 
+	ret = q6v5_debugfs_init(&adsp->q6v5);
+	if (ret)
+		goto delete_rproc;
+
+
 	/*
 	 * Concurrent stores can happen on the same global variable with
 	 * different subsystem probe, however, as it is happening with
@@ -1655,6 +1776,8 @@ static int adsp_probe(struct platform_device *pdev)
 
 	return 0;
 
+delete_rproc:
+	rproc_del(rproc);
 destroy_minidump_dev:
 	if (adsp->minidump_dev)
 		qcom_destroy_ramdump_device(adsp->minidump_dev);
@@ -2288,10 +2411,6 @@ static const struct adsp_data canoe_cdsp_resource = {
 	.sysmon_name = "cdsp",
 	.ssctl_id = 0x17,
 	.uses_elf64 = true,
-	.region_assign_idx = 2,
-	.region_assign_count = 1,
-	.region_assign_shared = true,
-	.region_assign_vmid = QCOM_SCM_VMID_CDSP,
 	.crash_reason_stack = 660,
 	.smem_host_id = 5,
 	.auto_boot = true,
@@ -2382,6 +2501,56 @@ static const struct adsp_data pineapple_mpss_resource = {
 	.dma_phys_below_32b = true,
 };
 
+static const struct adsp_data vienna_adsp_resource = {
+	.crash_reason_smem = 423,
+	.firmware_name = "adsp.mdt",
+	.dtb_firmware_name = "adsp_dtb.mdt",
+	.pas_id = 1,
+	.dtb_pas_id = 0x24,
+	.minidump_id = 5,
+	.load_state = "adsp",
+	.ssr_name = "lpass",
+	.sysmon_name = "adsp",
+	.ssctl_id = 0x14,
+	.uses_elf64 = true,
+	.crash_reason_stack = 660,
+	.smem_host_id = 2,
+};
+
+static const struct adsp_data vienna_cdsp_resource = {
+	.crash_reason_smem = 601,
+	.firmware_name = "cdsp.mdt",
+	.dtb_firmware_name = "cdsp_dtb.mdt",
+	.pas_id = 18,
+	.dtb_pas_id = 0x25,
+	.minidump_id = 7,
+	.load_state = "cdsp",
+	.ssr_name = "cdsp",
+	.sysmon_name = "cdsp",
+	.ssctl_id = 0x17,
+	.uses_elf64 = true,
+	.region_assign_vmid = QCOM_SCM_VMID_CDSP,
+	.crash_reason_stack = 660,
+	.smem_host_id = 5,
+};
+
+static const struct adsp_data vienna_mpss_resource = {
+	.crash_reason_smem = 421,
+	.firmware_name = "modem.mdt",
+	.dtb_firmware_name = "modem_dtb.mdt",
+	.pas_id = 4,
+	.dtb_pas_id = 0x26,
+	.minidump_id = 3,
+	.decrypt_shutdown = true,
+	.load_state = "modem",
+	.ssr_name = "mpss",
+	.uses_elf64 = true,
+	.sysmon_name = "modem",
+	.ssctl_id = 0x12,
+	.region_assign_vmid = QCOM_SCM_VMID_MSS_MSA,
+	.both_dumps = true,
+};
+
 static const struct of_device_id adsp_of_match[] = {
 	{ .compatible = "qcom,msm8226-adsp-pil", .data = &adsp_resource_init},
 	{ .compatible = "qcom,msm8953-adsp-pil", .data = &msm8996_adsp_resource},
@@ -2453,6 +2622,9 @@ static const struct of_device_id adsp_of_match[] = {
 	{ .compatible = "qcom,canoe-cdsp-pas", .data = &canoe_cdsp_resource},
 	{ .compatible = "qcom,canoe-modem-pas", .data = &canoe_mpss_resource},
 	{ .compatible = "qcom,canoe-soccp-pas", .data = &canoe_soccp_resource},
+	{ .compatible = "qcom,vienna-adsp-pas", .data = &vienna_adsp_resource},
+	{ .compatible = "qcom,vienna-cdsp-pas", .data = &vienna_cdsp_resource},
+	{ .compatible = "qcom,vienna-modem-pas", .data = &vienna_mpss_resource},
 	{ },
 };
 MODULE_DEVICE_TABLE(of, adsp_of_match);

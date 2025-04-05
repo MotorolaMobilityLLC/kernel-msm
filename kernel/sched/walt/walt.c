@@ -23,6 +23,7 @@
 #include <trace/events/power.h>
 #include "walt.h"
 #include "trace.h"
+#include "sysctl_walt_stats.h"
 
 const char *task_event_names[] = {
 	"PUT_PREV_TASK",
@@ -202,6 +203,7 @@ static const unsigned int top_tasks_bitmap_size =
 __read_mostly unsigned int walt_scale_demand_divisor;
 
 #define SCHED_PRINT(arg)	printk_deferred("%s=%llu", #arg, (unsigned long long)arg)
+#define SCHED_PRINT_SIGNED(arg)	printk_deferred("%s=%lld", #arg, (unsigned long long)arg)
 #define STRG(arg)		#arg
 
 void walt_task_dump(struct task_struct *p)
@@ -221,15 +223,13 @@ void walt_task_dump(struct task_struct *p)
 	SCHED_PRINT(wts->demand);
 	SCHED_PRINT(wts->coloc_demand);
 	SCHED_PRINT(wts->enqueue_after_migration);
-	SCHED_PRINT(wts->prev_cpu);
-	SCHED_PRINT(wts->new_cpu);
+	SCHED_PRINT_SIGNED(wts->prev_cpu);
+	SCHED_PRINT_SIGNED(wts->new_cpu);
 	SCHED_PRINT(wts->misfit);
 	SCHED_PRINT(wts->prev_on_rq);
-	SCHED_PRINT(wts->prev_on_rq_cpu);
-	SCHED_PRINT(wts->mvp_prio);
+	SCHED_PRINT_SIGNED(wts->prev_on_rq_cpu);
+	SCHED_PRINT_SIGNED(wts->mvp_prio);
 	SCHED_PRINT(wts->iowaited);
-	SCHED_PRINT(sched_ravg_window);
-	SCHED_PRINT(new_sched_ravg_window);
 
 	for (i = 0 ; i < nr_cpu_ids; i++)
 		j += scnprintf(buff + j, buffsz - j, "%u ",
@@ -297,8 +297,10 @@ void walt_rq_dump(int cpu)
 				wrq->load_subs[i].new_subs);
 	}
 	walt_task_dump(tsk);
-	SCHED_PRINT(sched_capacity_margin_up[cpu]);
-	SCHED_PRINT(sched_capacity_margin_down[cpu]);
+	for (i = 0; i < ANDROID_CGROUPS; i++) {
+		SCHED_PRINT(sched_capacity_margin_up[i][cpu_cluster(cpu)->id]);
+		SCHED_PRINT(sched_capacity_margin_down[i][cpu_cluster(cpu)->id]);
+	}
 }
 
 void walt_dump(void)
@@ -311,6 +313,8 @@ void walt_dump(void)
 			sched_ravg_window_change_time);
 	printk_deferred("global_ws=%llu\n",
 			 atomic64_read(&walt_irq_work_lastq_ws));
+	SCHED_PRINT(sched_ravg_window);
+	SCHED_PRINT(new_sched_ravg_window);
 	for_each_online_cpu(cpu)
 		walt_rq_dump(cpu);
 	SCHED_PRINT(max_possible_cluster_id);
@@ -618,7 +622,9 @@ should_apply_suh_freq_boost(struct walt_sched_cluster *cluster)
 	return is_cluster_hosting_top_app(cluster);
 }
 
-static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason, bool trace)
+#define HISPEED_BASED_ON_TOPAPP_ONLY 0
+static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason,
+		bool trace, u64 *non_boosted_load)
 {
 	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
 	struct walt_sched_cluster *cluster = wrq->cluster;
@@ -657,6 +663,10 @@ static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason, bool tra
 		*reason = CPUFREQ_REASON_SUH_BIT;
 	}
 
+	*non_boosted_load = load;
+	if (HISPEED_BASED_ON_TOPAPP_ONLY)
+		*non_boosted_load = wrq->grp_time.prev_runnable_sum;
+
 	if (wrq->ed_task) {
 		load = mult_frac(load, 100 + sysctl_ed_boost_pct, 100);
 		*reason = CPUFREQ_REASON_EARLY_DET_BIT;
@@ -679,7 +689,7 @@ static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason, bool tra
 
 	if (trace)
 		trace_sched_load_to_gov(rq, aggr_grp_load, tt_load, sched_freq_aggr_en,
-				load, 0, walt_rotation_enabled,
+				*non_boosted_load, load, 0, walt_rotation_enabled,
 				sysctl_sched_user_hint, wrq, *reason);
 	return load;
 }
@@ -689,13 +699,14 @@ static bool rtgb_active;
 static inline unsigned long
 __cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *reason, bool trace)
 {
-	u64 util;
+	u64 util, non_boosted_load;
 	struct rq *rq = cpu_rq(cpu);
-	unsigned long capacity = capacity_orig_of(cpu);
+	struct walt_sched_cluster *cluster = cpu_cluster(cpu);
+	unsigned long capacity = cluster_in_smart_lrpb(cluster) ?
+					cluster->pre_smart_freq_capacity : capacity_orig_of(cpu);
 	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
 
-	util = scale_time_to_util(freq_policy_load(rq, reason, trace));
-
+	util = scale_time_to_util(freq_policy_load(rq, reason, trace, &non_boosted_load));
 	/*
 	 * util is on a scale of 0 to 1024.  this is the utilization
 	 * of the cpu in the last window
@@ -720,6 +731,7 @@ __cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *rea
 		else
 			walt_load->ed_active = false;
 		walt_load->trailblazer_state = trailblazer_state;
+		walt_load->non_boosted_load = non_boosted_load;
 	}
 
 	return (util >= capacity) ? capacity : util;
@@ -782,10 +794,12 @@ cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *reaso
 	struct walt_cpu_load wl_other = {0};
 	struct walt_cpu_load wl_prime = {0};
 	unsigned long util = 0, util_other = 0, util_prime = 0;
-	unsigned long capacity = capacity_orig_of(cpu);
 	int i, mpct_other, mpct_prime;
 	unsigned long max_nl_other = 0, max_pl_other = 0;
 	unsigned long max_nl_prime = 0, max_pl_prime = 0;
+	struct walt_sched_cluster *cluster = cpu_cluster(cpu);
+	unsigned long capacity = cluster_in_smart_lrpb(cluster) ?
+					cluster->pre_smart_freq_capacity : capacity_orig_of(cpu);
 
 	util =  __cpu_util_freq_walt(cpu, walt_load, reason, true);
 
@@ -846,7 +860,7 @@ finish:
  * In this function we match the accumulated subtractions with the current
  * and previous windows we are operating with. Ignore any entries where
  * the window start in the load_subtraction struct does not match either
- * the curent or the previous window. This could happen whenever CPUs
+ * the current or the previous window. This could happen whenever CPUs
  * become idle or busy with interrupts disabled for an extended period.
  */
 static inline void account_load_subtractions(struct rq *rq)
@@ -1782,7 +1796,7 @@ static void rollover_cpu_window(struct rq *rq, bool full_window)
  *
  * note irqtime = irq_e - irq_s
  *
- * Similar to the explanation at update_task_demand() we have few sitautions for irqtime
+ * Similar to the explanation at update_task_demand() we have few situations for irqtime
  *
  *              ws   ms_i   is    ie
  *              |    |      |      |
@@ -2535,7 +2549,7 @@ static inline void set_bits(struct walt_task_struct *wts,
  *
  *
  * multiple boundaries between ms and wc,  which case the code accounts for bit
- * until the next_ms_boundary and fills in the interm periods and the leftover from
+ * until the next_ms_boundary and fills in the interim periods and the leftover from
  * the closest is accounted in period
  *
  *  |          ms                        |                       |         wc
@@ -2550,17 +2564,18 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 {
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
 	struct walt_rq *wrq = &per_cpu(walt_rq, task_cpu(p));
-	u64 next_ms_boundary, delta;
+	u64 next_ms_boundary, delta, lrb_threshold_ns;
 	int periods;
 	bool running;
 	int no_boost_reason = 0;
 
 	/*
-	 * If it has been active for more than 4mS turn it off, the task that caused this activation
-	 * should have slept and if its still running it must have updated its load via
+	 * If it has been active for more than threshold mS turn it off, the task that caused this
+	 * activation should have slept and if its still running it must have updated its load via
 	 * prs. No need to continue boosting.
 	 */
-	if (wallclock > wrq->lrb_pipeline_start_time + 4000000)
+	lrb_threshold_ns = (sched_ravg_window <= SCHED_RAVG_8MS_WINDOW) ? 4000000 : 8000000;
+	if (wallclock > wrq->lrb_pipeline_start_time + lrb_threshold_ns)
 		wrq->lrb_pipeline_start_time = 0;
 
 	if (!pipeline_in_progress())
@@ -2658,7 +2673,7 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 		goto out;
 	}
 
-	/* cpu already boosted, so dont extend */
+	/* cpu already boosted, so don't extend */
 	if (wrq->lrb_pipeline_start_time != 0) {
 		no_boost_reason = 6;
 		goto out;
@@ -2687,7 +2702,7 @@ static void walt_update_task_ravg(struct task_struct *p, struct rq *rq, int even
 		return;
 
 	if (unlikely(!raw_spin_is_locked(&rq->__lock))) {
-		printk_deferred("WALT-BUG CPU%d: %s task %s(%d) unlocked access for cpu=%d suspende=%d last_clk=%llu stack[%pS <== %pS <== %pS]\n",
+		printk_deferred("WALT-BUG CPU%d: %s task %s(%d) unlocked access for cpu=%d suspended=%d last_clk=%llu stack[%pS <== %pS <== %pS]\n",
 				raw_smp_processor_id(), __func__, p->comm, p->pid, rq->cpu,
 				walt_clock_suspended, sched_clock_last,
 				(void *)CALLER_ADDR0, (void *)CALLER_ADDR1, (void *)CALLER_ADDR2);
@@ -2818,6 +2833,10 @@ static void init_new_task_load(struct task_struct *p)
 	wts->mark_start_birth_ts = 0;
 	wts->high_util_history = 0;
 	__sched_fork_init(p);
+
+	/* New task inherits the MPAM part_id */
+	wts->mpam_part_id = cur_wts->mpam_part_id;
+
 	walt_flag_set(p, WALT_INIT_BIT, 1);
 	walt_flag_set(p, WALT_TRAILBLAZER_BIT, 0);
 }
@@ -2832,8 +2851,7 @@ static void walt_task_dead(struct task_struct *p)
 	if (wts->low_latency & WALT_LOW_LATENCY_PIPELINE_BIT)
 		remove_pipeline(wts);
 
-	if (wts->low_latency & WALT_LOW_LATENCY_HEAVY_BIT)
-		remove_heavy(wts);
+	remove_heavy(wts);
 
 	if (p == pipeline_special_task)
 		remove_special_task();
@@ -3664,6 +3682,8 @@ static void walt_update_tg_pointer(struct cgroup_subsys_state *css)
 		walt_init_topapp_tg(css_tg(css));
 	else if (!strcmp(css->cgroup->kn->name, "foreground"))
 		walt_init_foreground_tg(css_tg(css));
+	else if (!strcmp(css->cgroup->kn->name, "background"))
+		walt_init_background_tg(css_tg(css));
 	else
 		walt_init_tg(css_tg(css));
 }
@@ -4200,6 +4220,7 @@ void update_cpu_capacity_helper(int cpu)
 
 	old = capacity_orig_of(cpu);
 	wrq->cpu_capacity_orig = min(fmax_capacity, thermal_cap);
+	cluster->pre_smart_freq_capacity = thermal_cap;
 
 	if (old != wrq->cpu_capacity_orig)
 		trace_update_cpu_capacity(cpu, fmax_capacity, wrq->cpu_capacity_orig);
@@ -4341,7 +4362,7 @@ DEFINE_PER_CPU(u32, wakeup_ctr);
  *
  * Process a workqueue call scheduled, while running in a hard irq
  * protected context.  Handle migration and window rollover work
- * with common funtionality, and on window rollover ask core control
+ * with common functionality, and on window rollover ask core control
  * to decide if it needs to adjust the active cpus.
  */
 static void walt_irq_work(struct irq_work *irq_work)
@@ -5152,11 +5173,20 @@ static void android_rvh_schedule(void *unused, struct task_struct *prev,
 {
 	u64 wallclock;
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(prev);
+	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
 
 	if (unlikely(walt_disabled))
 		return;
 
 	wallclock = walt_rq_clock(rq);
+
+	/*
+	 * reset mvp arrival time as we are switching to non-CFS task
+	 * If rq is already in MVP throttling state then continue with
+	 * throttling until throttling time expires.
+	 */
+	if (!walt_fair_task(next))
+		wrq->mvp_arrival_time = 0;
 
 	if (likely(prev != next)) {
 		if (!task_is_runnable(prev))
@@ -5550,6 +5580,8 @@ static void walt_init(struct work_struct *work)
 	}
 
 	topology_clear_scale_freq_source(SCALE_FREQ_SOURCE_ARCH, cpu_online_mask);
+
+	walt_stats_sysctl_init();
 }
 
 static DECLARE_WORK(walt_init_work, walt_init);

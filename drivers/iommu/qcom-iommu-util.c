@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
+ * Portions based off of __alloc_and_insert_iova_range() implementation
+ * in drivers/iommu/iova.c:
+ *	Author: Anil S Keshavamurthy <anil.s.keshavamurthy@intel.com>
+ *	Copyright © 2006-2009, Intel Corporation.
+ *
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
  * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  */
@@ -8,9 +13,11 @@
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/qcom-iommu-util.h>
+#include <linux/iova.h>
 #include <linux/qcom-io-pgtable.h>
 #include "drivers/iommu/iommu-priv.h"
 #include <linux/xarray.h>
+#include <trace/hooks/iommu.h>
 #include "qcom-dma-iommu-generic.h"
 #include "qcom-io-pgtable-alloc.h"
 
@@ -523,6 +530,18 @@ void qcom_free_io_pgtable_ops(struct io_pgtable_ops *ops)
 }
 EXPORT_SYMBOL(qcom_free_io_pgtable_ops);
 
+static void register_iommu_iovad_init_alloc_algo_vh(void)
+{
+}
+
+static void register_iommu_alloc_insert_iova_vh(void)
+{
+}
+
+static void register_iommu_limit_align_shift(void)
+{
+}
+
 /*
  * These tables must have the same length.
  * It is allowed to have a NULL exitcall corresponding to a non-NULL initcall.
@@ -561,6 +580,10 @@ static int __init qcom_iommu_util_init(void)
 			goto out_undo;
 		}
 	}
+
+	register_iommu_iovad_init_alloc_algo_vh();
+	register_iommu_alloc_insert_iova_vh();
+	register_iommu_limit_align_shift();
 
 	return 0;
 

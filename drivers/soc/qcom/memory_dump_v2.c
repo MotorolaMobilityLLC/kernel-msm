@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2014-2017, 2019-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/platform_device.h>
@@ -133,7 +133,10 @@ struct memdump_info {
 static LIST_HEAD(dynamic_dump_list);
 DEFINE_MUTEX(dump_mutex);
 static struct msm_memory_dump memdump;
-
+#if defined(CONFIG_DEEPSLEEP) || defined(CONFIG_HIBERNATION)
+static size_t total_size;
+static phys_addr_t global_mini_phys_addr;
+#endif
 /**
  * reset_sprs_dump_table - reset the sprs dump table
  *
@@ -1443,13 +1446,43 @@ static int dynamic_mem_dump_alloc(struct platform_device *pdev, struct device_no
 	return 0;
 }
 
+static int set_dynamic_memdump(const char *val, const struct kernel_param *kp)
+{
+	int enable = 0;
+	struct memdump_info *dump_info, *tmp;
+	int ret = 0;
+
+	if (sscanf(val, "%du", &enable) != 1)
+		return -EINVAL;
+
+	if (enable) {
+		list_for_each_entry_safe(dump_info, tmp, &dynamic_dump_list, link) {
+			ret = dynamic_mem_dump_enable(dump_info);
+			if (ret)
+				break;
+		}
+	}
+	return 0;
+}
 #else
 static int dynamic_mem_dump_alloc(struct platform_device *pdev, struct device_node *node,
 			struct reserved_mem *rmem, size_t *rmem_offset)
 {
 	return 0;
 }
+
+static int set_dynamic_memdump(const char *val, const struct kernel_param *kp)
+{
+	return 0;
+}
 #endif
+
+static const struct kernel_param_ops dynamic_memdump_param_ops = {
+	.set = set_dynamic_memdump,
+	.get = param_get_int,
+};
+
+module_param_cb(enable_dynamic_memdump, &dynamic_memdump_param_ops, NULL, 0644);
 
 static int mem_dump_probe(struct platform_device *pdev)
 {
@@ -1529,6 +1562,10 @@ static int mem_dump_probe(struct platform_device *pdev)
 		}
 	}
 
+#if defined(CONFIG_DEEPSLEEP) || defined(CONFIG_HIBERNATION)
+	total_size = used_size;
+	global_mini_phys_addr = phys_addr;
+#endif
 	md_entry.phys_addr = phys_addr;
 	md_entry.virt_addr = (u64)memdump_vaddr;
 	md_entry.size = used_size;
@@ -1539,6 +1576,27 @@ static int mem_dump_probe(struct platform_device *pdev)
 	return ret;
 }
 
+#if defined(CONFIG_DEEPSLEEP) || defined(CONFIG_HIBERNATION)
+static int mem_dump_resume(struct platform_device *pdev)
+{
+	int ret;
+
+	ret = qcom_scm_assign_dump_table_region(1, global_mini_phys_addr, total_size);
+	if (ret) {
+		ret = init_memdump_imem_area(total_size);
+		if (ret)
+			dev_err(&pdev->dev, "init memdump imem area failed, ret=%d\n", ret);
+	}
+
+	return 0;
+}
+#else
+static int mem_dump_resume(struct platform_device *pdev)
+{
+	return 0;
+}
+#endif
+
 static const struct of_device_id mem_dump_match_table[] = {
 	{.compatible = "qcom,mem-dump",},
 	{}
@@ -1546,6 +1604,7 @@ static const struct of_device_id mem_dump_match_table[] = {
 
 static struct platform_driver mem_dump_driver = {
 	.probe = mem_dump_probe,
+	.resume = mem_dump_resume,
 	.driver = {
 		.name = "msm_mem_dump",
 		.of_match_table = mem_dump_match_table,

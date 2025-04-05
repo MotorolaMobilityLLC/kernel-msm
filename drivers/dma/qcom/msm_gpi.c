@@ -689,6 +689,7 @@ static void gpi_process_events(struct gpii *gpii);
 static int gpi_start_chan(struct gpii_chan *gpii_chan);
 static void gpi_free_chan_desc(struct gpii_chan *gpii_chan);
 static void gpi_noop_tre(struct gpii_chan *gpii_chan);
+static u32 gpi_read_ch_state(struct gpii_chan *gpii_chan);
 
 static inline struct gpii_chan *to_gpii_chan(struct dma_chan *dma_chan)
 {
@@ -842,12 +843,15 @@ static void gpi_dump_cntxt_regs(struct gpii *gpii)
 			 gpii->gpii_id, chan, reg_val);
 	}
 
-	for (chan = 0; chan < MAX_CHANNELS_PER_GPII; chan++) {
-		offset = GPI_GPII_MAP_EE_n_CH_k_VP_TABLE(gpii->gpii_id,
-							 gpii->gpii_chan[chan].chid);
-		reg_val = readl_relaxed(gpii->regs + offset);
-		GPII_ERR(gpii, GPI_DBG_COMMON, "GPI_GPII_%d_CH_%d_VP_TABLE_val:0x%x\n",
-			 gpii->gpii_id, chan, reg_val);
+	/* Skip dumping gpi vp table registers for LE_VM */
+	if (!gpii->gpi_dev->is_le_vm) {
+		for (chan = 0; chan < MAX_CHANNELS_PER_GPII; chan++) {
+			offset = GPI_GPII_MAP_EE_n_CH_k_VP_TABLE(gpii->gpii_id,
+								 gpii->gpii_chan[chan].chid);
+			reg_val = readl_relaxed(gpii->regs + offset);
+			GPII_ERR(gpii, GPI_DBG_COMMON, "GPI_GPII_%d_CH_%d_VP_TABLE_val:0x%x\n",
+				 gpii->gpii_id, chan, reg_val);
+		}
 	}
 }
 
@@ -1915,10 +1919,10 @@ static void gpi_generate_cb_event(struct gpii_chan *gpii_chan,
 	struct gpii *gpii = gpii_chan->gpii;
 	struct gpi_client_info *client_info = &gpii_chan->client_info;
 	struct msm_gpi_cb msm_gpi_cb = {0};
+	u32 ch_state = gpi_read_ch_state(gpii_chan);
 
-	GPII_ERR(gpii, gpii_chan->chid,
-		 "notifying event:%s with status:%llu\n",
-		 TO_GPI_CB_EVENT_STR(event), status);
+	GPII_ERR(gpii, gpii_chan->chid, "notifying event:%s with status:%llu ch_state:%s\n",
+		 TO_GPI_CB_EVENT_STR(event), status, TO_GPI_CH_STATE_STR(ch_state));
 
 	msm_gpi_cb.cb_event = event;
 	msm_gpi_cb.status = status;
@@ -3200,13 +3204,15 @@ int gpi_terminate_all(struct dma_chan *chan)
 	struct gpii *gpii = gpii_chan->gpii;
 	int schid, echid, i;
 	int ret = 0;
+	bool stop_cmd_failed = false;
+	u32 ch_state;
 
 	GPII_INFO(gpii, gpii_chan->chid, "Enter\n");
 	mutex_lock(&gpii->ctrl_lock);
 
 	/*
-	 * treat both channels as a group if its protocol is not UART
-	 * STOP, RESET, or START needs to be in lockstep
+	 * Determine start and end channel IDs based on protocol
+	 * STOP, RESET if STOP fails, and RE-START needs to be in lockstep
 	 */
 	schid = (gpii->protocol == SE_PROTOCOL_UART) ? gpii_chan->chid : 0;
 	echid = (gpii->protocol == SE_PROTOCOL_UART) ? schid + 1 :
@@ -3223,43 +3229,52 @@ int gpi_terminate_all(struct dma_chan *chan)
 
 		/* send command to Stop the channel */
 		ret = gpi_send_cmd(gpii, gpii_chan, GPI_CH_CMD_STOP);
-		if (ret)
+		if (ret) {
 			GPII_ERR(gpii, gpii_chan->chid,
 				 "Error Stopping Chan:%d resetting\n", ret);
+			stop_cmd_failed = true;
+		} else {
+			gpi_noop_tre(gpii_chan);
+		}
 	}
 
-	/* reset the channels (clears any pending tre) */
-	for (i = schid; i < echid; i++) {
-		gpii_chan = &gpii->gpii_chan[i];
-
-		ret = gpi_reset_chan(gpii_chan, GPI_CH_CMD_RESET);
-		if (ret) {
-			GPII_ERR(gpii, gpii_chan->chid,
-				 "Error resetting channel ret:%d\n", ret);
-			if (!gpii->reg_table_dump) {
+	/* Reset channels if stop command fails */
+	if (stop_cmd_failed) {
+		if (!gpii->reg_table_dump) {
+			gpi_dump_debug_reg(gpii);
+			gpii->reg_table_dump = true;
+		}
+		ch_state = gpi_read_ch_state(gpii_chan);
+		GPII_ERR(gpii, gpii_chan->chid, "CH state state:%s\n",
+			 TO_GPI_CH_STATE_STR(ch_state));
+		for (i = schid; i < echid; i++) {
+			gpii_chan = &gpii->gpii_chan[i];
+			ret = gpi_reset_chan(gpii_chan, GPI_CH_CMD_RESET);
+			if (ret) {
+				GPII_ERR(gpii, gpii_chan->chid,
+					 "Error resetting channel: %d\n", ret);
 				gpi_dump_debug_reg(gpii);
-				gpii->reg_table_dump = true;
+				goto terminate_exit;
 			}
-			goto terminate_exit;
-		}
 
-		/* reprogram channel CNTXT */
-		ret = gpi_alloc_chan(gpii_chan, false);
-		if (ret) {
-			GPII_ERR(gpii, gpii_chan->chid,
-				 "Error alloc_channel ret:%d\n", ret);
-			goto terminate_exit;
+			/* reprogram channel CNTXT */
+			ret = gpi_alloc_chan(gpii_chan, false);
+			if (ret) {
+				GPII_ERR(gpii, gpii_chan->chid,
+					 "Error allocating channel: %d\n", ret);
+				goto terminate_exit;
+			}
 		}
 	}
 
-	/* restart the channels */
-	for (i = schid; i < echid; i++) {
+	/* Restart the channels */
+	for (i = echid - 1; i >= schid; i--) {
 		gpii_chan = &gpii->gpii_chan[i];
 
 		ret = gpi_start_chan(gpii_chan);
 		if (ret) {
 			GPII_ERR(gpii, gpii_chan->chid,
-				 "Error Starting Channel ret:%d\n", ret);
+				 "Error starting channel: %d\n", ret);
 			goto terminate_exit;
 		}
 	}
@@ -3402,7 +3417,7 @@ static int gpi_pause(struct dma_chan *chan)
 {
 	struct gpii_chan *gpii_chan = to_gpii_chan(chan);
 	struct gpii *gpii = gpii_chan->gpii;
-	int i, ret, idx = 0;
+	int idx = 0;
 	u32 offset1, offset2, type1, type2;
 	struct gpi_ring *ev_ring = gpii->ev_ring;
 	phys_addr_t cntxt_rp, local_rp;
@@ -3465,40 +3480,6 @@ static int gpi_pause(struct dma_chan *chan)
 			rp1 = ev_ring->base;
 	}
 
-	/* send stop command to stop the channels */
-	for (i = 0; i < MAX_CHANNELS_PER_GPII; i++) {
-		gpii_chan = &gpii->gpii_chan[i];
-		/* disable ch state so no more TRE processing */
-		write_lock_irq(&gpii->pm_lock);
-		gpii_chan->pm_state = PREPARE_TERMINATE;
-		write_unlock_irq(&gpii->pm_lock);
-			/* send command to Stop the channel */
-		ret = gpi_send_cmd(gpii, gpii_chan, GPI_CH_CMD_STOP);
-		if (ret) {
-			GPII_ERR(gpii, gpii->gpii_chan[i].chid,
-				 "Error stopping chan, ret:%d\n", ret);
-			mutex_unlock(&gpii->ctrl_lock);
-			return -ECONNRESET;
-		}
-	}
-
-	for (i = 0; i < MAX_CHANNELS_PER_GPII; i++) {
-		gpii_chan = &gpii->gpii_chan[i];
-		gpi_noop_tre(gpii_chan);
-	}
-
-	for (i = 0; i < MAX_CHANNELS_PER_GPII; i++) {
-		gpii_chan = &gpii->gpii_chan[i];
-
-		ret = gpi_start_chan(gpii_chan);
-		if (ret) {
-			GPII_ERR(gpii, gpii_chan->chid,
-				 "Error Starting Channel ret:%d\n", ret);
-			mutex_unlock(&gpii->ctrl_lock);
-			return -ECONNRESET;
-		}
-	}
-
 	if (gpii->dual_ee_sync_flag) {
 		while (iter < total_iter) {
 			iter++;
@@ -3520,8 +3501,6 @@ static int gpi_resume(struct dma_chan *chan)
 {
 	struct gpii_chan *gpii_chan = to_gpii_chan(chan);
 	struct gpii *gpii = gpii_chan->gpii;
-	int i;
-	int ret;
 
 	GPII_INFO(gpii, gpii_chan->chid, "enter\n");
 
@@ -3546,17 +3525,6 @@ static int gpi_resume(struct dma_chan *chan)
 			  "channel is already active\n");
 		mutex_unlock(&gpii->ctrl_lock);
 		return 0;
-	}
-
-	/* send start command to start the channels */
-	for (i = 0; i < MAX_CHANNELS_PER_GPII; i++) {
-		ret = gpi_send_cmd(gpii, &gpii->gpii_chan[i], GPI_CH_CMD_START);
-		if (ret) {
-			GPII_ERR(gpii, gpii->gpii_chan[i].chid,
-				 "Erro starting chan, ret:%d\n", ret);
-			mutex_unlock(&gpii->ctrl_lock);
-			return ret;
-		}
 	}
 
 	write_lock_irq(&gpii->pm_lock);
@@ -3585,7 +3553,7 @@ struct dma_async_tx_descriptor *gpi_prep_slave_sg(struct dma_chan *chan,
 {
 	struct gpii_chan *gpii_chan = to_gpii_chan(chan);
 	struct gpii *gpii = gpii_chan->gpii;
-	u32 nr;
+	u32 nr, ch_state;
 	u32 nr_req = 0;
 	int i, j;
 	struct scatterlist *sg;
@@ -3603,6 +3571,14 @@ struct dma_async_tx_descriptor *gpi_prep_slave_sg(struct dma_chan *chan,
 			 "invalid dma direction: %d\n", direction);
 		return NULL;
 	}
+
+	ch_state = gpi_read_ch_state(gpii_chan);
+	GPII_VERB(gpii, gpii_chan->chid, "enter wp:0x%0llx rp:0x%0llx state:%s\n",
+		  to_physical(ch_ring, ch_ring->wp), to_physical(ch_ring, ch_ring->rp),
+		  TO_GPI_CH_STATE_STR(ch_state));
+
+	if (ch_state == CH_STATE_ERROR)
+		gpi_dump_debug_reg(gpii);
 
 	/* calculate # of elements required & available */
 	nr = gpi_ring_num_elements_avail(ch_ring);
@@ -3630,6 +3606,12 @@ struct dma_async_tx_descriptor *gpi_prep_slave_sg(struct dma_chan *chan,
 	/* copy each tre into transfer ring */
 	for_each_sg(sgl, sg, sg_len, i) {
 		tre = sg_virt(sg);
+
+		if (!tre) {
+			kfree(gpi_desc);
+			GPII_ERR(gpii, gpii_chan->chid, "TRE address is null\n");
+			return NULL;
+		}
 
 		if (sg_len == 1) {
 			tre_type =

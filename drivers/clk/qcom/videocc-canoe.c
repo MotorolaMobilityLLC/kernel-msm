@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2024-2025, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/clk-provider.h>
@@ -24,6 +24,8 @@
 #include "gdsc.h"
 #include "reset.h"
 #include "vdd-level.h"
+
+#define ACCU_CFG_MASK (0x1f << 21)
 
 static DEFINE_VDD_REGULATORS(vdd_mm, VDD_HIGH_L1 + 1, 1, vdd_corner);
 static DEFINE_VDD_REGULATORS(vdd_mxc, VDD_HIGH_L1 + 1, 1, vdd_corner);
@@ -51,7 +53,7 @@ static const struct alpha_pll_config video_cc_pll0_config = {
 	.cal_l = 0x48,
 	.alpha = 0xc000,
 	.config_ctl_val = 0x25c400e7,
-	.config_ctl_hi_val = 0x0a8060e0,
+	.config_ctl_hi_val = 0x0a8062e0,
 	.config_ctl_hi1_val = 0xf51dea20,
 	.user_ctl_val = 0x00000008,
 	.user_ctl_hi_val = 0x00000002,
@@ -75,7 +77,7 @@ static struct clk_alpha_pll video_cc_pll0 = {
 			.vdd_class = &vdd_mxc,
 			.num_rate_max = VDD_NUM,
 			.rate_max = (unsigned long[VDD_NUM]) {
-				[VDD_LOWER_D1] = 621000000,
+				[VDD_LOWER_D2] = 621000000,
 				[VDD_LOW] = 1066000000,
 				[VDD_LOW_L1] = 1600000000,
 				[VDD_NOMINAL] = 2000000000,
@@ -90,7 +92,7 @@ static const struct alpha_pll_config video_cc_pll1_config = {
 	.cal_l = 0x48,
 	.alpha = 0x0,
 	.config_ctl_val = 0x25c400e7,
-	.config_ctl_hi_val = 0x0a8060e0,
+	.config_ctl_hi_val = 0x0a8062e0,
 	.config_ctl_hi1_val = 0xf51dea20,
 	.user_ctl_val = 0x00000008,
 	.user_ctl_hi_val = 0x00000002,
@@ -114,7 +116,7 @@ static struct clk_alpha_pll video_cc_pll1 = {
 			.vdd_class = &vdd_mxc,
 			.num_rate_max = VDD_NUM,
 			.rate_max = (unsigned long[VDD_NUM]) {
-				[VDD_LOWER_D1] = 621000000,
+				[VDD_LOWER_D2] = 621000000,
 				[VDD_LOW] = 1066000000,
 				[VDD_LOW_L1] = 1600000000,
 				[VDD_NOMINAL] = 2000000000,
@@ -129,7 +131,7 @@ static const struct alpha_pll_config video_cc_pll2_config = {
 	.cal_l = 0x48,
 	.alpha = 0x0,
 	.config_ctl_val = 0x25c400e7,
-	.config_ctl_hi_val = 0x0a8060e0,
+	.config_ctl_hi_val = 0x0a8062e0,
 	.config_ctl_hi1_val = 0xf51dea20,
 	.user_ctl_val = 0x00000008,
 	.user_ctl_hi_val = 0x00000002,
@@ -153,7 +155,7 @@ static struct clk_alpha_pll video_cc_pll2 = {
 			.vdd_class = &vdd_mxc,
 			.num_rate_max = VDD_NUM,
 			.rate_max = (unsigned long[VDD_NUM]) {
-				[VDD_LOWER_D1] = 621000000,
+				[VDD_LOWER_D2] = 621000000,
 				[VDD_LOW] = 1066000000,
 				[VDD_LOW_L1] = 1600000000,
 				[VDD_NOMINAL] = 2000000000,
@@ -168,7 +170,7 @@ static const struct alpha_pll_config video_cc_pll3_config = {
 	.cal_l = 0x48,
 	.alpha = 0x0,
 	.config_ctl_val = 0x25c400e7,
-	.config_ctl_hi_val = 0x0a8060e0,
+	.config_ctl_hi_val = 0x0a8062e0,
 	.config_ctl_hi1_val = 0xf51dea20,
 	.user_ctl_val = 0x00000008,
 	.user_ctl_hi_val = 0x00000002,
@@ -192,7 +194,7 @@ static struct clk_alpha_pll video_cc_pll3 = {
 			.vdd_class = &vdd_mxc,
 			.num_rate_max = VDD_NUM,
 			.rate_max = (unsigned long[VDD_NUM]) {
-				[VDD_LOWER_D1] = 621000000,
+				[VDD_LOWER_D2] = 621000000,
 				[VDD_LOW] = 1066000000,
 				[VDD_LOW_L1] = 1600000000,
 				[VDD_NOMINAL] = 2000000000,
@@ -478,22 +480,29 @@ static struct clk_branch video_cc_mvs0_clk = {
 	},
 };
 
-static struct clk_branch video_cc_mvs0_freerun_clk = {
-	.halt_reg = 0x80e0,
-	.halt_check = BRANCH_HALT,
-	.clkr = {
-		.enable_reg = 0x80e0,
-		.enable_mask = BIT(0),
-		.hw.init = &(const struct clk_init_data) {
-			.name = "video_cc_mvs0_freerun_clk",
-			.parent_hws = (const struct clk_hw*[]) {
-				&video_cc_mvs0_clk_src.clkr.hw,
+static struct clk_mem_branch video_cc_mvs0_freerun_clk = {
+	.mem_enable_reg = 0x80E4,
+	.mem_ack_reg =  0x80E4,
+	.mem_enable_mask = BIT(3),
+	.mem_enable_ack_mask = 0xc00,
+	.mem_enable_inverted = true,
+	.branch = {
+		.halt_reg = 0x80e0,
+		.halt_check = BRANCH_HALT,
+		.clkr = {
+			.enable_reg = 0x80e0,
+			.enable_mask = BIT(0),
+			.hw.init = &(const struct clk_init_data) {
+				.name = "video_cc_mvs0_freerun_clk",
+				.parent_hws = (const struct clk_hw*[]) {
+					&video_cc_mvs0_clk_src.clkr.hw,
+				},
+				.num_parents = 1,
+				.flags = CLK_SET_RATE_PARENT,
+				.ops = &clk_branch2_mem_ops,
 			},
-			.num_parents = 1,
-			.flags = CLK_SET_RATE_PARENT,
-			.ops = &clk_branch2_ops,
 		},
-	},
+	}
 };
 
 static struct clk_branch video_cc_mvs0_shift_clk = {
@@ -736,7 +745,7 @@ static struct gdsc video_cc_mvs0_vpp0_gdsc = {
 	},
 	.pwrsts = PWRSTS_OFF_ON,
 	.flags = POLL_CFG_GDSCR | RETAIN_FF_ENABLE | HW_CTRL_TRIGGER,
-	.supply = "vdd_mm",
+	.supply = "vdd_mm_mxc_voter",
 };
 
 static struct gdsc video_cc_mvs0_vpp1_gdsc = {
@@ -749,7 +758,7 @@ static struct gdsc video_cc_mvs0_vpp1_gdsc = {
 	},
 	.pwrsts = PWRSTS_OFF_ON,
 	.flags = POLL_CFG_GDSCR | RETAIN_FF_ENABLE | HW_CTRL_TRIGGER,
-	.supply = "vdd_mm",
+	.supply = "vdd_mm_mxc_voter",
 };
 
 static struct gdsc video_cc_mvs0a_gdsc = {
@@ -762,7 +771,7 @@ static struct gdsc video_cc_mvs0a_gdsc = {
 	},
 	.pwrsts = PWRSTS_OFF_ON,
 	.flags = POLL_CFG_GDSCR | RETAIN_FF_ENABLE | HW_CTRL_TRIGGER,
-	.supply = "vdd_mm",
+	.supply = "vdd_mm_mxc_voter",
 };
 
 static struct gdsc video_cc_mvs0c_gdsc = {
@@ -775,7 +784,7 @@ static struct gdsc video_cc_mvs0c_gdsc = {
 	},
 	.pwrsts = PWRSTS_OFF_ON,
 	.flags = POLL_CFG_GDSCR | RETAIN_FF_ENABLE,
-	.supply = "vdd_mm",
+	.supply = "vdd_mm_mxc_voter",
 };
 
 static struct gdsc video_cc_mvs0_gdsc = {
@@ -789,14 +798,14 @@ static struct gdsc video_cc_mvs0_gdsc = {
 	.pwrsts = PWRSTS_OFF_ON,
 	.parent = &video_cc_mvs0c_gdsc.pd,
 	.flags = POLL_CFG_GDSCR | RETAIN_FF_ENABLE | HW_CTRL_TRIGGER,
-	.supply = "vdd_mm",
+	.supply = "vdd_mm_mxc_voter",
 };
 
 static struct clk_regmap *video_cc_canoe_clocks[] = {
 	[VIDEO_CC_AHB_CLK_SRC] = &video_cc_ahb_clk_src.clkr,
 	[VIDEO_CC_MVS0_CLK] = &video_cc_mvs0_clk.clkr,
 	[VIDEO_CC_MVS0_CLK_SRC] = &video_cc_mvs0_clk_src.clkr,
-	[VIDEO_CC_MVS0_FREERUN_CLK] = &video_cc_mvs0_freerun_clk.clkr,
+	[VIDEO_CC_MVS0_FREERUN_CLK] = &video_cc_mvs0_freerun_clk.branch.clkr,
 	[VIDEO_CC_MVS0_SHIFT_CLK] = &video_cc_mvs0_shift_clk.clkr,
 	[VIDEO_CC_MVS0_VPP0_CLK] = &video_cc_mvs0_vpp0_clk.clkr,
 	[VIDEO_CC_MVS0_VPP0_FREERUN_CLK] = &video_cc_mvs0_vpp0_freerun_clk.clkr,
@@ -862,14 +871,54 @@ static struct qcom_cc_desc video_cc_canoe_desc = {
 
 static const struct of_device_id video_cc_canoe_match_table[] = {
 	{ .compatible = "qcom,canoe-videocc" },
+	{ .compatible = "qcom,alor-videocc" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, video_cc_canoe_match_table);
 
+static void video_cc_canoe_fixup_alor(struct regmap *regmap)
+{
+	video_cc_canoe_clocks[VIDEO_CC_PLL3] = NULL;
+	video_cc_canoe_clocks[VIDEO_CC_MVS0A_CLK] = NULL;
+	video_cc_canoe_clocks[VIDEO_CC_MVS0A_CLK_SRC] = NULL;
+	video_cc_canoe_clocks[VIDEO_CC_MVS0A_FREERUN_CLK] = NULL;
+
+	video_cc_canoe_gdscs[VIDEO_CC_MVS0A_GDSC] = NULL;
+
+	/*
+	 * Update VIDEO_CC_SPARE1 to have same clk_on for video_cc_mvs0_clk, video_cc_mvs0_vpp0_clk,
+	 * video_cc_mvs0_vpp1_clk during core reset by default.
+	 */
+	regmap_update_bits(regmap, 0x9f24, BIT(0), BIT(0));
+}
+
+static int video_cc_canoe_fixup(struct platform_device *pdev, struct regmap *regmap)
+{
+	const char *compat = NULL;
+	int compatlen = 0;
+
+	compat = of_get_property(pdev->dev.of_node, "compatible", &compatlen);
+	if (!compat || compatlen <= 0)
+		return -EINVAL;
+
+	if (!strcmp(compat, "qcom,alor-videocc"))
+		video_cc_canoe_fixup_alor(regmap);
+	else {
+		clk_taycan_eko_t_pll_configure(&video_cc_pll3, regmap, &video_cc_pll3_config);
+
+		/*
+		 * Maximize MVS0A CFG3 ctl data download delay and enable memory redundancy.
+		 */
+		regmap_update_bits(regmap, 0x8088, ACCU_CFG_MASK, ACCU_CFG_MASK);
+	}
+
+	return 0;
+}
+
+
 static int video_cc_canoe_probe(struct platform_device *pdev)
 {
 	struct regmap *regmap;
-	unsigned int accu_cfg_mask = 0x1f << 21;
 	int ret;
 
 	regmap = qcom_cc_map(pdev, &video_cc_canoe_desc);
@@ -880,28 +929,29 @@ static int video_cc_canoe_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	ret = pm_runtime_get_sync(&pdev->dev);
+	ret = pm_runtime_resume_and_get(&pdev->dev);
 	if (ret)
 		return ret;
 
 	clk_taycan_eko_t_pll_configure(&video_cc_pll0, regmap, &video_cc_pll0_config);
 	clk_taycan_eko_t_pll_configure(&video_cc_pll1, regmap, &video_cc_pll1_config);
 	clk_taycan_eko_t_pll_configure(&video_cc_pll2, regmap, &video_cc_pll2_config);
-	clk_taycan_eko_t_pll_configure(&video_cc_pll3, regmap, &video_cc_pll3_config);
+
+	ret = video_cc_canoe_fixup(pdev, regmap);
+	if (ret)
+		return ret;
 
 	/*
 	 *	Maximize ctl data download delay and enable memory redundancy:
-	 *	MVS0A CFG3
 	 *	MVS0 CFG3
 	 *	MVS0 VPP1 CFG3
 	 *	MVS0 VPP0 CFG3
 	 *	MVS0C CFG3
 	 */
-	regmap_update_bits(regmap, 0x8088, accu_cfg_mask, accu_cfg_mask);
-	regmap_update_bits(regmap, 0x80b4, accu_cfg_mask, accu_cfg_mask);
-	regmap_update_bits(regmap, 0x8100, accu_cfg_mask, accu_cfg_mask);
-	regmap_update_bits(regmap, 0x812c, accu_cfg_mask, accu_cfg_mask);
-	regmap_update_bits(regmap, 0x8158, accu_cfg_mask, accu_cfg_mask);
+	regmap_update_bits(regmap, 0x80b4, ACCU_CFG_MASK, ACCU_CFG_MASK);
+	regmap_update_bits(regmap, 0x8100, ACCU_CFG_MASK, ACCU_CFG_MASK);
+	regmap_update_bits(regmap, 0x812c, ACCU_CFG_MASK, ACCU_CFG_MASK);
+	regmap_update_bits(regmap, 0x8158, ACCU_CFG_MASK, ACCU_CFG_MASK);
 
 	/*
 	 * Keep clocks always enabled:
@@ -917,12 +967,15 @@ static int video_cc_canoe_probe(struct platform_device *pdev)
 
 	ret = qcom_cc_really_probe(&pdev->dev, &video_cc_canoe_desc, regmap);
 	if (ret) {
-		dev_err(&pdev->dev, "Failed to register VIDEO CC clocks ret=%d\n", ret);
-		return ret;
+		if (ret != -EPROBE_DEFER)
+			dev_err(&pdev->dev, "Failed to register VIDEO CC clocks ret=%d\n", ret);
+		goto err;
 	}
 
-	pm_runtime_put_sync(&pdev->dev);
 	dev_info(&pdev->dev, "Registered VIDEO CC clocks\n");
+
+err:
+	pm_runtime_put_sync(&pdev->dev);
 
 	return ret;
 }

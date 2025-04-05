@@ -11,10 +11,10 @@ load(":target_variants.bzl", "la_variants")
 target_name = "sun"
 
 def define_sun():
-    kernel_vendor_cmdline_extras = ["bootconfig"]
     for variant in la_variants:
         board_kernel_cmdline_extras = []
         board_bootconfig_extras = []
+        kernel_vendor_cmdline_extras = ["bootconfig"]
 
         if variant == "consolidate":
             board_bootconfig_extras += ["androidboot.serialconsole=1"]
@@ -52,10 +52,16 @@ def define_sun():
 
     define_typical_android_build(
         name = "sun",
-        consolidate_config = sun_perf_config | sun_consolidate_config,
+        consolidate_config = sun_consolidate_config,
         perf_config = sun_perf_config,
         consolidate_build_img_opts = consolidate_build_img_opts,
         perf_build_img_opts = perf_build_img_opts,
+        consolidate_kwargs = {
+            "config_path": "configs/sun_consolidate.bzl",
+        },
+        perf_kwargs = {
+            "config_path": "configs/sun_perf.bzl",
+        },
     )
 
 def define_sun_tuivm():
@@ -64,6 +70,12 @@ def define_sun_tuivm():
         config = sun_tuivm_config,
         debug_config = sun_tuivm_debug_config,
         dtb_target = "sun-tuivm",
+        debug_kwargs = {
+            "config_path": "configs/sun_tuivm_debug.bzl",
+        },
+        config_kwargs = {
+            "config_path": "configs/sun_tuivm.bzl",
+        },
     )
 
 def define_sun_oemvm():
@@ -72,4 +84,5 @@ def define_sun_oemvm():
         config = sun_tuivm_config,
         debug_config = sun_tuivm_debug_config,
         dtb_target = "sun-oemvm",
+        # Do not set config_path because it conflicts with sun-tuivm
     )

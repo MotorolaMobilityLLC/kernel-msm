@@ -1,4 +1,5 @@
 load(":drivers/soc/qcom/dcvs/modules.bzl", register_dcvs = "register_modules")
+load(":drivers/soc/qcom/hab/modules.bzl", register_hab = "register_modules")
 load(":drivers/soc/qcom/mem_buf/modules.bzl", register_mem_buf = "register_modules")
 load(":drivers/soc/qcom/memshare/modules.bzl", register_memshare = "register_modules")
 load(":drivers/soc/qcom/mpam/modules.bzl", register_mpam = "register_modules")
@@ -12,6 +13,7 @@ def register_modules(registry):
     register_sps(registry)
     register_qpace(registry)
     register_mpam(registry)
+    register_hab(registry)
 
     registry.register(
         name = "drivers/soc/qcom/adsp_sleepmon",
@@ -164,6 +166,20 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/soc/qcom/cpuss_telemetry",
+        out = "cpuss_telemetry.ko",
+        config = "CONFIG_QCOM_CPUSS_TELEMETRY",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/cpuss_telemetry.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/soc/qcom/dcvs/qcom_scmi_client",
+        ],
+    )
+
+    registry.register(
         name = "drivers/soc/qcom/cpu_phys_log_map",
         out = "cpu_phys_log_map.ko",
         config = "CONFIG_QCOM_CPU_PHYS_LOG_MAP",
@@ -263,6 +279,7 @@ def register_modules(registry):
             "drivers/soc/qcom/mem_buf/mem_buf_dev",
             "drivers/soc/qcom/secure_buffer",
             "drivers/firmware/qcom/qcom-scm",
+            "drivers/virt/gunyah/gh_ctrl",
             "drivers/virt/gunyah/gh_rm_drv",
             "drivers/virt/gunyah/gh_msgq",
             "drivers/virt/gunyah/gh_dbl",
@@ -282,9 +299,6 @@ def register_modules(registry):
             # do not sort
             "drivers/firmware/qcom/qcom-scm",
             "drivers/virt/gunyah/gh_rm_drv",
-            "drivers/virt/gunyah/gunyah_rsc_mgr",
-            "drivers/virt/gunyah/gunyah_platform_hooks",
-            "arch/arm64/gunyah/gunyah_hypercall",
             "drivers/virt/gunyah/gh_msgq",
             "drivers/virt/gunyah/gh_dbl",
             "arch/arm64/gunyah/gh_arm_drv",
@@ -302,12 +316,12 @@ def register_modules(registry):
         deps = [
             # do not sort
             "drivers/virt/gunyah/gh_mem_notifier",
+            "drivers/virt/gunyah/gunyah_loader",
             "drivers/pinctrl/qcom/pinctrl-msm",
             "drivers/firmware/qcom/qcom-scm",
             "drivers/virt/gunyah/gh_rm_drv",
             "drivers/virt/gunyah/gh_msgq",
             "drivers/virt/gunyah/gh_dbl",
-            "arch/arm64/gunyah/gh_arm_drv",
         ],
     )
 
@@ -319,6 +333,28 @@ def register_modules(registry):
             # do not sort
             "drivers/soc/qcom/gic_intr_routing.c",
             "drivers/soc/qcom/irq_internals.h",
+        ],
+        deps = [
+            # do not sort
+            "drivers/firmware/qcom/qcom-scm",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/soc/qcom/glink_probe",
+        out = "glink_probe.ko",
+        config = "CONFIG_QCOM_GLINK",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/glink_probe.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/rpmsg/qcom_glink_smem",
+            "drivers/rpmsg/qcom_glink_spss",
+            "drivers/rpmsg/qcom_glink",
+            "drivers/remoteproc/rproc_qcom_common",
+            "kernel/trace/qcom_ipc_logging",
         ],
     )
 
@@ -345,6 +381,20 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/soc/qcom/llcc_heuristics",
+        out = "llcc_heuristics.ko",
+        config = "CONFIG_QCOM_LLCC_HEURISTICS",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/llcc_heuristics.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/soc/qcom/dcvs/qcom_scmi_client",
+        ],
+    )
+
+    registry.register(
         name = "drivers/soc/qcom/llcc-qcom",
         out = "llcc-qcom.ko",
         config = "CONFIG_QCOM_LLCC",
@@ -366,9 +416,6 @@ def register_modules(registry):
             # do not sort
             "drivers/firmware/qcom/qcom-scm",
             "drivers/virt/gunyah/gh_rm_drv",
-            "drivers/virt/gunyah/gunyah_rsc_mgr",
-            "drivers/virt/gunyah/gunyah_platform_hooks",
-            "arch/arm64/gunyah/gunyah_hypercall",
             "drivers/virt/gunyah/gh_msgq",
             "drivers/virt/gunyah/gh_dbl",
             "arch/arm64/gunyah/gh_arm_drv",
@@ -461,6 +508,16 @@ def register_modules(registry):
             "drivers/virt/gunyah/gh_msgq",
             "drivers/virt/gunyah/gh_dbl",
             "arch/arm64/gunyah/gh_arm_drv",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/soc/qcom/msm_show_epoch",
+        out = "msm_show_epoch.ko",
+        config = "CONFIG_SHOW_SUSPEND_EPOCH",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/msm_show_epoch.c",
         ],
     )
 
@@ -654,6 +711,21 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/soc/qcom/qcom_cache_allocation",
+        out = "qcom_cache_allocation.ko",
+        config = "CONFIG_QCOM_CACHE_ALLOCATION",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/qcom_cache_allocation.c",
+            "drivers/soc/qcom/trace-cache_allocation.h",
+        ],
+        deps = [
+            # do not sort
+            "drivers/soc/qcom/mpam/mpam_msc",
+        ],
+    )
+
+    registry.register(
         name = "drivers/soc/qcom/qcom_cpucp",
         out = "qcom_cpucp.ko",
         config = "CONFIG_QCOM_CPUCP",
@@ -664,12 +736,44 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/soc/qcom/cpucp_fast",
+        out = "cpucp_fast.ko",
+        config = "CONFIG_QCOM_CPUCP_FAST",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/cpucp_fast.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/soc/qcom/qcom_cpucp.c",
+            "kernel/sched/walt/sched-walt",
+        ],
+    )
+
+    registry.register(
         name = "drivers/soc/qcom/qcom_cpuss_sleep_stats_v4",
         out = "qcom_cpuss_sleep_stats_v4.ko",
         config = "CONFIG_QCOM_CPUSS_SLEEP_STATS_V4",
         srcs = [
             # do not sort
             "drivers/soc/qcom/qcom_cpuss_sleep_stats_v4.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/soc/qcom/cpuss_telemetry",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/soc/qcom/qcom_cpuss_sleep_stats",
+        out = "qcom_cpuss_sleep_stats.ko",
+        config = "CONFIG_QCOM_CPUSS_SLEEP_STATS",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/qcom_cpuss_sleep_stats.c",
+        ],
+        deps = [
+            "drivers/firmware/qcom/qcom-scm",
         ],
     )
 
@@ -722,9 +826,6 @@ def register_modules(registry):
             # do not sort
             "drivers/firmware/qcom/qcom-scm",
             "drivers/virt/gunyah/gh_rm_drv",
-            "drivers/virt/gunyah/gunyah_rsc_mgr",
-            "drivers/virt/gunyah/gunyah_platform_hooks",
-            "arch/arm64/gunyah/gunyah_hypercall",
             "drivers/virt/gunyah/gh_msgq",
             "drivers/virt/gunyah/gh_dbl",
             "arch/arm64/gunyah/gh_arm_drv",
@@ -824,6 +925,28 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/soc/qcom/qcom_soc_wdt",
+        out = "qcom_soc_wdt.ko",
+        config = "CONFIG_QCOM_SOC_WATCHDOG",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/qcom_soc_wdt.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/soc/qcom/qcom_wdt_core",
+            "drivers/soc/qcom/minidump",
+            "drivers/soc/qcom/smem",
+            "drivers/soc/qcom/debug_symbol",
+            "drivers/dma-buf/heaps/qcom_dma_heaps",
+            "drivers/iommu/msm_dma_iommu_mapping",
+            "drivers/soc/qcom/mem_buf/mem_buf_dev",
+            "drivers/soc/qcom/secure_buffer",
+            "drivers/firmware/qcom/qcom-scm",
+        ],
+    )
+
+    registry.register(
         name = "drivers/soc/qcom/qcom_stats",
         out = "qcom_stats.ko",
         config = "CONFIG_QCOM_STATS",
@@ -911,6 +1034,16 @@ def register_modules(registry):
             "drivers/virt/gunyah/gh_msgq",
             "drivers/virt/gunyah/gh_dbl",
             "arch/arm64/gunyah/gh_arm_drv",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/soc/qcom/qfprom-sys",
+        out = "qfprom-sys.ko",
+        config = "CONFIG_QCOM_QFPROM_SYS",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/qfprom-sys.c",
         ],
     )
 
@@ -1194,5 +1327,63 @@ def register_modules(registry):
             "drivers/virt/gunyah/gh_msgq",
             "drivers/virt/gunyah/gh_dbl",
             "arch/arm64/gunyah/gh_arm_drv",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/soc/qcom/rename_devices",
+        out = "rename_devices.ko",
+        config = "CONFIG_RENAME_DEVICES",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/rename_devices.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/block/virtio_blk",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/soc/qcom/qti-pmic-lpm",
+        out = "qti-pmic-lpm.ko",
+        config = "CONFIG_QTI_PMIC_LPM",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/qti-pmic-lpm.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/soc/qcom/panel_event_notifier",
+            "drivers/soc/qcom/qti_pmic_glink",
+            "drivers/soc/qcom/pdr_interface",
+            "drivers/soc/qcom/qmi_helpers",
+            "drivers/remoteproc/rproc_qcom_common",
+            "drivers/rpmsg/qcom_smd",
+            "drivers/rpmsg/qcom_glink_smem",
+            "drivers/rpmsg/qcom_glink",
+            "kernel/trace/qcom_ipc_logging",
+            "drivers/soc/qcom/minidump",
+            "drivers/soc/qcom/smem",
+            "drivers/soc/qcom/debug_symbol",
+            "drivers/dma-buf/heaps/qcom_dma_heaps",
+            "drivers/iommu/msm_dma_iommu_mapping",
+            "drivers/soc/qcom/mem_buf/mem_buf_dev",
+            "drivers/soc/qcom/secure_buffer",
+            "drivers/firmware/qcom/qcom-scm",
+            "drivers/virt/gunyah/gh_rm_drv",
+            "drivers/virt/gunyah/gh_msgq",
+            "drivers/virt/gunyah/gh_dbl",
+            "arch/arm64/gunyah/gh_arm_drv",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/soc/qcom/qcom-pmic-ecid",
+        out = "qcom-pmic-ecid.ko",
+        config = "CONFIG_QCOM_PMIC_ECID",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/qcom-pmic-ecid.c",
         ],
     )

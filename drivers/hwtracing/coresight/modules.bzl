@@ -186,12 +186,16 @@ def register_modules(registry):
             "drivers/hwtracing/coresight/coresight-priv.h",
             "drivers/hwtracing/coresight/coresight-stm.c",
             "drivers/hwtracing/coresight/coresight-trace-id.h",
+            "drivers/hwtracing/stm/stm.h",
         ],
         deps = [
             # do not sort
             "drivers/hwtracing/stm/stm_core",
             "drivers/hwtracing/coresight/coresight-csr",
             "drivers/hwtracing/coresight/coresight",
+        ],
+        copts = [
+            "-D__DISABLE_TRACE_MMIO__",
         ],
     )
 
