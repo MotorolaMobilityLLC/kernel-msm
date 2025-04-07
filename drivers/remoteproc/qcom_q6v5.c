@@ -5,8 +5,9 @@
  * Copyright (C) 2016-2018 Linaro Ltd.
  * Copyright (C) 2014 Sony Mobile Communications AB
  * Copyright (c) 2012-2013, The Linux Foundation. All rights reserved.
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2024-2025, Qualcomm Innovation Center, Inc. All rights reserved.
  */
+#include <linux/glob.h>
 #include <linux/kernel.h>
 #include <linux/platform_device.h>
 #include <linux/interconnect.h>
@@ -50,6 +51,11 @@ static int q6v5_load_state_toggle(struct qcom_q6v5 *q6v5, bool enable)
 int qcom_q6v5_prepare(struct qcom_q6v5 *q6v5)
 {
 	int ret;
+
+	if (q6v5->always_ssr) {
+		q6v5->rproc->recovery_disabled = true;
+		q6v5->always_ssr = false;
+	}
 
 	ret = icc_set_bw(q6v5->path, UINT_MAX, UINT_MAX);
 	if (ret < 0) {
@@ -97,7 +103,13 @@ void qcom_q6v5_register_ssr_subdev(struct qcom_q6v5 *q6v5, struct rproc_subdev *
 {
 	q6v5->ssr_subdev = ssr_subdev;
 }
-EXPORT_SYMBOL(qcom_q6v5_register_ssr_subdev);
+EXPORT_SYMBOL_GPL(qcom_q6v5_register_ssr_subdev);
+
+void qcom_q6v5_register_glink_subdev(struct qcom_q6v5 *q6v5, struct rproc_subdev *glink_subdev)
+{
+	q6v5->glink_subdev = glink_subdev;
+}
+EXPORT_SYMBOL_GPL(qcom_q6v5_register_glink_subdev);
 
 static void qcom_q6v5_crash_handler_work(struct work_struct *work)
 {
@@ -115,7 +127,11 @@ static void qcom_q6v5_crash_handler_work(struct work_struct *work)
 
 	rproc->state = RPROC_CRASHED;
 	list_for_each_entry_reverse(subdev, &rproc->subdevs, node) {
-		if (subdev->stop)
+		/*
+		 * Debug requirement from glink to not clean up their
+		 * data when SSR is not enabled for a remoteproc.
+		 */
+		if (subdev->stop && subdev != q6v5->glink_subdev)
 			subdev->stop(subdev, true);
 	}
 
@@ -126,6 +142,22 @@ static void qcom_q6v5_crash_handler_work(struct work_struct *work)
 	 */
 	panic("Panicking, remoteproc %s crashed\n", q6v5->rproc->name);
 	mutex_unlock(&rproc->lock);
+}
+
+static inline void qcom_q6v5_conditional_recovery(struct qcom_q6v5 *q6v5, const char *msg)
+{
+	struct string_node *cur;
+
+	if (q6v5->rproc->recovery_disabled) {
+		list_for_each_entry(cur, &q6v5->always_ssr_reasons->list, list) {
+			if (!strcmp(cur->str, msg) || glob_match(cur->str, msg)) {
+				q6v5->rproc->recovery_disabled = false;
+				q6v5->always_ssr = true;
+				return;
+			}
+		}
+		dev_info(q6v5->dev, "Crash message not matched, crashing device!\n");
+	}
 }
 
 static irqreturn_t q6v5_wdog_interrupt(int irq, void *data)
@@ -150,9 +182,10 @@ static irqreturn_t q6v5_wdog_interrupt(int irq, void *data)
 
 	q6v5->crash_seq = q6v5->seq;
 	msg = qcom_smem_get(QCOM_SMEM_HOST_ANY, q6v5->crash_reason, &len);
-	if (!IS_ERR(msg) && len > 0 && msg[0])
+	if (!IS_ERR(msg) && len > 0 && msg[0]) {
 		dev_err(q6v5->dev, "watchdog received: %s\n", msg);
-	else
+		qcom_q6v5_conditional_recovery(q6v5, msg);
+	} else
 		dev_err(q6v5->dev, "watchdog without message\n");
 
 	if (q6v5->crash_stack) {
@@ -167,10 +200,12 @@ static irqreturn_t q6v5_wdog_interrupt(int irq, void *data)
 	if (q6v5->ssr_subdev)
 		qcom_notify_early_ssr_clients(q6v5->ssr_subdev);
 
-	if (q6v5->rproc->recovery_disabled)
+	if (q6v5->rproc->recovery_disabled) {
 		queue_work(system_unbound_wq, &q6v5->crash_handler);
-	else
+	} else {
+		__pm_stay_awake(q6v5->ws);
 		rproc_report_crash(q6v5->rproc, RPROC_WATCHDOG);
+	}
 
 	return IRQ_HANDLED;
 }
@@ -194,9 +229,10 @@ static irqreturn_t q6v5_fatal_interrupt(int irq, void *data)
 
 	q6v5->crash_seq = q6v5->seq;
 	msg = qcom_smem_get(QCOM_SMEM_HOST_ANY, q6v5->crash_reason, &len);
-	if (!IS_ERR(msg) && len > 0 && msg[0])
+	if (!IS_ERR(msg) && len > 0 && msg[0]) {
 		dev_err(q6v5->dev, "fatal error received: %s\n", msg);
-	else
+		qcom_q6v5_conditional_recovery(q6v5, msg);
+	} else
 		dev_err(q6v5->dev, "fatal error without message\n");
 
 	if (q6v5->crash_stack) {
@@ -212,10 +248,12 @@ static irqreturn_t q6v5_fatal_interrupt(int irq, void *data)
 	if (q6v5->ssr_subdev)
 		qcom_notify_early_ssr_clients(q6v5->ssr_subdev);
 
-	if (q6v5->rproc->recovery_disabled)
+	if (q6v5->rproc->recovery_disabled) {
 		queue_work(system_unbound_wq, &q6v5->crash_handler);
-	else
+	} else {
+		__pm_stay_awake(q6v5->ws);
 		rproc_report_crash(q6v5->rproc, RPROC_FATAL_ERROR);
+	}
 
 	return IRQ_HANDLED;
 }
@@ -228,6 +266,9 @@ static irqreturn_t q6v5_ready_interrupt(int irq, void *data)
 
 	if (q6v5->early_boot && !completion_done(&q6v5->subsys_booted))
 		complete(&q6v5->subsys_booted);
+
+	if (!q6v5->rproc->recovery_disabled)
+		__pm_relax(q6v5->ws);
 
 	return IRQ_HANDLED;
 }
@@ -444,6 +485,11 @@ int qcom_q6v5_init(struct qcom_q6v5 *q6v5, struct platform_device *pdev,
 
 	init_completion(&q6v5->start_done);
 	init_completion(&q6v5->stop_done);
+	q6v5->ws = wakeup_source_register(q6v5->dev, "remoteproc SSR wake lock");
+	if (!q6v5->ws) {
+		dev_err(&pdev->dev, "failed to allocate wakeup source\n");
+		return -ENOMEM;
+	}
 
 	q6v5->wdog_irq = platform_get_irq_byname(pdev, "wdog");
 	if (q6v5->wdog_irq < 0)
@@ -532,10 +578,23 @@ int qcom_q6v5_init(struct qcom_q6v5 *q6v5, struct platform_device *pdev,
 		return load_state ? -ENOMEM : -EINVAL;
 	}
 
-	q6v5->path = devm_of_icc_get(&pdev->dev, NULL);
-	if (IS_ERR(q6v5->path))
-		return dev_err_probe(&pdev->dev, PTR_ERR(q6v5->path),
-				     "failed to acquire interconnect path\n");
+	q6v5->path = devm_of_icc_get(&pdev->dev, "rproc_ddr");
+	if (IS_ERR(q6v5->path)) {
+		if (PTR_ERR(q6v5->path) != -ENODATA) {
+			return dev_err_probe(&pdev->dev, PTR_ERR(q6v5->path),
+				     "failed to acquire rproc_ddr interconnect path\n");
+		}
+		q6v5->path = NULL;
+	}
+
+	q6v5->crypto_path = devm_of_icc_get(&pdev->dev, "crypto_ddr");
+	if (IS_ERR(q6v5->crypto_path)) {
+		if (PTR_ERR(q6v5->crypto_path) != -ENODATA) {
+			return dev_err_probe(&pdev->dev, PTR_ERR(q6v5->crypto_path),
+				     "failed to acquire crypto_ddr interconnect path\n");
+		}
+		q6v5->crypto_path = NULL;
+	}
 
 	INIT_WORK(&q6v5->crash_handler, qcom_q6v5_crash_handler_work);
 
@@ -549,6 +608,7 @@ EXPORT_SYMBOL_GPL(qcom_q6v5_init);
  */
 void qcom_q6v5_deinit(struct qcom_q6v5 *q6v5)
 {
+	wakeup_source_unregister(q6v5->ws);
 	qmp_put(q6v5->qmp);
 }
 EXPORT_SYMBOL_GPL(qcom_q6v5_deinit);

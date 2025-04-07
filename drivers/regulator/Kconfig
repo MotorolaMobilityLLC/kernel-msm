@@ -59,6 +59,24 @@ config REGULATOR_QCOM_AMOLED
 	  positive, negative and bias for the AMOLED display panel. It also
 	  allows configurability for the various bias-voltage parameters.
 
+config REGULATOR_REFGEN
+	tristate "Qualcomm Technologies, Inc. REFGEN regulator driver"
+	depends on OF
+	help
+	  This driver supports control of the REFGEN reference bias generator
+	  block found on some Qualcomm Technologies Inc. SoCs.  A REFGEN
+	  is used by various PHY blocks found inside of the SoC.  It supports
+	  enable/disable control.
+
+config REGULATOR_QPNP_LCDB
+        tristate "Qualcomm Technologies, Inc. QPNP LCDB support"
+        depends on SPMI
+        help
+          Supports the LCDB module in the Qualcomm Technologies, Inc.
+          QPNP PMICs. Exposes regulators to control the positive and
+          negative voltage bias for the LCD display panel. It also
+          allows configurability for the various bias-voltage parameters.
+
 config REGULATOR_RPMH
 	tristate "Qualcomm Technologies, Inc. Legacy RPMh regulator driver"
 	depends on QCOM_RPMH
@@ -86,5 +104,14 @@ config REGULATOR_QTI_OCP_NOTIFIER
 	  Inc. PMIC devices.  This is useful for debugging as well as for
 	  providing a more graceful recovery mechanism than resetting the entire
 	  system.
+
+config VIRTIO_REGULATOR
+        tristate "Virtio regulator driver"
+        depends on VIRTIO
+        help
+          This is the virtual regulator driver for virtio. It can be used on
+          Qualcomm Technologies Inc. virtual machine. Virtio regulator can vote
+          regulator for pass through peripheral devices via regulator backend in
+          host.
 
 endif

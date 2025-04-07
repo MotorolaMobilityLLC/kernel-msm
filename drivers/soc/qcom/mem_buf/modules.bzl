@@ -13,6 +13,7 @@ def register_modules(registry):
             "drivers/soc/qcom/mem_buf/mem_buf_dma_buf.c",
             "drivers/dma-buf/heaps/qcom_sg_ops.h",
             "drivers/dma-buf/heaps/qcom_dma_heap_priv.h",
+            "drivers/dma-buf/heaps/deferred-free-helper.h",
         ],
         conditional_srcs = {
             "CONFIG_QCOM_MEM_BUF_DEV_GH": {
@@ -29,10 +30,8 @@ def register_modules(registry):
             "drivers/soc/qcom/secure_buffer",
             "drivers/firmware/qcom/qcom-scm",
             "drivers/virt/gunyah/gh_rm_drv",
-            "drivers/virt/gunyah/gunyah_rsc_mgr",
-            "drivers/virt/gunyah/gunyah_platform_hooks",
-            "arch/arm64/gunyah/gunyah_hypercall",
             "drivers/virt/gunyah/gh_msgq",
+            "drivers/virt/gunyah/gh_mem_notifier",
             "drivers/virt/gunyah/gh_dbl",
             "arch/arm64/gunyah/gh_arm_drv",
         ],
@@ -48,6 +47,7 @@ def register_modules(registry):
             "drivers/soc/qcom/mem_buf/mem-buf-gh.h",
             "drivers/soc/qcom/mem_buf/mem-buf-ids.h",
             "drivers/soc/qcom/mem_buf/mem-buf.c",
+            "drivers/dma-buf/heaps/deferred-free-helper.h",
         ],
         conditional_srcs = {
             "CONFIG_QCOM_MEM_BUF_GH": {
@@ -68,10 +68,8 @@ def register_modules(registry):
             "drivers/soc/qcom/mem_buf/mem_buf_msgq",
             "drivers/soc/qcom/secure_buffer",
             "drivers/firmware/qcom/qcom-scm",
+            "drivers/virt/gunyah/gunyah_loader",
             "drivers/virt/gunyah/gh_rm_drv",
-            "drivers/virt/gunyah/gunyah_rsc_mgr",
-            "drivers/virt/gunyah/gunyah_platform_hooks",
-            "arch/arm64/gunyah/gunyah_hypercall",
             "drivers/virt/gunyah/gh_msgq",
             "drivers/virt/gunyah/gh_dbl",
             "arch/arm64/gunyah/gh_arm_drv",

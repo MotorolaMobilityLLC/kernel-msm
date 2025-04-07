@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2024-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 struct qpace_transfer_descriptor {
@@ -113,7 +113,7 @@ int qpace_urgent_decompress(phys_addr_t input_addr,
  *
  * Queue a copy request to a chosen transfer ring
  */
-void qpace_queue_copy(int tr_num, phys_addr_t src_addr,
+int qpace_queue_copy(int tr_num, phys_addr_t src_addr,
 		      phys_addr_t dst_addr, size_t copy_size);
 
 /*
@@ -124,7 +124,7 @@ void qpace_queue_copy(int tr_num, phys_addr_t src_addr,
  *
  * Queue a compression request to a chosen transfer ring
  */
-void qpace_queue_compress(int tr_num, phys_addr_t src_addr,
+int qpace_queue_compress(int tr_num, phys_addr_t src_addr,
 			  phys_addr_t dst_addr);
 
 /*
@@ -165,6 +165,34 @@ int qpace_consume_er(int er_num,
 		     process_ed_fn success_handler,
 		     process_ed_fn fail_handler);
 
+/*
+ * is_qpace_enabled() - return true if qpace is enabled
+ */
+bool is_qpace_enabled(void);
+
+/*
+ * get_qpace() - prepare a given ring for usage and ref count its usage
+ * @ring_num: the ring we want to use
+ *
+ * Call the necessary PM callbacks on the first get_qpace() call. Initialize
+ * @ring_num if it has not been initialized already for the current usage
+ * period. This function implicitly increments a reference counter that
+ * tracks the number of items in the ring.
+ */
+void get_qpace(int ring_num);
+
+/*
+ * put_qpace() - Reduce the number of items tracked by a ring
+ * @ring_num: The ring we're modifying usage stats for
+ * @n_consumed_entries: The number of items we want to mark as unused
+ *
+ * Reduces the number of items tracked by a ring. If a ring has no more
+ * queued items, it becomes inactive. If all rings become inactive, then
+ * we call the necessary PM callbacks to allow QPaCE's resources to be
+ * collapsed.
+ */
+void put_qpace(int ring_num, int n_consumed_entries);
+
 #else /* CONFIG_QTI_PAGE_COMPRESSION_ENGINE */
 
 static inline int qpace_urgent_compress(phys_addr_t input_addr,
@@ -180,16 +208,16 @@ static inline int qpace_urgent_decompress(phys_addr_t input_addr,
 	return -EINVAL;
 }
 
-static inline void qpace_queue_copy(int tr_num, phys_addr_t src_addr,
+static inline int qpace_queue_copy(int tr_num, phys_addr_t src_addr,
 				    phys_addr_t dst_addr, size_t copy_size)
 {
-
+	return -EINVAL;
 }
 
-static inline void qpace_queue_compress(int tr_num, phys_addr_t src_addr,
+static inline int qpace_queue_compress(int tr_num, phys_addr_t src_addr,
 					phys_addr_t dst_addr)
 {
-
+	return -EINVAL;
 }
 
 static inline bool qpace_trigger_tr(int tr_num)
@@ -207,6 +235,21 @@ static inline int qpace_consume_er(int er_num,
 				   process_ed_fn fail_handler)
 {
 	return 0;
+}
+
+static inline bool is_qpace_enabled(void)
+{
+	return false;
+}
+
+void get_qpace(int ring_num)
+{
+
+}
+
+void put_qpace(int ring_num, int  n_consumed_entries)
+{
+
 }
 
 #endif

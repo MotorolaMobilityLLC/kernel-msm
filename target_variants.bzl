@@ -1,10 +1,11 @@
 targets = [
     # keep sorted
     "art",
+    #"autogvm",
     "canoe",
     #"gen3auto",
     "sun",
-    "vienna",
+    #"vienna",
 ]
 
 la_variants = [

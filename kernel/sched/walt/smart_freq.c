@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2024-2025, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/tick.h>
@@ -10,6 +10,25 @@
 bool smart_freq_init_done;
 char reason_dump[1024];
 static DEFINE_MUTEX(freq_reason_mutex);
+
+inline bool cluster_in_smart_lrpb(struct walt_sched_cluster *cluster)
+{
+	int cpu;
+	struct walt_rq *wrq;
+
+	if (!(default_freq_config[cluster->id].smart_freq_participation_mask &
+								BIT(LRPB_SMART_FREQ)))
+		return false;
+
+	for_each_cpu(cpu, &cluster->cpus) {
+		wrq = &per_cpu(walt_rq, cpu);
+		if (wrq->lrb_pipeline_start_time)
+			return true;
+	}
+
+	return false;
+}
+
 
 int sched_smart_freq_legacy_dump_handler(const struct ctl_table *table, int write,
 					 void __user *buffer, size_t *lenp,
@@ -84,6 +103,13 @@ int sched_smart_freq_legacy_freq_handler(const struct ctl_table *table, int writ
 	if (!smart_freq_init_done)
 		return -EINVAL;
 
+	if (!write) {
+		tmp.data = reason_dump;
+		tmp.maxlen = sizeof(reason_dump);
+		return sched_smart_freq_legacy_dump_handler(&tmp,
+				write, buffer, lenp, ppos);
+	}
+
 	mutex_lock(&freq_reason_mutex);
 
 	if (data == &sysctl_legacy_freq_levels_cluster0[0])
@@ -94,7 +120,6 @@ int sched_smart_freq_legacy_freq_handler(const struct ctl_table *table, int writ
 		id = 2;
 	else if (data == &sysctl_legacy_freq_levels_cluster3[0])
 		id = 3;
-
 
 	ret = proc_dointvec(&tmp, write, buffer, lenp, ppos);
 	if (ret)
@@ -325,27 +350,35 @@ static void smart_freq_update_one_cluster(struct walt_sched_cluster *cluster,
 			smart_freq_info->legacy_reason_status[i].deactivate_ns = 0;
 			smart_freq_info->cluster_active_reason |= BIT(i);
 		} else if (cluster_active_reason) {
-			if (!smart_freq_info->legacy_reason_status[i].deactivate_ns)
+			if (!smart_freq_info->legacy_reason_status[i].deactivate_ns) {
 				smart_freq_info->legacy_reason_status[i].deactivate_ns = wallclock;
-		}
-
-		if (cluster_active_reason) {
-			/*
-			 * For reasons with deactivation hysteresis, check here if we have
-			 * crossed the hysteresis time and then deactivate the reason.
-			 * We are relying on scheduler tick path to call this function
-			 * thus deactivation of reason is only at tick
-			 * boundary.
-			 */
-			if (smart_freq_info->legacy_reason_status[i].deactivate_ns) {
+			} else {
+				/*
+				 * For reasons with deactivation hysteresis, check here if we have
+				 * crossed the hysteresis time and then deactivate the reason.
+				 * We are relying on scheduler tick path to call this function
+				 * thus deactivation of reason is only at tick
+				 * boundary.
+				 */
 				u64 delta = wallclock -
 					smart_freq_info->legacy_reason_status[i].deactivate_ns;
 				if (delta >= smart_freq_info->legacy_reason_config[i].hyst_ns) {
 					smart_freq_info->legacy_reason_status[i].deactivate_ns = 0;
 					smart_freq_info->cluster_active_reason &= ~BIT(i);
-					continue;
+					cluster_active_reason &= ~BIT(i);
 				}
 			}
+		}
+
+		/*
+		 * Once we reach here reason which is not currently active can have two
+		 * possbilities:
+		 * 1. reason is within it's hysteresis time and in that case reason bit is
+		 * present in 'cluster_active_reason'.
+		 * 2. reason expired it's  hysteresis time and in that case reason bit already
+		 * cleared from 'cluster_active_reason'.
+		 */
+		if (cluster_active_reason || current_reason) {
 			if (max_cap < smart_freq_info->legacy_reason_config[i].freq_allowed) {
 				max_cap = smart_freq_info->legacy_reason_config[i].freq_allowed;
 				max_reason = i;
@@ -532,6 +565,15 @@ void smart_freq_update_reason_common(u64 wallclock, int nr_big, u32 wakeup_ctr_s
 			current_state = (oscillate_cpu != -1);
 			if (current_state)
 				cluster_reasons |= BIT(THERMAL_ROTATION_SMART_FREQ);
+		}
+
+		/*
+		 * LRPB
+		 */
+		if (cluster_participation_mask & BIT(LRPB_SMART_FREQ)) {
+			current_state = cluster_in_smart_lrpb(cluster);
+			if (current_state)
+				cluster_reasons |= BIT(LRPB_SMART_FREQ);
 		}
 
 		cluster_active_reason = cluster->smart_freq_info->cluster_active_reason;

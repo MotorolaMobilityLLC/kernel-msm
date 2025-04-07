@@ -47,6 +47,7 @@
   __arch_copy_from_user
   __arch_copy_to_user
   arch_freq_scale
+  arch_stack_walk
   arch_timer_read_counter
   argv_free
   argv_split
@@ -357,6 +358,7 @@
   cgroup_path_ns
   cgroup_taskset_first
   cgroup_taskset_next
+  check_move_unevictable_folios
   check_move_unevictable_pages
   __check_object_size
   check_zeroed_user
@@ -436,6 +438,7 @@
   cond_synchronize_rcu
   cond_synchronize_rcu_expedited
   config_ep_by_speed
+  configfs_register_default_group
   configfs_register_group
   configfs_register_subsystem
   configfs_unregister_group
@@ -598,6 +601,8 @@
   debugfs_create_x8
   debugfs_file_get
   debugfs_file_put
+  debugfs_list
+  debugfs_list_mutex
   debugfs_lookup
   debugfs_remove
   debugfs_rename
@@ -1350,24 +1355,28 @@
   get_cpu_idle_time_us
   get_device
   get_device_system_crosststamp
+  get_each_kmemcache_object
   __get_free_pages
   get_free_pages_noprof
   get_governor_parent_kobj
   get_net_ns_by_fd
   get_net_ns_by_pid
   get_option
+  get_page_owner_handle
   get_pid_task
   get_random_bytes
   get_random_u16
   get_random_u32
   __get_random_u32_below
   get_sg_io_hdr
+  get_slabinfo
   get_state_synchronize_rcu
   get_state_synchronize_srcu
   __get_task_comm
   get_task_cred
   get_task_mm
   get_task_pid
+  get_track
   __get_unmapped_area
   get_unmapped_area
   get_unused_fd_flags
@@ -1422,6 +1431,11 @@
   gro_cells_destroy
   gro_cells_init
   gro_cells_receive
+  gunyah_rm_call
+  gunyah_rm_notifier_register
+  gunyah_rm_notifier_unregister
+  gunyah_rm_register_platform_ops
+  gunyah_rm_unregister_platform_ops
   h4_recv_buf
   handle_bad_irq
   handle_edge_irq
@@ -2148,6 +2162,7 @@
   lowpan_register_netdevice
   lowpan_unregister_netdev
   lowpan_unregister_netdevice
+  __lruvec_stat_mod_folio
   mac_pton
   mas_find
   match_string
@@ -2177,6 +2192,7 @@
   __media_device_register
   media_device_unregister
   media_entity_pads_init
+  mem_alloc_profiling_key
   memblock_end_of_DRAM
   __memcat_p
   memchr
@@ -2228,8 +2244,8 @@
   mmc_regulator_set_vqmmc
   mmc_send_tuning
   __mmdrop
-  mmput
   mm_get_unmapped_area
+  mmput
   mod_delayed_work_on
   mod_node_page_state
   mod_timer
@@ -2393,6 +2409,7 @@
   nvmem_device_read
   nvmem_device_write
   of_address_to_resource
+  of_alias_from_compatible
   of_alias_get_id
   of_can_transceiver
   of_clk_add_hw_provider
@@ -2496,6 +2513,7 @@
   of_reserved_mem_lookup
   of_root
   of_translate_address
+  of_translate_dma_region
   on_each_cpu_cond_mask
   oops_in_progress
   open_candev
@@ -2504,6 +2522,8 @@
   overflowgid
   overflowuid
   page_endio
+  page_ext_get
+  page_ext_put
   page_is_ram
   page_mapping
   page_pool_alloc_pages
@@ -2579,6 +2599,7 @@
   pci_write_config_dword
   pci_write_config_word
   pcpu_alloc_noprof
+  pcpu_nr_pages
   __percpu_down_read
   percpu_down_write
   percpu_free_rwsem
@@ -2746,6 +2767,10 @@
   poll_state_synchronize_srcu
   posix_clock_register
   posix_clock_unregister
+  powercap_register_control_type
+  powercap_register_zone
+  powercap_unregister_control_type
+  powercap_unregister_zone
   power_supply_changed
   power_supply_get_by_name
   power_supply_get_drvdata
@@ -2829,6 +2854,7 @@
   qcom_smem_state_register
   qcom_smem_state_unregister
   qcom_smem_state_update_bits
+  qcom_tzmem_alloc
   queue_delayed_work_on
   queue_work_on
   radix_tree_delete
@@ -2926,6 +2952,7 @@
   rdev_get_drvdata
   reboot_mode
   rebuild_sched_domains
+  reclaim_shmem_address_space
   refcount_dec_and_lock
   refcount_dec_and_mutex_lock
   refcount_dec_if_one
@@ -3129,6 +3156,8 @@
   scatterwalk_ffwd
   scatterwalk_map_and_copy
   sched_clock
+  sched_clock_read_begin
+  sched_clock_read_retry
   sched_domains_mutex
   sched_feat_keys
   sched_feat_names
@@ -3253,6 +3282,7 @@
   __sg_page_iter_dma_next
   __sg_page_iter_next
   __sg_page_iter_start
+  shmem_read_folio_gfp
   shmem_read_mapping_page_gfp
   show_rcu_gp_kthreads
   show_rcu_tasks_classic_gp_kthread
@@ -3419,6 +3449,7 @@
   sock_edemux
   sock_efree
   sockfd_lookup
+  sock_gen_put
   sock_gettstamp
   sock_i_ino
   sock_init_data
@@ -3585,6 +3616,7 @@
   tasklet_setup
   tasklet_unlock_wait
   tasklist_lock
+  task_lookup_next_fdget_rcu
   __task_pid_nr_ns
   __task_rq_lock
   task_rq_lock
@@ -3647,6 +3679,7 @@
   __traceiter_android_rvh_can_migrate_task
   __traceiter_android_rvh_check_preempt_tick
   __traceiter_android_rvh_check_preempt_wakeup
+  __traceiter_android_rvh_check_preempt_wakeup_fair
   __traceiter_android_rvh_check_preempt_wakeup_ignore
   __traceiter_android_rvh_cpu_capacity_show
   __traceiter_android_rvh_cpu_cgroup_attach
@@ -3668,6 +3701,9 @@
   __traceiter_android_rvh_flush_task
   __traceiter_android_rvh_get_nohz_timer_target
   __traceiter_android_rvh_gic_v3_set_affinity
+  __traceiter_android_rvh_iommu_alloc_insert_iova
+  __traceiter_android_rvh_iommu_iovad_init_alloc_algo
+  __traceiter_android_rvh_iommu_limit_align_shift
   __traceiter_android_rvh_iommu_setup_dma_ops
   __traceiter_android_rvh_is_cpu_allowed
   __traceiter_android_rvh_migrate_queued_task
@@ -3696,6 +3732,7 @@
   __traceiter_android_rvh_setscheduler
   __traceiter_android_rvh_set_task_cpu
   __traceiter_android_rvh_set_user_nice
+  __traceiter_android_rvh_shmem_get_folio
   __traceiter_android_rvh_show_max_freq
   __traceiter_android_rvh_tick_entry
   __traceiter_android_rvh_try_to_wake_up
@@ -3713,10 +3750,13 @@
   __traceiter_android_vh_build_sched_domains
   __traceiter_android_vh_check_uninterruptible_tasks
   __traceiter_android_vh_check_uninterruptible_tasks_dn
+  __traceiter_android_vh_cpufreq_fast_switch
+  __traceiter_android_vh_cpufreq_resolve_freq
   __traceiter_android_vh_cpu_idle_enter
   __traceiter_android_vh_cpu_idle_exit
   __traceiter_android_vh_cpuidle_psci_enter
   __traceiter_android_vh_cpuidle_psci_exit
+  __traceiter_android_vh_do_wake_up_sync
   __traceiter_android_vh_dump_throttled_rt_tasks
   __traceiter_android_vh_free_task
   __traceiter_android_vh_ftrace_dump_buffer
@@ -3726,6 +3766,7 @@
   __traceiter_android_vh_ftrace_size_check
   __traceiter_android_vh_ipi_stop
   __traceiter_android_vh_jiffies_update
+  __traceiter_android_vh_mpam_set
   __traceiter_android_vh_printk_hotplug
   __traceiter_android_vh_rproc_recovery
   __traceiter_android_vh_rproc_recovery_set
@@ -3766,6 +3807,7 @@
   __tracepoint_android_rvh_can_migrate_task
   __tracepoint_android_rvh_check_preempt_tick
   __tracepoint_android_rvh_check_preempt_wakeup
+  __tracepoint_android_rvh_check_preempt_wakeup_fair
   __tracepoint_android_rvh_check_preempt_wakeup_ignore
   __tracepoint_android_rvh_cpu_capacity_show
   __tracepoint_android_rvh_cpu_cgroup_attach
@@ -3787,6 +3829,9 @@
   __tracepoint_android_rvh_flush_task
   __tracepoint_android_rvh_get_nohz_timer_target
   __tracepoint_android_rvh_gic_v3_set_affinity
+  __tracepoint_android_rvh_iommu_alloc_insert_iova
+  __tracepoint_android_rvh_iommu_iovad_init_alloc_algo
+  __tracepoint_android_rvh_iommu_limit_align_shift
   __tracepoint_android_rvh_iommu_setup_dma_ops
   __tracepoint_android_rvh_is_cpu_allowed
   __tracepoint_android_rvh_migrate_queued_task
@@ -3815,6 +3860,7 @@
   __tracepoint_android_rvh_setscheduler
   __tracepoint_android_rvh_set_task_cpu
   __tracepoint_android_rvh_set_user_nice
+  __tracepoint_android_rvh_shmem_get_folio
   __tracepoint_android_rvh_show_max_freq
   __tracepoint_android_rvh_tick_entry
   __tracepoint_android_rvh_try_to_wake_up
@@ -3832,10 +3878,13 @@
   __tracepoint_android_vh_build_sched_domains
   __tracepoint_android_vh_check_uninterruptible_tasks
   __tracepoint_android_vh_check_uninterruptible_tasks_dn
+  __tracepoint_android_vh_cpufreq_fast_switch
+  __tracepoint_android_vh_cpufreq_resolve_freq
   __tracepoint_android_vh_cpu_idle_enter
   __tracepoint_android_vh_cpu_idle_exit
   __tracepoint_android_vh_cpuidle_psci_enter
   __tracepoint_android_vh_cpuidle_psci_exit
+  __tracepoint_android_vh_do_wake_up_sync
   __tracepoint_android_vh_dump_throttled_rt_tasks
   __tracepoint_android_vh_free_task
   __tracepoint_android_vh_ftrace_dump_buffer
@@ -3845,6 +3894,7 @@
   __tracepoint_android_vh_ftrace_size_check
   __tracepoint_android_vh_ipi_stop
   __tracepoint_android_vh_jiffies_update
+  __tracepoint_android_vh_mpam_set
   __tracepoint_android_vh_printk_hotplug
   __tracepoint_android_vh_rproc_recovery
   __tracepoint_android_vh_rproc_recovery_set
@@ -4162,6 +4212,7 @@
   v4l2_ctrl_find
   v4l2_ctrl_handler_free
   v4l2_ctrl_handler_init_class
+  __v4l2_ctrl_modify_range
   v4l2_ctrl_new_custom
   v4l2_ctrl_new_std
   v4l2_ctrl_new_std_menu
@@ -4169,6 +4220,7 @@
   v4l2_ctrl_request_setup
   v4l2_ctrl_subscribe_event
   v4l2_device_register
+  __v4l2_device_register_subdev
   v4l2_device_register_subdev
   __v4l2_device_register_subdev_nodes
   v4l2_device_unregister
@@ -4259,6 +4311,7 @@
   virtqueue_get_buf_ctx
   virtqueue_get_desc_addr
   virtqueue_get_used_addr
+  virtqueue_get_vring
   virtqueue_get_vring_size
   virtqueue_is_broken
   virtqueue_kick
@@ -4266,6 +4319,7 @@
   virtqueue_notify
   virtqueue_poll
   virtqueue_resize
+  virtqueue_set_dma_premapped
   vlan_dev_vlan_id
   vlan_filter_drop_vids
   vlan_filter_push_vids
@@ -4306,6 +4360,7 @@
   wait_for_completion_interruptible
   wait_for_completion_interruptible_timeout
   wait_for_completion_killable
+  wait_for_completion_state
   wait_for_completion_timeout
   wait_for_device_probe
   __wait_rcu_gp
@@ -4414,4 +4469,3 @@
   zs_map_object
   zs_pool_stats
   zs_unmap_object
-  qcom_tzmem_alloc

@@ -57,19 +57,20 @@ void create_util_to_cost(void)
 DECLARE_PER_CPU(unsigned long, gov_last_util);
 
 /* Migration margins */
-unsigned int sched_capacity_margin_up[WALT_NR_CPUS] = {
-			[0 ... WALT_NR_CPUS-1] = 1078 /* ~5% margin */
-};
-unsigned int sched_capacity_margin_down[WALT_NR_CPUS] = {
-			[0 ... WALT_NR_CPUS-1] = 1205 /* ~15% margin */
-};
+unsigned int sched_capacity_margin_up[ANDROID_CGROUPS][MAX_CLUSTERS] = {
+			/* ~5% margin */
+			{[0 ... MAX_CLUSTERS-1] = 1078},
+			{[0 ... MAX_CLUSTERS-1] = 1078},
+			{[0 ... MAX_CLUSTERS-1] = 1078},
+			{[0 ... MAX_CLUSTERS-1] = 1078}
 
-/* Migration margins for topapp */
-unsigned int sched_capacity_margin_early_up[WALT_NR_CPUS] = {
-			[0 ... WALT_NR_CPUS-1] = 1078 /* ~5% margin */
 };
-unsigned int sched_capacity_margin_early_down[WALT_NR_CPUS] = {
-			[0 ... WALT_NR_CPUS-1] = 1205 /* ~15% margin */
+unsigned int sched_capacity_margin_down[ANDROID_CGROUPS][MAX_CLUSTERS] = {
+			/* ~15% margin */
+			{[0 ... MAX_CLUSTERS-1] = 1205},
+			{[0 ... MAX_CLUSTERS-1] = 1205},
+			{[0 ... MAX_CLUSTERS-1] = 1205},
+			{[0 ... MAX_CLUSTERS-1] = 1205}
 };
 
 static inline bool
@@ -125,7 +126,8 @@ struct find_best_target_env {
 static unsigned long cpu_util_without(int cpu, struct task_struct *p)
 {
 	unsigned int util;
-
+	struct walt_rq *wrq;
+	u64 walt_cpu_util;
 	/*
 	 * WALT does not decay idle tasks in the same manner
 	 * as PELT, so it makes little sense to subtract task
@@ -139,7 +141,9 @@ static unsigned long cpu_util_without(int cpu, struct task_struct *p)
 	if (cpu != task_cpu(p) || !READ_ONCE(p->se.avg.last_update_time))
 		return cpu_util(cpu);
 
-	util = max_t(long, cpu_util(cpu) - task_util(p), 0);
+	wrq = &per_cpu(walt_rq, cpu);
+	walt_cpu_util = wrq->walt_stats.cumulative_runnable_avg_scaled;
+	util = max_t(long, walt_cpu_util - task_util(p), 0);
 
 	/*
 	 * Utilization (estimated) can exceed the CPU capacity, thus let's
@@ -339,8 +343,8 @@ static void walt_find_best_target(struct sched_domain *sd,
 	cpumask_t visit_cpus;
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
 	int packing_cpu, cpu;
-	unsigned int visited_cluster = 0;
 	unsigned int search_sibling_cluster = 0;
+	bool visited_clusters[MAX_CLUSTERS] = {[0 ... (MAX_CLUSTERS-1)] = false};
 
 	/* Find start CPU based on boost value */
 	start_cpu = fbt_env->start_cpu;
@@ -364,7 +368,7 @@ static void walt_find_best_target(struct sched_domain *sd,
 	if (packing_cpu >= 0) {
 		fbt_env->fastpath = CLUSTER_PACKING_FASTPATH;
 		cpumask_set_cpu(packing_cpu, candidates);
-		visited_cluster = BIT(cpu_cluster(packing_cpu)->id);
+		visited_clusters[cpu_cluster(packing_cpu)->id] = true;
 		goto out;
 	}
 
@@ -372,7 +376,7 @@ static void walt_find_best_target(struct sched_domain *sd,
 	if (select_prev_cpu_fastpath(prev_cpu, start_cpu, order_index, p)) {
 		fbt_env->fastpath = PREV_CPU_FASTPATH;
 		cpumask_set_cpu(prev_cpu, candidates);
-		visited_cluster = BIT(cpu_cluster(prev_cpu)->id);
+		visited_clusters[cpu_cluster(prev_cpu)->id] = true;
 		goto out;
 	}
 
@@ -383,9 +387,7 @@ retry:
 		int target_cpu_cluster = -1;
 		int this_complex_idle = 0;
 		int best_complex_idle = 0;
-
-		if (BIT(sched_cluster[cluster]->id) & visited_cluster)
-			continue;
+		int cluster_id;
 
 		target_max_spare_cap = 0;
 		min_exit_latency = INT_MAX;
@@ -394,13 +396,18 @@ retry:
 		if (search_sibling_cluster) {
 			if (!(search_sibling_cluster & BIT(cluster)))
 				continue;
-			visited_cluster |= BIT(cluster);
+			cluster_id = cluster;
 			cpumask_and(&visit_cpus, p->cpus_ptr, &sched_cluster[cluster]->cpus);
 		} else {
 			cpumask_and(&visit_cpus, p->cpus_ptr, &cpu_array[order_index][cluster]);
-			visited_cluster |= BIT(cpu_cluster(
-					cpumask_first(&cpu_array[order_index][cluster]))->id);
+			cluster_id = cpu_cluster(
+					cpumask_first(&cpu_array[order_index][cluster]))->id;
 		}
+
+		if (visited_clusters[cluster_id])
+			continue;
+
+		visited_clusters[cluster_id] = true;
 
 		for_each_cpu(i, &visit_cpus) {
 			unsigned long capacity_orig = capacity_orig_of(i);
@@ -569,10 +576,10 @@ out:
 	search_sibling_cluster = 0;
 	for_each_cpu(cpu, candidates) {
 		struct walt_sched_cluster *cluster = cpu_cluster(cpu);
+		int sibling = cluster->sibling_cluster;
 
-		if ((cluster->sibling_cluster >= 0) &&
-				!(BIT(cluster->sibling_cluster) & visited_cluster)) {
-			search_sibling_cluster |= BIT(cluster->sibling_cluster);
+		if ((sibling >= 0) && !visited_clusters[sibling]) {
+			search_sibling_cluster |= BIT(sibling);
 		}
 	}
 	if (search_sibling_cluster) {
@@ -1138,7 +1145,7 @@ static void binder_set_priority_hook(void *data,
 		 * some other task tries to use same binder thread.
 		 *
 		 * The only gets cleared when binder transaction is initiated
-		 * and the above condition to set flasg is nto satisfied.
+		 * and the above condition to set flags is not satisfied.
 		 */
 		wts->low_latency &= ~WALT_LOW_LATENCY_BINDER_BIT;
 
@@ -1490,8 +1497,10 @@ static void walt_cfs_replace_next_task_fair(void *unused, struct rq *rq, struct 
 	*p = mvp;
 
 	/* Mark arrival of MVP task */
-	if (!wrq->mvp_arrival_time)
+	if (!wrq->mvp_arrival_time) {
+		update_rq_clock(rq);
 		wrq->mvp_arrival_time = rq->clock;
+	}
 
 	if ((*p) && (*p) != prev && ((*p)->on_cpu == 1 || (*p)->on_rq == 0 ||
 				     (*p)->on_rq == TASK_ON_RQ_MIGRATING ||

@@ -1,3 +1,4 @@
+load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//build/kernel/kleaf:hermetic_tools.bzl", "hermetic_genrule")
 load(
@@ -17,21 +18,22 @@ def define_qc_core_header_config(name):
         name = "signing_key",
         srcs = ["//soc-repo:certs/qcom_x509.genkey"],
         outs = ["signing_key.pem"],
-        tools = ["//prebuilts/build-tools:linux-x86/bin/openssl"],
+        tools = ["//prebuilts/build-tools:openssl"],
         cmd = """
-          $(location //prebuilts/build-tools:linux-x86/bin/openssl) req -new -nodes -utf8 -sha256 -days 36500 \
+          $(location //prebuilts/build-tools:openssl) req -new -nodes -utf8 -sha256 -days 36500 \
             -batch -x509 -config $(location //soc-repo:certs/qcom_x509.genkey) \
             -outform PEM -out "$@" -keyout "$@"
         """,
+        visibility = ["//visibility:public"],
     )
 
     hermetic_genrule(
         name = "verity_key",
         srcs = ["//soc-repo:certs/qcom_x509.genkey"],
         outs = ["verity_cert.pem", "verity_key.pem"],
-        tools = ["//prebuilts/build-tools:linux-x86/bin/openssl"],
+        tools = ["//prebuilts/build-tools:openssl"],
         cmd = """
-          $(location //prebuilts/build-tools:linux-x86/bin/openssl) req -new -nodes -utf8 -newkey rsa:1024 -days 36500 \
+          $(location //prebuilts/build-tools:openssl) req -new -nodes -utf8 -newkey rsa:1024 -days 36500 \
             -batch -x509 -config $(location //soc-repo:certs/qcom_x509.genkey) \
             -outform PEM -out $(location verity_cert.pem) -keyout $(location verity_key.pem)
         """,
@@ -52,7 +54,6 @@ def _gen_qc_core_build_config(name):
             "export BUILDTOOLS_PREBUILT_BIN=build/kernel/build-tools/path/linux-x86",
             "VARIANTS=(debug-defconfig defconfig)",
             "VARIANT=defconfig",
-            "MSM_ARCH=sun_tuivm",
             "ARCH=arm64",
             "PREFERRED_USERSPACE={}".format(vm_opts.preferred_usespace),
             "VM_DTB_IMG_CREATE={}".format(vm_opts.vm_dtb_img_create),
@@ -105,9 +106,22 @@ def define_qc_core_kernel(name, defconfig, defconfig_fragments = None):
             "modules",
         ],
         system_trusted_key = ":verity_cert.pem",
+        kconfig_ext = ":kconfig.qtvm.generated",
+        visibility = ["//visibility:public"],
     )
 
 def define_qtvm():
+    # create a copy of Kconfig.qtvm for qtvm to use because :kconfig.msm.generated gave errors if
+    # included twice, as would be the case when used by ddk_module.
+    copy_file(
+        name = "kconfig.qtvm.generated",
+        src = "Kconfig.qtvm",
+        out = "kconfig.qtvm/Kconfig.ext",
+    )
     define_qc_core_header_config("qc_core_kernel_header_config")
     define_qc_core_kernel("kernel_aarch64_qtvm", "arch/arm64/configs/generic_vm_defconfig")
-    define_qc_core_kernel("kernel_aarch64_qtvm_debug", "arch/arm64/configs/generic_vm_defconfig", defconfig_fragments = ["arch/arm64/configs/generic_vm_debug.fragment"])
+    define_qc_core_kernel(
+        "kernel_aarch64_qtvm_debug",
+        "arch/arm64/configs/generic_vm_defconfig",
+        defconfig_fragments = ["arch/arm64/configs/generic_vm_debug.fragment"],
+    )

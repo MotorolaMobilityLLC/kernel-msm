@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #define pr_fmt(fmt) "tvm_heap: %s: "  fmt, __func__
@@ -48,7 +48,7 @@ static struct dmabuf_membuf_helper *membuf_helper;
 static struct tvm_pool *tvm_pool_create(struct mem_buf_allocation_data *alloc_data)
 {
 	struct tvm_pool *pool;
-	struct gh_sgl_desc *sgl_desc = NULL;
+	struct gh_sgl_desc *altmap_sgl = NULL, *mempool_sgl = NULL;
 	struct dev_pagemap *pgmap;
 	phys_addr_t base, memmap_base;
 	size_t size, dmabuf_size;
@@ -83,26 +83,24 @@ static struct tvm_pool *tvm_pool_create(struct mem_buf_allocation_data *alloc_da
 	 * for this large dmabuf.
 	 */
 	if (dmabuf_size >= SZ_128M && dmabuf_mem_pool) {
-		ret = membuf_helper->dmabuf_membuf_prepare_altmap(obj, &sgl_desc, dmabuf_size);
+		ret = membuf_helper->dmabuf_membuf_prepare_altmap(obj, &altmap_sgl, dmabuf_size);
 		if (ret)
 			goto err_altmap;
 		memmap_base = PFN_PHYS(obj->pgmap.altmap.base_pfn);
 	}
 
-	if (sgl_desc)
-		alloc_data->sgl_desc = sgl_desc;
+	if (altmap_sgl)
+		alloc_data->sgl_desc = altmap_sgl;
 	pool->membuf = membuf_helper->dmabuf_membuf_alloc(alloc_data);
 	if (IS_ERR(pool->membuf)) {
 		ret = PTR_ERR(pool->membuf);
 		goto err_mem_buf_alloc;
 	}
+	kfree(altmap_sgl);
+	altmap_sgl = NULL;
 
-	/* free the sgl_desc if created via prepare_altmap */
-	kfree(sgl_desc);
-	sgl_desc = NULL;
-
-	sgl_desc = membuf_helper->dmabuf_membuf_get_sgl(pool->membuf);
-	if (sgl_desc->n_sgl_entries != 1) {
+	mempool_sgl = membuf_helper->dmabuf_membuf_get_sgl(pool->membuf);
+	if (mempool_sgl->n_sgl_entries != 1) {
 		pr_err("Memory not contiguous!\n");
 		ret = EINVAL;
 		goto err_memremap;
@@ -114,8 +112,8 @@ static struct tvm_pool *tvm_pool_create(struct mem_buf_allocation_data *alloc_da
 	 * to ZONE_DEVICE.
 	 */
 	pgmap = &pool->pgmap;
-	base = sgl_desc->sgl_entries[0].ipa_base;
-	size = sgl_desc->sgl_entries[0].size;
+	base = mempool_sgl->sgl_entries[0].ipa_base;
+	size = mempool_sgl->sgl_entries[0].size;
 	memset(pgmap, 0, sizeof(*pgmap));
 	if (obj->memmap) {
 		memcpy(pgmap, (const void *)&obj->pgmap, sizeof(*pgmap));
@@ -153,11 +151,11 @@ err_gen_pool_create:
 err_memremap:
 	membuf_helper->dmabuf_membuf_free(pool->membuf);
 err_mem_buf_alloc:
+	kfree(altmap_sgl);
 	if (obj->memmap)
 		membuf_helper->dmabuf_membuf_free(obj->memmap);
 	if (obj->memmap_base)
 		gen_pool_free(dmabuf_mem_pool, obj->memmap_base, obj->memmap_size);
-	kfree(sgl_desc);
 err_altmap:
 	kfree(obj);
 err_obj_alloc:
@@ -386,8 +384,7 @@ static struct dma_buf *tvm_heap_allocate(struct dma_heap *dma_heap,
 	}
 
 	/* Initialize the buffer */
-	INIT_LIST_HEAD(&buffer->attachments);
-	mutex_init(&buffer->lock);
+	qcom_sg_buffer_init(buffer);
 	buffer->heap = heap->heap;
 	buffer->len = len;
 	buffer->free = tvm_heap_obj_release;
@@ -399,7 +396,7 @@ static struct dma_buf *tvm_heap_allocate(struct dma_heap *dma_heap,
 		goto err_sg_alloc_table;
 	sg_set_page(table->sgl, pfn_to_page(PFN_DOWN(paddr)), len, 0);
 
-	buffer->vmperm = mem_buf_vmperm_alloc(table);
+	buffer->vmperm = mem_buf_vmperm_alloc(table, qcom_sg_release, &buffer->kref);
 	if (IS_ERR(buffer->vmperm)) {
 		ret = PTR_ERR(buffer->vmperm);
 		goto err_vmperm_alloc;
@@ -420,7 +417,7 @@ static struct dma_buf *tvm_heap_allocate(struct dma_heap *dma_heap,
 	return dmabuf;
 
 err_export:
-	mem_buf_vmperm_release(buffer->vmperm);
+	mem_buf_vmperm_free(buffer->vmperm);
 err_vmperm_alloc:
 	sg_free_table(table);
 err_sg_alloc_table:

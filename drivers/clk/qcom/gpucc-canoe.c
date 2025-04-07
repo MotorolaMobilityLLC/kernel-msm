@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2024-2025, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/clk-provider.h>
@@ -53,7 +53,7 @@ static const struct alpha_pll_config gpu_cc_pll0_config = {
 	.cal_l = 0x48,
 	.alpha = 0x7aaa,
 	.config_ctl_val = 0x25c400e7,
-	.config_ctl_hi_val = 0x0a8060e0,
+	.config_ctl_hi_val = 0x0a8062e0,
 	.config_ctl_hi1_val = 0xf51dea20,
 	.user_ctl_val = 0x00000408,
 	.user_ctl_hi_val = 0x00000002,
@@ -74,11 +74,11 @@ static struct clk_alpha_pll gpu_cc_pll0 = {
 			.ops = &clk_alpha_pll_taycan_eko_t_ops,
 		},
 		.vdd_data = {
-			.vdd_class = &vdd_cx,
+			.vdd_class = &vdd_mx,
 			.num_rate_max = VDD_NUM,
 			.rate_max = (unsigned long[VDD_NUM]) {
-				[VDD_LOWER_D1] = 621000000,
-				[VDD_LOW] = 1066000000,
+				[VDD_LOWER_D2] = 1600000000,
+				[VDD_LOW] = 1600000000,
 				[VDD_LOW_L1] = 1600000000,
 				[VDD_NOMINAL] = 2000000000,
 				[VDD_HIGH] = 2500000000},
@@ -596,11 +596,15 @@ static int gpu_cc_canoe_probe(struct platform_device *pdev)
 
 	ret = qcom_cc_really_probe(&pdev->dev, &gpu_cc_canoe_desc, regmap);
 	if (ret) {
-		dev_err(&pdev->dev, "Failed to register GPU CC clocks ret=%d\n", ret);
-		return ret;
+		if (ret != -EPROBE_DEFER)
+			dev_err(&pdev->dev, "Failed to register GPU CC clocks ret=%d\n", ret);
+		goto err;
 	}
 
 	dev_info(&pdev->dev, "Registered GPU CC clocks\n");
+
+err:
+	pm_runtime_put_sync(&pdev->dev);
 
 	return ret;
 }
@@ -645,7 +649,8 @@ static int gx_clkctl_canoe_probe(struct platform_device *pdev)
 
 	ret = qcom_cc_really_probe(&pdev->dev, &gx_clkctl_canoe_desc, regmap);
 	if (ret) {
-		dev_err(&pdev->dev, "Failed to register GX CLKCTL ret=%d\n", ret);
+		if (ret != -EPROBE_DEFER)
+			dev_err(&pdev->dev, "Failed to register GX CLKCTL ret=%d\n", ret);
 		goto err;
 	}
 

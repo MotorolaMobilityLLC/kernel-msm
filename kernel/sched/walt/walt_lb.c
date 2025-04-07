@@ -8,6 +8,7 @@
 
 #include "walt.h"
 #include "trace.h"
+#include "sysctl_walt_stats.h"
 
 inline unsigned long walt_lb_cpu_util(int cpu)
 {
@@ -82,6 +83,7 @@ out_unlock: /* called with busiest_rq lock */
 		raw_spin_lock(&target_rq->__lock);
 		walt_attach_task(push_task, target_rq);
 		raw_spin_unlock(&target_rq->__lock);
+		walt_inc_active_balance_migration_counter(target_cpu);
 	}
 
 	if (push_task)
@@ -432,6 +434,7 @@ unlock:
 	raw_spin_lock_irqsave(&dst_rq->__lock, flags);
 	walt_attach_task(pull_me, dst_rq);
 	raw_spin_unlock_irqrestore(&dst_rq->__lock, flags);
+	walt_inc_idle_balance_migration_counter(dst_cpu);
 
 	*pulled_task_struct = pull_me;
 	return 1; /* we pulled 1 task */
@@ -700,10 +703,14 @@ void walt_lb_tick(struct rq *rq)
 		clear_reserved(prev_cpu);
 	raw_spin_unlock(&rq->__lock);
 
-	if (rq->cpu == 0 && is_storage_boost()) {
-		raw_spin_lock_irqsave(&walt_lb_migration_lock, flags);
-		storage_balance = move_storage_load(rq);
-		raw_spin_unlock_irqrestore(&walt_lb_migration_lock, flags);
+	if (is_storage_boost()) {
+		if (rq->cpu == 0) {
+			raw_spin_lock_irqsave(&walt_lb_migration_lock, flags);
+			storage_balance = move_storage_load(rq);
+			raw_spin_unlock_irqrestore(&walt_lb_migration_lock, flags);
+		} else if (cpumask_test_cpu(rq->cpu, &walt_enforce_high_irq_cpu_mask)) {
+			return;
+		}
 	}
 
 	if (!walt_fair_task(p))
@@ -1138,6 +1145,9 @@ static void walt_sched_newidle_balance(void *unused, struct rq *this_rq,
 	 * Also set done to 0, such that this_rq misfit status is updated by
 	 * newidle_balance()
 	 */
+	if (unlikely(walt_disabled))
+		return;
+
 	if (this_rq->ttwu_pending)
 		done = 0;
 	else
@@ -1208,6 +1218,8 @@ void sched_walt_oscillate(unsigned int busy_cpu)
 			wake_up_if_idle(dst_cpu);
 		}
 		goto out;
+	} else {
+		no_oscillate_reason = 103;
 	}
 unlock:
 	raw_spin_unlock_irqrestore(&src_rq->__lock, flags);
@@ -1219,6 +1231,38 @@ out:
 }
 EXPORT_SYMBOL_GPL(sched_walt_oscillate);
 
+static void walt_find_new_ilb(void *unused, struct cpumask *nohz_idle_cpus_mask,
+		int *ilb)
+{
+	int cpu, i;
+
+	if (unlikely(walt_disabled))
+		return;
+
+	*ilb = nr_cpu_ids;
+	for (i = 0; i < num_sched_clusters - 1; i++) {
+		for_each_cpu_and(cpu, nohz_idle_cpus_mask, &cpu_array[0][i]) {
+			if (cpu == smp_processor_id())
+				continue;
+			if (available_idle_cpu(cpu) && cpu_online(cpu)) {
+				*ilb = cpu;
+				return;
+			}
+		}
+	}
+
+	for (i = 0; i < num_sched_clusters - 1; i++) {
+		for_each_cpu(cpu, &cpu_array[0][i]) {
+			if (cpu == smp_processor_id())
+				continue;
+			if (available_idle_cpu(cpu) && cpu_online(cpu)) {
+				*ilb = cpu;
+				return;
+			}
+		}
+	}
+}
+
 void walt_lb_init(void)
 {
 	int cpu;
@@ -1229,6 +1273,7 @@ void walt_lb_init(void)
 	register_trace_android_rvh_can_migrate_task(walt_can_migrate_task, NULL);
 	register_trace_android_rvh_find_busiest_queue(walt_find_busiest_queue, NULL);
 	register_trace_android_rvh_sched_newidle_balance(walt_sched_newidle_balance, NULL);
+	register_trace_android_rvh_find_new_ilb(walt_find_new_ilb, NULL);
 
 	for_each_cpu(cpu, cpu_possible_mask) {
 		call_single_data_t *csd;

@@ -3,6 +3,7 @@
 load("//build:msm_kernel_extensions.bzl", "define_top_level_rules")
 load("//build/kernel/kleaf:hermetic_tools.bzl", "hermetic_genrule")
 load("//build/kernel/kleaf:kernel.bzl", "ddk_headers", "ddk_uapi_headers")
+load(":common_sources.bzl", "define_common_upstream_files")
 load(":kleaf-scripts/android_build.bzl", "define_common_android_rules")
 load(":kleaf-scripts/ddk_uapi_headers_cc_library.bzl", "ddk_uapi_headers_cc_library")
 load(":kleaf-scripts/dtbs.bzl", "define_qcom_dtb_setup")
@@ -14,6 +15,7 @@ load(
     "define_art_tuivm",
 )
 load(":kleaf-scripts/targets/art_vms.bzl", "define_art_vms")
+load(":kleaf-scripts/targets/autogvm.bzl", "define_autogvm")
 load(
     ":kleaf-scripts/targets/canoe.bzl",
     "define_canoe",
@@ -35,6 +37,8 @@ exports_files(["android/abi_gki_aarch64_qcom"])
 define_top_level_rules()
 
 define_common_android_rules()
+
+define_common_upstream_files()
 
 define_qcom_dtb_setup()
 
@@ -71,7 +75,10 @@ wireless_certs_cmd = """
 
 hermetic_genrule(
     name = "net/wireless/shipped-certs",
-    srcs = glob(["net/wireless/certs/*.hex"]),
+    srcs = glob(
+        ["net/wireless/certs/*.hex"],
+        allow_empty = True,
+    ),
     outs = ["net/wireless/shipped-certs.c"],
     cmd = """
         (echo '#include "reg.h"'; \
@@ -105,12 +112,15 @@ ddk_headers(
 
 filegroup(
     name = "additional_msm_headers_aarch64_globs",
-    srcs = glob([
-        "arch/arm64/include/**/*.h",
-        "include/**/*.h",
-        "arch/arm/include/**/*.h",
-        "include/uapi/**",
-    ]),
+    srcs = glob(
+        [
+            "arch/arm64/include/**/*.h",
+            "include/**/*.h",
+            "arch/arm/include/**/*.h",
+            "include/uapi/**",
+        ],
+        allow_empty = True,
+    ),
     visibility = ["//visibility:private"],
 )
 
@@ -183,6 +193,7 @@ filegroup(
         "//common:drivers/interconnect/qcom/icc-common.h",
         "//common:drivers/iommu/dma-iommu.h",
         "//common:drivers/iommu/io-pgtable-arm.h",
+        "//common:drivers/iommu/iommu-pages.h",
         "//common:drivers/iommu/iommu-priv.h",
         "//common:drivers/leds/leds.h",
         "//common:drivers/mmc/core/core.h",
@@ -202,6 +213,7 @@ filegroup(
         "//common:drivers/thermal/thermal_debugfs.h",
         "//common:drivers/thermal/thermal_hwmon.h",
         "//common:drivers/thermal/thermal_netlink.h",
+        "//common:drivers/thermal/thermal_thresholds.h",
         "//common:drivers/tty/hvc/hvc_console.h",
         "//common:drivers/ufs/host/ufshcd-pltfrm.h",
         "//common:drivers/usb/dwc3/core.h",
@@ -244,8 +256,6 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
-define_canoe()
-
 define_sun()
 
 define_sun_tuivm()
@@ -254,13 +264,13 @@ define_sun_oemvm()
 
 define_sun_vms()
 
+define_canoe()
+
 define_canoe_tuivm()
 
 define_canoe_oemvm()
 
 define_canoe_vms()
-
-define_vienna()
 
 define_art()
 
