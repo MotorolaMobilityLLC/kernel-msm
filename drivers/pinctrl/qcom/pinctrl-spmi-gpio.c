@@ -1314,7 +1314,7 @@ static struct platform_driver pmic_gpio_driver = {
 		   .pm = pm_ptr(&pmic_gpio_pm_ops),
 	},
 	.probe	= pmic_gpio_probe,
-	.remove_new = pmic_gpio_remove,
+	.remove = pmic_gpio_remove,
 };
 
 module_platform_driver(pmic_gpio_driver);

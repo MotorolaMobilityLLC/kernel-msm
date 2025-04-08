@@ -1037,5 +1037,5 @@ static struct platform_driver msm_minidump_driver = {
 module_platform_driver(msm_minidump_driver);
 
 MODULE_DESCRIPTION("MSM Mini Dump Driver");
-MODULE_IMPORT_NS(MINIDUMP);
+MODULE_IMPORT_NS("MINIDUMP");
 MODULE_LICENSE("GPL");
