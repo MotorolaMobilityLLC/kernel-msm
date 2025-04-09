@@ -20,4 +20,5 @@ art_perf_config = {
     "CONFIG_PINCTRL_MSM": "m",
     "CONFIG_QCOM_SCM": "m",
     "CONFIG_QCOM_TZMEM": "m",
+    "CONFIG_SM_GCC_ART": "m",
 }
