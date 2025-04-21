@@ -79,5 +79,6 @@ def define_typical_16k_android_build(
             } | consolidate_kwargs,
         },
         dtb_target = name,
+        page_size = "16k",
         **kwargs
     )

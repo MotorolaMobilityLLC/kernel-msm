@@ -63,6 +63,7 @@ def define_single_android_build(
         variant,
         config_fragment,
         base_kernel,
+        page_size,
         build_img_opts = None,
         dtb_target = None,
         ddk_config_deps = None,
@@ -94,6 +95,7 @@ def define_single_android_build(
         dtb_list, dtbo_list = define_qcom_dtbs(
             stem = stem,
             target = dtb_target,
+            page_size = page_size,
             defconfig = "//common:arch/arm64/configs/gki_defconfig",
             cmdline = build_img_opts.kernel_vendor_cmdline_extras if build_img_opts else [""],
         )
@@ -310,11 +312,13 @@ def define_single_android_build(
 def define_android_build(
         name,
         configs,
+        page_size,
         **kwargs):
     for (variant, options) in configs.items():
         define_single_android_build(
             name = name,
             variant = variant,
+            page_size = page_size,
             **(options | kwargs)
         )
 
@@ -377,5 +381,6 @@ def define_typical_android_build(
             } | consolidate_kwargs,
         },
         dtb_target = name,
+        page_size = "4k",
         **kwargs
     )

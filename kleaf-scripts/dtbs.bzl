@@ -33,6 +33,7 @@ def define_qcom_dtb_setup():
 def define_qcom_dtbs(
         stem,
         target,
+        page_size,
         defconfig,
         cmdline = [""]):
     """Build a the dtbs for a target/variant.
@@ -79,6 +80,7 @@ def define_qcom_dtbs(
         kconfig_ext = ":kconfig.msm.generated",
         makefile = "//common:Makefile",
         defconfig = defconfig,
+        page_size = page_size,
         post_defconfig_fragments = [
             ":{}_merged_defconfig".format(stem),
         ],
