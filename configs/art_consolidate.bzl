@@ -6,6 +6,7 @@ art_consolidate_config = {
     "CONFIG_DEBUG_SPINLOCK": "y",
     "CONFIG_DETECT_HUNG_TASK": "y",
     "CONFIG_LKDTM": "m",
+    "CONFIG_MHI_BUS_DEBUG": "y",
     "CONFIG_PAGE_OWNER": "y",
     "CONFIG_RUNTIME_TESTING_MENU": "y",
 }
