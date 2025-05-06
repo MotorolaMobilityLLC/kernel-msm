@@ -16,4 +16,8 @@ art_perf_config = {
     "CONFIG_REGULATOR_PROXY_CONSUMER": "m",
     "CONFIG_REGULATOR_QTI_FIXED_VOLTAGE": "m",
     "CONFIG_REGULATOR_STUB": "m",
+    "CONFIG_PINCTRL_ART": "m",
+    "CONFIG_PINCTRL_MSM": "m",
+    "CONFIG_QCOM_SCM": "m",
+    "CONFIG_QCOM_TZMEM": "m",
 }
