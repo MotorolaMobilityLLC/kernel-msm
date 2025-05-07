@@ -496,6 +496,7 @@ static int arm_lpae_init_pte(struct arm_lpae_io_pgtable *data,
 	for (i = 0; i < num_entries; i++)
 		if (ptep[i] & ARM_LPAE_PTE_VALID) {
 			/* We require an unmap first */
+			pr_err("WARNING: IOVA probably mapped already by previous call\n");
 			WARN(!selftest_running, "Bad pte: 0x%llx at IOVA: 0x%llx Lvl: %d\n",
 					ptep[i], iova + i * ARM_LPAE_BLOCK_SIZE(lvl, data), lvl);
 			return -EEXIST;
