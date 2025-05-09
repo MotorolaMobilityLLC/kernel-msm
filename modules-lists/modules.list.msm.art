@@ -105,3 +105,6 @@ sdhci-msm.ko
 bcl_pmic5.ko
 arm_smmu_pmu.ko
 deferred-free-helper.ko
+dwc3-msm.ko
+phy-generic.ko
+phy-qcom-emu.ko
