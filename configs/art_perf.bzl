@@ -74,6 +74,7 @@ art_perf_config = {
     "CONFIG_REGULATOR_STUB": "m",
     "CONFIG_SCSI_UFS_QCOM": "m",
     "CONFIG_SHOW_SUSPEND_EPOCH": "m",
+    "CONFIG_SM_CAMCC_ART": "m",
     "CONFIG_SM_GCC_ART": "m",
     "CONFIG_SM_TCSRCC_ART": "m",
     "CONFIG_STM": "m",
