@@ -248,6 +248,15 @@ config SM_CAMCC_ART
 	  Say Y if you want to support camera devices and functionality such as
 	  capturing pictures.
 
+config SM_CAMBISTMCLKCC_ART
+	tristate "ART CAMBISTMCLK Clock Controller"
+	depends on SM_GCC_ART
+	help
+	  Support for the CAMBISTMCLK clock controller on Qualcomm Technologies,
+	  Inc Art devices.
+	  Say Y if you want to support camera devices for a better low-latency
+	  clock.
+
 config SM_GPUCC_6115
 	tristate "SM6115 Graphics Clock Controller"
 	select SM_GCC_6115
