@@ -447,7 +447,7 @@ static int eva_cc_tuna_probe(struct platform_device *pdev)
 	regmap_update_bits(regmap, 0x8074, dly_accu_mask, dly_accu_val);
 	regmap_update_bits(regmap, 0x8040, dly_accu_mask, dly_accu_val);
 
-	ret = qcom_cc_really_probe(pdev, &eva_cc_tuna_desc, regmap);
+	ret = qcom_cc_really_probe(&pdev->dev, &eva_cc_tuna_desc, regmap);
 	if (ret) {
 		dev_err(&pdev->dev, "Failed to register EVA CC clocks\n");
 		return ret;
