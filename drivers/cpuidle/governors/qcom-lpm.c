@@ -3,7 +3,7 @@
  * Copyright (C) 2006-2007 Adam Belay <abelay@novell.com>
  * Copyright (C) 2009 Intel Corporation
  * Copyright (c) 2012-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2025, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/cpu.h>
@@ -746,8 +746,10 @@ static int lpm_enable_device(struct cpuidle_driver *drv,
 	int ret;
 
 	spin_lock_init(&cpu_gov->lock);
-	hrtimer_init(cpu_histtimer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	hrtimer_init(cpu_biastimer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+	hrtimer_setup(cpu_histtimer, histtimer_fn, CLOCK_MONOTONIC,
+		      HRTIMER_MODE_REL);
+	hrtimer_setup(cpu_biastimer, biastimer_fn, CLOCK_MONOTONIC,
+		      HRTIMER_MODE_REL);
 	if (!traces_registered) {
 		ret = register_trace_ipi_raise(ipi_raise, NULL);
 		if (ret)
