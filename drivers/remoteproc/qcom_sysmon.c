@@ -533,7 +533,7 @@ static inline void send_event(struct qcom_sysmon *sysmon, struct qcom_sysmon *so
 	else if (sysmon->ept)
 		sysmon_send_event(sysmon, source);
 
-	del_timer_sync(&source->timeout_data.timer);
+	timer_delete_sync(&source->timeout_data.timer);
 }
 
 static int sysmon_prepare(struct rproc_subdev *subdev)
@@ -625,7 +625,7 @@ static void sysmon_stop(struct rproc_subdev *subdev, bool crashed)
 	else if (sysmon->ept)
 		sysmon->shutdown_acked = sysmon_request_shutdown(sysmon);
 
-	del_timer_sync(&sysmon->timeout_data.timer);
+	timer_delete_sync(&sysmon->timeout_data.timer);
 }
 
 static void sysmon_unprepare(struct rproc_subdev *subdev)
