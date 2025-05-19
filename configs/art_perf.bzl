@@ -18,6 +18,7 @@ art_perf_config = {
     "CONFIG_NOP_USB_XCEIV": "m",
     "CONFIG_PINCTRL_ART": "m",
     "CONFIG_PINCTRL_MSM": "m",
+    "CONFIG_POWER_RESET_QCOM_DOWNLOAD_MODE": "m",
     "CONFIG_QCOM_COMMAND_DB": "m",
     "CONFIG_QCOM_CRM_V2": "m",
     "CONFIG_QCOM_IOMMU_DEBUG": "m",
