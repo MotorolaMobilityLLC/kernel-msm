@@ -42,7 +42,21 @@ def define_common_android_rules():
         ],
     )
 
-    define_consolidated_kernel()
+    define_consolidated_kernel(name = "kernel_aarch64_consolidate", page_size = "4k")
+
+    define_consolidated_kernel(name = "kernel_aarch64_consolidate_16k", page_size = "16k")
+
+def define_typical_abl(
+        msm_target,
+        variant):
+    stem = "{}_{}".format(msm_target, variant)
+
+    native.alias(
+        name = "{}_abl".format(stem),
+        actual = "//bootable/bootloader/edk2:{}_abl".format(stem),
+    )
+
+    define_abl_dist(stem, msm_target, variant)
 
 def define_single_android_build(
         name,
@@ -86,11 +100,6 @@ def define_single_android_build(
     else:
         dtb_list = None
         dtbo_list = None
-
-    native.alias(
-        name = "{}_abl".format(stem),
-        actual = "//bootable/bootloader/edk2:{}_abl".format(stem),
-    )
 
     kernel_build_config(
         name = "{}_build_config".format(stem),
@@ -293,8 +302,6 @@ def define_single_android_build(
             "**/*": "644",
         },
     )
-
-    define_abl_dist(stem, name, variant)
 
     define_dtc_dist(stem, name, variant)
 

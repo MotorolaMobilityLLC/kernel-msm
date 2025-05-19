@@ -11,7 +11,7 @@ load(
 )
 load("//common:modules.bzl", "get_gki_modules_list", "get_kunit_modules_list")
 
-def define_consolidated_kernel(name = "kernel_aarch64_consolidate"):
+def define_consolidated_kernel(name, page_size):
     # mostly copied from build/kleaf/common_kernels.bzl:_define_common_kernel().
     # Kept what I could, dropped what I couldn't keep or doesn't make sense,
     # specifically ABI monitoring.
@@ -36,6 +36,7 @@ def define_consolidated_kernel(name = "kernel_aarch64_consolidate"):
         pre_defconfig_fragments = [":arch/arm64/configs/consolidate.fragment"],
         # TODO: make this True to align with gki kernel
         strip_modules = False,
+        page_size = page_size,
         module_implicit_outs = get_gki_modules_list("arm64") + get_kunit_modules_list("arm64"),
         collect_unstripped_modules = True,
         keep_module_symvers = True,
