@@ -3,7 +3,7 @@ load(":configs/canoe_consolidate.bzl", "canoe_consolidate_config")
 load(":configs/canoe_perf.bzl", "canoe_perf_config")
 load(":configs/canoe_tuivm.bzl", "canoe_tuivm_config")
 load(":configs/canoe_tuivm_debug.bzl", "canoe_tuivm_debug_config")
-load(":kleaf-scripts/android_build.bzl", "define_typical_android_build")
+load(":kleaf-scripts/android_build.bzl", "define_typical_abl", "define_typical_android_build")
 load(":kleaf-scripts/image_opts.bzl", "boot_image_opts")
 load(":kleaf-scripts/vm_build.bzl", "define_typical_vm_build")
 load(":target_variants.bzl", "la_variants")
@@ -50,6 +50,7 @@ def define_canoe():
                 board_kernel_cmdline_extras = board_kernel_cmdline_extras,
                 board_bootconfig_extras = board_bootconfig_extras,
             )
+        define_typical_abl(target_name, variant)
 
     define_typical_android_build(
         name = "canoe",
