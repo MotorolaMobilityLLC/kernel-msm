@@ -80,14 +80,12 @@ struct ucsi_dev {
 	struct dentry			*debugfs_dir;
 	struct completion		read_ack;
 	struct completion		write_ack;
-	struct completion		sync_write_ack;
 	struct mutex			read_lock;
 	struct mutex			write_lock;
 	struct mutex			state_lock;
 	struct ucsi_read_buf_resp_msg	rx_buf;
 	struct ucsi_write_buf_req_msg	tx_buf;
 	u16				ucsi_version;
-	unsigned long			flags;
 	atomic_t			rx_valid;
 	struct work_struct		setup_work;
 	struct work_struct		unregister_work;
@@ -241,9 +239,7 @@ static int handle_ucsi_write_ack(struct ucsi_dev *udev, void *data, size_t len)
 static int handle_ucsi_notify(struct ucsi_dev *udev, void *data, size_t len)
 {
 	struct ucsi_notify_ind_msg *msg_ptr;
-	struct ucsi_connector *con;
 	u32 cci;
-	u8 con_num;
 
 	if (len != sizeof(*msg_ptr)) {
 		pr_err("Incorrect received length %zu expected %zu\n", len,
@@ -268,22 +264,7 @@ static int handle_ucsi_notify(struct ucsi_dev *udev, void *data, size_t len)
 	cci = msg_ptr->notification;
 	ucsi_log(udev, "notify:", UCSI_CCI, (u8 *)&cci, sizeof(cci));
 
-	if (test_bit(CMD_PENDING, &udev->flags) &&
-		cci & (UCSI_CCI_ACK_COMPLETE | UCSI_CCI_COMMAND_COMPLETE)) {
-		pr_debug("received ack\n");
-		complete(&udev->sync_write_ack);
-	}
-
-	con_num = UCSI_CCI_CONNECTOR(cci);
-	pr_debug("con_num: %u num_connectors: %u\n", con_num,
-		udev->ucsi->cap.num_connectors);
-
-	if (con_num && con_num <= udev->ucsi->cap.num_connectors &&
-		udev->ucsi->connector) {
-		con = &udev->ucsi->connector[con_num - 1];
-		if (con && con->ucsi)
-			ucsi_connector_change(udev->ucsi, con_num);
-	}
+	ucsi_notify_common(udev->ucsi, cci);
 	mutex_unlock(&udev->state_lock);
 
 	return 0;
@@ -338,7 +319,7 @@ static bool validate_ucsi_msg(struct ucsi_dev *udev, unsigned int offset,
 }
 
 static int ucsi_qti_glink_write(struct ucsi_dev *udev, unsigned int offset,
-			       const void *val, size_t val_len, bool sync)
+			       const void *val, size_t val_len)
 {
 	struct ucsi_write_buf_req_msg *ucsi_buf;
 	size_t tx_len;
@@ -347,8 +328,7 @@ static int ucsi_qti_glink_write(struct ucsi_dev *udev, unsigned int offset,
 	if (!validate_ucsi_msg(udev, offset, val_len))
 		return -EINVAL;
 
-	ucsi_log(udev, sync ? "sync_write:" : "async_write:", offset,
-			(u8 *)val, val_len);
+	ucsi_log(udev, "write:", offset, (u8 *)val, val_len);
 
 	if (atomic_read(&udev->state) == PMIC_GLINK_STATE_DOWN)
 		return 0;
@@ -362,13 +342,7 @@ static int ucsi_qti_glink_write(struct ucsi_dev *udev, unsigned int offset,
 	memcpy(&ucsi_buf->buf[offset], val, val_len);
 	tx_len = ucsi_get_max_len(udev, true);
 
-	pr_debug("%s write\n", sync ? "sync" : "async");
 	reinit_completion(&udev->write_ack);
-
-	if (sync) {
-		set_bit(CMD_PENDING, &udev->flags);
-		reinit_completion(&udev->sync_write_ack);
-	}
 
 	rc = pmic_glink_write(udev->client, ucsi_buf, tx_len);
 	if (rc < 0) {
@@ -386,22 +360,7 @@ static int ucsi_qti_glink_write(struct ucsi_dev *udev, unsigned int offset,
 		rc = 0;
 	}
 
-	if (sync) {
-		rc = wait_for_completion_timeout(&udev->sync_write_ack,
-					msecs_to_jiffies(UCSI_WAIT_TIME_MS));
-		if (!rc) {
-			pr_err("timed out for sync_write_ack\n");
-			rc = -ETIMEDOUT;
-			goto out;
-		} else {
-			rc = 0;
-		}
-	}
-
 out:
-	if (sync)
-		clear_bit(CMD_PENDING, &udev->flags);
-
 	mutex_unlock(&udev->write_lock);
 	return rc;
 }
@@ -411,16 +370,7 @@ static int ucsi_qti_async_control(struct ucsi *ucsi, u64 command)
 	struct ucsi_dev *udev = ucsi_get_drvdata(ucsi);
 
 	return ucsi_qti_glink_write(udev, UCSI_CONTROL, &command,
-				sizeof(command), false);
-}
-
-
-static int ucsi_qti_sync_control(struct ucsi *ucsi, u64 command)
-{
-	struct ucsi_dev *udev = ucsi_get_drvdata(ucsi);
-
-	return ucsi_qti_glink_write(udev, UCSI_CONTROL, &command,
-				sizeof(command), true);
+				sizeof(command));
 }
 
 static int ucsi_qti_read(struct ucsi_dev *udev, unsigned int offset,
@@ -502,7 +452,7 @@ static const struct ucsi_operations ucsi_qti_ops = {
 	.read_cci = ucsi_qti_read_cci,
 	.poll_cci = ucsi_qti_read_cci,
 	.read_message_in = ucsi_qti_read_message_in,
-	.sync_control = ucsi_qti_sync_control,
+	.sync_control = ucsi_sync_control_common,
 	.async_control = ucsi_qti_async_control,
 };
 
@@ -608,7 +558,6 @@ static int ucsi_probe(struct platform_device *pdev)
 	mutex_init(&udev->state_lock);
 	init_completion(&udev->read_ack);
 	init_completion(&udev->write_ack);
-	init_completion(&udev->sync_write_ack);
 	atomic_set(&udev->rx_valid, 0);
 	atomic_set(&udev->state, PMIC_GLINK_STATE_UP);
 
