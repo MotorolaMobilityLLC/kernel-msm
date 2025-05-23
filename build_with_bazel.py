@@ -12,6 +12,7 @@ import sys
 import subprocess
 
 HOST_TARGETS = ["dtc", "host"]
+PHONY_TARGETS = ["16k"]
 DEFAULT_SKIP_LIST = []
 MSM_EXTENSIONS = "build/msm_kernel_extensions.bzl"
 ABL_EXTENSIONS = "build/abl_extensions.bzl"
@@ -137,18 +138,18 @@ class BazelBuilder:
                     sys.exit(1)
 
                 skip_list_re = [
-                    re.compile(r"//{}:{}_.*_{}_dist".format(self.kernel_dir, t, s))
+                    re.compile(r"//{}:{}[^-]*_.*_{}_dist".format(self.kernel_dir, t, s))
                     for s in self.skip_list
                 ]
-                query = 'filter("{}_.*_dist$", attr(generator_function, define_{}, {}/...))'.format(
+                query = 'filter("{}[^-]*_.*_dist$", attr(generator_function, define_{}, {}/...))'.format(
                     t, t.replace("-", "_"), self.kernel_dir
                 )
             else:
                 skip_list_re = [
-                    re.compile(r"//{}:{}_{}_{}_dist".format(self.kernel_dir, t, v, s))
+                    re.compile(r"//{}:{}[^-]*_{}_{}_dist".format(self.kernel_dir, t, v, s))
                     for s in self.skip_list
                 ]
-                query = 'filter("{}_{}(.*_dist)?$", attr(generator_function, define_{}, {}/...))'.format(
+                query = 'filter("{}[^-]*_{}.*_dist$", attr(generator_function, define_{}, {}/...))'.format(
                     t, v, t.replace("-", "_"), self.kernel_dir
                 )
 
@@ -188,7 +189,7 @@ class BazelBuilder:
 
                 if v == "ALL":
                     real_variant = re.search(
-                        r"//{}:{}_([^_]+)_".format(self.kernel_dir, t), label
+                        r"//{}:[^_]*_([^_]+)_".format(self.kernel_dir), label
                     ).group(1)
                 else:
                     real_variant = v
@@ -345,6 +346,12 @@ class BazelBuilder:
                     for h in HOST_TARGETS
             ):
                 out_dir = target.get_out_dir("host")
+            elif any(
+                re.match(r"//{}:.*{}.*_dist".format(self.kernel_dir, t), target.bazel_label)
+                for t in PHONY_TARGETS
+            ):
+                out_dir = target.get_out_dir() + "16k"
+                out_dir = os.path.join(out_dir, "dist")
             else:
                 out_dir = target.get_out_dir("dist")
             self.bazel(

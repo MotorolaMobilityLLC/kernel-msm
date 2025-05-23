@@ -60,6 +60,7 @@ def define_single_vm_build(
         define_qcom_dtbs(
             stem = name,
             target = dtb_target,
+            page_size = "4k",
             defconfig = "//soc-repo:arch/arm64/configs/generic_vm_defconfig",
         )
 

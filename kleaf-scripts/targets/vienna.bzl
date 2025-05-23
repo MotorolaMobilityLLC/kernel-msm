@@ -1,6 +1,6 @@
 load(":configs/vienna_consolidate.bzl", "vienna_consolidate_config")
 load(":configs/vienna_perf.bzl", "vienna_perf_config")
-load(":kleaf-scripts/android_build.bzl", "define_typical_android_build")
+load(":kleaf-scripts/android_build.bzl", "define_typical_abl", "define_typical_android_build")
 load(":kleaf-scripts/image_opts.bzl", "boot_image_opts")
 load(":target_variants.bzl", "la_variants")
 
@@ -45,6 +45,7 @@ def define_vienna():
                 board_kernel_cmdline_extras = board_kernel_cmdline_extras,
                 board_bootconfig_extras = board_bootconfig_extras,
             )
+        define_typical_abl(target_name, variant)
 
     define_typical_android_build(
         name = "vienna",

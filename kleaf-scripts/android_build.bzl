@@ -42,13 +42,28 @@ def define_common_android_rules():
         ],
     )
 
-    define_consolidated_kernel()
+    define_consolidated_kernel(name = "kernel_aarch64_consolidate", page_size = "4k")
+
+    define_consolidated_kernel(name = "kernel_aarch64_consolidate_16k", page_size = "16k")
+
+def define_typical_abl(
+        msm_target,
+        variant):
+    stem = "{}_{}".format(msm_target, variant)
+
+    native.alias(
+        name = "{}_abl".format(stem),
+        actual = "//bootable/bootloader/edk2:{}_abl".format(stem),
+    )
+
+    define_abl_dist(stem, msm_target, variant)
 
 def define_single_android_build(
         name,
         variant,
         config_fragment,
         base_kernel,
+        page_size,
         build_img_opts = None,
         dtb_target = None,
         ddk_config_deps = None,
@@ -80,17 +95,13 @@ def define_single_android_build(
         dtb_list, dtbo_list = define_qcom_dtbs(
             stem = stem,
             target = dtb_target,
+            page_size = page_size,
             defconfig = "//common:arch/arm64/configs/gki_defconfig",
             cmdline = build_img_opts.kernel_vendor_cmdline_extras if build_img_opts else [""],
         )
     else:
         dtb_list = None
         dtbo_list = None
-
-    native.alias(
-        name = "{}_abl".format(stem),
-        actual = "//bootable/bootloader/edk2:{}_abl".format(stem),
-    )
 
     kernel_build_config(
         name = "{}_build_config".format(stem),
@@ -294,8 +305,6 @@ def define_single_android_build(
         },
     )
 
-    define_abl_dist(stem, name, variant)
-
     define_dtc_dist(stem, name, variant)
 
     define_extras(stem, kbuild_config = base_kernel)
@@ -303,11 +312,13 @@ def define_single_android_build(
 def define_android_build(
         name,
         configs,
+        page_size,
         **kwargs):
     for (variant, options) in configs.items():
         define_single_android_build(
             name = name,
             variant = variant,
+            page_size = page_size,
             **(options | kwargs)
         )
 
@@ -370,5 +381,6 @@ def define_typical_android_build(
             } | consolidate_kwargs,
         },
         dtb_target = name,
+        page_size = "4k",
         **kwargs
     )

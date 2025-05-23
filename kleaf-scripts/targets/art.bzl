@@ -3,7 +3,8 @@ load(":configs/art_consolidate.bzl", "art_consolidate_config")
 load(":configs/art_perf.bzl", "art_perf_config")
 load(":configs/art_tuivm.bzl", "art_tuivm_config")
 load(":configs/art_tuivm_debug.bzl", "art_tuivm_debug_config")
-load(":kleaf-scripts/android_build.bzl", "define_typical_android_build")
+load(":kleaf-scripts/android_16k_build.bzl", "define_16k_abl_alias", "define_16k_alias", "define_typical_16k_android_build")
+load(":kleaf-scripts/android_build.bzl", "define_typical_abl", "define_typical_android_build")
 load(":kleaf-scripts/image_opts.bzl", "boot_image_opts")
 load(":kleaf-scripts/vm_build.bzl", "define_typical_vm_build")
 load(":target_variants.bzl", "la_variants")
@@ -50,6 +51,8 @@ def define_art():
                 board_kernel_cmdline_extras = board_kernel_cmdline_extras,
                 board_bootconfig_extras = board_bootconfig_extras,
             )
+        define_typical_abl(target_name, variant)
+        define_16k_abl_alias(target_name, variant)
 
     define_typical_android_build(
         name = "art",
@@ -63,6 +66,16 @@ def define_art():
         perf_kwargs = {
             "config_path": "configs/art_perf.bzl",
         },
+    )
+
+    define_16k_alias(target_name)
+
+    define_typical_16k_android_build(
+        name = "art16k",
+        consolidate_config = art_perf_config | art_consolidate_config,
+        perf_config = art_perf_config,
+        consolidate_build_img_opts = consolidate_build_img_opts,
+        perf_build_img_opts = perf_build_img_opts,
     )
 
 def define_art_tuivm():
