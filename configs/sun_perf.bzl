@@ -353,6 +353,6 @@ sun_perf_config = {
     "CONFIG_WFX": "n",
     "CONFIG_WILC1000_SDIO": "n",
     "CONFIG_WILC1000_SPI": "n",
-    "CONFIG_ZRAM": "m",
-    "CONFIG_ZSMALLOC": "m",
+#    "CONFIG_ZRAM": "m",
+#    "CONFIG_ZSMALLOC": "m",
 }
