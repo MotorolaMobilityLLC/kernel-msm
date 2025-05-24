@@ -708,7 +708,7 @@ static inline void notify_ssr_clients(struct qcom_rproc_ssr *ssr, struct qcom_ss
 	timeout = jiffies + msecs_to_jiffies(SSR_NOTIF_TIMEOUT);
 	mod_timer(&ssr->timer, timeout);
 	srcu_notifier_call_chain(&ssr->info->notifier_list, ssr->notification, data);
-	del_timer_sync(&ssr->timer);
+	timer_delete_sync(&ssr->timer);
 }
 
 static int ssr_notify_prepare(struct rproc_subdev *subdev)

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/bitmap.h>
@@ -3918,7 +3918,7 @@ static void msm_geni_serial_shutdown(struct uart_port *uport)
 
 	/* Stop the console before stopping the current tx */
 	if (uart_console(uport)) {
-		console_stop(uport->cons);
+		console_suspend(uport->cons);
 		disable_irq(uport->irq);
 	} else {
 		if (!msm_port->ioctl_count)

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 #define pr_fmt(fmt)	"qti-flash: %s: " fmt, __func__
 
@@ -1522,10 +1522,10 @@ static int register_switch_device(struct qti_flash_led *led,
 
 	snode->on_time_ms = 0;
 	snode->off_time_ms = 0;
-	hrtimer_init(&snode->on_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	hrtimer_init(&snode->off_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	snode->on_timer.function = on_timer_function;
-	snode->off_timer.function = off_timer_function;
+	hrtimer_setup(&snode->on_timer, on_timer_function, CLOCK_MONOTONIC,
+		      HRTIMER_MODE_REL);
+	hrtimer_setup(&snode->off_timer, off_timer_function, CLOCK_MONOTONIC,
+		      HRTIMER_MODE_REL);
 
 	snode->led = led;
 	snode->cdev.brightness_set = qti_flash_led_switch_brightness_set;

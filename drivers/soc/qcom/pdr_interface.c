@@ -304,7 +304,7 @@ static void pdr_indack_work(struct work_struct *work)
 		timeout = jiffies + msecs_to_jiffies(PDR_IND_NOTIF_TIMEOUT);
 		mod_timer(&ind->timer, timeout);
 		pdr->status(pds->state, pds->service_path, pdr->priv);
-		del_timer_sync(&ind->timer);
+		timer_delete_sync(&ind->timer);
 		mutex_unlock(&pdr->status_lock);
 
 		/* Ack the indication after clients release the PD resources */

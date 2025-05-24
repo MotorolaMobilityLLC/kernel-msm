@@ -141,6 +141,7 @@ arch/arm64/include/asm/processor.h
 arch/arm64/include/asm/ptdump.h
 arch/arm64/include/asm/ptrace.h
 arch/arm64/include/asm/pvclock-abi.h
+arch/arm64/include/asm/rqspinlock.h
 arch/arm64/include/asm/rsi.h
 arch/arm64/include/asm/rsi_cmds.h
 arch/arm64/include/asm/rsi_smc.h
@@ -561,7 +562,6 @@ crypto/chacha20poly1305.c
 crypto/chacha_generic.c
 crypto/cipher.c
 crypto/cmac.c
-crypto/compress.c
 crypto/compress.h
 crypto/crypto_engine.c
 crypto/crypto_null.c
@@ -583,6 +583,7 @@ crypto/ghash-generic.c
 crypto/hash.h
 crypto/hash_info.c
 crypto/hctr2.c
+crypto/hkdf.c
 crypto/hmac.c
 crypto/internal.h
 crypto/jitterentropy-kcapi.c
@@ -976,7 +977,6 @@ drivers/gpu/drm/drm_dumb_buffers.c
 drivers/gpu/drm/drm_edid.c
 drivers/gpu/drm/drm_eld.c
 drivers/gpu/drm/drm_encoder.c
-drivers/gpu/drm/drm_encoder_slave.c
 drivers/gpu/drm/drm_file.c
 drivers/gpu/drm/drm_flip_work.c
 drivers/gpu/drm/drm_format_helper.c
@@ -1020,6 +1020,7 @@ drivers/gpu/drm/drm_vblank.c
 drivers/gpu/drm/drm_vblank_work.c
 drivers/gpu/drm/drm_vma_manager.c
 drivers/gpu/drm/drm_writeback.c
+drivers/gpu/drm/ttm/ttm_backup.c
 drivers/gpu/drm/ttm/ttm_bo.c
 drivers/gpu/drm/ttm/ttm_bo_util.c
 drivers/gpu/drm/ttm/ttm_bo_vm.c
@@ -1093,6 +1094,7 @@ drivers/hid/hid-wiimote.h
 drivers/hid/hidraw.c
 drivers/hid/uhid.c
 drivers/hid/usbhid/hid-core.c
+drivers/hid/usbhid/hid-pidff.h
 drivers/hid/usbhid/hiddev.c
 drivers/hid/usbhid/usbhid.h
 drivers/hid/wacom.h
@@ -1365,11 +1367,16 @@ drivers/net/phy/mdio_bus.c
 drivers/net/phy/mdio_device.c
 drivers/net/phy/mdio_devres.c
 drivers/net/phy/phy-c45.c
+drivers/net/phy/phy-caps.h
 drivers/net/phy/phy-core.c
 drivers/net/phy/phy.c
+drivers/net/phy/phy_caps.c
 drivers/net/phy/phy_device.c
 drivers/net/phy/phy_led_triggers.c
 drivers/net/phy/phy_link_topology.c
+drivers/net/phy/phy_package.c
+drivers/net/phy/phylib-internal.h
+drivers/net/phy/phylib.h
 drivers/net/phy/phylink.c
 drivers/net/phy/sfp.h
 drivers/net/phy/stubs.c
@@ -1384,6 +1391,7 @@ drivers/net/ppp/pppox.c
 drivers/net/ppp/pptp.c
 drivers/net/slip/slhc.c
 drivers/net/tun.c
+drivers/net/tun_vnet.h
 drivers/net/usb/aqc111.c
 drivers/net/usb/aqc111.h
 drivers/net/usb/asix.h
@@ -1564,6 +1572,11 @@ drivers/pinctrl/pinctrl-utils.c
 drivers/pinctrl/pinctrl-utils.h
 drivers/pinctrl/pinmux.c
 drivers/pinctrl/pinmux.h
+drivers/pinctrl/sunxi/pinctrl-sun55i-a523-r.c
+drivers/pinctrl/sunxi/pinctrl-sun55i-a523.c
+drivers/pinctrl/sunxi/pinctrl-sunxi-dt.c
+drivers/pinctrl/sunxi/pinctrl-sunxi.c
+drivers/pinctrl/sunxi/pinctrl-sunxi.h
 drivers/pmdomain/arm/scmi_perf_domain.c
 drivers/pmdomain/core.c
 drivers/pmdomain/governor.c
@@ -2520,6 +2533,7 @@ include/asm-generic/qrwlock_types.h
 include/asm-generic/qspinlock.h
 include/asm-generic/qspinlock_types.h
 include/asm-generic/resource.h
+include/asm-generic/rqspinlock.h
 include/asm-generic/rwonce.h
 include/asm-generic/seccomp.h
 include/asm-generic/sections.h
@@ -2564,6 +2578,7 @@ include/crypto/gf128mul.h
 include/crypto/ghash.h
 include/crypto/hash.h
 include/crypto/hash_info.h
+include/crypto/hkdf.h
 include/crypto/hmac.h
 include/crypto/internal/acompress.h
 include/crypto/internal/aead.h
@@ -2630,7 +2645,6 @@ include/drm/drm_drv.h
 include/drm/drm_edid.h
 include/drm/drm_eld.h
 include/drm/drm_encoder.h
-include/drm/drm_encoder_slave.h
 include/drm/drm_exec.h
 include/drm/drm_file.h
 include/drm/drm_flip_work.h
@@ -2675,6 +2689,7 @@ include/drm/drm_vblank.h
 include/drm/drm_vblank_work.h
 include/drm/drm_vma_manager.h
 include/drm/drm_writeback.h
+include/drm/ttm/ttm_backup.h
 include/drm/ttm/ttm_bo.h
 include/drm/ttm/ttm_caching.h
 include/drm/ttm/ttm_device.h
@@ -2698,6 +2713,7 @@ include/dt-bindings/interconnect/qcom,icc.h
 include/dt-bindings/interrupt-controller/arm-gic.h
 include/dt-bindings/interrupt-controller/irq.h
 include/dt-bindings/leds/common.h
+include/dt-bindings/pinctrl/sun4i-a10.h
 include/dt-bindings/pwm/pwm.h
 include/dt-bindings/spmi/spmi.h
 include/keys/asymmetric-parser.h
@@ -2739,7 +2755,6 @@ include/linux/align.h
 include/linux/alloc_tag.h
 include/linux/amba/bus.h
 include/linux/amba/serial.h
-include/linux/android_kabi.h
 include/linux/android_vendor.h
 include/linux/anon_inodes.h
 include/linux/aperture.h
@@ -3042,6 +3057,7 @@ include/linux/fsnotify_backend.h
 include/linux/fsverity.h
 include/linux/ftrace.h
 include/linux/ftrace_irq.h
+include/linux/ftrace_regs.h
 include/linux/futex.h
 include/linux/fwnode.h
 include/linux/fwnode_mdio.h
@@ -3168,6 +3184,7 @@ include/linux/iomap.h
 include/linux/iommu-dma.h
 include/linux/iommu-helper.h
 include/linux/iommu.h
+include/linux/iommufd.h
 include/linux/iopoll.h
 include/linux/ioport.h
 include/linux/ioprio.h
@@ -3499,6 +3516,7 @@ include/linux/pci-p2pdma.h
 include/linux/pci.h
 include/linux/pci_hotplug.h
 include/linux/pci_ids.h
+include/linux/pcie-dwc.h
 include/linux/pe.h
 include/linux/percpu-defs.h
 include/linux/percpu-refcount.h
@@ -3832,7 +3850,6 @@ include/linux/swait.h
 include/linux/swait_api.h
 include/linux/swap.h
 include/linux/swap_cgroup.h
-include/linux/swap_slots.h
 include/linux/swapfile.h
 include/linux/swapops.h
 include/linux/swiotlb.h
@@ -4178,6 +4195,8 @@ include/net/net_debug.h
 include/net/net_namespace.h
 include/net/net_ratelimit.h
 include/net/net_trackers.h
+include/net/netdev_lock.h
+include/net/netdev_netlink.h
 include/net/netdev_queues.h
 include/net/netdev_rx_queue.h
 include/net/netevent.h
@@ -4250,6 +4269,7 @@ include/net/nfc/nfc.h
 include/net/nl802154.h
 include/net/p8022.h
 include/net/page_pool/helpers.h
+include/net/page_pool/memory_provider.h
 include/net/page_pool/types.h
 include/net/phonet/phonet.h
 include/net/ping.h
@@ -5156,6 +5176,8 @@ io_uring/waitid.c
 io_uring/waitid.h
 io_uring/xattr.c
 io_uring/xattr.h
+io_uring/zcrx.c
+io_uring/zcrx.h
 kernel/async.c
 kernel/audit.c
 kernel/audit.h
@@ -5216,6 +5238,8 @@ kernel/bpf/range_tree.h
 kernel/bpf/relo_core.c
 kernel/bpf/reuseport_array.c
 kernel/bpf/ringbuf.c
+kernel/bpf/rqspinlock.c
+kernel/bpf/rqspinlock.h
 kernel/bpf/stackmap.c
 kernel/bpf/syscall.c
 kernel/bpf/sysfs_btf.c
@@ -5317,6 +5341,7 @@ kernel/locking/osq_lock.c
 kernel/locking/percpu-rwsem.c
 kernel/locking/qrwlock.c
 kernel/locking/qspinlock.c
+kernel/locking/qspinlock.h
 kernel/locking/qspinlock_stat.h
 kernel/locking/rtmutex.c
 kernel/locking/rtmutex_api.c
@@ -5679,6 +5704,7 @@ lib/lz4/lz4_decompress.c
 lib/lz4/lz4defs.h
 lib/lz4/lz4hc_compress.c
 lib/lzo/lzo1x_compress.c
+lib/lzo/lzo1x_compress_safe.c
 lib/lzo/lzo1x_decompress_safe.c
 lib/lzo/lzodefs.h
 lib/maple_tree.c
@@ -5787,6 +5813,8 @@ lib/zlib_inflate/inftrees.c
 lib/zlib_inflate/inftrees.h
 lib/zlib_inflate/infutil.c
 lib/zlib_inflate/infutil.h
+lib/zstd/common/allocations.h
+lib/zstd/common/bits.h
 lib/zstd/common/bitstream.h
 lib/zstd/common/compiler.h
 lib/zstd/common/cpu.h
@@ -5828,6 +5856,8 @@ lib/zstd/compress/zstd_ldm.h
 lib/zstd/compress/zstd_ldm_geartab.h
 lib/zstd/compress/zstd_opt.c
 lib/zstd/compress/zstd_opt.h
+lib/zstd/compress/zstd_preSplit.c
+lib/zstd/compress/zstd_preSplit.h
 lib/zstd/decompress/huf_decompress.c
 lib/zstd/decompress/zstd_ddict.c
 lib/zstd/decompress/zstd_ddict.h
@@ -5855,6 +5885,7 @@ mm/folio-compat.c
 mm/gup.c
 mm/highmem.c
 mm/huge_memory.c
+mm/hugetlb_vmemmap.h
 mm/init-mm.c
 mm/internal.h
 mm/interval_tree.c
@@ -5930,7 +5961,6 @@ mm/sparse.c
 mm/swap.c
 mm/swap.h
 mm/swap_cgroup.c
-mm/swap_slots.c
 mm/swap_state.c
 mm/swapfile.c
 mm/truncate.c
@@ -6055,6 +6085,7 @@ net/core/dev.c
 net/core/dev.h
 net/core/dev_addr_lists.c
 net/core/dev_addr_lists_test.c
+net/core/dev_api.c
 net/core/dev_ioctl.c
 net/core/devmem.c
 net/core/devmem.h
@@ -6203,6 +6234,7 @@ net/ipv4/gre_demux.c
 net/ipv4/gre_offload.c
 net/ipv4/icmp.c
 net/ipv4/igmp.c
+net/ipv4/igmp_internal.h
 net/ipv4/inet_connection_sock.c
 net/ipv4/inet_diag.c
 net/ipv4/inet_fragment.c
@@ -6587,6 +6619,7 @@ net/tls/tls_sw.c
 net/tls/trace.c
 net/tls/trace.h
 net/unix/af_unix.c
+net/unix/af_unix.h
 net/unix/garbage.c
 net/unix/sysctl_net_unix.c
 net/unix/unix_bpf.c

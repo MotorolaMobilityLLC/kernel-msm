@@ -260,7 +260,7 @@ static ssize_t usb_gsi_rw_write(struct file *file,
 			  msecs_to_jiffies(gsi->gsi_rw_timer_interval));
 		log_event_dbg("%s: timer initialized\n", __func__);
 	} else {
-		del_timer_sync(&gsi->gsi_rw_timer);
+		timer_delete_sync(&gsi->gsi_rw_timer);
 		log_event_dbg("%s: timer deleted\n", __func__);
 	}
 
