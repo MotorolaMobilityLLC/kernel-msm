@@ -154,6 +154,35 @@ static const struct qfprom_soc_compatible_data sun_qfprom = {
 	 .nkeepout = ARRAY_SIZE(sun_qfprom_keepout)
 };
 
+static const struct nvmem_keepout tuna_qfprom_keepout[] = {
+	{.start = 0x20, .end = 0x24},
+	{.start = 0x28, .end = 0x30},
+	{.start = 0x34, .end = 0x40},
+	{.start = 0x58, .end = 0x60},
+	{.start = 0x68, .end = 0x70},
+	{.start = 0x78, .end = 0x80},
+	{.start = 0x90, .end = 0x100},
+	{.start = 0x150, .end = 0x200},
+	{.start = 0x238, .end = 0x300},
+	{.start = 0x330, .end = 0x400},
+	{.start = 0x4e8, .end = 0x500},
+	{.start = 0x550, .end = 0x600},
+	{.start = 0x608, .end = 0x610},
+	{.start = 0x618, .end = 0x630},
+	{.start = 0x638, .end = 0x700},
+	{.start = 0x738, .end = 0x73c},
+	{.start = 0x74c, .end = 0x770},
+	{.start = 0x900, .end = 0x948},
+	{.start = 0x950, .end = 0x958},
+	{.start = 0xbf0, .end = 0xcf0},
+	{.start = 0xd00, .end = 0x1000},
+};
+
+static const struct qfprom_soc_compatible_data tuna_qfprom = {
+	.keepout = tuna_qfprom_keepout,
+	.nkeepout = ARRAY_SIZE(tuna_qfprom_keepout)
+};
+
 static const struct nvmem_keepout canoe_qfprom_keepout[] = {
 	{.start = 0x20, .end = 0x24},
 	{.start = 0x28, .end = 0x30},
@@ -520,6 +549,7 @@ static const struct of_device_id qfprom_of_match[] = {
 	{ .compatible = "qcom,sun-qfprom",    .data = &sun_qfprom},
 	{ .compatible = "qcom,canoe-qfprom",    .data = &canoe_qfprom},
 	{ .compatible = "qcom,alor-qfprom",    .data = &canoe_qfprom},
+	{ .compatible = "qcom,tuna-qfprom",    .data = &tuna_qfprom},
 	{/* sentinel */},
 };
 MODULE_DEVICE_TABLE(of, qfprom_of_match);

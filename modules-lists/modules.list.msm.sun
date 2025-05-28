@@ -4,6 +4,7 @@ arm_smmu.ko
 gic_intr_routing.ko
 iommu-logger.ko
 phy-qcom-ufs.ko
+phy-qcom-ufs-qmp-v4-niobe.ko
 phy-qcom-ufs-qmp-v4-sun.ko
 phy-qcom-ufs-qrbtc-sdm845.ko
 llcc-qcom.ko
@@ -22,6 +23,8 @@ memory_dump_v2.ko
 qcom-dload-mode.ko
 pinctrl-msm.ko
 pinctrl-sun.ko
+pinctrl-tuna.ko
+qti_thermal_vendor_hooks.ko
 qcom_tsens.ko
 qcom_dma_heaps.ko
 qcom_iommu_util.ko
@@ -49,13 +52,18 @@ nvmem_qcom-spmi-sdam.ko
 rtc-pm8xxx.ko
 pmic-pon-log.ko
 gcc-sun.ko
+gcc-tuna.ko
 gpucc-sun.ko
+gpucc-tuna.ko
 secure_buffer.ko
 dispcc-sun.ko
+dispcc-tuna.ko
 camcc-sun.ko
+camcc-tuna.ko
 evacc-sun.ko
 stub-regulator.ko
 tcsrcc-sun.ko
+tcsrcc-tuna.ko
 sg.ko
 gdsc-regulator.ko
 cqhci.ko
@@ -76,6 +84,7 @@ qcom-pmu-lib.ko
 qcom-ipcc.ko
 qnoc-qos.ko
 qnoc-sun.ko
+qnoc-tuna.ko
 qcom_ipc_logging.ko
 qcom_hwspinlock.ko
 qrtr.ko
@@ -92,6 +101,7 @@ gh_rm_drv.ko
 gunyah_loader.ko
 mdt_loader.ko
 cambistmclkcc-sun.ko
+cambistmclkcc-tuna.ko
 videocc-sun.ko
 clk-rpmh.ko
 crm-v2.ko
@@ -100,3 +110,4 @@ qcom-cpufreq-thermal.ko
 gh_virt_wdt.ko
 bcl_pmic5.ko
 deferred-free-helper.ko
+qcom-cpufreq-hw.ko

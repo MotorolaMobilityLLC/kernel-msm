@@ -1,6 +1,7 @@
 sun_tuivm_config = {
     "CONFIG_ARCH_QTI_VM": "y",
     "CONFIG_ARCH_SUN": "y",
+    "CONFIG_ARCH_TUNA": "y",
     "CONFIG_ARM_SMMU": "m",
     "CONFIG_COMMON_CLK_QCOM": "m",
     "CONFIG_GH_ARM64_DRV": "m",
@@ -23,6 +24,7 @@ sun_tuivm_config = {
     "CONFIG_MSM_GPI_DMA": "y",
     "CONFIG_PINCTRL_MSM": "m",
     "CONFIG_PINCTRL_SUN": "m",
+    "CONFIG_PINCTRL_TUNA": "m",
     "CONFIG_QCOM_DMABUF_HEAPS": "m",
     "CONFIG_QCOM_DMABUF_HEAPS_TVM_CARVEOUT": "y",
     "CONFIG_QCOM_FORCE_WDOG_BITE_ON_PANIC": "y",
