@@ -29,6 +29,7 @@ def register_modules(registry):
             # do not sort
             "drivers/virt/gunyah/gh_irq_lend.c",
             "drivers/virt/gunyah/gh_rm_drv_private.h",
+            "drivers/virt/gunyah/rsc_mgr.h",
         ],
         deps = [
             # do not sort
@@ -99,6 +100,7 @@ def register_modules(registry):
         srcs = [
             # do not sort
             "drivers/virt/gunyah/gh_rm_booster.c",
+            "drivers/virt/gunyah/rsc_mgr.h",
             "drivers/virt/gunyah/gh_rm_booster.h",
             "drivers/virt/gunyah/gh_rm_drv_private.h",
         ],
@@ -119,12 +121,14 @@ def register_modules(registry):
             # do not sort
             "drivers/virt/gunyah/gh_rm_core.c",
             "drivers/virt/gunyah/gh_rm_drv_private.h",
+            "drivers/virt/gunyah/rsc_mgr.h",
             "drivers/virt/gunyah/gh_rm_iface.c",
         ],
         deps = [
             # do not sort
             "drivers/virt/gunyah/gh_msgq",
             "drivers/virt/gunyah/gh_dbl",
+            "drivers/virt/gunyah/gunyah_rsc_mgr",
             "arch/arm64/gunyah/gh_arm_drv",
         ],
     )
@@ -211,24 +215,6 @@ def register_modules(registry):
     )
 
     registry.register(
-        name = "drivers/virt/gunyah/gunyah_qcom",
-        out = "gunyah_qcom.ko",
-        config = "CONFIG_GUNYAH_QCOM_PLATFORM",
-        srcs = [
-            # do not sort
-            "drivers/virt/gunyah/gunyah_qcom.c",
-        ],
-        deps = [
-            # do not sort
-            "drivers/firmware/qcom/qcom-scm",
-            "drivers/virt/gunyah/gh_rm_drv",
-            "drivers/virt/gunyah/gh_msgq",
-            "drivers/virt/gunyah/gh_dbl",
-            "arch/arm64/gunyah/gh_arm_drv",
-        ],
-    )
-
-    registry.register(
         name = "drivers/virt/gunyah/gh_vcpu_mgr",
         out = "gh_vcpu_mgr.ko",
         config = "CONFIG_GH_VCPU_MGR",
@@ -242,6 +228,7 @@ def register_modules(registry):
             "drivers/firmware/qcom/qcom-scm",
             "drivers/virt/gunyah/gh_rm_drv",
             "arch/arm64/gunyah/gh_arm_drv",
+            "drivers/virt/gunyah/gunyah_rsc_mgr",
         ],
     )
 
@@ -259,5 +246,131 @@ def register_modules(registry):
             # do not sort
             "drivers/virt/gunyah/gunyah",
             "arch/arm64/gunyah/gunyah_hypercall",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/virt/gunyah/gunyah_platform_hooks",
+        out = "gunyah_platform_hooks.ko",
+        config = "CONFIG_GUNYAH_PLATFORM_HOOKS",
+        srcs = [
+            # do not sort
+            "drivers/virt/gunyah/gunyah_platform_hooks.c",
+            "drivers/virt/gunyah/rsc_mgr.h",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/virt/gunyah/gunyah_qcom",
+        out = "gunyah_qcom.ko",
+        config = "CONFIG_GUNYAH_QCOM_PLATFORM",
+        srcs = [
+            # do not sort
+            "drivers/virt/gunyah/gunyah_qcom.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/virt/gunyah/gunyah_platform_hooks",
+            "drivers/firmware/qcom/qcom-scm",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/virt/gunyah/gunyah",
+        out = "gunyah.ko",
+        config = "CONFIG_GUNYAH_HYPERCALLS",
+        srcs = [
+            # do not sort
+            "drivers/virt/gunyah/gunyah.c",
+        ],
+        deps = [
+            "arch/arm64/gunyah/gunyah_hypercall",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/virt/gunyah/gunyah_rsc_mgr",
+        out = "gunyah_rsc_mgr.ko",
+        config = "CONFIG_GUNYAH",
+        srcs = [
+            # do not sort
+            "drivers/virt/gunyah/rsc_mgr.c",
+            "drivers/virt/gunyah/rsc_mgr_rpc.c",
+            "drivers/virt/gunyah/vm_mgr.c",
+            "drivers/virt/gunyah/vm_mgr_mem.c",
+            "drivers/virt/gunyah/gh_vendor_hooks.c",
+            "drivers/virt/gunyah/vm_mgr.h",
+            "drivers/virt/gunyah/rsc_mgr.h",
+        ],
+        conditional_srcs = {
+            "CONFIG_DMA_CMA": {
+                True: [
+                    # do not sort
+                    "drivers/virt/gunyah/vm_mgr_cma_mem.c",
+                ],
+            },
+        },
+        deps = [
+            "arch/arm64/gunyah/gunyah_hypercall",
+            "drivers/virt/gunyah/gunyah_platform_hooks",
+            "drivers/virt/gunyah/gunyah",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/virt/gunyah/gunyah_vcpu",
+        out = "gunyah_vcpu.ko",
+        config = "CONFIG_GUNYAH",
+        srcs = [
+            # do not sort
+            "drivers/virt/gunyah/gunyah_vcpu.c",
+            "drivers/virt/gunyah/vm_mgr.h",
+            "drivers/virt/gunyah/rsc_mgr.h",
+        ],
+        deps = [
+            "drivers/virt/gunyah/gunyah_rsc_mgr",
+            "arch/arm64/gunyah/gunyah_hypercall",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/virt/gunyah/gunyah_qtvm",
+        out = "gunyah_qtvm.ko",
+        config = "CONFIG_GUNYAH_QCOM_TRUSTED_VM",
+        srcs = [
+            # do not sort
+            "drivers/virt/gunyah/gunyah_qtvm.c",
+            "drivers/virt/gunyah/vm_mgr.h",
+            "drivers/virt/gunyah/rsc_mgr.h",
+        ],
+        deps = [
+            "drivers/virt/gunyah/gunyah_rsc_mgr",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/virt/gunyah/gunyah_irqfd",
+        out = "gunyah_irqfd.ko",
+        config = "CONFIG_GUNYAH_IRQFD",
+        srcs = [
+            # do not sort
+            "drivers/virt/gunyah/gunyah_irqfd.c",
+        ],
+        deps = [
+            "arch/arm64/gunyah/gunyah_hypercall",
+            "drivers/virt/gunyah/gunyah_rsc_mgr",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/virt/gunyah/gunyah_ioeventfd",
+        out = "gunyah_ioeventfd.ko",
+        config = "CONFIG_GUNYAH_IOEVENTFD",
+        srcs = [
+            # do not sort
+            "drivers/virt/gunyah/gunyah_ioeventfd.c",
+        ],
+        deps = [
+            "drivers/virt/gunyah/gunyah_rsc_mgr",
         ],
     )
