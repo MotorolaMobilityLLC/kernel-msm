@@ -90,3 +90,22 @@ def register_modules(registry):
             "drivers/firmware/qcom/qcom-scm",
         ],
     )
+
+    registry.register(
+        name = "drivers/usb/phy/phy-msm-snps-eusb2",
+        out = "phy-msm-snps-eusb2.ko",
+        config = "CONFIG_USB_MSM_EUSB2_PHY",
+        srcs = [
+            # do not sort
+            "drivers/usb/phy/phy-msm-snps-eusb2.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/usb/repeater/repeater",
+            "drivers/firmware/qcom/qcom-scm",
+            "drivers/virt/gunyah/gh_rm_drv",
+            "drivers/virt/gunyah/gh_msgq",
+            "drivers/virt/gunyah/gh_dbl",
+            "arch/arm64/gunyah/gh_arm_drv",
+        ],
+    )
