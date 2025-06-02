@@ -2,7 +2,7 @@
 /*
  * Copyright (c) 2016, 2019-2021, Linux Foundation. All rights reserved.
  * All rights reserved.
- * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include "phy-qcom-ufs-qrbtc-sdm845.h"
@@ -12,7 +12,8 @@
 /* TCSR_SOC_EMULATION_TYPE register value for type of RUMI platform */
 #define RUMI_PLATFORM_TYPE_VU19P	0xA0000001
 #define RUMI_PLATFORM_TYPE_VU440P	0xB0000001
-
+/* TCSR_SOC_EMULATION_TYPE[31] = 1 indicates RUMI RH132 UFS Card */
+#define RUMI_RH132_UFS_CARD_TYPE	0x80000000
 static
 int ufs_qcom_phy_qrbtc_sdm845_phy_calibrate(struct phy *generic_phy)
 {
@@ -60,6 +61,8 @@ ufs_qcom_phy_qrbtc_sdm845_is_pcs_ready(struct ufs_qcom_phy *phy_common)
 	if (phy_common->soc_emulation_type == RUMI_PLATFORM_TYPE_VU440P)
 		return 0;
 
+	if (phy_common->soc_emulation_type & RUMI_RH132_UFS_CARD_TYPE)
+		return 0;
 	/*
 	 * The value we are polling for is 0x3D which represents the
 	 * following masks:
@@ -69,6 +72,7 @@ ufs_qcom_phy_qrbtc_sdm845_is_pcs_ready(struct ufs_qcom_phy *phy_common)
 	 * READY bit: BIT(5)
 	 */
 	#define QSERDES_COM_RESET_SM_REG_POLL_VAL	0x3D
+
 	err = readl_poll_timeout(phy_common->mmio + QSERDES_COM_RESET_SM,
 		val, (val == QSERDES_COM_RESET_SM_REG_POLL_VAL), 10, 1000000);
 
