@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2013-2022, Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/acpi.h>
@@ -601,6 +601,13 @@ static int ufs_qcom_ice_init(struct ufs_qcom_host *host)
 	int err;
 	int i;
 
+	/* TODO:
+	 * Crypto team will add proper support for ICE later.
+	 * Emulation platform does not have support for ICE.
+	 */
+	if (host->hw_ver.major == 0x7)
+		return 0;
+
 	ice = of_qcom_ice_get(dev);
 	if (ice == ERR_PTR(-EOPNOTSUPP)) {
 		dev_warn(dev, "Disabling inline encryption support\n");
@@ -955,9 +962,10 @@ static void ufs_qcom_select_unipro_mode(struct ufs_qcom_host *host)
 
 	if (host->hw_ver.major >= 0x05) {
 		ufshcd_rmwl(host->hba, QUNIPRO_G4_SEL, 0, REG_UFS_CFG0);
-		ufshcd_rmwl(host->hba, HCI_UAWM_OOO_DIS, 0, REG_UFS_CFG0);
+		/* By default, AXI Write OOO is disabled. Keep it disabled on rumi */
+		if (!host->disable_lpm)
+			ufshcd_rmwl(host->hba, HCI_UAWM_OOO_DIS, 0, REG_UFS_CFG0);
 	}
-
 }
 
 static int ufs_qcom_phy_power_on(struct ufs_hba *hba)
@@ -1105,7 +1113,7 @@ static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 	phy_set_mode_ext(phy, mode, submode);
 
 	/* Pass the ufs device manufacturer id to the PHY for tuning */
-	if (host->hw_ver.major == 0x6 && host->hw_ver.minor == 0x2)
+	if (host->hw_ver.major > 0x6)
 		ufs_qcom_phy_set_device_id(phy, host->device_id);
 
 	ret = ufs_qcom_phy_power_on(hba);
@@ -2486,7 +2494,7 @@ static void ufs_qcom_set_caps(struct ufs_hba *hba)
 			hba->caps |= UFSHCD_CAP_WB_EN;
 	}
 
-	if (host->hw_ver.major >= 0x5)
+	if (host->hw_ver.major == 0x5 || host->hw_ver.major == 0x6)
 		host->caps |= UFS_QCOM_CAP_SHARED_ICE;
 }
 
@@ -3748,7 +3756,7 @@ static void ufs_qcom_get_device_id(struct ufs_qcom_host *host)
 	 * information to the HLOS using the UFS host controller register's
 	 * UFS_MEM_DEBUG_SPARE_CFG Bit[8:23].
 	 */
-	if (host->hw_ver.major == 0x6 && host->hw_ver.minor == 0x2) {
+	if (host->hw_ver.major > 0x6) {
 		reg = ufshcd_readl(host->hba, REG_UFS_DEBUG_SPARE_CFG);
 		host->device_id = FIELD_GET(GENMASK(23, 8), reg);
 	}
@@ -5256,7 +5264,7 @@ static int ufs_qcom_config_esi(struct ufs_hba *hba)
 		msi_unlock_descs(hba->dev);
 		platform_device_msi_free_irqs_all(hba->dev);
 	} else {
-		if (host->hw_ver.major == 6)
+		if (host->hw_ver.major >= 6)
 			ufshcd_rmwl(hba, ESI_VEC_MASK,
 				    FIELD_PREP(ESI_VEC_MASK, MAX_ESI_VEC - 1),
 				      REG_UFS_CFG3);
