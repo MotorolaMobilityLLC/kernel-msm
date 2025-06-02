@@ -8,4 +8,5 @@ art_consolidate_config = {
     "CONFIG_LKDTM": "m",
     "CONFIG_PAGE_OWNER": "y",
     "CONFIG_RUNTIME_TESTING_MENU": "y",
+    "CONFIG_UFS_DBG": "y",
 }
