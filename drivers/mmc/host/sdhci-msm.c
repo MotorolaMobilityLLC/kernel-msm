@@ -5158,7 +5158,7 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 
 	ret = mmc_of_parse(host->mmc);
 	if (ret)
-		goto pltfm_free;
+		return ret;
 
 	if (pdev->dev.of_node) {
 		ret = of_alias_get_id(pdev->dev.of_node, "mmc");
@@ -5176,7 +5176,7 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 
 	if (!var_info) {
 		dev_err(&pdev->dev, "Compatible string not found\n");
-		goto pltfm_free;
+		return -EINVAL;
 	}
 
 	msm_host->mci_removed = var_info->mci_removed;
@@ -5194,7 +5194,7 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 	ret = sdhci_msm_populate_pdata(dev, msm_host);
 	if (ret) {
 		dev_err(&pdev->dev, "DT parsing error\n");
-		goto pltfm_free;
+		return ret;
 	}
 
 	sdhci_msm_gcc_reset(&pdev->dev, host);
@@ -5204,7 +5204,7 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 
 	ret = sdhci_msm_setup_clocks_and_bus(msm_host);
 	if (ret)
-		goto pltfm_free;
+		return ret;
 
 	INIT_DELAYED_WORK(&msm_host->clk_gating_work,
 			sdhci_msm_clkgate_bus_delayed_work);
@@ -5313,8 +5313,6 @@ bus_clk_deinit:
 	dev_pm_opp_put_clkname(msm_host->opp_token);
 	if (!IS_ERR(msm_host->bus_clk))
 		clk_disable_unprepare(msm_host->bus_clk);
-pltfm_free:
-	sdhci_pltfm_free(pdev);
 	return ret;
 }
 
@@ -5375,7 +5373,6 @@ skip_removing_qos:
 		sdhci_msm_bus_get_and_set_vote(host, 0);
 		sdhci_msm_bus_unregister(&pdev->dev, msm_host);
 	}
-	sdhci_pltfm_free(pdev);
 }
 
 static __maybe_unused int sdhci_msm_runtime_suspend(struct device *dev)
