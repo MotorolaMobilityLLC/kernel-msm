@@ -18,6 +18,12 @@ COPY_FILES = [
     "net/core/failover.c",
     "drivers/net/net_failover.c",
     "drivers/net/virtio_net.c",
+    # arm_ffa.ko files start
+    "drivers/firmware/arm_ffa/bus.c",
+    "drivers/firmware/arm_ffa/common.h",
+    "drivers/firmware/arm_ffa/driver.c",
+    "drivers/firmware/arm_ffa/smccc.c",
+    # arm_ffa.ko files end
     # cfg80211.ko files start
     "net/wireless/ap.c",
     "net/wireless/certs/sforshee.hex",
