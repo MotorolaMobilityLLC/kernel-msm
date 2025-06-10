@@ -998,6 +998,8 @@
   __drm_atomic_helper_connector_reset
   __drm_atomic_helper_crtc_destroy_state
   __drm_atomic_helper_crtc_duplicate_state
+  __drm_atomic_helper_disable_plane
+  __drm_atomic_helper_set_config
   drm_atomic_helper_dirtyfb
   drm_atomic_helper_disable_plane
   drm_atomic_helper_duplicate_state
