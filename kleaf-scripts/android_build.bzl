@@ -25,6 +25,7 @@ load(":kleaf-scripts/msm_common.bzl", "define_combined_config", "get_out_dir")
 load(":kleaf-scripts/msm_dtc.bzl", "define_dtc_dist")
 load(":kleaf-scripts/techpack_modules.bzl", "define_techpack_modules")
 load(":qcom_modules.bzl", "registry")
+load(":moto_product.bzl", "mmi_product_name")
 
 def define_common_android_rules():
     define_consolidated_kernel(name = "kernel_aarch64_consolidate", page_size = "4k")
@@ -85,6 +86,23 @@ def define_single_android_build(
 
     define_combined_config(stem = stem, base_kernel = base_kernel)
 
+    hermetic_genrule(
+        name = "{}_vendor_blocklist_generated".format(stem),
+        srcs = native.glob([
+                "modules-lists/modules.vendor_blocklist.msm.{}".format(name),
+                "modules-lists/modules.vendor_blocklist.msm.{}.moto".format(name),
+                "modules-lists/modules.vendor_blocklist.msm.{}.moto.{}".format(name, mmi_product_name),
+        ]),
+        outs = ["modules.vendor_blocklist.msm.{}".format(stem)],
+        cmd = """
+          touch "$@"
+          for file in $(SRCS);do
+            echo "" >> "$@"
+            cat $$file >> "$@"
+          done
+        """
+    )
+
     system_dlkm_image(
         name = "{}_system_dlkm".format(stem),
         kernel_modules_install = ":{}_modules_install".format(stem),
@@ -97,7 +115,7 @@ def define_single_android_build(
     vendor_dlkm_image(
         name = "{}_vendor_dlkm".format(stem),
         kernel_modules_install = ":{}_modules_install".format(stem),
-        modules_blocklist = "modules-lists/modules.vendor_blocklist.msm.{}".format(name),
+        modules_blocklist = ":{}_vendor_blocklist_generated".format(stem),
         modules_list = ":{}_vendor_dlkm_modules_list_generated".format(stem),
         vendor_boot_modules_load = "{}_initramfs".format(stem),
         archive = True,
