@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/module.h>
@@ -40,7 +40,9 @@
 		.out_bit = 1,			\
 		.intr_enable_bit = 0,		\
 		.intr_status_bit = 0,		\
-		.intr_target_bit = 5,		\
+		.intr_target_bit = 8,		\
+		.intr_wakeup_enable_bit = 7,	\
+		.intr_wakeup_present_bit = 6,	\
 		.intr_target_kpss_val = None,	\
 		.intr_raw_status_bit = 4,	\
 		.intr_polarity_bit = 1,		\
