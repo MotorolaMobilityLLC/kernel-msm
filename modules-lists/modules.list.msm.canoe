@@ -95,6 +95,10 @@ gh_mem_notifier.ko
 gh_msgq.ko
 gh_vcpu_mgr.ko
 gh_rm_drv.ko
+gh_ctrl.ko
+gh_guest_pops.ko
+gh_irq_lend.ko
+gh_panic_notifier.ko
 gunyah_loader.ko
 mdt_loader.ko
 qcom_wdt_core.ko
@@ -105,3 +109,12 @@ sdhci-msm.ko
 bcl_pmic5.ko
 arm_smmu_pmu.ko
 deferred-free-helper.ko
+gunyah_hypercall.ko
+gunyah_ioeventfd.ko
+gunyah_irqfd.ko
+gunyah.ko
+gunyah_platform_hooks.ko
+gunyah_qcom.ko
+gunyah_qtvm.ko
+gunyah_rsc_mgr.ko
+gunyah_vcpu.ko
