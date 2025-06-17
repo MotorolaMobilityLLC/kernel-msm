@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2010-2015, 2018-2019 The Linux Foundation. All rights reserved.
  * Copyright (C) 2015 Linaro Ltd.
- * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 #ifndef __QCOM_SCM_H
 #define __QCOM_SCM_H
@@ -249,6 +249,7 @@ extern int qcom_scm_request_encrypted_log(phys_addr_t buf, size_t len,
 		uint32_t log_id, bool is_full_encrypted_tz_logs_supported,
 		bool is_full_encrypted_tz_logs_enabled);
 extern int qcom_scm_query_log_status(u64 *status);
+extern int qcom_scm_query_tz_time(u64 *ticks, u32 *frequency);
 
 extern int qcom_scm_invoke_smc(phys_addr_t in_buf, size_t in_buf_size,
 		phys_addr_t out_buf, size_t out_buf_size, int32_t *result,
