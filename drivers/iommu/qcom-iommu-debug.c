@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2015-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #define pr_fmt(fmt) "iommu-debug: %s: " fmt, __func__
@@ -69,7 +69,7 @@ int iommu_debug_check_mapping_flags(struct device *dev, dma_addr_t iova, size_t 
 	txn.id = FIELD_GET(ARM_SMMU_SMR_ID, (fwspec->ids[0]));
 	txn.flags = flags;
 
-	size = PAGE_ALIGN(size);
+	size = IO_PAGE_ALIGN(size);
 	while (size) {
 		phys_addr_t walk_pa, atos_pa;
 
@@ -83,9 +83,9 @@ int iommu_debug_check_mapping_flags(struct device *dev, dma_addr_t iova, size_t 
 			return -EINVAL;
 		}
 
-		size -= PAGE_SIZE;
-		iova += PAGE_SIZE;
-		expected_pa += PAGE_SIZE;
+		size -= IO_PAGE_SIZE;
+		iova += IO_PAGE_SIZE;
+		expected_pa += IO_PAGE_SIZE;
 	}
 
 	return 0;
@@ -106,7 +106,12 @@ int iommu_debug_check_mapping_sg_flags(struct device *dev, struct scatterlist *s
 		struct page *page = sg_page_iter_page(&piter);
 		dma_addr_t dma_addr = sg_page_iter_dma_address(&diter);
 
-		ret = iommu_debug_check_mapping_flags(dev, dma_addr, PAGE_SIZE,
+		/*
+		 * IO_PAGE_SIZE was used to build the phoney sg table so
+		 * use the same for checking mappings also.
+		 */
+		ret = iommu_debug_check_mapping_flags(dev, dma_addr,
+						      IO_PAGE_SIZE,
 						      page_to_phys(page), flags);
 		if (ret)
 			return ret;
