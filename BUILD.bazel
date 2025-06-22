@@ -33,6 +33,12 @@ load(
 load(":kleaf-scripts/targets/sun_vms.bzl", "define_sun_vms")
 load(":kleaf-scripts/targets/vienna.bzl", "define_vienna")
 load(":kleaf-scripts/targets/x1p42100.bzl", "define_x1p42100")
+load(
+    ":kleaf-scripts/targets/parrot.bzl",
+    "define_parrot",
+    "define_parrot_tuivm",
+)
+load(":kleaf-scripts/targets/parrot_vms.bzl", "define_parrot_vms")
 
 exports_files(["android/abi_gki_aarch64_qcom"])
 
@@ -317,3 +323,9 @@ define_art()
 #define_lahaina()
 
 #define_x1p42100()
+
+define_parrot()
+
+define_parrot_tuivm()
+
+define_parrot_vms()
