@@ -98,6 +98,11 @@ gh_dbl.ko
 gh_mem_notifier.ko
 gh_msgq.ko
 gh_rm_drv.ko
+gh_ctrl.ko
+gh_irq_lend.ko
+gh_panic_notifier.ko
+gh_rm_booster.ko
+gh_virt_wdt.ko
 gunyah_loader.ko
 mdt_loader.ko
 cambistmclkcc-sun.ko
@@ -111,3 +116,13 @@ gh_virt_wdt.ko
 bcl_pmic5.ko
 deferred-free-helper.ko
 qcom-cpufreq-hw.ko
+gunyah_hypercall.ko
+gunyah_ioeventfd.ko
+gunyah_irqfd.ko
+gunyah.ko
+gunyah_platform_hooks.ko
+gunyah_qcom.ko
+gunyah_qtvm.ko
+gunyah_rsc_mgr.ko
+gunyah_trace.ko
+gunyah_vcpu.ko
