@@ -3787,6 +3787,15 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	/* Make a two way bind between the qcom host and the hba */
 	host->hba = hba;
 	ufshcd_set_variant(hba, host);
+
+	/*
+	 * Save the content of the UFS_MEM_DEBUG_SPARE_CFG register.
+	 * The boot loader passes the UFS device information and HS-LSS
+	 * configuration to the hlos in this register. Save and restore
+	 * in case the host controller is reset later.
+	 */
+	host->debug_spare_cfg_copy = ufshcd_readl(hba, REG_UFS_DEBUG_SPARE_CFG);
+
 	ut = &host->uqt;
 #if defined(CONFIG_UFS_DBG)
 	host->dbg_en = true;
@@ -4871,6 +4880,14 @@ static void ufs_qcom_parse_limits(struct ufs_qcom_host *host)
 	host_pwr_cap->pwm_rx_gear	= UFS_QCOM_LIMIT_PWMGEAR_RX;
 	host_pwr_cap->tx_lanes	= UFS_QCOM_LIMIT_NUM_LANES_TX;
 	host_pwr_cap->rx_lanes	= UFS_QCOM_LIMIT_NUM_LANES_RX;
+
+	/* Temporary workaround for 8950 rumi. Support 1 lane in hs-lss mode */
+	if (of_property_read_bool(np, "qcom,ufs-is-rumi") &&
+		host->hw_ver.major == 0x7) {
+		host_pwr_cap->tx_lanes	= 1;
+		host_pwr_cap->rx_lanes	= 1;
+	}
+
 	host_pwr_cap->rx_pwr_pwm	= UFS_QCOM_LIMIT_RX_PWR_PWM;
 	host_pwr_cap->tx_pwr_pwm	= UFS_QCOM_LIMIT_TX_PWR_PWM;
 	host_pwr_cap->rx_pwr_hs	= UFS_QCOM_LIMIT_RX_PWR_HS;
@@ -4980,7 +4997,9 @@ static void ufs_qcom_parse_wb(struct ufs_qcom_host *host)
  */
 static int ufs_qcom_device_reset(struct ufs_hba *hba)
 {
+#define HS_LSS_MODE	0x80000000
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct device_node *np = hba->dev->of_node;
 	int ret = 0;
 
 	/* reset gpio is optional */
@@ -4999,6 +5018,24 @@ static int ufs_qcom_device_reset(struct ufs_hba *hba)
 	if (ret)
 		dev_warn(hba->dev, "%s: host reset returned %d\n",
 				 __func__, ret);
+
+	/* Restore the content of UFS_MEM_DEBUG_SPARE_CFG from boot loader */
+	if (host->hw_ver.major >= 0x7) {
+		/*
+		 * For RUMI kbdev stand alone mode (without having PBL/XBL),
+		 * only support HS LSS.
+		 * In normal FBC, the state of the HS_LSS_MODE is passed from
+		 * the PBL/XBL. It was saved into debug_spare_cfg_copy at the
+		 * beginning of ufs_qcom_init().
+		 */
+		if (of_property_read_bool(np, "qcom,ufs-is-rumi"))
+			host->debug_spare_cfg_copy |= HS_LSS_MODE;
+
+		ufshcd_writel(hba, host->debug_spare_cfg_copy,
+			REG_UFS_DEBUG_SPARE_CFG);
+		/* This read works as mb()  */
+		readl_relaxed(hba->mmio_base + REG_UFS_DEBUG_SPARE_CFG);
+	}
 
 	ufs_qcom_device_reset_ctrl(hba, false);
 	usleep_range(10, 15);

@@ -36,12 +36,28 @@ int ufs_qcom_phy_qrbtc_sdm845_phy_calibrate(struct phy *generic_phy)
 				     tbl_B, tbl_size_B,
 				     is_rate_B);
 
-	if (err)
+	if (err) {
 		dev_err(ufs_qcom_phy->dev,
 			"%s: ufs_qcom_phy_calibrate() failed %d\n",
 			__func__, err);
+		return err;
+	}
 
-	return err;
+	/*
+	 * 8950 RH132 UFS PHY emulation specific settings.
+	 * This setting overwrites any matching settings already
+	 * done in the calibration tables.
+	 * These writes are done without holding the phy in reset.
+	 */
+	if ((ufs_qcom_phy->soc_emulation_type & RUMI_RH132_UFS_CARD_TYPE) &&
+		ufs_qcom_phy->host_ctrl_rev_major == 0x7) {
+		ufs_qcom_phy_write_tbl(ufs_qcom_phy, phy_cal_table_rh132,
+			ARRAY_SIZE(phy_cal_table_rh132));
+		/* Make sure the writes complete */
+		mb();
+	}
+
+	return 0;
 }
 
 static int

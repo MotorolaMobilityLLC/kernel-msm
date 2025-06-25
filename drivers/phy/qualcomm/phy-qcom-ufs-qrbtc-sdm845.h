@@ -2,7 +2,7 @@
 /*
  * Copyright (c) 2016 - 2021, Linux Foundation. All rights reserved.
  * All rights reserved.
- * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef UFS_QCOM_PHY_QRBTC_SDM845_H_
@@ -64,6 +64,8 @@
 #define UFS_PHY_POWER_DOWN_CONTROL		PHY_OFF(0x04)
 #define UFS_PHY_TIMER_20US_CORECLK_STEPS_MSB	PHY_OFF(0x08)
 #define UFS_PHY_TIMER_20US_CORECLK_STEPS_LSB	PHY_OFF(0x0C)
+#define UFS_PHY_TIMER_20US_LANECLK_STEPS_MSB	PHY_OFF(0x1B4)
+#define UFS_PHY_TIMER_20US_LANECLK_STEPS_LSB	PHY_OFF(0x1B8)
 #define UFS_PHY_RX_SYM_RESYNC_CTRL		PHY_OFF(0x134)
 #define UFS_PHY_MULTI_LANE_CTRL1		PHY_OFF(0x1C4)
 
@@ -157,6 +159,13 @@ static struct ufs_qcom_phy_calibration phy_cal_table_rate_B[] = {
 	UFS_QCOM_PHY_CAL_ENTRY(QSERDES_COM_PLL_CP_SETP, 0x01),
 };
 
+static struct ufs_qcom_phy_calibration phy_cal_table_rh132[] = {
+	/* RH132 UFS card type settings */
+	UFS_QCOM_PHY_CAL_ENTRY(UFS_PHY_TIMER_20US_CORECLK_STEPS_MSB, 0x2),
+	UFS_QCOM_PHY_CAL_ENTRY(UFS_PHY_TIMER_20US_CORECLK_STEPS_LSB, 0x50),
+	UFS_QCOM_PHY_CAL_ENTRY(UFS_PHY_TIMER_20US_LANECLK_STEPS_MSB, 0x01),
+	UFS_QCOM_PHY_CAL_ENTRY(UFS_PHY_TIMER_20US_LANECLK_STEPS_LSB, 0x25),
+};
 
 /*
  * This structure represents the qrbtc-sdm845 specific phy.

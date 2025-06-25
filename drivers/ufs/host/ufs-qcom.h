@@ -602,6 +602,7 @@ struct ufs_qcom_host {
 	unsigned int boost_monitor_timer;
 	u32 min_boost_thres;
 	u32 max_boost_thres;
+	u32 debug_spare_cfg_copy;
 };
 
 static inline u32
