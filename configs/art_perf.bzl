@@ -57,6 +57,7 @@ art_perf_config = {
     "CONFIG_SCSI_UFS_QCOM": "m",
     "CONFIG_SHOW_SUSPEND_EPOCH": "m",
     "CONFIG_SM_GCC_ART": "m",
+    "CONFIG_SM_TCSRCC_ART": "m",
     "CONFIG_USB_CONFIGFS_F_CCID": "m",
     "CONFIG_USB_CONFIGFS_F_CDEV": "m",
     "CONFIG_USB_CONFIGFS_F_GSI": "m",
