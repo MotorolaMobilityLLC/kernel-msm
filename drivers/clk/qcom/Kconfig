@@ -230,6 +230,15 @@ config SM_GCC_ART
 	  Say Y if you want to use peripheral devices such as UART,
 	  SPI, I2C, USB, SD/UFS, PCIe etc.
 
+config SM_TCSRCC_ART
+	tristate "ART Top-Level CSR Clock Controller"
+	depends on SM_GCC_ART
+	help
+	  Support for the TCSR clock controller on Qualcomm Technologies, Inc
+	  Art devices.
+	  Say Y if you want to support miscellaneous top-level clocks
+	  such as for the PHY references.
+
 config SM_GPUCC_6115
 	tristate "SM6115 Graphics Clock Controller"
 	select SM_GCC_6115
