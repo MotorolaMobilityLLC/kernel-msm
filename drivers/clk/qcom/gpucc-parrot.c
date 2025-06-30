@@ -680,7 +680,7 @@ static int gpu_cc_parrot_probe(struct platform_device *pdev)
 
 	regmap_write(regmap, 0x9534, 0x0);
 
-	ret = qcom_cc_really_probe(pdev, &gpu_cc_parrot_desc, regmap);
+	ret = qcom_cc_really_probe(&pdev->dev, &gpu_cc_parrot_desc, regmap);
 	if (ret) {
 		dev_err(&pdev->dev, "Failed to register GPU CC clocks\n");
 		return ret;

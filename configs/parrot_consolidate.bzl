@@ -2,7 +2,6 @@ parrot_consolidate_config = {
     # keep sorted
     "CONFIG_ARM_SMMU_SELFTEST": "y",
     "CONFIG_ATOMIC64_SELFTEST": "m",
-    #"CONFIG_CMA_DEBUG": "y",
     "CONFIG_CMA_DEBUGFS": "y",
     "CONFIG_CORESIGHT_SOURCE_ETM4X": "m",
     "CONFIG_DEBUG_PAGEALLOC": "y",
@@ -10,7 +9,6 @@ parrot_consolidate_config = {
     "CONFIG_DEBUG_SPINLOCK": "y",
     "CONFIG_DETECT_HUNG_TASK": "y",
     "CONFIG_LKDTM": "m",
-	"CONFIG_TORTURE_TEST": "m",
     "CONFIG_LOCK_TORTURE_TEST": "m",
     "CONFIG_MHI_BUS_DEBUG": "y",
     "CONFIG_MSM_GPI_DMA_DEBUG": "y",
@@ -22,7 +20,6 @@ parrot_consolidate_config = {
     "CONFIG_RUNTIME_TESTING_MENU": "y",
     "CONFIG_SCHED_WALT_DEBUG": "n",
     "CONFIG_SDHCI_MSM_DBG": "y",
-    #"CONFIG_TEST_USER_COPY": "m",
+    "CONFIG_TORTURE_TEST": "m",
     "CONFIG_UFS_DBG": "y",
 }
-

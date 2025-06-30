@@ -5,6 +5,7 @@
  *
  */
 
+#include <asm/div64.h>
 #include <dt-bindings/interconnect/qcom,parrot.h>
 #include <linux/device.h>
 #include <linux/interconnect.h>
@@ -17,7 +18,6 @@
 #include <linux/sort.h>
 
 #include "icc-rpmh.h"
-#include "bcm-voter.h"
 #include "qnoc-qos.h"
 
 static const struct regmap_config icc_regmap_config = {

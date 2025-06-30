@@ -91,3 +91,6 @@ nvmem_qfprom.ko
 cqhci-crypto-qti.ko
 dcc_v2.ko
 memory_dump_v2.ko
+deferred-free-helper.ko
+qcom_tzmem.ko
+icc-clk.ko

@@ -185,7 +185,7 @@ def register_modules(registry):
         srcs = [
             # do not sort
             "drivers/pinctrl/qcom/pinctrl-parrot.c",
-			"drivers/pinctrl/qcom/pinctrl-parrot.h",
+            "drivers/pinctrl/qcom/pinctrl-parrot.h",
             "drivers/pinctrl/qcom/pinctrl-msm.h",
         ],
         deps = [

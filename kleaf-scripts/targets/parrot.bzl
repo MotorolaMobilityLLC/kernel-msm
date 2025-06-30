@@ -23,7 +23,6 @@ def define_parrot():
                 "console=ttyMSM0,115200n8",
                 "qcom_geni_serial.con_enabled=1",
                 "earlycon",
-		
             ]
             kernel_vendor_cmdline_extras += [
                 # do not sort

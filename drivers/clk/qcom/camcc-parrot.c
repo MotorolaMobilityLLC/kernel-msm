@@ -2125,7 +2125,7 @@ static int cam_cc_parrot_probe(struct platform_device *pdev)
 	clk_lucid_evo_pll_configure(&cam_cc_pll3, regmap, &cam_cc_pll3_config);
 	clk_lucid_evo_pll_configure(&cam_cc_pll4, regmap, &cam_cc_pll4_config);
 
-	ret = qcom_cc_really_probe(pdev, &cam_cc_parrot_desc, regmap);
+	ret = qcom_cc_really_probe(&pdev->dev, &cam_cc_parrot_desc, regmap);
 	if (ret) {
 		dev_err(&pdev->dev, "Failed to register CAM CC clocks\n");
 		return ret;
