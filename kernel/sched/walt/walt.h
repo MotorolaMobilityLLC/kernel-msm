@@ -2312,4 +2312,10 @@ extern unsigned int sysctl_core_ctl_assist_diff_threshold;
 extern bool cluster_assist_active[MAX_CLUSTERS];
 extern bool any_high_iowait;
 extern void check_assist(u64 window_start);
+
+#if IS_ENABLED(CONFIG_SCHED_WALT_MIDPOINT)
+extern void midpoint_init(void);
+#else
+static inline void midpoint_init(void) {}
+#endif
 #endif /* _WALT_H */

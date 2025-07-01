@@ -45,6 +45,7 @@ def register_modules(registry):
             "kernel/sched/walt/walt_storage_lb.c",
             "kernel/sched/walt/mvp_locking.c",
             "kernel/sched/walt/prefetcher.c",
+            "kernel/sched/walt/midpoint.c",
             "kernel/sched/walt/perf_trace_counters.h",
             "kernel/sched/walt/trace.h",
             "kernel/sched/walt/walt.h",
@@ -61,6 +62,12 @@ def register_modules(registry):
             "CONFIG_QCOM_SME_BOOST": {
                 True: [
                     "kernel/sched/walt/sme_boost.c",
+
+                ],
+            },
+            "CONFIG_SCHED_WALT_MIDPOINT": {
+                True: [
+                    "kernel/sched/walt/midpoint.c",
                 ],
             },
         },

@@ -77,4 +77,10 @@ config QCOM_SME_BOOST
 	  on high-capacity CPUs and prevent migration to lower clusters.
 	  Compiled into sched-walt.ko.
 
+config SCHED_WALT_MIDPOINT
+	tristate "sched walt midpoint"
+	depends on SCHED_WALT
+	help
+	  This feature will have a midpoint frequency voted qos request
+	  in fmin and fmax.
 endmenu
