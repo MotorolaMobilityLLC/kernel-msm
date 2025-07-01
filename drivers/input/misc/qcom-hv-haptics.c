@@ -580,7 +580,7 @@ enum pattern_src {
 	PATTERN2,
 	SWR,
 	PATTERN_MEM,
-	SRC_RESERVED,
+	SRC_INVALID,
 };
 
 enum s_period {
@@ -833,6 +833,7 @@ struct haptics_chip {
 	struct hrtimer			hbst_off_timer;
 	struct notifier_block		hboost_nb;
 	struct notifier_block		lpass_ssr_nb;
+	struct mutex			status_lock;
 	struct mutex			vmax_lock;
 	struct work_struct		set_gain_work;
 	struct list_head		mmap_effect_list;
@@ -1217,22 +1218,23 @@ static int haptics_get_status_data(struct haptics_chip *chip,
 	};
 	const char *name;
 
+	mutex_lock(&chip->status_lock);
 	mod_sel_val[0] = sel & 0xff;
 	mod_sel_val[1] = (sel >> 8) & 0xff;
 	rc = haptics_write(chip, chip->cfg_addr_base,
 			HAP_CFG_MOD_STATUS_XT_REG, &mod_sel_val[1], 1);
 	if (rc < 0)
-		return rc;
+		goto unlock;
 
 	rc = haptics_write(chip, chip->cfg_addr_base,
 			HAP_CFG_MOD_STATUS_SEL_REG, mod_sel_val, 1);
 	if (rc < 0)
-		return rc;
+		goto unlock;
 
 	rc = haptics_read(chip, chip->cfg_addr_base,
 			HAP_CFG_STATUS_DATA_MSB_REG, data, 2);
 	if (rc < 0)
-		return rc;
+		goto unlock;
 
 	if (sel <= BRAKE_CAL_SCALAR)
 		name = hap_status_name[sel];
@@ -1245,7 +1247,11 @@ static int haptics_get_status_data(struct haptics_chip *chip,
 
 	dev_dbg(chip->dev, "Get status data[%s] = (%#x, %#x)\n", name, data[0], data[1]);
 	trace_qcom_haptics_status(name, data[0], data[1]);
-	return 0;
+
+unlock:
+	mutex_unlock(&chip->status_lock);
+
+	return rc;
 }
 
 #define AUTO_CAL_CLK_SCALE_DEN		1000
@@ -3590,7 +3596,6 @@ static int haptics_erase(struct input_dev *dev, int effect_id)
 		if (rc < 0) {
 			dev_err(chip->dev, "stop FIFO playing failed, rc=%d\n",
 					rc);
-			mutex_unlock(&play->lock);
 			goto restore;
 		}
 	} else {
@@ -3606,11 +3611,9 @@ static int haptics_erase(struct input_dev *dev, int effect_id)
 		rc = haptics_enable_play(chip, false);
 		if (rc < 0) {
 			dev_err(chip->dev, "stop play failed, rc=%d\n", rc);
-			mutex_unlock(&play->lock);
 			goto restore;
 		}
 	}
-	mutex_unlock(&play->lock);
 
 	rc = haptics_enable_hpwr_vreg(chip, false);
 	if (rc < 0)
@@ -3623,6 +3626,8 @@ static int haptics_erase(struct input_dev *dev, int effect_id)
 	}
 
 restore:
+	play->pattern_src = SRC_INVALID;
+	mutex_unlock(&play->lock);
 	/* Restore Vmax headroom to 1.5V after SPMI play is done */
 	if (chip->wa_flags & RESTORE_VMAX_HDRM_1P5V) {
 		rc = haptics_set_vmax_headroom_mv(chip, VMAX_HDRM_MV_DEFAULT);
@@ -3657,8 +3662,13 @@ static void haptics_set_gain_work(struct work_struct *work)
 
 	mutex_lock(&play->lock);
 	gain = atomic_read(&play->gain);
-	/* scale amplitude when playing in DIRECT_PLAY mode */
-	if (chip->play.pattern_src == DIRECT_PLAY) {
+	/*
+	 * Scale amplitude when playing in DIRECT_PLAY mode, or if set_gain()
+	 * is received before starting a play, only handle it for DIRECT_PLAY
+	 * play mode.
+	 */
+	if (chip->play.pattern_src == DIRECT_PLAY ||
+			chip->play.pattern_src == SRC_INVALID) {
 		amplitude = get_direct_play_max_amplitude(chip);
 		amplitude *= gain;
 		amplitude /= 0x7fff;
@@ -6350,6 +6360,7 @@ unlock:
 
 	haptics_clear_fault(chip);
 	chip->play.in_calibration = false;
+	chip->play.pattern_src = SRC_INVALID;
 	mutex_unlock(&chip->play.lock);
 	haptics_runtime_autosuspend_put(chip);
 	return rc;
@@ -6695,6 +6706,7 @@ static int haptics_probe(struct platform_device *pdev)
 		return rc;
 	}
 
+	mutex_init(&chip->status_lock);
 	mutex_init(&chip->vmax_lock);
 
 	rc = haptics_hw_init(chip);
@@ -6738,6 +6750,7 @@ static int haptics_probe(struct platform_device *pdev)
 	atomic_set(&chip->play.fifo_status.is_busy, 0);
 	atomic_set(&chip->play.fifo_status.written_done, 0);
 	atomic_set(&chip->play.fifo_status.cancelled, 0);
+	chip->play.pattern_src = SRC_INVALID;
 	input_dev->name = "qcom-hv-haptics";
 	input_set_drvdata(input_dev, chip);
 	chip->input_dev = input_dev;
