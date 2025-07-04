@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023, 2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #define pr_fmt(fmt) "mem_buf_vmperm: " fmt
@@ -47,7 +47,6 @@ struct mem_buf_vmperm {
 static DEFINE_XARRAY(vmperm_xa);
 static LIST_HEAD(vmperm_list);
 static DEFINE_MUTEX(vmperm_list_lock);
-static void *gh_rm_mem_notifier_cookie;
 
 /*
  * Ensures the vmperm can hold at least nr_acl_entries.
@@ -296,26 +295,41 @@ EXPORT_SYMBOL_GPL(mem_buf_vmperm_free);
  *
  * This function can fail; the hypervisor or other system entities
  * may hold references to memory in a secure state.
+ *
+ * When called from a gunyah notifier, do nothing unless in 'zombie state'.
+ * A memory-region is considered a 'zombie' if the local dma-buf is closed.
+ *
+ * We won't/can't 'unwind' the destructor if reclaim fails.
  */
-int mem_buf_vmperm_try_reclaim(struct mem_buf_vmperm *vmperm)
+int mem_buf_vmperm_try_reclaim(struct mem_buf_vmperm *vmperm, bool from_notifier)
 {
 	int ret = 0;
+
+	mutex_lock(&vmperm->lock);
+	if (from_notifier && !(vmperm->flags & MEM_BUF_WRAPPER_FLAG_ZOMBIE)) {
+		mutex_unlock(&vmperm->lock);
+		return 0;
+	}
 
 	if (vmperm->dtor) {
 		ret = vmperm->dtor(vmperm->dtor_data);
 		if (ret) {
 			pr_err_ratelimited("dma-buf destructor %pS failed with %d\n",
 					vmperm->dtor, ret);
-			return ret;
+			goto out;
 		}
+		/* Ensure dtor only called once if it succeeds */
+		vmperm->dtor = NULL;
 	}
 
-	mutex_lock(&vmperm->lock);
 	if (vmperm->flags & MEM_BUF_WRAPPER_FLAG_LENDSHARE)
 		ret = __mem_buf_vmperm_reclaim(vmperm);
 	else if (vmperm->flags & MEM_BUF_WRAPPER_FLAG_ACCEPT)
 		ret = mem_buf_vmperm_relinquish(vmperm);
 
+out:
+	if (ret)
+		vmperm->flags |= MEM_BUF_WRAPPER_FLAG_ZOMBIE;
 	mutex_unlock(&vmperm->lock);
 
 	return ret;
@@ -343,6 +357,12 @@ struct mem_buf_vmperm *to_mem_buf_vmperm(struct dma_buf *dmabuf)
 }
 EXPORT_SYMBOL_GPL(to_mem_buf_vmperm);
 
+bool is_mem_buf_dma_buf(struct dma_buf *dmabuf)
+{
+	return !IS_ERR(to_mem_buf_vmperm(dmabuf));
+}
+EXPORT_SYMBOL_GPL(is_mem_buf_dma_buf);
+
 int mem_buf_dma_buf_set_destructor(struct dma_buf *buf,
 				   mem_buf_dma_buf_destructor dtor,
 				   void *dtor_data)
@@ -352,8 +372,10 @@ int mem_buf_dma_buf_set_destructor(struct dma_buf *buf,
 	if (IS_ERR(vmperm))
 		return PTR_ERR(vmperm);
 
+	mutex_lock(&vmperm->lock);
 	vmperm->dtor = dtor;
 	vmperm->dtor_data = dtor_data;
+	mutex_unlock(&vmperm->lock);
 
 	return 0;
 }
@@ -647,7 +669,7 @@ static int mem_buf_lend_internal(struct dma_buf *dmabuf,
 
 	return 0;
 err_xa:
-	mem_buf_vmperm_try_reclaim(vmperm);
+	mem_buf_vmperm_try_reclaim(vmperm, false);
 	return ret;
 
 err_assign:
@@ -761,13 +783,16 @@ bool mem_buf_dma_buf_exclusive_owner(struct dma_buf *dmabuf)
 {
 	struct mem_buf_vmperm *vmperm;
 	bool ret = false;
+	u32 flags = MEM_BUF_WRAPPER_FLAG_STATIC_VM |
+		MEM_BUF_WRAPPER_FLAG_LENDSHARE |
+		MEM_BUF_WRAPPER_FLAG_ACCEPT;
 
 	vmperm = to_mem_buf_vmperm(dmabuf);
 	if (WARN_ON(IS_ERR(vmperm)))
 		return false;
 
 	mutex_lock(&vmperm->lock);
-	ret = !vmperm->flags;
+	ret = !(vmperm->flags & flags);
 	mutex_unlock(&vmperm->lock);
 	return ret;
 }
@@ -852,6 +877,9 @@ int mem_buf_dma_buf_get_memparcel_hdl(struct dma_buf *dmabuf,
 }
 EXPORT_SYMBOL_GPL(mem_buf_dma_buf_get_memparcel_hdl);
 
+#ifdef CONFIG_QCOM_MEM_BUF_DEV_GH
+static void *gh_rm_mem_notifier_cookie;
+
 /* Find the object with matching memparcel_hdl, and grab a reference */
 static struct mem_buf_vmperm *vmperm_lookup(u32 hdl)
 {
@@ -883,14 +911,31 @@ static void mem_buf_vmperm_gh_notifier(enum gh_mem_notifier_tag tag, unsigned lo
 	/* Acquire refcount */
 	vmperm = vmperm_lookup(msg->mem_handle);
 	if (!vmperm) {
-		pr_err("%s: No vmperm for handle %d\n", __func__, msg->mem_handle);
+		pr_debug("%s: No vmperm for handle %d\n", __func__, msg->mem_handle);
 		return;
 	}
 
-	mem_buf_vmperm_try_reclaim(vmperm);
+	mem_buf_vmperm_try_reclaim(vmperm, true);
 	/* Drop refcount from vmperm_lookup */
 	kref_put(vmperm->kref, vmperm->kref_release);
 }
+
+static int mem_buf_vmperm_gh_notifier_register(void)
+{
+	gh_rm_mem_notifier_cookie = gh_mem_notifier_register(GH_MEM_NOTIFIER_TAG_MEM_BUF,
+						mem_buf_vmperm_gh_notifier, NULL);
+	if (IS_ERR(gh_rm_mem_notifier_cookie)) {
+		pr_err("Failed: gh_mem_notifier_register\n");
+		return PTR_ERR(gh_rm_mem_notifier_cookie);
+	}
+	return 0;
+}
+#else /* CONFIG_QCOM_MEM_BUF_DEV_GH */
+static int mem_buf_vmperm_gh_notifier_register(void)
+{
+	return 0;
+}
+#endif /* CONFIG_QCOM_MEM_BUF_DEV_GH */
 
 struct summary_data {
 	int vmid;
@@ -952,12 +997,11 @@ static const struct file_operations summary_fops = {
 
 int mem_buf_dma_buf_init(void)
 {
-	gh_rm_mem_notifier_cookie = gh_mem_notifier_register(GH_MEM_NOTIFIER_TAG_MEM_BUF,
-						mem_buf_vmperm_gh_notifier, NULL);
-	if (IS_ERR(gh_rm_mem_notifier_cookie)) {
-		pr_err("Failed: gh_mem_notifier_register\n");
-		return PTR_ERR(gh_rm_mem_notifier_cookie);
-	}
+	int ret;
+
+	ret = mem_buf_vmperm_gh_notifier_register();
+	if (ret)
+		return ret;
 
 	debugfs_create_file("mem_buf_summary", 0400, mem_buf_debugfs_root, NULL,
 			    &summary_fops);
