@@ -261,6 +261,7 @@ extern int qcom_scm_invoke_smc_legacy(phys_addr_t in_buf, size_t in_buf_size,
 extern int qcom_scm_invoke_callback_response(phys_addr_t out_buf,
 		size_t out_buf_size, int32_t *result, u64 *response_type,
 		unsigned int *data);
+extern int qcom_scm_invoke_ack_doorbell(u32 doorbell_id, u32 msg_id);
 
 extern void __qcom_scm_init(void);
 extern void __qcom_scm_qcpe_exit(void);
