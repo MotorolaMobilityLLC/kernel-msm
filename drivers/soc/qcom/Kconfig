@@ -131,6 +131,12 @@ config MOT_DRV_EVS_READ_TEMP
         help
             enable a feature that compensates for evs temperature read.
 
+config MOT_PON_LOG
+	default n
+	bool "enable saving pon log"
+	help
+		This is enabling pon log saving.
+
 config SPS
 	tristate "SPS support"
 	select GENERIC_ALLOCATOR
