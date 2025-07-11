@@ -284,6 +284,7 @@ def register_modules(registry):
             "drivers/virt/gunyah/gh_msgq",
             "drivers/virt/gunyah/gh_dbl",
             "arch/arm64/gunyah/gh_arm_drv",
+            "drivers/virt/gunyah/gunyah_qtvm",
         ],
     )
 
@@ -322,6 +323,7 @@ def register_modules(registry):
             "drivers/virt/gunyah/gh_rm_drv",
             "drivers/virt/gunyah/gh_msgq",
             "drivers/virt/gunyah/gh_dbl",
+            "drivers/virt/gunyah/gunyah_qtvm",
         ],
     )
 
