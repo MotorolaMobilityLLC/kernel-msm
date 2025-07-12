@@ -2,7 +2,7 @@
 /*
  * Copyright (c) 2015, The Linux Foundation. All rights reserved.
  * Copyright (c) 2019, 2020, Linaro Ltd.
- * Copyright (c) 2021-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/debugfs.h>
@@ -284,6 +284,11 @@ static inline int code_to_degc(u32 adc_code, const struct tsens_sensor *s)
 	return degc;
 }
 
+static inline enum tsens_ver tsens_version(struct tsens_priv *priv)
+{
+	return priv->feat->ver_major;
+}
+
 /**
  * tsens_hw_to_mC - Return sign-extended temperature in mCelsius.
  * @s:     Pointer to sensor struct
@@ -299,16 +304,51 @@ static int tsens_hw_to_mC(const struct tsens_sensor *s, int field)
 {
 	struct tsens_priv *priv = s->priv;
 	u32 resolution;
-	u32 temp = 0;
-	int ret;
+	u32 temp = 0, temp1 = 0, temp2 = 0, temp3 = 0;
+	unsigned int status = 0;
+	int ret = 0;
 
-	resolution = priv->fields[LAST_TEMP_0].msb -
-		priv->fields[LAST_TEMP_0].lsb;
-
-	ret = regmap_field_read(priv->rf[field], &temp);
+	resolution = priv->feat->last_temp_resolution;
+	ret = regmap_field_read(priv->rf[field], &status);
 	if (ret)
 		return ret;
 
+	/* VER_0 doesn't have VALID bit */
+	if (tsens_version(priv) == VER_0) {
+		temp = status;
+		goto convert;
+	} else {
+		temp1 = status & priv->feat->last_temp_mask;
+		if (status & priv->feat->valid_bit) {
+			temp = temp1;
+			goto convert;
+		}
+		ret = regmap_field_read(priv->rf[field], &status);
+		if (ret)
+			return ret;
+
+		temp2 = status & priv->feat->last_temp_mask;
+		if (status & priv->feat->valid_bit) {
+			temp = temp2;
+			goto convert;
+		}
+		ret = regmap_field_read(priv->rf[field], &status);
+		if (ret)
+			return ret;
+
+		temp3 = status & priv->feat->last_temp_mask;
+		if (status & priv->feat->valid_bit) {
+			temp = temp3;
+			goto convert;
+		}
+	}
+
+	if (temp1 == temp2)
+		temp = temp2;
+	else if (temp2 == temp3)
+		temp = temp3;
+
+convert:
 	/* Convert temperature from ADC code to milliCelsius */
 	if (priv->feat->adc)
 		return code_to_degc(temp, s) * 1000;
@@ -337,11 +377,6 @@ static int tsens_mC_to_hw(const struct tsens_sensor *s, int temp)
 
 	/* milliC to deciC */
 	return temp / 100;
-}
-
-static inline enum tsens_ver tsens_version(struct tsens_priv *priv)
-{
-	return priv->feat->ver_major;
 }
 
 static void tsens_set_interrupt_v1(struct tsens_priv *priv, u32 hw_id,
@@ -769,27 +804,7 @@ int get_temp_tsens_valid(const struct tsens_sensor *s, int *temp)
 	struct tsens_priv *priv = s->priv;
 	int hw_id = s->hw_id;
 	u32 temp_idx = LAST_TEMP_0 + hw_id;
-	u32 valid_idx = VALID_0 + hw_id;
-	u32 valid;
-	int ret;
 
-	/* VER_0 doesn't have VALID bit */
-	if (tsens_version(priv) == VER_0)
-		goto get_temp;
-
-	/* Valid bit is 0 for 6 AHB clock cycles.
-	 * At 19.2MHz, 1 AHB clock is ~60ns.
-	 * We should enter this loop very, very rarely.
-	 * Wait 1 us since it's the min of poll_timeout macro.
-	 * Old value was 400 ns.
-	 */
-	ret = regmap_field_read_poll_timeout(priv->rf[valid_idx], valid,
-					     valid, 1, 20 * USEC_PER_MSEC);
-	if (ret)
-		return ret;
-
-get_temp:
-	/* Valid bit is set, OK to read the temperature */
 	*temp = tsens_hw_to_mC(s, temp_idx);
 
 	if (s->tzd)
@@ -1302,10 +1317,77 @@ int tsens_resume_common(struct tsens_priv *priv)
 
 #endif /* !CONFIG_SUSPEND */
 
+static int tsens_thermal_zone_trip_update(struct thermal_trip *trip, void *data)
+{
+	struct thermal_zone_device *tz = (struct thermal_zone_device *)data;
+	int ret = 0;
+	u32 trip_delta = 0;
+	const char *type = thermal_zone_device_type(tz);
+
+	if (trip->type == THERMAL_TRIP_CRITICAL)
+		return ret;
+
+	if (strnstr(type, "cpu", strlen(type)))
+		trip_delta = TSENS_ELEVATE_CPU_DELTA;
+	else
+		trip_delta = TSENS_ELEVATE_DELTA;
+
+	thermal_zone_set_trip_temp(tz, trip, trip->temperature + trip_delta);
+
+	thermal_zone_device_update(tz, THERMAL_TRIP_CHANGED);
+
+	return 0;
+}
+
+static int tsens_nvmem_trip_update(struct thermal_zone_device *tz)
+{
+	const char *type = thermal_zone_device_type(tz);
+
+	if (strnstr(type, "mdmss", strlen(type)))
+		return 0;
+
+	for_each_thermal_trip(tz, tsens_thermal_zone_trip_update, tz);
+
+	return 0;
+}
+
+static bool tsens_is_nvmem_trip_update_needed(struct tsens_priv *priv)
+{
+	int ret;
+	u32 chipinfo, tsens_jtag;
+	u8 tsens_feat_id;
+
+	if (!of_property_read_bool(priv->dev->of_node, "nvmem-cells"))
+		return false;
+
+	ret = nvmem_cell_read_variable_le_u32(priv->dev,
+			"tsens_chipinfo", &chipinfo);
+	if (ret) {
+		dev_err(priv->dev,
+			"%s: Not able to read tsens_chipinfo nvmem, ret:%d\n",
+			__func__, ret);
+		return false;
+	}
+
+	tsens_jtag = chipinfo & GENMASK(19, 0);
+	tsens_feat_id = (chipinfo >> TSENS_FEAT_OFFSET) & GENMASK(7, 0);
+	dev_dbg(priv->dev, "chipinfo:0x%x tsens_jtag: 0x%x tsens_feat_id:0x%x",
+		chipinfo, tsens_jtag, tsens_feat_id);
+	if ((tsens_jtag == TSENS_CHIP_ID0 && tsens_feat_id == TSENS_FEAT_ID3) ||
+	    (tsens_jtag == TSENS_CHIP_ID1 && tsens_feat_id == TSENS_FEAT_ID4) ||
+	    (tsens_jtag == TSENS_CHIP_ID2 && tsens_feat_id == TSENS_FEAT_ID3) ||
+	    (tsens_jtag == TSENS_CHIP_ID3 && tsens_feat_id == TSENS_FEAT_ID2))
+		return true;
+
+	return false;
+}
+
 static int tsens_register(struct tsens_priv *priv)
 {
 	int i, ret;
 	struct thermal_zone_device *tzd;
+
+	priv->need_trip_update = tsens_is_nvmem_trip_update_needed(priv);
 
 	for (i = 0;  i < priv->num_sensors; i++) {
 		priv->sensor[i].priv = priv;
@@ -1317,6 +1399,10 @@ static int tsens_register(struct tsens_priv *priv)
 		priv->sensor[i].tzd = tzd;
 		if (priv->ops->enable)
 			priv->ops->enable(priv, i);
+
+		/* update tsens trip based on fuse register */
+		if (priv->need_trip_update)
+			ret = tsens_nvmem_trip_update(tzd);
 
 		devm_thermal_add_hwmon_sysfs(priv->dev, tzd);
 	}

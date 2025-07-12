@@ -15,6 +15,7 @@
 #include "mem-buf-ids.h"
 
 /*
+ * @dtor - See mem_buf_dma_buf_set_destructor()
  * @kref - A refcount for @sgt and @sgt's private data, which
  *	is expected to contain a 'struct mem_buf_vmperm'
  * @rcu - Usage based off of mm/shrinker.c

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2013, 2016-2018, 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/kernel.h>
@@ -313,8 +313,8 @@ __clk_rcg2_recalc_rate(struct clk_hw *hw, unsigned long parent_rate, u32 cfg)
 	src &= CFG_SRC_SEL_MASK;
 	src >>= CFG_SRC_SEL_SHIFT;
 
-	if (rcg->enable_safe_config && (!clk_hw_is_prepared(hw)
-				|| !clk_hw_is_enabled(hw)) && !src) {
+	if (rcg->enable_safe_config && (!rcg->is_enabled
+	    || !clk_hw_is_enabled(hw)) && !src) {
 		if (!rcg->current_freq)
 			rcg->current_freq = cxo_f.freq;
 		return rcg->current_freq;
@@ -740,7 +740,7 @@ static int __clk_rcg2_set_rate(struct clk_hw *hw, unsigned long rate,
 	 * Return if the RCG is currently disabled. This configuration update
 	 * will happen as part of the RCG enable sequence.
 	 */
-	if (rcg->enable_safe_config && !clk_hw_is_prepared(hw)) {
+	if (rcg->enable_safe_config && !rcg->is_enabled) {
 		rcg->current_freq = rate;
 		return 0;
 	}
@@ -948,8 +948,10 @@ static int clk_rcg2_enable(struct clk_hw *hw)
 	if (rcg->flags & FORCE_ENABLE_RCG)
 		clk_rcg2_set_force_enable(hw);
 
-	if (!rcg->enable_safe_config)
+	if (!rcg->enable_safe_config) {
+		rcg->is_enabled = true;
 		return 0;
+	}
 
 	/*
 	 * Switch from CXO to the stashed mux selection. Force enable and
@@ -981,6 +983,9 @@ static int clk_rcg2_enable(struct clk_hw *hw)
 	if (!(rcg->flags & FORCE_ENABLE_RCG))
 		clk_rcg2_clear_force_enable(hw);
 
+	if (!ret)
+		rcg->is_enabled = true;
+
 	return ret;
 }
 
@@ -988,6 +993,8 @@ static void clk_rcg2_disable(struct clk_hw *hw)
 {
 	struct clk_rcg2 *rcg = to_clk_rcg2(hw);
 	int ret;
+
+	rcg->is_enabled = false;
 
 	if (!rcg->enable_safe_config) {
 		if (rcg->flags & FORCE_ENABLE_RCG)
@@ -1355,6 +1362,22 @@ static int clk_byte2_set_rate_and_parent(struct clk_hw *hw,
 	return clk_byte2_set_rate(hw, rate, parent_rate);
 }
 
+static unsigned long
+clk_byte2_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
+{
+	unsigned long rate = clk_rcg2_recalc_rate(hw, parent_rate);
+	struct clk_regmap *rclk = to_clk_regmap(hw);
+	int vdd_level;
+
+	if (rclk->vdd_data.rate_max) {
+		vdd_level = clk_find_vdd_level(hw, &rclk->vdd_data, rate);
+		if (vdd_level > 0)
+			rclk->vdd_data.vdd_level = vdd_level;
+	}
+
+	return rate;
+}
+
 const struct clk_ops clk_byte2_ops = {
 	.prepare = clk_prepare_regmap,
 	.unprepare = clk_unprepare_regmap,
@@ -1363,7 +1386,7 @@ const struct clk_ops clk_byte2_ops = {
 	.is_enabled = clk_rcg2_is_enabled,
 	.get_parent = clk_rcg2_get_parent,
 	.set_parent = clk_rcg2_set_parent,
-	.recalc_rate = clk_rcg2_recalc_rate,
+	.recalc_rate = clk_byte2_recalc_rate,
 	.set_rate = clk_byte2_set_rate,
 	.set_rate_and_parent = clk_byte2_set_rate_and_parent,
 	.determine_rate = clk_byte2_determine_rate,
@@ -2028,7 +2051,7 @@ static int clk_rcg2_crmc_populate_freq(struct clk_hw *hw, unsigned int l,
 		return -EINVAL;
 	}
 
-	f->freq = calc_rate(prate, 0, 0, 0, f->pre_div);
+	f->freq = DIV_ROUND_UP((prate * 2), (f->pre_div + 1));
 
 	return 0;
 }

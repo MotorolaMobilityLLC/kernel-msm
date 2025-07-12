@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #define pr_fmt(fmt) "%s: " fmt, KBUILD_MODNAME
@@ -11,8 +11,19 @@
 #include <linux/soc/qcom/smem.h>
 #include <linux/debugfs.h>
 #include <linux/delay.h>
+#include <linux/cdev.h>
 #include <linux/soc/qcom/sysmon_subsystem_stats.h>
+#include <uapi/misc/sysmon_subsystem_stats_ioctl.h>
 
+struct subsystem_stats {
+	dev_t devno;
+	struct device *dev;
+	struct cdev sysmon_cdev;
+	struct class *dev_class;
+};
+static struct subsystem_stats g_subsystem_stats;
+#define SUBSYSTEMSTATS_CLASS_NAME_LOCAL                          "class_subsystem_stats"
+#define SUBSYSTEMSTATS_DEVICE_NAME_LOCAL                         "sysmon_subsystem_stats"
 #define SYSMON_SMEM_ID					634
 #define SLEEPSTATS_SMEM_ID_ADSP			606
 #define SLEEPSTATS_SMEM_ID_CDSP			607
@@ -167,6 +178,45 @@ struct sysmon_smem_q6_event_stats_extended {
 	/**< Extended DSP Q6 event stats */
 };
 
+struct sysmon_smem_ddr_stats_local {
+	uint32_t clk_arr[SYSMON_DDR_STATS_MAX_CLK_LEVELS];
+	/**< DDR clock frequency(kHz) array */
+
+	uint32_t active_time[SYSMON_DDR_STATS_MAX_CLK_LEVELS];
+	/**< Active time(seconds) array correspons to DDR clock array */
+
+	uint32_t num_ddrclk_levels;
+	/**< Number of levels present in DDR clock table */
+
+	uint32_t pc_time;
+	/**< DSP Power collapse time(seconds) */
+
+	uint32_t curr_clk;
+	/**< Current DDR clock frequency(kHz) */
+
+	uint32_t reserved;
+	/**< Reserved field for future use */
+
+	uint64_t checksum;
+	/**< Check sum */
+};
+struct sysmon_smem_ddr_stats_extended {
+	u32 featureId_ddrStats;
+	/**< FeatureID[31:28] Size[27:16] version[15:0] */
+
+	u32 reserved;
+	/**< For structure alignment */
+
+	struct sysmon_smem_ddr_stats_local stats;
+	/**< Structure to hold DDR stats */
+
+	uint32_t Last_update_time_event_lsb;
+	/**< LSB of Smem update lsb timestamp for event based stat updates*/
+
+	uint32_t Last_update_time_event_msb;
+	/**< MSB of Smem updatemsb timestamp for event based stat updates*/
+};
+
 struct sysmon_smem_stats {
 	bool smem_init_adsp;
 	bool smem_init_cdsp;
@@ -178,6 +228,7 @@ struct sysmon_smem_stats {
 	struct sysmon_smem_q6_event_stats_extended *sysmon_event_stats_adsp;
 	struct sysmon_smem_q6_event_stats_extended *sysmon_event_stats_cdsp;
 	struct sysmon_smem_q6_event_stats_extended *sysmon_event_stats_slpi;
+	struct sysmon_smem_ddr_stats_extended *sysmon_ddr_stats;
 	struct sleep_stats *sleep_stats_adsp;
 	struct sleep_stats *sleep_stats_cdsp;
 	struct sleep_stats *sleep_stats_slpi;
@@ -197,10 +248,13 @@ struct sysmon_smem_stats {
 
 enum feature_id {
 	SYSMONSTATS_Q6_LOAD_FEATUREID = 1,
-	SYSMONSTATS_Q6_EVENT_FEATUREID,
-	SYSMON_POWER_STATS_FEATUREID,
-	SYSMON_HMX_UTIL_FEATUREID,
-	SYSMON_HVX_UTIL_FEATUREID
+	SYSMONSTATS_Q6_EVENT_FEATUREID = 2,
+	SYSMON_POWER_STATS_FEATUREID = 3,
+	SYSMON_HMX_UTIL_FEATUREID = 4,
+	SYSMON_HVX_UTIL_FEATUREID = 5,
+	SYSMON_RUNNING_STATS_FEATUREID = 6,
+	SYSMON_HMX_POWER_STATS_FEATUREID = 7,
+	SYSMON_DDR_POWER_STATS_FEATUREID = 8
 };
 
 struct sysmon_smem_q6_load_stats {
@@ -221,7 +275,67 @@ struct sysmon_smem_hmx_stats {
 	u32 Last_update_time_load_msb;
 };
 
+enum sub_id {
+	HMX_CDSP,
+	DDR_CDSP
+};
+struct delta_time {
+	uint32_t active_time;
+	uint32_t pc_time;
+	uint32_t lpi_time;
+};
 static struct sysmon_smem_stats g_sysmon_stats;
+
+static int get_delta_time(enum sub_id sub_id, struct delta_time *delta_time,
+	u64 last_updated_time, u32 pc_time_updated, u32 lpi_time_updated)
+{
+	u64 lpm_acc = 0, lpi_acc = 0;
+	u64 updated_ticks = 0, curr_timestamp = 0, diff_ticks = 0;
+	u64 pc_time = 0, lpi_time = 0, active_time = 0, diff_time = 0;
+
+	if (delta_time == NULL)
+		return -EINVAL;
+
+	if (sub_id == DDR_CDSP) {
+		if (g_sysmon_stats.sleep_stats_cdsp) {
+			lpm_acc = g_sysmon_stats.sleep_stats_cdsp->accumulated;
+			if (g_sysmon_stats.sleep_stats_cdsp->last_entered_at >
+					g_sysmon_stats.sleep_stats_cdsp->last_exited_at)
+				lpm_acc += arch_timer_read_counter() -
+					g_sysmon_stats.sleep_stats_cdsp->last_entered_at;
+		} else
+			return -EINVAL;
+	}
+	updated_ticks = (last_updated_time);
+	curr_timestamp = __arch_counter_get_cntvct();
+
+	if (curr_timestamp < updated_ticks)
+		diff_ticks = curr_timestamp + (ULLONG_MAX - updated_ticks);
+	else
+		diff_ticks = (curr_timestamp - updated_ticks);
+
+	diff_time = (diff_ticks / SYS_CLK_TICKS_PER_SEC);
+	if (diff_time > 0) {
+		pc_time = (lpm_acc / SYS_CLK_TICKS_PER_SEC);
+		lpi_time = (lpi_acc / SYS_CLK_TICKS_PER_SEC);
+
+		if (pc_time >= pc_time_updated)
+			pc_time -= pc_time_updated;
+
+		if (diff_time >= pc_time)
+			active_time = diff_time - pc_time;
+
+		if ((lpi_time) && (lpi_time >= lpi_time_updated))
+			lpi_time -= lpi_time_updated;
+
+		if ((lpi_time) && (pc_time >= lpi_time))
+			pc_time -= lpi_time;
+	}
+	delta_time->active_time = active_time;
+	delta_time->pc_time = pc_time;
+	delta_time->lpi_time = lpi_time;
+	return 0;
+}
 
 /* Adds delta between SMEM powerstats updated time to current time */
 static int add_delta_time(
@@ -241,7 +355,12 @@ static int add_delta_time(
 		ptr = g_sysmon_stats.sysmon_power_stats_cdsp;
 	} else if (dsp_id == SLPI) {
 		ptr = g_sysmon_stats.sysmon_power_stats_slpi;
+	} else {
+		return -EINVAL;
 	}
+
+	if (ptr == NULL)
+		return -EINVAL;
 
 	if (ver >= 2) {
 		powerstats_ticks = (u64)(((u64)ptr->last_update_time_powerstats_msb << 32) |
@@ -396,6 +515,19 @@ static void update_sysmon_smem_pointers(void *smem_pointer, enum dsp_id_t dsp_id
 			} else {
 				pr_err("%s: Failed to fetch %d feature pointer\n",
 					__func__, SYSMON_HVX_UTIL_FEATUREID);
+				size = 0;
+			}
+		break;
+		case SYSMON_DDR_POWER_STATS_FEATUREID:
+			if (!IS_ERR_OR_NULL(smem_pointer)) {
+				if (dsp_id == CDSP) {
+					g_sysmon_stats.sysmon_ddr_stats = smem_pointer;
+				} else
+					pr_err("%s:subsystem not supported %d stats\n",
+						__func__, SYSMON_DDR_POWER_STATS_FEATUREID);
+			} else {
+				pr_err("%s: Failed to fetch %d feature pointer\n",
+					__func__, SYSMON_DDR_POWER_STATS_FEATUREID);
 				size = 0;
 			}
 		break;
@@ -802,6 +934,58 @@ int copy_powerstats(struct sysmon_smem_power_stats *out_ptr, enum dsp_id_t dsp_i
 }
 
 /**
+ * sysmon_stats_query_ddr_residency() - * API to query requested
+ * DDR power residency.
+ * On success, returns 0 and copies power residency
+ *      statistics in the given sysmon_smem_ddr_stats structure.
+ */
+int sysmon_stats_query_ddr_residency(struct sysmon_smem_ddr_stats *sysmon_ddr_stats)
+{
+	struct delta_time delta = {0};
+	uint32_t dtime = 0, j = 0;
+	struct sysmon_smem_ddr_stats_extended *stats = g_sysmon_stats.sysmon_ddr_stats;
+
+	if (!sysmon_ddr_stats) {
+		pr_err("%s: Null pointer received\n", __func__);
+		return -EINVAL;
+	}
+
+	if (g_sysmon_stats.sysmon_ddr_stats) {
+		if (get_delta_time(DDR_CDSP, &delta,
+				(u64)(((u64)stats->Last_update_time_event_msb << 32)
+				| stats->Last_update_time_event_lsb),
+				stats->stats.pc_time, 0))
+			return -ENOKEY;
+
+		if (stats->stats.num_ddrclk_levels > SYSMON_DDR_STATS_MAX_CLK_LEVELS) {
+			pr_err("%s: Number of DDR clock levels (%d) are more than expected %d\n",
+				__func__, stats->stats.num_ddrclk_levels,
+				SYSMON_DDR_STATS_MAX_CLK_LEVELS);
+			return -EINVAL;
+		}
+
+		for (j = 0; j < stats->stats.num_ddrclk_levels; j++) {
+			if (stats->stats.clk_arr[j]) {
+				if (stats->stats.clk_arr[j] == stats->stats.curr_clk)
+					dtime = delta.active_time;
+				else
+					dtime = 0;
+
+				sysmon_ddr_stats->clk_arr[j] = stats->stats.clk_arr[j];
+				sysmon_ddr_stats->active_time[j] =
+						stats->stats.active_time[j] + dtime;
+			}
+		}
+		sysmon_ddr_stats->pc_time = stats->stats.pc_time + delta.pc_time;
+		sysmon_ddr_stats->curr_clk = stats->stats.curr_clk;
+		sysmon_ddr_stats->num_ddrclk_levels = stats->stats.num_ddrclk_levels;
+	} else
+		return -ENOKEY;
+	return 0;
+}
+EXPORT_SYMBOL_GPL(sysmon_stats_query_ddr_residency);
+
+/**
  * sysmon_stats_query_power_residency() - * API to query requested
  * DSP subsystem power residency.On success, returns power residency
  * statistics in the given sysmon_smem_power_stats structure.
@@ -856,7 +1040,7 @@ int sysmon_stats_query_power_residency(enum dsp_id_t dsp_id,
 		if (!IS_ERR_OR_NULL(g_sysmon_stats.sysmon_power_stats_cdsp)) {
 			ptr = g_sysmon_stats.sysmon_power_stats_cdsp;
 			size = (((ptr->powerstats.version) >> 16) & 0xFFF) + sizeof(u32);
-			if (!copy_powerstats(&smem_sysmon_power_stats_l, dsp_id))
+			if (copy_powerstats(&smem_sysmon_power_stats_l, dsp_id))
 				return -ENOKEY;
 
 			if (g_sysmon_stats.sleep_stats_cdsp) {
@@ -876,7 +1060,7 @@ int sysmon_stats_query_power_residency(enum dsp_id_t dsp_id,
 		if (!IS_ERR_OR_NULL(g_sysmon_stats.sysmon_power_stats_slpi)) {
 			ptr = g_sysmon_stats.sysmon_power_stats_slpi;
 			size = (((ptr->powerstats.version) >> 16) & 0xFFF) + sizeof(u32);
-			if (!copy_powerstats(&smem_sysmon_power_stats_l, dsp_id))
+			if (copy_powerstats(&smem_sysmon_power_stats_l, dsp_id))
 				return -ENOKEY;
 			if (g_sysmon_stats.sleep_stats_slpi) {
 				lpm_accumulated = g_sysmon_stats.sleep_stats_slpi->accumulated;
@@ -1254,12 +1438,11 @@ EXPORT_SYMBOL_GPL(sysmon_stats_query_sleep);
 
 static int master_adsp_stats_show(struct seq_file *s, void *d)
 {
-	int i = 0, j = 0, ret = 0;
+	int i = 0, j = 0;
 	u64 lpi_accumulated = 0;
 	u64 lpm_accumulated = 0;
 	u32 q6_load;
 	u8 ver = 0;
-	struct sysmon_smem_power_stats_extended *ptr = NULL;
 	struct sysmon_smem_power_stats sysmon_power_stats = { 0 };
 	struct sysmon_smem_q6_event_stats_extended *events_ptr = NULL;
 
@@ -1333,16 +1516,9 @@ static int master_adsp_stats_show(struct seq_file *s, void *d)
 	}
 
 	if (g_sysmon_stats.sysmon_power_stats_adsp) {
-		if (copy_powerstats(&sysmon_power_stats, ADSP))
+
+		if (sysmon_stats_query_power_residency(ADSP, &sysmon_power_stats))
 			return -ENOKEY;
-		ptr = g_sysmon_stats.sysmon_power_stats_adsp;
-		ver = (ptr->powerstats.version) & 0xFF;
-
-		ret = add_delta_time(ver, lpi_accumulated,
-				lpm_accumulated, &sysmon_power_stats, ADSP);
-
-		if (ret != 0)
-			seq_puts(s, "\nWarning: Power Stats are might be Invalid\n");
 
 		seq_puts(s, "\nPower Stats:\n\n");
 		for (j = 0; j < SYSMON_POWER_STATS_MAX_CLK_LEVELS; j++) {
@@ -1388,8 +1564,8 @@ static int master_cdsp_stats_show(struct seq_file *s, void *d)
 	u32 q6_load;
 	u64 lpm_accumulated = 0;
 	u8 ver = 0;
-	struct sysmon_smem_power_stats_extended *ptr = NULL;
 	struct sysmon_smem_power_stats sysmon_power_stats = { 0 };
+	struct sysmon_smem_ddr_stats sysmon_ddr_stats = {0};
 	struct sysmon_smem_q6_event_stats_extended *events_ptr = NULL;
 
 	if (!g_sysmon_stats.smem_init_cdsp)
@@ -1455,14 +1631,9 @@ static int master_cdsp_stats_show(struct seq_file *s, void *d)
 	}
 
 	if (g_sysmon_stats.sysmon_power_stats_cdsp) {
-		if (copy_powerstats(&sysmon_power_stats, CDSP))
-			return -ENOKEY;
-		ptr = g_sysmon_stats.sysmon_power_stats_cdsp;
-		ver = (ptr->powerstats.version) & 0xFF;
-		ret = add_delta_time(ver, 0, lpm_accumulated, &sysmon_power_stats, CDSP);
 
-		if (ret)
-			seq_puts(s, "\nWarning: Power Stats might be Invalid\n");
+		if (sysmon_stats_query_power_residency(CDSP, &sysmon_power_stats))
+			return -ENOKEY;
 
 		seq_puts(s, "\nPower Stats:\n\n");
 		for (j = 0; j < SYSMON_POWER_STATS_MAX_CLK_LEVELS; j++) {
@@ -1487,6 +1658,32 @@ static int master_cdsp_stats_show(struct seq_file *s, void *d)
 
 	}
 
+	if (g_sysmon_stats.sysmon_ddr_stats) {
+
+		seq_puts(s, "\nDDR stats :\n");
+
+		if (sysmon_stats_query_ddr_residency(&sysmon_ddr_stats)) {
+			seq_puts(s, "DDR Stats Query API failed\n");
+			return -ENOKEY;
+		}
+
+		for (j = 0; j < sysmon_ddr_stats.num_ddrclk_levels; j++) {
+			seq_printf(s, "%u : DDR Clock(KHz) : %u \tActive Time(sec) : %u\n",
+				j,
+				sysmon_ddr_stats.clk_arr[j],
+				sysmon_ddr_stats.active_time[j]);
+		}
+
+		seq_printf(s, "Number of DDR clock levels = %u\n",
+			sysmon_ddr_stats.num_ddrclk_levels);
+
+		seq_printf(s, "Power collapse time(sec) = %u\n",
+			sysmon_ddr_stats.pc_time);
+
+		seq_printf(s, "Current DDR clock(KHz) = %u\n",
+				sysmon_ddr_stats.curr_clk);
+
+	}
 	if (g_sysmon_stats.q6_avg_load_cdsp) {
 		seq_puts(s, "\nQ6 load:\n\n");
 		q6_load = sysmon_read_q6_load(CDSP);
@@ -1516,8 +1713,87 @@ static int master_cdsp_stats_show(struct seq_file *s, void *d)
 
 DEFINE_SHOW_ATTRIBUTE(master_cdsp_stats);
 
+static long dsp_utilization_stats_ioctl(struct file *file, unsigned int ioctl_num,
+			unsigned long ioctl_params)
+{
+	u32 util;
+	u32 q6_avg_load;
+	u32 retVal;
+
+	switch (ioctl_num) {
+	case HVX_UTILIZATION_QUERY:
+		retVal = sysmon_stats_query_hvx_utlization(&util);
+		if (retVal) {
+			pr_err("sysmon_stats_query_hvx_utlization failed with return value: %d\n",
+				retVal);
+			return retVal;
+		}
+
+		if (!access_ok((u32 __user *)ioctl_params, sizeof(u32))) {
+			pr_err("User-space pointer is not accessible\n");
+			return -EFAULT;
+		}
+
+		if (copy_to_user((u32 __user *)ioctl_params, &util, sizeof(u32))) {
+			pr_err("copy_to_user failed in HVX Utilization data read\n");
+			return -EFAULT;
+		}
+
+		break;
+	case HMX_UTILIZATION_QUERY:
+		retVal = sysmon_stats_query_hmx_utlization(&util);
+		if (retVal) {
+			pr_err("sysmon_stats_query_hmx_utlization failed with return value: %d\n",
+					retVal);
+			return retVal;
+		}
+
+		if (!access_ok((u32 __user *)ioctl_params, sizeof(u32))) {
+			pr_err("User-space pointer is not accessible\n");
+			return -EFAULT;
+		}
+
+		if (copy_to_user((u32 __user *)ioctl_params, &util, sizeof(u32))) {
+			pr_err("copy_to_user failed in HMX Utilization data read\n");
+			return -EFAULT;
+		}
+
+		break;
+	case Q6_CDSP_UTILIZATION:
+		retVal = sysmon_stats_query_q6_load(CDSP, &q6_avg_load);
+		if (retVal) {
+			pr_err("sysmon_stats_query_q6_load failed with return value: %d\n",
+				retVal);
+			return retVal;
+		}
+
+		if (!access_ok((u32 __user *)ioctl_params, sizeof(u32))) {
+			pr_err("User-space pointer is not accessible\n");
+			return -EFAULT;
+		}
+
+		if (copy_to_user((u32 __user *)ioctl_params, &q6_avg_load, sizeof(u32))) {
+			pr_err("copy_to_user failed in Q6 load data read\n");
+			return -EFAULT;
+		}
+
+		break;
+	default:
+		return -EINVAL;
+	}
+	return 0;
+}
+
+static const struct file_operations sysmon_fops = {
+	.owner = THIS_MODULE,
+	.unlocked_ioctl = dsp_utilization_stats_ioctl,
+};
+
 static int  __init sysmon_stats_init(void)
 {
+
+	u32 ret;
+	struct subsystem_stats *me = &g_subsystem_stats;
 
 	g_sysmon_stats.debugfs_dir = debugfs_create_dir("sysmon_subsystem_stats", NULL);
 
@@ -1525,6 +1801,7 @@ static int  __init sysmon_stats_init(void)
 		pr_err("Failed to create debugfs directory for sysmon_subsystem_stats\n");
 		goto debugfs_bail;
 	}
+
 	g_sysmon_stats.debugfs_master_adsp_stats =
 			debugfs_create_file("master_adsp_stats",
 			 0444, g_sysmon_stats.debugfs_dir, NULL, &master_adsp_stats_fops);
@@ -1539,13 +1816,58 @@ static int  __init sysmon_stats_init(void)
 	if (!g_sysmon_stats.debugfs_master_cdsp_stats)
 		pr_err("Failed to create debugfs file for CDSP master stats\n");
 
+	ret = alloc_chrdev_region(&me->devno, 0, 1, SUBSYSTEMSTATS_DEVICE_NAME_LOCAL);
+
+	if (ret != 0) {
+		pr_err("Cannot create sysmon_subsystem_stats char device\n");
+		goto chardev_region_fail;
+	}
+
+	cdev_init(&me->sysmon_cdev, &sysmon_fops);
+	me->sysmon_cdev.owner = THIS_MODULE;
+
+	if ((cdev_add(&me->sysmon_cdev, MKDEV(MAJOR(me->devno), 0), 1)) != 0) {
+		pr_err("Cannot add the subsystem stats device to the system\n");
+		goto cdev_add_fail;
+	}
+
+	me->dev_class = class_create(SUBSYSTEMSTATS_CLASS_NAME_LOCAL);
+
+	if (IS_ERR(me->dev_class)) {
+		pr_err("Cannot create the subsystem stats class\n");
+		goto class_bail;
+	}
+
+	if (IS_ERR(device_create(me->dev_class, NULL,
+						MKDEV(MAJOR(me->devno), 0),
+						NULL,
+						SUBSYSTEMSTATS_DEVICE_NAME_LOCAL))) {
+		pr_err("Cannot create subsystem stats Device\n");
+		goto device_bail;
+	}
+
+	pr_debug("Subsystem stats device inserted\n");
+	return 0;
+device_bail:
+	class_destroy(me->dev_class);
+class_bail:
+	cdev_del(&g_subsystem_stats.sysmon_cdev);
+cdev_add_fail:
+	unregister_chrdev_region(me->devno, 1);
+chardev_region_fail:
+	debugfs_remove_recursive(g_sysmon_stats.debugfs_dir);
 debugfs_bail:
-		return 0;
+	return 0;
 }
 
 static void __exit sysmon_stats_exit(void)
 {
 	debugfs_remove_recursive(g_sysmon_stats.debugfs_dir);
+	device_destroy(g_subsystem_stats.dev_class, g_subsystem_stats.sysmon_cdev.dev);
+	class_destroy(g_subsystem_stats.dev_class);
+	cdev_del(&g_subsystem_stats.sysmon_cdev);
+	unregister_chrdev_region(g_subsystem_stats.devno, 1);
+	pr_debug("Removed subsystem stats device\n");
 }
 
 module_init(sysmon_stats_init);

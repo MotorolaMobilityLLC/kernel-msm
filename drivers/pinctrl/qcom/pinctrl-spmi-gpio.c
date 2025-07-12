@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2012-2014, 2016-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/gpio/driver.h>
@@ -14,6 +14,7 @@
 #include <linux/seq_file.h>
 #include <linux/slab.h>
 #include <linux/spmi.h>
+#include <linux/suspend.h>
 #include <linux/types.h>
 
 #include <linux/pinctrl/pinconf-generic.h>
@@ -814,7 +815,7 @@ static const struct gpio_chip pmic_gpio_gpio_template = {
 	.dbg_show		= pmic_gpio_dbg_show,
 };
 
-static int __maybe_unused pmic_gpio_restore(struct device *dev)
+static int pmic_gpio_restore(struct device *dev)
 {
 	struct pmic_gpio_state *state = dev_get_drvdata(dev);
 	struct pinctrl_dev *ctrl = state->ctrl;
@@ -837,8 +838,17 @@ static int __maybe_unused pmic_gpio_restore(struct device *dev)
 	return ret;
 }
 
-static const struct dev_pm_ops __maybe_unused pmic_gpio_pm_ops = {
-	.restore = pm_ptr(pmic_gpio_restore),
+static int pmic_gpio_resume(struct device *dev)
+{
+	if (pm_suspend_target_state == PM_SUSPEND_MEM)
+		return pmic_gpio_restore(dev);
+
+	return 0;
+}
+
+static const struct dev_pm_ops pmic_gpio_pm_ops = {
+	.restore = pmic_gpio_restore,
+	.resume = pmic_gpio_resume,
 };
 
 static int pmic_gpio_populate(struct pmic_gpio_state *state,
@@ -1283,6 +1293,7 @@ static const struct of_device_id pmic_gpio_of_match[] = {
 	{ .compatible = "qcom,pmi8998-gpio", .data = (void *) 14 },
 	{ .compatible = "qcom,pmih0108-gpio", .data = (void *) 18 },
 	{ .compatible = "qcom,pmih010x-gpio", .data = (void *) 18 },
+	{ .compatible = "qcom,pmiv010x-gpio", .data = (void *) 10 },
 	{ .compatible = "qcom,pmk8350-gpio", .data = (void *) 4 },
 	{ .compatible = "qcom,pmk8550-gpio", .data = (void *) 6 },
 	{ .compatible = "qcom,pmk8850-gpio", .data = (void *) 8 },

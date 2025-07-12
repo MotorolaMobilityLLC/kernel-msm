@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 #define pr_fmt(fmt) "qcom-memlat: " fmt
 
@@ -73,6 +73,7 @@ enum scmi_memlat_protocol_cmd {
 	MEMLAT_GET_TIMESTAMP,
 	MEMLAT_SET_EFFECTIVE_FREQ_METHOD,
 	MEMLAT_ADAPTIVE_LEVEL_1,
+	MEMLAT_SET_SUBSAMPLING_ENABLED,
 	MEMLAT_MAX_MSG
 };
 
@@ -193,6 +194,7 @@ struct memlat_mon {
 	struct kobject			kobj;
 	bool				is_compute;
 	u32				index;
+	struct mutex			sysfs_lock;
 };
 
 struct memlat_group {
@@ -217,6 +219,7 @@ struct memlat_group {
 	u32				num_mons;
 	u32				num_inited_mons;
 	struct mutex			mons_lock;
+	struct mutex			sysfs_lock;
 	struct kobject			kobj;
 };
 
@@ -236,12 +239,13 @@ struct memlat_dev_data {
 	spinlock_t			fp_agg_lock;
 	spinlock_t			fp_commit_lock;
 	bool				fp_enabled;
+	bool				sampling_inited;
 	bool				sampling_enabled;
 	bool				inited;
 /* CPUCP related struct fields */
 	const struct qcom_scmi_vendor_ops *ops;
 	struct scmi_protocol_handle	*ph;
-	u32				cpucp_sample_ms;
+	bool				subsampling_enabled;
 	u32				cpucp_log_level;
 };
 
@@ -275,7 +279,12 @@ static ssize_t show_##name(struct kobject *kobj,			\
 			struct attribute *attr, char *buf)		\
 {									\
 	struct memlat_mon *mon = to_memlat_mon(kobj);			\
-	return scnprintf(buf, PAGE_SIZE, "%u\n", mon->name);		\
+	int ret;							\
+									\
+	mutex_lock(&mon->sysfs_lock);					\
+	ret = scnprintf(buf, PAGE_SIZE, "%u\n", mon->name);		\
+	mutex_unlock(&mon->sysfs_lock);					\
+	return ret;							\
 }									\
 
 #define store_attr(name, _min, _max, param_id)					\
@@ -289,12 +298,13 @@ static ssize_t store_##name(struct kobject *kobj,			\
 	struct memlat_mon *mon = to_memlat_mon(kobj);			\
 	struct memlat_group *grp = mon->memlat_grp;			\
 	const struct qcom_scmi_vendor_ops *ops = memlat_data->ops;       \
+									\
 	ret = kstrtouint(buf, 10, &val);				\
 	if (ret < 0)							\
 		return ret;						\
 	val = max(val, _min);						\
 	val = min(val, _max);						\
-	mon->name = val;						\
+	mutex_lock(&mon->sysfs_lock);					\
 	if ((mon->type & CPUCP_MON) && ops)  {				\
 		msg.hw_type = grp->hw_type;                                             \
 		msg.mon_idx = mon->index;                                                \
@@ -303,9 +313,12 @@ static ssize_t store_##name(struct kobject *kobj,			\
 				param_id, sizeof(msg));                              \
 		if (ret < 0) {						\
 			pr_err("failed to set mon tunable :%d\n", ret);	\
+			mutex_unlock(&mon->sysfs_lock);			\
 			return ret;					\
 		}							\
 	}								\
+	mon->name = val;						\
+	mutex_unlock(&mon->sysfs_lock);					\
 	return count;							\
 }									\
 
@@ -314,7 +327,12 @@ static ssize_t show_##name(struct kobject *kobj,			\
 			struct attribute *attr, char *buf)		\
 {									\
 	struct memlat_group *grp = to_memlat_grp(kobj);			\
-	return scnprintf(buf, PAGE_SIZE, "%u\n", grp->name);		\
+	int ret;							\
+									\
+	mutex_lock(&grp->sysfs_lock);					\
+	ret = scnprintf(buf, PAGE_SIZE, "%u\n", grp->name);		\
+	mutex_unlock(&grp->sysfs_lock);					\
+	return ret;							\
 }									\
 
 #define store_grp_attr(name, _min, _max, param_id)				\
@@ -327,12 +345,13 @@ static ssize_t store_##name(struct kobject *kobj,                      \
 		struct scalar_param_msg msg;                                            \
 		struct memlat_group *grp = to_memlat_grp(kobj);                 \
 		const struct qcom_scmi_vendor_ops *ops = memlat_data->ops;       \
+									\
 		ret = kstrtouint(buf, 10, &val);                                \
 		if (ret < 0)                                                    \
 			return ret;                                             \
 		val = max(val, _min);                                           \
 		val = min(val, _max);                                           \
-		grp->name = val;                                                \
+		mutex_lock(&grp->sysfs_lock);					\
 		if (grp->cpucp_enabled && ops) {                                        \
 			msg.hw_type = grp->hw_type;                                             \
 			msg.mon_idx = 0;                                                \
@@ -341,9 +360,12 @@ static ssize_t store_##name(struct kobject *kobj,                      \
 					param_id, sizeof(msg));	 \
 			if (ret < 0) {                                          \
 				pr_err("failed to set grp tunable :%d\n", ret); \
+				mutex_unlock(&grp->sysfs_lock);			\
 				return ret;                                     \
 			}                                                       \
 		}                                                               \
+		grp->name = val;                                                \
+		mutex_unlock(&grp->sysfs_lock);					\
 		return count;                                                   \
 }
 
@@ -363,20 +385,21 @@ static ssize_t store_min_freq(struct kobject *kobj,
 		return ret;
 	freq = max(freq, grp->hw_min_freq);
 	freq = min(freq, mon->max_freq);
-	mon->min_freq = freq;
-
+	mutex_lock(&mon->sysfs_lock);
 	if ((mon->type & CPUCP_MON) && ops) {
 		msg.hw_type = grp->hw_type;
 		msg.mon_idx = mon->index;
-		msg.val = mon->min_freq;
+		msg.val = freq;
 		ret = ops->set_param(memlat_data->ph,
 				&msg, MEMLAT_ALGO_STR, MEMLAT_SET_MIN_FREQ, sizeof(msg));
 		if (ret < 0) {
 			pr_err("failed to set min_freq :%d\n", ret);
+			mutex_unlock(&mon->sysfs_lock);
 			return ret;
 		}
 	}
-
+	mon->min_freq = freq;
+	mutex_unlock(&mon->sysfs_lock);
 	return count;
 }
 
@@ -396,19 +419,21 @@ static ssize_t store_max_freq(struct kobject *kobj,
 		return ret;
 	freq = max(freq, mon->min_freq);
 	freq = min(freq, grp->hw_max_freq);
-	mon->max_freq = freq;
+	mutex_lock(&mon->sysfs_lock);
 	if ((mon->type & CPUCP_MON) && ops) {
 		msg.hw_type = grp->hw_type;
 		msg.mon_idx = mon->index;
-		msg.val = mon->max_freq;
+		msg.val = freq;
 		ret = ops->set_param(memlat_data->ph,
 				&msg, MEMLAT_ALGO_STR, MEMLAT_SET_MAX_FREQ, sizeof(msg));
 		if (ret < 0) {
 			pr_err("failed to set max_freq :%d\n", ret);
+			mutex_unlock(&mon->sysfs_lock);
 			return ret;
 		}
 	}
-
+	mon->max_freq = freq;
+	mutex_unlock(&mon->sysfs_lock);
 	return count;
 }
 
@@ -432,33 +457,22 @@ static ssize_t show_freq_map(struct kobject *kobj,
 	return cnt;
 }
 
-static int update_cpucp_sample_ms(unsigned int val)
+static bool is_cpucp_enabled(void)
 {
 	const struct qcom_scmi_vendor_ops *ops =  memlat_data->ops;
 	struct memlat_group *grp;
-	int i, ret;
+	int i;
 
 	if (!ops)
-		return -ENODEV;
+		return false;
 
 	for (i = 0; i < MAX_MEMLAT_GRPS; i++) {
 		grp = memlat_data->groups[i];
 		if (grp && grp->cpucp_enabled)
-			break;
-	}
-	if (i == MAX_MEMLAT_GRPS)
-		return 0;
-
-	ret = ops->set_param(memlat_data->ph, &val,
-			MEMLAT_ALGO_STR, MEMLAT_SAMPLE_MS, sizeof(val));
-	if (ret < 0) {
-		pr_err("Failed to set cpucp sample ms :%d\n", ret);
-		return ret;
+			return true;
 	}
 
-	memlat_data->cpucp_sample_ms = val;
-
-	return ret;
+	return false;
 }
 
 #define MIN_SAMPLE_MS	4U
@@ -469,94 +483,75 @@ static ssize_t store_sample_ms(struct kobject *kobj,
 {
 	int ret;
 	unsigned int val;
+	const struct qcom_scmi_vendor_ops *ops =  memlat_data->ops;
 
 	ret = kstrtouint(buf, 10, &val);
 	if (ret < 0)
 		return ret;
 	val = max(val, MIN_SAMPLE_MS);
 	val = min(val, MAX_SAMPLE_MS);
-
-	memlat_data->sample_ms = val;
-
-	if (memlat_data->ops) {
-		ret = update_cpucp_sample_ms(val);
-		if (ret < 0)
-			pr_err("Warning: CPUCP sample_ms not set: %d\n", ret);
+	mutex_lock(&memlat_lock);
+	if (is_cpucp_enabled()) {
+		ret = ops->set_param(memlat_data->ph, &val,
+				MEMLAT_ALGO_STR, MEMLAT_SAMPLE_MS, sizeof(val));
+		if (ret < 0) {
+			pr_err("Failed to set cpucp sample ms :%d\n", ret);
+			mutex_unlock(&memlat_lock);
+			return ret;
+		}
 	}
-
+	memlat_data->sample_ms = val;
+	mutex_unlock(&memlat_lock);
 	return count;
 }
 
 static ssize_t show_sample_ms(struct kobject *kobj,
 			struct attribute *attr, char *buf)
 {
-	return scnprintf(buf, PAGE_SIZE, "%u\n", memlat_data->sample_ms);
-}
-
-static ssize_t store_cpucp_sample_ms(struct kobject *kobj,
-				     struct attribute *attr, const char *buf,
-				     size_t count)
-{
 	int ret;
-	unsigned int val;
 
-	ret = kstrtouint(buf, 10, &val);
-	if (ret < 0)
-		return ret;
-	val = max(val, MIN_SAMPLE_MS);
-	val = min(val, MAX_SAMPLE_MS);
-
-	ret = update_cpucp_sample_ms(val);
-	if (ret < 0)
-		return ret;
-
-	return count;
-}
-
-static ssize_t show_cpucp_sample_ms(struct kobject *kobj,
-				    struct attribute *attr, char *buf)
-{
-	return scnprintf(buf, PAGE_SIZE, "%d\n", memlat_data->cpucp_sample_ms);
+	mutex_lock(&memlat_lock);
+	ret = scnprintf(buf, PAGE_SIZE, "%u\n", memlat_data->sample_ms);
+	mutex_unlock(&memlat_lock);
+	return ret;
 }
 
 static ssize_t store_cpucp_log_level(struct kobject *kobj,
 				     struct attribute *attr, const char *buf,
 				     size_t count)
 {
-	int ret, i;
+	int ret;
 	unsigned int val;
 	const struct qcom_scmi_vendor_ops *ops =  memlat_data->ops;
-	struct memlat_group *grp;
 
-	if (!ops)
+	if (!is_cpucp_enabled())
 		return -ENODEV;
-
-	for (i = 0; i < MAX_MEMLAT_GRPS; i++) {
-		grp = memlat_data->groups[i];
-		if (grp && grp->cpucp_enabled)
-			break;
-	}
-	if (i == MAX_MEMLAT_GRPS)
-		return count;
 
 	ret = kstrtouint(buf, 10, &val);
 	if (ret < 0)
 		return ret;
+	mutex_lock(&memlat_lock);
 	ret = ops->set_param(memlat_data->ph, &val,
 			MEMLAT_ALGO_STR, MEMLAT_SET_LOG_LEVEL, sizeof(val));
 	if (ret < 0) {
 		pr_err("failed to configure log_level, ret = %d\n", ret);
+		mutex_unlock(&memlat_lock);
 		return ret;
 	}
-
 	memlat_data->cpucp_log_level = val;
+	mutex_unlock(&memlat_lock);
 	return count;
 }
 
 static ssize_t show_cpucp_log_level(struct kobject *kobj,
 				    struct attribute *attr, char *buf)
 {
-	return scnprintf(buf, PAGE_SIZE, "%d\n", memlat_data->cpucp_log_level);
+	int ret;
+
+	mutex_lock(&memlat_lock);
+	ret = scnprintf(buf, PAGE_SIZE, "%d\n", memlat_data->cpucp_log_level);
+	mutex_unlock(&memlat_lock);
+	return ret;
 }
 
 static ssize_t store_flush_cpucp_log(struct kobject *kobj,
@@ -603,6 +598,51 @@ static ssize_t show_hlos_cpucp_offset(struct kobject *kobj,
 	hlos_ts = sched_clock()/1000;
 
 	return scnprintf(buf, PAGE_SIZE, "%llu\n", le64_to_cpu(cpucp_ts) - hlos_ts);
+}
+
+static ssize_t store_subsampling_enabled(struct kobject *kobj,
+				     struct attribute *attr, const char *buf,
+				     size_t count)
+{
+	int ret;
+	bool input;
+	unsigned int val;
+	const struct qcom_scmi_vendor_ops *ops =  memlat_data->ops;
+
+	if (!is_cpucp_enabled())
+		return -ENODEV;
+
+	ret = kstrtobool(buf, &input);
+	if (ret < 0)
+		return ret;
+
+	val = input ? 1 : 0;
+
+	mutex_lock(&memlat_lock);
+	if (val == memlat_data->subsampling_enabled)
+		return count;
+
+	ret = ops->set_param(memlat_data->ph, &val, MEMLAT_ALGO_STR,
+				MEMLAT_SET_SUBSAMPLING_ENABLED, sizeof(val));
+	if (ret < 0) {
+		pr_err("failed to set SS ENABLED, val=%d ret=%d\n", val, ret);
+		mutex_unlock(&memlat_lock);
+		return ret;
+	}
+	memlat_data->subsampling_enabled = val;
+	mutex_unlock(&memlat_lock);
+	return count;
+}
+
+static ssize_t show_subsampling_enabled(struct kobject *kobj,
+				    struct attribute *attr, char *buf)
+{
+	int ret;
+
+	mutex_lock(&memlat_lock);
+	ret = scnprintf(buf, PAGE_SIZE, "%u\n", memlat_data->subsampling_enabled);
+	mutex_unlock(&memlat_lock);
+	return ret;
 }
 
 static ssize_t show_cur_freq(struct kobject *kobj,
@@ -669,7 +709,7 @@ store_grp_attr(adaptive_level_1, 0U, 8000000U, MEMLAT_ADAPTIVE_LEVEL_1);
 show_attr(min_freq);
 show_attr(max_freq);
 show_attr(ipm_ceil);
-store_attr(ipm_ceil, 1U, 50000U, MEMLAT_IPM_CEIL);
+store_attr(ipm_ceil, 1U, 500000U, MEMLAT_IPM_CEIL);
 show_attr(fe_stall_floor);
 store_attr(fe_stall_floor, 0U, 100U, MEMLAT_FE_STALL_FLOOR);
 show_attr(be_stall_floor);
@@ -686,10 +726,10 @@ show_attr(freq_scale_floor_mhz);
 store_attr(freq_scale_floor_mhz, 0U, 5000U, MEMLAT_FREQ_SCALE_FLOOR_MHZ);
 
 MEMLAT_ATTR_RW(sample_ms);
-MEMLAT_ATTR_RW(cpucp_sample_ms);
 MEMLAT_ATTR_RW(cpucp_log_level);
 MEMLAT_ATTR_RW(flush_cpucp_log);
 MEMLAT_ATTR_RO(hlos_cpucp_offset);
+MEMLAT_ATTR_RW(subsampling_enabled);
 
 MEMLAT_ATTR_RO(sampling_cur_freq);
 MEMLAT_ATTR_RO(adaptive_cur_freq);
@@ -712,10 +752,10 @@ MEMLAT_ATTR_RW(freq_scale_floor_mhz);
 
 static struct attribute *memlat_settings_attrs[] = {
 	&sample_ms.attr,
-	&cpucp_sample_ms.attr,
 	&cpucp_log_level.attr,
 	&flush_cpucp_log.attr,
 	&hlos_cpucp_offset.attr,
+	&subsampling_enabled.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(memlat_settings);
@@ -1085,6 +1125,9 @@ static void memlat_update_work(struct work_struct *work)
 	struct dcvs_freq new_freq;
 	u32 max_freqs[MAX_MEMLAT_GRPS] = { 0 };
 
+	if (!memlat_data->sampling_enabled)
+		return;
+
 	/* aggregate mons to calculate max freq per memlat_group */
 	for (grp = 0; grp < MAX_MEMLAT_GRPS; grp++) {
 		memlat_grp = memlat_data->groups[grp];
@@ -1126,7 +1169,8 @@ static void memlat_update_work(struct work_struct *work)
 
 static enum hrtimer_restart memlat_hrtimer_handler(struct hrtimer *timer)
 {
-	calculate_sampling_stats();
+	if (memlat_data->sampling_enabled)
+		calculate_sampling_stats();
 	queue_work(memlat_data->memlat_wq, &memlat_data->work);
 
 	return HRTIMER_NORESTART;
@@ -1330,6 +1374,25 @@ static bool memlat_grps_and_mons_inited(void)
 
 static int memlat_sampling_init(void)
 {
+	struct device *dev = memlat_data->dev;
+
+	memlat_data->memlat_wq = create_freezable_workqueue("memlat_wq");
+	if (!memlat_data->memlat_wq) {
+		dev_err(dev, "Couldn't create memlat workqueue.\n");
+		return -ENOMEM;
+	}
+	INIT_WORK(&memlat_data->work, &memlat_update_work);
+
+	hrtimer_setup(&memlat_data->timer, memlat_hrtimer_handler, CLOCK_MONOTONIC,
+		 HRTIMER_MODE_REL);
+
+	register_trace_android_vh_jiffies_update(memlat_jiffies_update_cb, NULL);
+
+	return 0;
+}
+
+static int memlat_sampling_enable(void)
+{
 	int cpu;
 	struct device *dev = memlat_data->dev;
 	struct cpu_stats *stats;
@@ -1353,7 +1416,6 @@ static int memlat_sampling_init(void)
 		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 
 	register_trace_android_vh_scheduler_tick(memlat_sched_tick_cb, NULL);
-	register_trace_android_vh_jiffies_update(memlat_jiffies_update_cb, NULL);
 	qcom_pmu_idle_register(&memlat_idle_notif);
 
 	return 0;
@@ -1590,6 +1652,7 @@ static int cpucp_memlat_init(struct scmi_device *sdev)
 	struct scmi_protocol_handle *ph;
 	const struct qcom_scmi_vendor_ops *ops;
 	struct memlat_group *grp;
+	struct memlat_mon *mon;
 	bool start_cpucp_timer = false;
 
 	if (!sdev || !sdev->handle)
@@ -1625,10 +1688,11 @@ static int cpucp_memlat_init(struct scmi_device *sdev)
 		}
 
 		for (j = 0; j < grp->num_inited_mons; j++) {
-			if (!grp->cpucp_enabled)
+			mon = &grp->mons[j];
+			if (!(mon->type & CPUCP_MON))
 				continue;
 			/* Configure per monitor parameters */
-			ret = configure_cpucp_mon(&grp->mons[j]);
+			ret = configure_cpucp_mon(mon);
 			if (ret < 0) {
 				pr_err("failed to configure mon: %d\n", ret);
 				goto memlat_unlock;
@@ -1636,8 +1700,8 @@ static int cpucp_memlat_init(struct scmi_device *sdev)
 			start_cpucp_timer = true;
 		}
 	}
-	ret = ops->set_param(memlat_data->ph, &memlat_data->cpucp_sample_ms,
-			MEMLAT_ALGO_STR, MEMLAT_SAMPLE_MS, sizeof(memlat_data->cpucp_sample_ms));
+	ret = ops->set_param(memlat_data->ph, &memlat_data->sample_ms,
+			MEMLAT_ALGO_STR, MEMLAT_SAMPLE_MS, sizeof(memlat_data->sample_ms));
 
 	if (ret < 0) {
 		pr_err("failed to set cpucp sample_ms ret = %d\n", ret);
@@ -1687,7 +1751,6 @@ static int memlat_dev_probe(struct platform_device *pdev)
 
 	dev_data->dev = dev;
 	dev_data->sample_ms = 8;
-	dev_data->cpucp_sample_ms = 8;
 
 	dev_data->num_grps = of_get_available_child_count(dev->of_node);
 	if (!dev_data->num_grps) {
@@ -1867,6 +1930,7 @@ static int memlat_grp_probe(struct platform_device *pdev)
 	memlat_grp->num_mons = num_mons;
 	memlat_grp->num_inited_mons = 0;
 	mutex_init(&memlat_grp->mons_lock);
+	mutex_init(&memlat_grp->sysfs_lock);
 
 	ret = of_property_read_u32(dev->of_node, "qcom,miss-ev", &event_id);
 	if (ret < 0) {
@@ -1958,15 +2022,27 @@ static int memlat_mon_probe(struct platform_device *pdev)
 
 	num_cpus = cpumask_weight(&mon->cpus);
 
+	mutex_lock(&memlat_lock);
+	if (!memlat_data->sampling_inited) {
+		ret = memlat_sampling_init();
+		if (ret < 0) {
+			mutex_unlock(&memlat_lock);
+			goto unlock_out;
+		}
+		memlat_data->sampling_inited = true;
+	}
 	if (of_property_read_bool(dev->of_node, "qcom,sampling-enabled")) {
-		mutex_lock(&memlat_lock);
 		if (!memlat_data->sampling_enabled) {
-			ret = memlat_sampling_init();
+			ret = memlat_sampling_enable();
+			if (ret < 0) {
+				mutex_unlock(&memlat_lock);
+				goto unlock_out;
+			}
 			memlat_data->sampling_enabled = true;
 		}
-		mutex_unlock(&memlat_lock);
 		mon->type |= SAMPLING_MON;
 	}
+	mutex_unlock(&memlat_lock);
 
 	if (of_property_read_bool(dev->of_node, "qcom,threadlat-enabled"))
 		mon->type |= THREADLAT_MON;
@@ -2033,6 +2109,7 @@ static int memlat_mon_probe(struct platform_device *pdev)
 	}
 
 	mon->index = memlat_grp->num_inited_mons++;
+	mutex_init(&mon->sysfs_lock);
 unlock_out_init:
 	if (memlat_grps_and_mons_inited()) {
 		memlat_data->inited = true;

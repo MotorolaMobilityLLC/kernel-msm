@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/bitfield.h>
@@ -494,8 +494,8 @@ static const struct llcc_slice_config x1e80100_data[] = {
 	{LLCC_VIDSC0,	 2,  512, 3, 1, 0xFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
 	{LLCC_AUDIO,	 6, 3072, 1, 1, 0xFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
 	{LLCC_CMPT,     10, 6144, 1, 1, 0xFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-	{LLCC_GPUHTW,   11, 1024, 1, 1, 0xFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-	{LLCC_GPU,       9, 4096, 1, 1, 0xFFF, 0x0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0},
+	{LLCC_GPUHTW,   11, 512, 1, 1, 0xFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+	{LLCC_GPU,       9, 4608, 1, 1, 0xFFF, 0x0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0},
 	{LLCC_MMUHWT,   18,  512, 1, 1, 0xFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
 	{LLCC_AUDHW,    22, 1024, 1, 1, 0xFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
 	{LLCC_CVP,       8,  512, 3, 1, 0xFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -719,9 +719,6 @@ static const struct llcc_slice_config canoe_data[] = {
 	{LLCC_MDMHPGRW,       25, 1024, 5, 0, 0xFFFFFFFF, 0, 0, 0, 0,
 							  0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
 							  0, 0},
-	{LLCC_MODHW,          26, 1024, 1, 1, 0xFFFFFFFF, 0, 0, 0, 0,
-							  0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
-							  0, 0},
 	{LLCC_CMPT,           34, 4096, 1, 1, 0xFFFFFFFF, 0, 0, 0, 0,
 							  0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
 							  0, 0},
@@ -740,7 +737,7 @@ static const struct llcc_slice_config canoe_data[] = {
 	{LLCC_MDMHPFX,        24, 1024, 5, 1, 0xFFFFFFFF, 0, 0, 0, 0,
 							  0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
 							  0, 0},
-	{LLCC_MDMPNG,         27,  256, 5, 1, 0xF0000000, 0, 0, 0, 0,
+	{LLCC_MDMPNG,         27,  256, 5, 0,    0xFFFFF, 0, 0, 0, 0,
 							  0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
 							  0, 0},
 	{LLCC_CVP,             8,  800, 5, 1, 0xFFFFFFFF, 0, 0, 0, 0,
@@ -767,7 +764,7 @@ static const struct llcc_slice_config canoe_data[] = {
 	{LLCC_AENPU,           3, 3072, 1, 1, 0xFFFFFFFF, 0, 2, 0, 0,
 							  0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
 							  0, 0},
-	{LLCC_ISLAND1,        12, 7936, 7, 1, 0, 0x7FFFFFFF, 0, 0, 0,
+	{LLCC_ISLAND1,        12, 7937, 7, 1, 0x7FFFFFFF, 0, 0, 0, 0,
 							  0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
 							  0, 0},
 	{LLCC_DISP_WB,        23,  512, 4, 1, 0xFFFFFFFF, 0, 0, 0, 0,
@@ -776,7 +773,7 @@ static const struct llcc_slice_config canoe_data[] = {
 	{LLCC_VIDVSP,          4,  256, 4, 1, 0xFFFFFFFF, 0, 0, 0, 0,
 							  0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
 							  0, 0},
-	{LLCC_VIDDEC,          5, 6144, 4, 1, 0xFFFFFFFF, 0, 2, 0, 0,
+	{LLCC_VIDDEC,          5,  512, 4, 1, 0xFFFFFFFF, 0, 2, 0, 0,
 							  0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1,
 							  1, 33},
 	{LLCC_CAMOFE,         33, 6144, 4, 1, 0xFFFFFFFF, 0, 0, 0, 0,
@@ -812,6 +809,21 @@ static const struct llcc_slice_config canoe_data[] = {
 	{LLCC_CPUSS_HEU,      28,    0, 0, 1,          0, 0, 0, 0, 0,
 							  0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1,
 							  0, 0},
+	{LLCC_MDM_PNG_FIXED,  26,  256, 5, 1, 0xFF000000, 0, 0, 0, 0,
+							  0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1,
+							  0, 0},
+};
+
+static struct llcc_slice_config yupik_data[] =  {
+	{LLCC_CPUSS,    1, 768, 1, 0, 0x3F, 0x0, 0, 0, 0, 1, 1, 0},
+	{LLCC_MDMHPGRW, 7, 512, 2, 1, 0x3F, 0x0, 0, 0, 0, 1, 0, 0},
+	{LLCC_CMPT,     10, 768, 1, 1, 0x3F, 0x0, 0, 0, 0, 1, 0, 0},
+	{LLCC_GPUHTW,   11, 256, 1, 1, 0x3F, 0x0, 0, 0, 0, 1, 0, 0},
+	{LLCC_GPU,      12, 512, 1, 0, 0x3F, 0x0, 0, 0, 0, 1, 0, 0},
+	{LLCC_MMUHWT,   13, 256, 1, 1, 0x3F, 0x0, 0, 0, 0, 0, 1, 0},
+	{LLCC_MDMPNG,   21, 768, 0, 1, 0x3F, 0x0, 0, 0, 0, 1, 0, 0},
+	{LLCC_WLHW,     24, 256, 1, 1, 0x3F, 0x0, 0, 0, 0, 1, 0, 0},
+	{LLCC_MODPE,    29, 64,  1, 1, 0x3F, 0x0, 0, 0, 0, 1, 0, 0},
 };
 
 static const struct llcc_slice_config vienna_data[] = {
@@ -824,9 +836,11 @@ static const struct llcc_slice_config vienna_data[] = {
 };
 
 static const struct llcc_slice_config alor_data[] = {
-	{LLCC_CPUSS,		 1, 4864, 1, 0, 0xFFFFFF, 0, 0, 0, 0,
+	{LLCC_CPUSS,		 1, 4608, 1, 0, 0xFFFFFF, 0, 0, 0, 0,
 							0, 1, 1, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0,  0},
 	{LLCC_VIDSC0,		 2,  512, 4, 1, 0xFFFFFF, 0, 0, 0, 0,
+							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,  0},
+	{LLCC_AUDIO,		35,  512, 1, 1, 0xFFFFFF, 0, 0, 0, 0,
 							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,  0},
 	{LLCC_MDMHPGRW,		25, 1024, 5, 0, 0xFFFFFF, 0, 0, 0, 0,
 							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,  0},
@@ -840,11 +854,9 @@ static const struct llcc_slice_config alor_data[] = {
 							0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,  0},
 	{LLCC_DISP,		16, 4096, 1, 1, 0xFFFFFF, 0, 2, 0, 0,
 							0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0,  0},
-	{LLCC_CAMFW,		20,    0, 4, 1, 0xFFFFFF, 0, 0, 0, 0,
-							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,  0},
 	{LLCC_MDMHPFX,		24, 1024, 5, 1, 0xFFFFFF, 0, 0, 0, 0,
 							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,  0},
-	{LLCC_MDMPNG,		27,  256, 5, 1, 0xF00000, 0, 0, 0, 0,
+	{LLCC_MDMPNG,		27,  256, 5, 0, 0xFFFF, 0, 0, 0, 0,
 							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,  0},
 	{LLCC_CVP,		 8,  800, 5, 1, 0xFFFFFF, 0, 0, 0, 0,
 							0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 1, 33},
@@ -852,13 +864,15 @@ static const struct llcc_slice_config alor_data[] = {
 							0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0,  0},
 	{LLCC_WRCACHE,		31,  512, 1, 1, 0xFFFFFF, 0, 0, 0, 0,
 							0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,  0},
-	{LLCC_CVPFW,		19,  512, 4, 1, 0xFFFFFF, 0, 0, 0, 0,
-							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,  0},
+	{LLCC_CVPFW,		19,  512, 5, 1, 0xFFFFFF, 0, 0, 0, 0,
+							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1,  33},
 	{LLCC_CPUMTE,		 7,  256, 1, 1, 0xFFFFFF, 0, 0, 0, 0,
 							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,  0},
 	{LLCC_LCPDARE,		30,  128, 5, 1, 0xFFFFFF, 0, 0, 0, 0,
 							0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0,  0},
-	{LLCC_ISLAND1,		12, 5888, 7, 1, 0, 0x7FFFFF, 0, 0, 0,
+	{LLCC_AENPU,		 3, 3072, 1, 1, 0xFFFFFF, 0, 2, 0, 0,
+							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,  0},
+	{LLCC_ISLAND1,		12, 5889, 7, 1, 0x7FFFFF, 0, 0, 0, 0,
 							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,  0},
 	{LLCC_VIDVSP,		 4,  256, 4, 1, 0xFFFFFF, 0, 0, 0, 0,
 							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,  0},
@@ -866,16 +880,22 @@ static const struct llcc_slice_config alor_data[] = {
 							0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 33},
 	{LLCC_CAMRTIP,		13, 2304, 4, 1, 0xFFFFFF, 0, 0, 0, 0,
 							0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 33},
-	{LLCC_CAMSRTIP,		14, 1024, 4, 1, 0xFFFFFF, 0, 0, 0, 0,
-							0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 33},
 	{LLCC_CAMRTRF,		10, 2304, 3, 1, 0xFFFFFF, 0, 0, 0, 0,
 							0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 33},
 	{LLCC_CAMSRTRF,		21, 2304, 1, 1, 0xFFFFFF, 0, 0, 0, 0,
 							0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 33},
-	{LLCC_CPUSS_OPP,	32, 5120, 0, 1, 0xFFFFFF, 0, 0, 0, 0,
+	{LLCC_COMPUTE1,		22, 4096, 1, 1, 0xFFFFFF, 0, 0, 0, 0,
+							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0},
+	{LLCC_CPUSS_OPP,	32, 0, 0, 1, 0xFFFFFF, 0, 0, 0, 0,
 							0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,  0},
 	{LLCC_CPUSS_MPAM1,	17, 2048, 1, 1, 0xFFFFFF, 0, 0, 0, 0,
 							0, 1, 1, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0,  0},
+	{LLCC_CAM_IPE_STROV,	14, 400, 5, 1, 0xFFFFFF, 0, 0, 0, 0,
+							0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 1,  33},
+	{LLCC_CAM_OFE_STROV,	20, 400, 5, 1, 0xFFFFFF, 0, 0, 0, 0,
+							0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 1,  33},
+	{LLCC_MDM_PNG_FIXED,	26, 256, 5, 1, 0xFF0000, 0, 0, 0, 0,
+							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,  0},
 };
 
 static const struct llcc_edac_reg_offset llcc_v1_edac_reg_offset = {
@@ -1222,6 +1242,16 @@ static const struct qcom_llcc_config canoe_cfg[] = {
 	},
 };
 
+static const struct qcom_llcc_config yupik_cfg[] = {
+	{
+		.sct_data       = yupik_data,
+		.size           = ARRAY_SIZE(yupik_data),
+		.need_llcc_cfg  = true,
+		.reg_offset = llcc_v1_reg_offset,
+		.edac_reg_offset = &llcc_v1_edac_reg_offset,
+	},
+};
+
 static const struct qcom_llcc_config vienna_cfg[] = {
 	{
 		.sct_data       = vienna_data,
@@ -1335,6 +1365,11 @@ static const struct qcom_sct_config sun_cfgs = {
 static const struct qcom_sct_config canoe_cfgs = {
 	.llcc_config    = canoe_cfg,
 	.num_config = ARRAY_SIZE(canoe_cfg),
+};
+
+static const struct qcom_sct_config yupik_cfgs = {
+	.llcc_config    = yupik_cfg,
+	.num_config = ARRAY_SIZE(yupik_cfg),
 };
 
 static const struct qcom_sct_config vienna_cfgs = {
@@ -2261,6 +2296,7 @@ static const struct of_device_id qcom_llcc_of_match[] = {
 	{ .compatible = "qcom,tuna-llcc", .data = &tuna_cfg },
 	{ .compatible = "qcom,tuna7-llcc", .data = &tuna7_cfg },
 	{ .compatible = "qcom,canoe-llcc", .data = &canoe_cfgs },
+	{ .compatible = "qcom,yupik-llcc", .data = &yupik_cfgs},
 	{ .compatible = "qcom,vienna-llcc", .data = &vienna_cfgs },
 	{ .compatible = "qcom,alor-llcc", .data = &alor_cfgs },
 	{ }

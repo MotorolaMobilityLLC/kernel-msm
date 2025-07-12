@@ -5,7 +5,7 @@
  *
  * Copyright (C) 2016, Intel Corporation
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
@@ -68,7 +68,6 @@ static void __waltgov_update_next_freq(struct waltgov_policy *wg_policy,
 	wg_policy->cached_raw_freq = raw_freq;
 	wg_policy->next_freq = next_freq;
 	wg_policy->last_freq_update_time = time;
-	rollover_freq_ns_stats(0);
 }
 
 static bool waltgov_update_next_freq(struct waltgov_policy *wg_policy, u64 time,
@@ -171,16 +170,27 @@ static void waltgov_deferred_update(struct waltgov_policy *wg_policy, u64 time,
 }
 
 #define TARGET_LOAD 80
-static inline unsigned long walt_map_util_freq(unsigned long util,
+unsigned long walt_map_util_freq(unsigned long util,
 					struct waltgov_policy *wg_policy,
 					unsigned long cap, int cpu)
 {
-	unsigned long fmax = wg_policy->policy->cpuinfo.max_freq;
-	unsigned long util_boost_factor = (fmax + (fmax >> 2));
-	int i;
+	struct waltgov_cpu *wg_cpu;
+	unsigned long fmax = 0;
+	unsigned long util_boost_factor = 0;
+	int i = 0;
+
+	if (!wg_policy) {
+		wg_cpu = &per_cpu(waltgov_cpu, cpu);
+		if (!wg_cpu)
+			return 0;
+		wg_policy = wg_cpu->wg_policy;
+		if (!wg_policy)
+			return 0;
+	}
 
 	util = min(MAX_UTIL, util);
-
+	fmax = wg_policy->policy->cpuinfo.max_freq;
+	util_boost_factor = (fmax + (fmax >> 2));
 	/*
 	 * We are updating util_boost_factor to a set value for a specific utilization if it falls
 	 * under a zone which is defined by sysfs tunable.
@@ -372,8 +382,9 @@ static unsigned int get_next_freq(struct waltgov_policy *wg_policy,
 			is_state1())
 		skip = true;
 
-	if (wg_cpu->walt_load.trailblazer_state && freq < trailblazer_floor_freq[cluster->id] &&
-		walt_feat(WALT_FEAT_TRAILBLAZER_BIT)) {
+	if (wg_cpu->walt_load.trailblazer_state && wg_cpu->walt_load.trailblazer_boost_state &&
+	    freq < trailblazer_floor_freq[cluster->id] &&
+	    sysctl_walt_feat(WALT_FEAT_TRAILBLAZER_BIT)) {
 		freq = trailblazer_floor_freq[cluster->id];
 		wg_driv_cpu->reasons |= CPUFREQ_REASON_TRAILBLAZER_STATE_BIT;
 	}
@@ -428,12 +439,12 @@ out:
 				wg_policy->ipc_smart_freq,
 				final_freq);
 
+	assign_reasons_counter(wg_policy);
+
 	if (reset_need_freq_update)
 		wg_policy->need_freq_update = false;
 
 	post_update_cleanups(wg_policy);
-
-	assign_reasons_counter(wg_policy);
 
 	return final_freq;
 }
@@ -633,7 +644,8 @@ static void waltgov_update_freq(struct waltgov_callback *cb, u64 time,
 				wg_cpu->walt_load.nl,
 				wg_cpu->walt_load.pl,
 				wg_cpu->walt_load.rtgb_active, flags,
-				wg_policy->tunables->boost);
+				wg_policy->tunables->boost,
+				wg_policy->tunables->pl);
 
 	if (waltgov_should_update_freq(wg_policy, time) &&
 	    !(flags & WALT_CPUFREQ_CONTINUE_BIT)) {
@@ -641,8 +653,6 @@ static void waltgov_update_freq(struct waltgov_callback *cb, u64 time,
 
 		if (!next_f)
 			goto out;
-
-		update_min_max_freq_ns(wg_policy, time);
 
 		if (wg_policy->policy->fast_switch_enabled)
 			waltgov_fast_switch(wg_policy, time, next_f);
@@ -918,11 +928,24 @@ void update_util_inflate_factor(struct waltgov_tunables *tunables,
 	}
 }
 
+int write_once_zone_max_util_pct_cluster[MAX_CLUSTERS];
+
 static ssize_t zone_max_util_pct_show(struct gov_attr_set *attr_set, char *buf)
 {
 	struct waltgov_tunables *tunables = to_waltgov_tunables(attr_set);
+	struct waltgov_policy *wg_policy;
+	struct walt_sched_cluster *cluster;
 	ssize_t len = 0;
 	int i, j;
+
+	list_for_each_entry(wg_policy, &attr_set->policy_list, tunables_hook) {
+		cluster = cpu_cluster(wg_policy->policy->cpu);
+		if (!write_once_zone_max_util_pct_cluster[cluster->id]) {
+			len += scnprintf(buf + len, PAGE_SIZE, "%d %d",
+					INT_MAX, TARGET_LOAD);
+			goto exit;
+		}
+	}
 
 	for (i = 0; i < MAX_ZONES; i++) {
 		if (tunables->zone_util_pct[i][0] == -1)
@@ -933,13 +956,11 @@ static ssize_t zone_max_util_pct_show(struct gov_attr_set *attr_set, char *buf)
 					tunables->zone_util_pct[i][j]);
 		}
 	}
-	len += scnprintf(buf + len, PAGE_SIZE, "\n");
 
+exit:
+	len += scnprintf(buf + len, PAGE_SIZE, "\n");
 	return len;
 }
-
-
-int write_once_zone_max_util_pct_cluster[MAX_CLUSTERS];
 
 static ssize_t zone_max_util_pct_store(struct gov_attr_set *attr_set,
 		const char *buf, size_t count)
@@ -1548,6 +1569,10 @@ static void waltgov_limits(struct cpufreq_policy *policy)
 	struct waltgov_policy *wg_policy = policy->governor_data;
 	unsigned long flags, now;
 	unsigned int freq, final_freq;
+
+	/* gather frequency statistics before update the min/max frequency */
+
+	update_min_max_freq_ns(policy);
 
 	if (!policy->fast_switch_enabled) {
 		mutex_lock(&wg_policy->work_lock);

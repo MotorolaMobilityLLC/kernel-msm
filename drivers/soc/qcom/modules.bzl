@@ -16,6 +16,21 @@ def register_modules(registry):
     register_hab(registry)
 
     registry.register(
+        name = "drivers/soc/qcom/mem-prot",
+        out = "mem-prot.ko",
+        config = "CONFIG_MEM_PROT",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/mem-prot.c",
+            "include/linux/mem-prot.h",
+        ],
+        deps = [
+            # do not sort
+            "drivers/firmware/qcom/qcom-scm",
+        ],
+    )
+
+    registry.register(
         name = "drivers/soc/qcom/adsp_sleepmon",
         out = "adsp_sleepmon.ko",
         config = "CONFIG_QCOM_ADSP_SLEEPMON",
@@ -307,6 +322,20 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/soc/qcom/qcom_fdcvs",
+        out = "qcom_fdcvs.ko",
+        config = "CONFIG_QCOM_FDCVS",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/qcom_fdcvs.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/soc/qcom/qcom_aoss",
+        ],
+    )
+
+    registry.register(
         name = "drivers/soc/qcom/gh_tlmm_vm_mem_access",
         out = "gh_tlmm_vm_mem_access.ko",
         config = "CONFIG_GH_TLMM_VM_MEM_ACCESS",
@@ -452,6 +481,19 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/soc/qcom/mem-hooks",
+        out = "mem-hooks.ko",
+        config = "CONFIG_QCOM_MEM_HOOKS",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/mem-hooks.c",
+        ],
+        deps = [
+            # do not sort
+        ],
+    )
+
+    registry.register(
         name = "drivers/soc/qcom/memory_dump_v2",
         out = "memory_dump_v2.ko",
         config = "CONFIG_QCOM_MEMORY_DUMP_V2",
@@ -477,6 +519,22 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/soc/qcom/microdump_collector",
+        out = "microdump_collector.ko",
+        config = "CONFIG_QCOM_MICRODUMP",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/microdump_collector.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/soc/qcom/smem",
+            "drivers/soc/qcom/qcom_ramdump",
+            "drivers/remoteproc/rproc_qcom_common",
+        ],
+    )
+
+    registry.register(
         name = "drivers/soc/qcom/minidump",
         out = "minidump.ko",
         config = "CONFIG_QCOM_MINIDUMP",
@@ -494,6 +552,18 @@ def register_modules(registry):
                 True: [
                     # do not sort
                     "drivers/soc/qcom/minidump_memory.c",
+                ],
+            },
+            "CONFIG_QCOM_MINIDUMP_SMEM": {
+                True: [
+                    # do not sort
+                    "drivers/soc/qcom/minidump_smem.c",
+                ],
+            },
+            "CONFIG_QCOM_MINIDUMP_RM": {
+                True: [
+                    # do not sort
+                    "drivers/soc/qcom/minidump_rm.c",
                 ],
             },
         },
@@ -520,6 +590,20 @@ def register_modules(registry):
         srcs = [
             # do not sort
             "drivers/soc/qcom/msm_show_epoch.c",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/soc/qcom/qcom_sdei",
+        out = "qcom_sdei.ko",
+        config = "CONFIG_QCOM_SDEI",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/qcom_sdei.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/soc/qcom/minidump",
         ],
     )
 
@@ -723,6 +807,7 @@ def register_modules(registry):
         ],
         deps = [
             # do not sort
+            "drivers/soc/qcom/mpam/mpam",
             "drivers/soc/qcom/mpam/mpam_msc",
         ],
     )
@@ -886,6 +971,22 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/soc/qcom/qcom_lpm_monitor",
+        out = "qcom_lpm_monitor.ko",
+        config = "CONFIG_QCOM_LPM_MONITOR",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/qcom_lpm_monitor.c",
+            "drivers/soc/qcom/qcom_lpm_monitor_service_v01.c",
+            "drivers/soc/qcom/qcom_lpm_monitor_service_v01.h",
+        ],
+        deps = [
+            # do not sort
+            "drivers/soc/qcom/qmi_helpers",
+        ],
+    )
+
+    registry.register(
         name = "drivers/soc/qcom/qcom_ramdump",
         out = "qcom_ramdump.ko",
         config = "CONFIG_QCOM_RAMDUMP",
@@ -976,7 +1077,7 @@ def register_modules(registry):
     )
 
     registry.register(
-        name = "drivers/soc/qcom/qcom_tlmm_vm_irqchip.ko",
+        name = "drivers/soc/qcom/qcom_tlmm_vm_irqchip",
         out = "qcom_tlmm_vm_irqchip.ko",
         config = "CONFIG_QCOM_TLMM_VM_IRQCHIP",
         srcs = [
@@ -1011,6 +1112,16 @@ def register_modules(registry):
             "drivers/virt/gunyah/gh_msgq",
             "drivers/virt/gunyah/gh_dbl",
             "arch/arm64/gunyah/gh_arm_drv",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/soc/qcom/qcom_voltage_adj",
+        out = "qcom_voltage_adj.ko",
+        config = "CONFIG_QCOM_VADJ",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/qcom_voltage_adj.c",
         ],
     )
 
@@ -1190,6 +1301,19 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/soc/qcom/slc_perfmon",
+        out = "slc_perfmon.ko",
+        config = "CONFIG_QCOM_SLC_PERFMON",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/slc_perfmon.c",
+        ],
+        deps = [
+            "drivers/soc/qcom/dcvs/qcom_scmi_client",
+        ],
+    )
+
+    registry.register(
         name = "drivers/soc/qcom/smem",
         out = "smem.ko",
         config = "CONFIG_QCOM_SMEM",
@@ -1232,6 +1356,10 @@ def register_modules(registry):
         srcs = [
             # do not sort
             "drivers/soc/qcom/smp2p_sleepstate.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/soc/qcom/smem",
         ],
     )
 
@@ -1334,6 +1462,41 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/soc/qcom/fsa4480_i2c",
+        out = "fsa4480_i2c.ko",
+        config = "CONFIG_QCOM_FSA4480_I2C",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/fsa4480-i2c.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/usb/typec/ucsi/ucsi_qti_glink",
+            "drivers/base/regmap/qti-regmap-debugfs",
+            "drivers/soc/qcom/qti_pmic_glink",
+            "drivers/soc/qcom/pdr_interface",
+            "drivers/soc/qcom/qmi_helpers",
+            "drivers/remoteproc/rproc_qcom_common",
+            "drivers/rpmsg/qcom_smd",
+            "drivers/rpmsg/qcom_glink_smem",
+            "drivers/rpmsg/qcom_glink",
+            "kernel/trace/qcom_ipc_logging",
+            "drivers/soc/qcom/minidump",
+            "drivers/soc/qcom/smem",
+            "drivers/soc/qcom/debug_symbol",
+            "drivers/dma-buf/heaps/qcom_dma_heaps",
+            "drivers/iommu/msm_dma_iommu_mapping",
+            "drivers/soc/qcom/mem_buf/mem_buf_dev",
+            "drivers/soc/qcom/secure_buffer",
+            "drivers/firmware/qcom/qcom-scm",
+            "drivers/virt/gunyah/gh_rm_drv",
+            "drivers/virt/gunyah/gh_msgq",
+            "drivers/virt/gunyah/gh_dbl",
+            "arch/arm64/gunyah/gh_arm_drv",
+        ],
+    )
+
+    registry.register(
         name = "drivers/soc/qcom/rename_devices",
         out = "rename_devices.ko",
         config = "CONFIG_RENAME_DEVICES",
@@ -1388,5 +1551,105 @@ def register_modules(registry):
         srcs = [
             # do not sort
             "drivers/soc/qcom/qcom-pmic-ecid.c",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/soc/qcom/spmi-pmic-err-debug",
+        out = "spmi-pmic-err-debug.ko",
+        config = "CONFIG_SPMI_PMIC_ERR_DBG",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/spmi-pmic-err-debug.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/firmware/qcom/qcom-scm",
+            "drivers/nvmem/qfprom.c",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/soc/qcom/rq_stats",
+        out = "rq_stats.ko",
+        config = "CONFIG_QCOM_RUN_QUEUE_STATS",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/rq_stats.c",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/soc/qcom/qcom-geni-se-msm",
+        out = "qcom-geni-se-msm.ko",
+        config = "CONFIG_QCOM_GENI_SE_MSM",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/qcom-geni-se-msm.c",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/soc/qcom/crypto-qti-virt",
+        out = "crypto-qti-virt.ko",
+        config = "CONFIG_QTI_CRYPTO_VIRTUALIZATION",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/crypto-qti-virt.c",
+        ],
+        hdrs = [
+            "include/linux/habmm.h",
+        ],
+        includes = ["include/linux"],
+        deps = [
+            # do not sort
+            "drivers/soc/qcom/hab/msm_hab",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/soc/qcom/qcom_hib",
+        out = "qcom_hib.ko",
+        config = "CONFIG_QCOM_S2D_VENDOR_HOOK",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/qcom_hib.c",
+        ],
+        hdrs = [
+            "include/soc/qcom/qcom_hibernation.h",
+        ],
+        includes = ["include"],
+    )
+
+    registry.register(
+        name = "drivers/soc/qcom/qcom_secure_hibernation",
+        out = "qcom_secure_hibernation.ko",
+        config = "CONFIG_QCOM_SECURE_HIBERNATION",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/qcom_secure_hibernation.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/misc/qseecom_proxy",
+            "drivers/soc/qcom/qcom_hib",
+        ],
+        includes = ["include"],
+    )
+
+    registry.register(
+        name = "drivers/soc/qcom/minidump_virtio",
+        out = "minidump_virtio.ko",
+        config = "CONFIG_QCOM_MINIDUMP_VIRTIO",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/minidump_virtio.c",
+            "drivers/soc/qcom/debug_symbol.h",
+            "drivers/soc/qcom/minidump_private.h",
+            "drivers/soc/qcom/elf.h",
+        ],
+        deps = [
+            # do not sort
+            "drivers/soc/qcom/minidump",
         ],
     )

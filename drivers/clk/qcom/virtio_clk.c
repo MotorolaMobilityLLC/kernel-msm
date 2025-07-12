@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2022-2024, 2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #define pr_fmt(fmt) "%s: " fmt, __func__
@@ -366,6 +366,21 @@ static u8 virtio_clk_get_parent(struct clk_hw *hw)
 	return U8_MAX;
 }
 
+static int virtio_clk_determine_rate(struct clk_hw *hw, struct clk_rate_request *req)
+{
+	long rate;
+
+	if (!req)
+		return 0;
+
+	rate =  virtio_clk_round_rate(hw, req->rate, &req->best_parent_rate);
+	if (rate < 0)
+		return rate;
+
+	req->rate = rate;
+	return 0;
+}
+
 static const struct clk_ops clk_virtio_ops = {
 	.prepare	= virtio_clk_prepare,
 	.unprepare	= virtio_clk_unprepare,
@@ -374,7 +389,7 @@ static const struct clk_ops clk_virtio_ops = {
 	.recalc_rate	= virtio_clk_get_rate,
 	.set_parent	= virtio_clk_set_parent,
 	.get_parent	= virtio_clk_get_parent,
-	.determine_rate = __clk_mux_determine_rate,
+	.determine_rate = virtio_clk_determine_rate,
 };
 
 static int
@@ -481,6 +496,7 @@ static int virtclk_init_vqs(struct virtio_clk *vclk)
 }
 
 static const struct virtio_cc_map clk_virtio_map_table[] = {
+	{ .cc_name = "direwolf-gcc", .desc = &clk_virtio_direwolf_gcc, },
 	{ .cc_name = "lemans-gcc", .desc = &clk_virtio_lemans_gcc, },
 	{ .cc_name = "monaco-gcc", .desc = &clk_virtio_monaco_gcc, },
 	{ }

@@ -50,6 +50,7 @@
 #include <linux/usb/typec_mux.h>
 #include <linux/soc/qcom/wcd939x-i2c.h>
 #include <linux/usb/repeater.h>
+#include <linux/pm_domain.h>
 
 #include "drivers/usb/dwc3/core.h"
 #include "drivers/usb/dwc3/gadget.h"
@@ -134,6 +135,9 @@
 
 #define SS_PHY_CTRL_REG		(QSCRATCH_REG_OFFSET + 0x30)
 #define LANE0_PWR_PRESENT	BIT(24)
+
+#define USB_STS_REG		(QSCRATCH_REG_OFFSET + 0xF8)
+#define USB_UTMI_SUSPEND_N	BIT(4)
 
 /* USB DBM Hardware registers */
 #define DBM_REG_OFFSET		0xF8000
@@ -494,6 +498,8 @@ struct extcon_nb {
 #define PM_QOS_PERF_SAMPLE_MS	2000
 #define PM_QOS_PERF_SAMPLE_THRESHOLD	400
 
+#define MIN_PD				2
+
 struct dwc3_msm {
 	struct device *dev;
 	void __iomem *base;
@@ -640,6 +646,10 @@ struct dwc3_msm {
 	int			repeater_rev;
 
 	u32			cap_length;
+
+	bool			fw_managed_pwr;
+	int			pd_count;
+	struct device		**pd_devs;
 };
 
 #define USB_HSPHY_3P3_VOL_MIN		3050000 /* uV */
@@ -3066,6 +3076,91 @@ EXPORT_SYMBOL(msm_ep_set_mode);
 
 #endif /* (CONFIG_USB_DWC3_GADGET) || (CONFIG_USB_DWC3_DUAL_ROLE) */
 
+static void dwc3_msm_modeled_domain_detach(struct dwc3_msm *mdwc)
+{
+	int i;
+
+	if (!mdwc->fw_managed_pwr)
+		return;
+
+	if (mdwc->pd_count < MIN_PD) {
+		dev_err(mdwc->dev, "%s: PD count invalid\n", __func__);
+		return;
+	}
+
+	for (i = mdwc->pd_count - 1; i >= 0; i--) {
+		if (!IS_ERR_OR_NULL(mdwc->pd_devs[i]))
+			dev_pm_domain_detach(mdwc->pd_devs[i], true);
+	}
+}
+
+static int dwc3_msm_modeled_domain_attach(struct dwc3_msm *mdwc)
+{
+	struct device *dev = mdwc->dev;
+	int i;
+
+	mdwc->pd_count = of_count_phandle_with_args(
+		dev->of_node, "power-domains", NULL);
+	if (mdwc->pd_count < MIN_PD)
+		return -EINVAL;
+
+	mdwc->pd_devs = devm_kcalloc(dev, mdwc->pd_count,
+					  sizeof(*mdwc->pd_devs),
+					  GFP_KERNEL);
+	if (!mdwc->pd_devs)
+		return -ENOMEM;
+
+	for (i = 0; i < mdwc->pd_count; i++) {
+		mdwc->pd_devs[i] = dev_pm_domain_attach_by_id(dev, i);
+		if (IS_ERR(mdwc->pd_devs[i]))
+			return PTR_ERR(mdwc->pd_devs[i]);
+	}
+	return 0;
+}
+
+/* d3_to_d0 transition by turning on all the suppliers */
+static int dwc3_msm_modeled_d3_to_d0(struct dwc3_msm *mdwc)
+{
+	int ret;
+
+	ret = pm_runtime_resume_and_get(mdwc->pd_devs[0]);
+	if (ret)
+		return ret;
+
+	ret = pm_runtime_resume_and_get(mdwc->pd_devs[1]);
+	if (ret)
+		return ret;
+
+	return 0;
+}
+
+/* d0_to_d3 transition by turning off all the suppliers */
+static int dwc3_msm_modeled_d0_to_d3(struct dwc3_msm *mdwc)
+{
+	int ret;
+
+	ret = pm_runtime_put_sync(mdwc->pd_devs[0]);
+	if (ret)
+		return ret;
+	ret = pm_runtime_put_sync(mdwc->pd_devs[1]);
+	if (ret)
+		return ret;
+
+	return 0;
+}
+
+/* d1_to_d0 transition by turning on the 'usb_tranfer' supplier */
+static int dwc3_msm_modeled_d1_to_d0(struct dwc3_msm *mdwc)
+{
+	return pm_runtime_resume_and_get(mdwc->pd_devs[0]);
+}
+
+/* d0_to_d1 transition by turning off the 'usb_tranfer' supplier */
+static int dwc3_msm_modeled_d0_to_d1(struct dwc3_msm *mdwc)
+{
+	return pm_runtime_put_sync(mdwc->pd_devs[0]);
+}
+
 static void dwc3_resume_work(struct work_struct *w);
 
 /*
@@ -3075,6 +3170,9 @@ static void dwc3_resume_work(struct work_struct *w);
 static int dwc3_msm_config_gdsc(struct dwc3_msm *mdwc, int on)
 {
 	int ret;
+
+	if (mdwc->fw_managed_pwr)
+		return 0;
 
 	if (IS_ERR_OR_NULL(mdwc->dwc3_gdsc))
 		return -EPERM;
@@ -3687,6 +3785,7 @@ static int dwc3_msm_prepare_suspend(struct dwc3_msm *mdwc, bool ignore_p3_state)
 {
 	unsigned long timeout;
 	u32 reg = 0;
+	int ret = 0;
 
 	if (!mdwc->in_host_mode && !mdwc->in_device_mode)
 		return 0;
@@ -3702,6 +3801,13 @@ static int dwc3_msm_prepare_suspend(struct dwc3_msm *mdwc, bool ignore_p3_state)
 			return -EBUSY;
 		}
 	}
+
+	/* Read USB_STS register to get UTMI Suspend status */
+	reg = dwc3_msm_read_reg(mdwc->base, USB_STS_REG);
+
+	/* when this bit is low the HSPHY is in suspend, return from here */
+	if (!(reg & USB_UTMI_SUSPEND_N))
+		return 0;
 
 	/* Clear previous L2 events */
 	dwc3_msm_write_reg(mdwc->base, PWR_EVNT_IRQ_STAT_REG,
@@ -3719,14 +3825,16 @@ static int dwc3_msm_prepare_suspend(struct dwc3_msm *mdwc, bool ignore_p3_state)
 		if (reg & PWR_EVNT_LPM_IN_L2_MASK)
 			break;
 	}
-	if (!(reg & PWR_EVNT_LPM_IN_L2_MASK))
+	if (!(reg & PWR_EVNT_LPM_IN_L2_MASK)) {
 		dev_err(mdwc->dev, "could not transition HS PHY to L2\n");
+		ret = -EBUSY;
+	}
 
 	/* Clear L2 event bit */
 	dwc3_msm_write_reg(mdwc->base, PWR_EVNT_IRQ_STAT_REG,
 		PWR_EVNT_LPM_IN_L2_MASK);
 
-	return 0;
+	return mdwc->in_host_mode ? ret : 0;
 }
 
 static void dwc3_set_phy_speed_flags(struct dwc3_msm *mdwc)
@@ -3985,6 +4093,9 @@ static int dwc3_msm_update_bus_bw(struct dwc3_msm *mdwc, enum bus_vote bv)
 	int i, ret = 0;
 	unsigned int bv_index = mdwc->override_bus_vote ?: bv;
 
+	if (mdwc->fw_managed_pwr)
+		return ret;
+
 	dbg_event(0xFF, "bus_vote_start", bv);
 
 	/* On some platforms SVS does not have separate vote.
@@ -4025,6 +4136,9 @@ static int dwc3_clk_enable_disable(struct dwc3_msm *mdwc, bool enable, bool togg
 {
 	int ret = 0;
 	long core_clk_rate;
+
+	if (mdwc->fw_managed_pwr)
+		return 0;
 
 	if (!enable)
 		goto disable_bus_aggr_clk;
@@ -4168,6 +4282,43 @@ static int dwc3_msm_check_suspend(struct dwc3_msm *mdwc)
 	return 0;
 }
 
+static int __dwc3_msm_suspend(struct dwc3_msm *mdwc)
+{
+	int ret = 0;
+
+	if (!mdwc->fw_managed_pwr) {
+		/* Disable clocks */
+		dwc3_clk_enable_disable(mdwc, false,
+				mdwc->lpm_flags & MDWC3_POWER_COLLAPSE);
+
+		/* Perform controller power collapse */
+		if (mdwc->lpm_flags & MDWC3_POWER_COLLAPSE) {
+			dev_dbg(mdwc->dev, "%s: power collapse\n", __func__);
+			dwc3_msm_config_gdsc(mdwc, 0);
+		}
+
+		dwc3_msm_update_bus_bw(mdwc, BUS_VOTE_NONE);
+	} else {
+		if (mdwc->lpm_flags & MDWC3_POWER_COLLAPSE) {
+			ret = dwc3_msm_modeled_d0_to_d3(mdwc);
+			if (ret < 0) {
+				dev_err(mdwc->dev,
+				"power state transit failed d0 to d3 with %d\n", ret);
+				return ret;
+			}
+		} else {
+			ret = dwc3_msm_modeled_d0_to_d1(mdwc);
+			if (ret < 0) {
+				dev_err(mdwc->dev,
+				"power state transit failed d0 to d1 with %d\n", ret);
+				return ret;
+			}
+		}
+	}
+
+	return ret;
+}
+
 static int dwc3_msm_suspend(struct dwc3_msm *mdwc, bool force_power_collapse)
 {
 	int ret;
@@ -4257,6 +4408,11 @@ static int dwc3_msm_suspend(struct dwc3_msm *mdwc, bool force_power_collapse)
 		dwc3_msm_set_ss_pwr_events(mdwc, true);
 		enable_irq(mdwc->wakeup_irq[PWR_EVNT_IRQ].irq);
 	}
+	/* Balance the PHY RT get operations done in dwc3_msm_resume() */
+	if (mdwc->usb3_phy)
+		pm_runtime_put_sync(mdwc->usb3_phy->dev.parent);
+	if (mdwc->usb2_phy)
+		pm_runtime_put_sync(mdwc->usb2_phy->dev.parent);
 
 	/* make sure above writes are completed before turning off clocks */
 	wmb();
@@ -4265,17 +4421,11 @@ static int dwc3_msm_suspend(struct dwc3_msm *mdwc, bool force_power_collapse)
 	      mdwc->in_restart || force_power_collapse)
 		mdwc->lpm_flags |= MDWC3_POWER_COLLAPSE;
 
-	/* Disable clocks */
-	dwc3_clk_enable_disable(mdwc, false, mdwc->lpm_flags & MDWC3_POWER_COLLAPSE);
-
-	/* Perform controller power collapse */
-	if (mdwc->lpm_flags & MDWC3_POWER_COLLAPSE) {
-		dev_dbg(mdwc->dev, "%s: power collapse\n", __func__);
-		dwc3_msm_config_gdsc(mdwc, 0);
+	ret = __dwc3_msm_suspend(mdwc);
+	if (ret < 0) {
+		mutex_unlock(&mdwc->suspend_resume_mutex);
+		return ret;
 	}
-
-	dwc3_msm_update_bus_bw(mdwc, BUS_VOTE_NONE);
-
 	/*
 	 * release wakeup source with timeout to defer system suspend to
 	 * handle case where on USB cable disconnect, SUSPEND and DISCONNECT
@@ -4320,6 +4470,66 @@ static int dwc3_msm_suspend(struct dwc3_msm *mdwc, bool force_power_collapse)
 	return 0;
 }
 
+static int __dwc3_msm_resume(struct dwc3_msm *mdwc)
+{
+	int ret = 0;
+
+	if (!mdwc->fw_managed_pwr) {
+		if (mdwc->in_host_mode && mdwc->max_rh_port_speed == USB_SPEED_HIGH)
+			dwc3_msm_update_bus_bw(mdwc, BUS_VOTE_SVS);
+		else
+			dwc3_msm_update_bus_bw(mdwc, mdwc->default_bus_vote);
+
+		/* Restore controller power collapse */
+		if (mdwc->lpm_flags & MDWC3_POWER_COLLAPSE) {
+			dev_dbg(mdwc->dev, "%s: exit power collapse\n", __func__);
+			ret = dwc3_msm_config_gdsc(mdwc, 1);
+			if (ret < 0)
+				return ret;
+
+			ret = reset_control_assert(mdwc->core_reset);
+			if (ret)
+				dev_err(mdwc->dev, "%s:core_reset assert failed\n",
+						__func__);
+			/* HW requires a short delay for reset to take place properly */
+			usleep_range(1000, 1200);
+			ret = reset_control_deassert(mdwc->core_reset);
+			if (ret)
+				dev_err(mdwc->dev, "%s:core_reset deassert failed\n",
+						__func__);
+		}
+
+		ret = dwc3_clk_enable_disable(mdwc, true, mdwc->lpm_flags & MDWC3_POWER_COLLAPSE);
+		if (ret < 0) {
+			/* Perform controller power collapse */
+			if (mdwc->lpm_flags & MDWC3_POWER_COLLAPSE)
+				dwc3_msm_config_gdsc(mdwc, 0);
+			return ret;
+		}
+	} else {
+		if (mdwc->lpm_flags & MDWC3_POWER_COLLAPSE) {
+			ret = dwc3_msm_modeled_d3_to_d0(mdwc);
+			if (ret) {
+				dev_err(mdwc->dev,
+				"power state transit failed d3 to d0 with %d\n",
+					ret);
+				return ret;
+			}
+		} else {
+			ret = dwc3_msm_modeled_d1_to_d0(mdwc);
+			if (ret) {
+				dev_err(mdwc->dev,
+				"power state transit failed d1 to d0 with %d\n",
+					ret);
+				return ret;
+			}
+		}
+	}
+
+	return ret;
+}
+
+
 static int dwc3_msm_resume(struct dwc3_msm *mdwc)
 {
 	int ret;
@@ -4347,37 +4557,9 @@ static int dwc3_msm_resume(struct dwc3_msm *mdwc)
 
 	pm_stay_awake(mdwc->dev);
 
-	if (mdwc->in_host_mode && mdwc->max_rh_port_speed == USB_SPEED_HIGH)
-		dwc3_msm_update_bus_bw(mdwc, BUS_VOTE_SVS);
-	else
-		dwc3_msm_update_bus_bw(mdwc, mdwc->default_bus_vote);
-
-	/* Restore controller power collapse */
-	if (mdwc->lpm_flags & MDWC3_POWER_COLLAPSE) {
-		dev_dbg(mdwc->dev, "%s: exit power collapse\n", __func__);
-		ret = dwc3_msm_config_gdsc(mdwc, 1);
-		if (ret < 0)
-			goto error;
-		ret = reset_control_assert(mdwc->core_reset);
-		if (ret)
-			dev_err(mdwc->dev, "%s:core_reset assert failed\n",
-					__func__);
-		/* HW requires a short delay for reset to take place properly */
-		usleep_range(1000, 1200);
-		ret = reset_control_deassert(mdwc->core_reset);
-		if (ret)
-			dev_err(mdwc->dev, "%s:core_reset deassert failed\n",
-					__func__);
-	}
-
-	ret = dwc3_clk_enable_disable(mdwc, true, mdwc->lpm_flags & MDWC3_POWER_COLLAPSE);
-	if (ret < 0) {
-		/* Perform controller power collapse */
-		if (mdwc->lpm_flags & MDWC3_POWER_COLLAPSE)
-			dwc3_msm_config_gdsc(mdwc, 0);
+	ret = __dwc3_msm_resume(mdwc);
+	if (ret < 0)
 		goto error;
-	}
-
 	/*
 	 * Disable any wakeup events that were enabled if pwr_event_irq
 	 * is used as wakeup interrupt.
@@ -4388,6 +4570,28 @@ static int dwc3_msm_resume(struct dwc3_msm *mdwc)
 		dwc3_msm_set_ss_pwr_events(mdwc, false);
 	}
 
+	/*
+	 * RT resume PHY subsystem unconditionally. This would ensure that
+	 * the PHY is operational before XHCI resume is triggered. If USB is
+	 * operating in HS mode and if SS PHY is powered down via phy_exit()
+	 * then USB3 PHY RT resume would be a no-op.
+	 */
+	if (mdwc->usb3_phy) {
+		ret = pm_runtime_resume_and_get(mdwc->usb3_phy->dev.parent);
+		if (ret < 0) {
+			dev_err(mdwc->dev, "%s:failed to resume usb3_phy\n",
+					__func__);
+			goto error;
+		}
+	}
+	if (mdwc->usb2_phy) {
+		ret = pm_runtime_resume_and_get(mdwc->usb2_phy->dev.parent);
+		if (ret < 0) {
+			dev_err(mdwc->dev, "%s:failed to resume usb2_phy\n",
+					__func__);
+			goto error;
+		}
+	}
 	/* Resume SS PHY */
 	if (dwc3_msm_get_max_speed(mdwc) >= USB_SPEED_SUPER &&
 			mdwc->lpm_flags & MDWC3_SS_PHY_SUSPEND) {
@@ -4437,10 +4641,21 @@ static int dwc3_msm_resume(struct dwc3_msm *mdwc)
 		if (ret < 0) {
 			dev_err(mdwc->dev, "%s: Controller was not turned on properly\n",
 						__func__);
-			dwc3_clk_enable_disable(mdwc, false,
-				mdwc->lpm_flags & MDWC3_POWER_COLLAPSE);
-			dwc3_msm_config_gdsc(mdwc, 0);
-			goto error;
+			if (mdwc->fw_managed_pwr) {
+				ret = dwc3_msm_modeled_d0_to_d3(mdwc);
+				if (ret) {
+					dev_err(mdwc->dev,
+					"power state transit failed d0 to d3 with %d\n",
+						ret);
+					goto error;
+				}
+			} else {
+				dwc3_clk_enable_disable(mdwc, false,
+					mdwc->lpm_flags & MDWC3_POWER_COLLAPSE);
+				dwc3_msm_config_gdsc(mdwc, 0);
+				goto error;
+			}
+
 		}
 
 		mdwc->lpm_flags &= ~MDWC3_POWER_COLLAPSE;
@@ -4763,6 +4978,9 @@ static void dwc3_otg_sm_work(struct work_struct *w);
 static int dwc3_msm_get_clk_gdsc(struct dwc3_msm *mdwc)
 {
 	int ret;
+
+	if (mdwc->fw_managed_pwr)
+		return 0;
 
 	mdwc->dwc3_gdsc = devm_regulator_get(mdwc->dev, "USB3_GDSC");
 	if (IS_ERR(mdwc->dwc3_gdsc)) {
@@ -5137,7 +5355,8 @@ static int dwc3_msm_set_role(struct dwc3_msm *mdwc, enum usb_role role)
 		mdwc->vbus_active = false;
 		mdwc->id_state = DWC3_ID_GROUND;
 		dbg_log_string("refcnt:%d start host mode\n", mdwc->refcnt_dp_usb);
-		mdwc->refcnt_dp_usb++;
+		if (cur_role != role)
+			mdwc->refcnt_dp_usb++;
 		break;
 
 	case USB_ROLE_DEVICE:
@@ -5303,6 +5522,9 @@ static ssize_t bus_vote_show(struct device *dev,
 {
 	struct dwc3_msm *mdwc = dev_get_drvdata(dev);
 
+	if (mdwc->fw_managed_pwr)
+		return -EINVAL;
+
 	if (mdwc->override_bus_vote == BUS_VOTE_MIN)
 		return scnprintf(buf, PAGE_SIZE, "%s\n",
 			"Fixed bus vote: min");
@@ -5321,6 +5543,9 @@ static ssize_t bus_vote_store(struct device *dev,
 	struct dwc3_msm *mdwc = dev_get_drvdata(dev);
 	bool bv_fixed = false;
 	enum bus_vote bv;
+
+	if (mdwc->fw_managed_pwr)
+		return -EINVAL;
 
 	if (sysfs_streq(buf, "min")) {
 		bv_fixed = true;
@@ -5921,12 +6146,6 @@ static int dwc3_msm_core_init(struct dwc3_msm *mdwc)
 		goto err;
 	}
 
-	/*
-	 * Wait for child's probe completion before retrieving the
-	 * driver data to make sure its populated properly.
-	 */
-	wait_for_device_probe();
-
 	mdwc->dwc3 = of_find_device_by_node(dwc3_node);
 	of_node_put(dwc3_node);
 	if (!mdwc->dwc3) {
@@ -6102,205 +6321,14 @@ static int dwc3_msm_parse_core_params(struct dwc3_msm *mdwc, struct device_node 
 	return ret;
 }
 
-static int dwc3_msm_parse_params(struct dwc3_msm *mdwc, struct device_node *node)
+static int dwc3_msm_parse_params(struct platform_device *pdev, struct device_node *node)
 {
 	struct device_node *diag_node, *wcd_node;
-	struct device	*dev = mdwc->dev;
-	int ret, size = 0, i;
-
-	of_property_read_u32(node, "qcom,num-gsi-evt-buffs",
-				&mdwc->num_gsi_event_buffers);
-
-	if (mdwc->num_gsi_event_buffers) {
-		of_get_property(node, "qcom,gsi-reg-offset", &size);
-		if (size) {
-			mdwc->gsi_reg = devm_kzalloc(dev, size, GFP_KERNEL);
-			if (!mdwc->gsi_reg)
-				return -ENOMEM;
-
-			mdwc->gsi_reg_offset_cnt =
-					(size / sizeof(*mdwc->gsi_reg));
-			if (mdwc->gsi_reg_offset_cnt != GSI_REG_MAX) {
-				dev_err(dev, "invalid reg offset count\n");
-				return -EINVAL;
-			}
-
-			of_property_read_u32_array(dev->of_node,
-				"qcom,gsi-reg-offset", mdwc->gsi_reg,
-				mdwc->gsi_reg_offset_cnt);
-		} else {
-			dev_err(dev, "err provide qcom,gsi-reg-offset\n");
-			return -EINVAL;
-		}
-	}
-
-	mdwc->use_pdc_interrupts = of_property_read_bool(node,
-				"qcom,use-pdc-interrupts");
-
-	mdwc->use_eusb2_phy = of_property_read_bool(node, "qcom,use-eusb2-phy");
-	mdwc->disable_host_ssphy_powerdown = of_property_read_bool(node,
-				"qcom,disable-host-ssphy-powerdown");
-
-	mdwc->enable_host_slow_suspend = of_property_read_bool(node,
-				"qcom,enable_host_slow_suspend");
-
-	mdwc->dis_sending_cm_l1_quirk = of_property_read_bool(node,
-				"qcom,dis-sending-cm-l1-quirk");
-
-	/* use default as nominal bus voting */
-	mdwc->default_bus_vote = BUS_VOTE_NOMINAL;
-	of_property_read_u32(node, "qcom,default-bus-vote",
-			&mdwc->default_bus_vote);
-
-	if (mdwc->default_bus_vote >= BUS_VOTE_MAX)
-		mdwc->default_bus_vote = BUS_VOTE_MAX - 1;
-	else if (mdwc->default_bus_vote < BUS_VOTE_NONE)
-		mdwc->default_bus_vote = BUS_VOTE_NONE;
-
-	for (i = 0; i < ARRAY_SIZE(mdwc->icc_paths); i++) {
-		mdwc->icc_paths[i] = of_icc_get(dev, icc_path_names[i]);
-		if (IS_ERR(mdwc->icc_paths[i]))
-			mdwc->icc_paths[i] = NULL;
-	}
-
-	ret = of_property_read_u32(node, "qcom,pm-qos-latency",
-				&mdwc->pm_qos_latency);
-	if (ret) {
-		dev_dbg(dev, "setting pm-qos-latency to zero.\n");
-		mdwc->pm_qos_latency = 0;
-	}
-
-	mdwc->force_gen1 = of_property_read_bool(node, "qcom,force-gen1");
-
-	diag_node = of_find_compatible_node(NULL, NULL, "qcom,msm-imem-diag-dload");
-	if (!diag_node)
-		pr_warn("diag: failed to find diag_dload imem node\n");
-
-	diag_dload  = diag_node ? of_iomap(diag_node, 0) : NULL;
-	of_node_put(diag_node);
-
-	wcd_node = of_parse_phandle(node, "qcom,wcd_usbss", 0);
-	if (of_device_is_available(wcd_node))
-		mdwc->wcd_usbss = true;
-	of_node_put(wcd_node);
-
-	return 0;
-}
-
-static int dwc3_msm_check_extcon_prop(struct platform_device *pdev)
-{
 	struct dwc3_msm	*mdwc = platform_get_drvdata(pdev);
-	struct device_node *node = mdwc->dev->of_node;
-	int ret = 0;
-
-	if (of_property_read_bool(node, "extcon")) {
-		ret = dwc3_msm_extcon_register(mdwc);
-		if (ret)
-			return ret;
-
-		/*
-		 * dpdm regulator will be turned on to perform apsd
-		 * (automatic power source detection). dpdm regulator is
-		 * used to float (or high-z) dp/dm lines. Do not reset
-		 * controller/phy if regulator is turned on.
-		 * if dpdm is not present controller can be reset
-		 * as this controller may not be used for charger detection.
-		 */
-		mdwc->dpdm_reg = devm_regulator_get_optional(&pdev->dev,
-				"dpdm");
-		if (IS_ERR(mdwc->dpdm_reg)) {
-			dev_dbg(mdwc->dev, "assume cable is not connected\n");
-			mdwc->dpdm_reg = NULL;
-		}
-
-		if (!mdwc->vbus_active && mdwc->dpdm_reg &&
-				regulator_is_enabled(mdwc->dpdm_reg)) {
-			mdwc->dpdm_nb.notifier_call = dwc_dpdm_cb;
-			regulator_register_notifier(mdwc->dpdm_reg,
-					&mdwc->dpdm_nb);
-		} else {
-			if (!mdwc->role_switch &&
-			    dwc3_msm_extcon_is_valid_source(mdwc))
-				queue_work(mdwc->sm_usb_wq, &mdwc->sm_work);
-		}
-	}
-
-	if (!mdwc->role_switch && (!mdwc->extcon ||
-			!dwc3_msm_extcon_is_valid_source(mdwc))) {
-		switch (mdwc->dr_mode) {
-		case USB_DR_MODE_OTG:
-			if (of_property_read_bool(node,
-						"qcom,default-mode-host")) {
-				dev_dbg(mdwc->dev, "%s: start host mode\n",
-								__func__);
-				mdwc->id_state = DWC3_ID_GROUND;
-			} else if (of_property_read_bool(node,
-						"qcom,default-mode-none")) {
-				dev_dbg(mdwc->dev, "%s: stay in none mode\n",
-								__func__);
-			} else {
-				dev_dbg(mdwc->dev, "%s: start peripheral mode\n",
-								__func__);
-				mdwc->vbus_active = true;
-			}
-			break;
-		case USB_DR_MODE_HOST:
-			mdwc->id_state = DWC3_ID_GROUND;
-			break;
-		case USB_DR_MODE_PERIPHERAL:
-			fallthrough;
-		default:
-			mdwc->vbus_active = true;
-			break;
-		}
-
-		dwc3_ext_event_notify(mdwc);
-	}
-
-	return ret;
-}
-
-static int dwc3_msm_probe(struct platform_device *pdev)
-{
-	struct device_node *node = pdev->dev.of_node, *dwc3_node;
-	struct device	*dev = &pdev->dev;
-	struct dwc3_msm *mdwc;
+	struct device	*dev = mdwc->dev;
 	struct resource *res;
-	int ret = 0, i;
+	int ret = 0, size = 0, i;
 	u32 val;
-
-	mdwc = devm_kzalloc(&pdev->dev, sizeof(*mdwc), GFP_KERNEL);
-	if (!mdwc)
-		return -ENOMEM;
-
-	platform_set_drvdata(pdev, mdwc);
-	mdwc->dev = &pdev->dev;
-
-	INIT_LIST_HEAD(&mdwc->req_complete_list);
-	INIT_WORK(&mdwc->resume_work, dwc3_resume_work);
-	INIT_WORK(&mdwc->restart_usb_work, dwc3_restart_usb_work);
-	INIT_WORK(&mdwc->sm_work, dwc3_otg_sm_work);
-	INIT_DELAYED_WORK(&mdwc->perf_vote_work, msm_dwc3_perf_vote_work);
-
-	dwc3_msm_debug_init(mdwc);
-
-	mdwc->dwc3_wq = alloc_ordered_workqueue("dwc3_wq", 0);
-	if (!mdwc->dwc3_wq) {
-		pr_err("%s: Unable to create workqueue dwc3_wq\n", __func__);
-		return -ENOMEM;
-	}
-
-	/*
-	 * Create an ordered freezable workqueue for sm_work so that it gets
-	 * scheduled only after pm_resume has happened completely. This helps
-	 * in avoiding race conditions between xhci_plat_resume and
-	 * xhci_runtime_resume and also between hcd disconnect and xhci_resume.
-	 */
-	mdwc->sm_usb_wq = alloc_ordered_workqueue("k_sm_usb", WQ_FREEZABLE);
-	if (!mdwc->sm_usb_wq) {
-		destroy_workqueue(mdwc->dwc3_wq);
-		return -ENOMEM;
-	}
 
 	/* redriver may not probe, check it at start here */
 	mdwc->redriver = usb_get_redriver_by_phandle(node, "ssusb_redriver", 0);
@@ -6434,7 +6462,211 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 		}
 	}
 
-	ret = dwc3_msm_parse_params(mdwc, node);
+
+	of_property_read_u32(node, "qcom,num-gsi-evt-buffs",
+				&mdwc->num_gsi_event_buffers);
+
+	if (mdwc->num_gsi_event_buffers) {
+		of_get_property(node, "qcom,gsi-reg-offset", &size);
+		if (size) {
+			mdwc->gsi_reg = devm_kzalloc(dev, size, GFP_KERNEL);
+			if (!mdwc->gsi_reg)
+				return -ENOMEM;
+
+			mdwc->gsi_reg_offset_cnt =
+					(size / sizeof(*mdwc->gsi_reg));
+			if (mdwc->gsi_reg_offset_cnt != GSI_REG_MAX) {
+				dev_err(dev, "invalid reg offset count\n");
+				return -EINVAL;
+			}
+
+			of_property_read_u32_array(dev->of_node,
+				"qcom,gsi-reg-offset", mdwc->gsi_reg,
+				mdwc->gsi_reg_offset_cnt);
+		} else {
+			dev_err(dev, "err provide qcom,gsi-reg-offset\n");
+			return -EINVAL;
+		}
+	}
+
+	mdwc->use_pdc_interrupts = of_property_read_bool(node,
+				"qcom,use-pdc-interrupts");
+
+	mdwc->use_eusb2_phy = of_property_read_bool(node, "qcom,use-eusb2-phy");
+	mdwc->disable_host_ssphy_powerdown = of_property_read_bool(node,
+				"qcom,disable-host-ssphy-powerdown");
+
+	mdwc->enable_host_slow_suspend = of_property_read_bool(node,
+				"qcom,enable_host_slow_suspend");
+
+	mdwc->dis_sending_cm_l1_quirk = of_property_read_bool(node,
+				"qcom,dis-sending-cm-l1-quirk");
+
+	/* use default as nominal bus voting */
+	mdwc->default_bus_vote = BUS_VOTE_NOMINAL;
+	of_property_read_u32(node, "qcom,default-bus-vote",
+			&mdwc->default_bus_vote);
+
+	if (mdwc->default_bus_vote >= BUS_VOTE_MAX)
+		mdwc->default_bus_vote = BUS_VOTE_MAX - 1;
+	else if (mdwc->default_bus_vote < BUS_VOTE_NONE)
+		mdwc->default_bus_vote = BUS_VOTE_NONE;
+
+	for (i = 0; i < ARRAY_SIZE(mdwc->icc_paths); i++) {
+		mdwc->icc_paths[i] = of_icc_get(dev, icc_path_names[i]);
+		if (IS_ERR(mdwc->icc_paths[i]))
+			mdwc->icc_paths[i] = NULL;
+	}
+
+	ret = of_property_read_u32(node, "qcom,pm-qos-latency",
+				&mdwc->pm_qos_latency);
+	if (ret) {
+		dev_dbg(dev, "setting pm-qos-latency to zero.\n");
+		mdwc->pm_qos_latency = 0;
+	}
+
+	mdwc->force_gen1 = of_property_read_bool(node, "qcom,force-gen1");
+
+	diag_node = of_find_compatible_node(NULL, NULL, "qcom,msm-imem-diag-dload");
+	if (!diag_node)
+		pr_warn("diag: failed to find diag_dload imem node\n");
+
+	diag_dload  = diag_node ? of_iomap(diag_node, 0) : NULL;
+	of_node_put(diag_node);
+
+	wcd_node = of_parse_phandle(node, "qcom,wcd_usbss", 0);
+	if (of_device_is_available(wcd_node))
+		mdwc->wcd_usbss = true;
+	of_node_put(wcd_node);
+
+	return 0;
+err:
+	return ret;
+}
+
+static int dwc3_msm_check_extcon_prop(struct platform_device *pdev)
+{
+	struct dwc3_msm	*mdwc = platform_get_drvdata(pdev);
+	struct device_node *node = mdwc->dev->of_node;
+	int ret = 0;
+
+	if (of_property_read_bool(node, "extcon")) {
+		ret = dwc3_msm_extcon_register(mdwc);
+		if (ret)
+			return ret;
+
+		/*
+		 * dpdm regulator will be turned on to perform apsd
+		 * (automatic power source detection). dpdm regulator is
+		 * used to float (or high-z) dp/dm lines. Do not reset
+		 * controller/phy if regulator is turned on.
+		 * if dpdm is not present controller can be reset
+		 * as this controller may not be used for charger detection.
+		 */
+		mdwc->dpdm_reg = devm_regulator_get_optional(&pdev->dev,
+				"dpdm");
+		if (IS_ERR(mdwc->dpdm_reg)) {
+			dev_dbg(mdwc->dev, "assume cable is not connected\n");
+			mdwc->dpdm_reg = NULL;
+		}
+
+		if (!mdwc->vbus_active && mdwc->dpdm_reg &&
+				regulator_is_enabled(mdwc->dpdm_reg)) {
+			mdwc->dpdm_nb.notifier_call = dwc_dpdm_cb;
+			regulator_register_notifier(mdwc->dpdm_reg,
+					&mdwc->dpdm_nb);
+		} else {
+			if (!mdwc->role_switch &&
+			    dwc3_msm_extcon_is_valid_source(mdwc))
+				queue_work(mdwc->sm_usb_wq, &mdwc->sm_work);
+		}
+	}
+
+	if (!mdwc->role_switch && (!mdwc->extcon ||
+			!dwc3_msm_extcon_is_valid_source(mdwc))) {
+		switch (mdwc->dr_mode) {
+		case USB_DR_MODE_OTG:
+			if (of_property_read_bool(node,
+						"qcom,default-mode-host")) {
+				dev_dbg(mdwc->dev, "%s: start host mode\n",
+								__func__);
+				mdwc->id_state = DWC3_ID_GROUND;
+			} else if (of_property_read_bool(node,
+						"qcom,default-mode-none")) {
+				dev_dbg(mdwc->dev, "%s: stay in none mode\n",
+								__func__);
+			} else {
+				dev_dbg(mdwc->dev, "%s: start peripheral mode\n",
+								__func__);
+				mdwc->vbus_active = true;
+			}
+			break;
+		case USB_DR_MODE_HOST:
+			mdwc->id_state = DWC3_ID_GROUND;
+			break;
+		case USB_DR_MODE_PERIPHERAL:
+			fallthrough;
+		default:
+			mdwc->vbus_active = true;
+			break;
+		}
+
+		dwc3_ext_event_notify(mdwc);
+	}
+
+	return ret;
+}
+
+static int dwc3_msm_probe(struct platform_device *pdev)
+{
+	struct device_node *node = pdev->dev.of_node, *dwc3_node;
+	struct device	*dev = &pdev->dev;
+	struct dwc3_msm *mdwc;
+	int ret = 0, i;
+
+	mdwc = devm_kzalloc(&pdev->dev, sizeof(*mdwc), GFP_KERNEL);
+	if (!mdwc)
+		return -ENOMEM;
+
+	platform_set_drvdata(pdev, mdwc);
+	mdwc->dev = &pdev->dev;
+
+	if ((of_device_is_compatible(dev->of_node, "qcom,dwc3-msm-fw-managed"))) {
+		mdwc->fw_managed_pwr = true;
+		ret = dwc3_msm_modeled_domain_attach(mdwc);
+		if (ret) {
+			dev_err(dev, "Failed to attach domains. Bail out\n");
+			goto put_pd;
+		}
+	}
+
+	INIT_LIST_HEAD(&mdwc->req_complete_list);
+	INIT_WORK(&mdwc->resume_work, dwc3_resume_work);
+	INIT_WORK(&mdwc->restart_usb_work, dwc3_restart_usb_work);
+	INIT_WORK(&mdwc->sm_work, dwc3_otg_sm_work);
+	INIT_DELAYED_WORK(&mdwc->perf_vote_work, msm_dwc3_perf_vote_work);
+
+	dwc3_msm_debug_init(mdwc);
+
+	mdwc->dwc3_wq = alloc_ordered_workqueue("dwc3_wq", 0);
+	if (!mdwc->dwc3_wq) {
+		pr_err("%s: Unable to create workqueue dwc3_wq\n", __func__);
+		return -ENOMEM;
+	}
+
+	/*
+	 * Create an ordered freezable workqueue for sm_work so that it gets
+	 * scheduled only after pm_resume has happened completely. This helps
+	 * in avoiding race conditions between xhci_plat_resume and
+	 * xhci_runtime_resume and also between hcd disconnect and xhci_resume.
+	 */
+	mdwc->sm_usb_wq = alloc_ordered_workqueue("k_sm_usb", WQ_FREEZABLE);
+	if (!mdwc->sm_usb_wq) {
+		destroy_workqueue(mdwc->dwc3_wq);
+		return -ENOMEM;
+	}
+
+	ret = dwc3_msm_parse_params(pdev, node);
 	if (ret < 0)
 		goto err;
 
@@ -6510,6 +6742,8 @@ err:
 	destroy_workqueue(mdwc->sm_usb_wq);
 	destroy_workqueue(mdwc->dwc3_wq);
 	usb_put_redriver(mdwc->redriver);
+put_pd:
+	dwc3_msm_modeled_domain_detach(mdwc);
 	return ret;
 }
 
@@ -6537,13 +6771,22 @@ static void dwc3_msm_remove(struct platform_device *pdev)
 	if (ret_pm < 0) {
 		dev_err(mdwc->dev,
 			"pm_runtime_get_sync failed with %d\n", ret_pm);
-		clk_prepare_enable(mdwc->noc_aggr_clk);
-		clk_prepare_enable(mdwc->utmi_clk);
-		clk_prepare_enable(mdwc->core_clk);
-		clk_prepare_enable(mdwc->iface_clk);
-		clk_prepare_enable(mdwc->sleep_clk);
-		clk_prepare_enable(mdwc->bus_aggr_clk);
-		clk_prepare_enable(mdwc->xo_clk);
+		if (mdwc->fw_managed_pwr) {
+			ret_pm = dwc3_msm_modeled_d1_to_d0(mdwc);
+			if (ret_pm) {
+				dev_err(mdwc->dev,
+				"power state transit failed d1 to d0 with %d\n",
+					ret_pm);
+			}
+		} else {
+			clk_prepare_enable(mdwc->noc_aggr_clk);
+			clk_prepare_enable(mdwc->utmi_clk);
+			clk_prepare_enable(mdwc->core_clk);
+			clk_prepare_enable(mdwc->iface_clk);
+			clk_prepare_enable(mdwc->sleep_clk);
+			clk_prepare_enable(mdwc->bus_aggr_clk);
+			clk_prepare_enable(mdwc->xo_clk);
+		}
 	}
 
 	msm_dwc3_perf_vote_enable(mdwc, false);
@@ -6576,19 +6819,25 @@ static void dwc3_msm_remove(struct platform_device *pdev)
 		disable_irq(mdwc->wakeup_irq[SS_PHY_IRQ].irq);
 	disable_irq(mdwc->wakeup_irq[PWR_EVNT_IRQ].irq);
 
-	clk_disable_unprepare(mdwc->utmi_clk);
-	clk_set_rate(mdwc->core_clk, 19200000);
-	clk_disable_unprepare(mdwc->core_clk);
-	clk_disable_unprepare(mdwc->iface_clk);
-	clk_disable_unprepare(mdwc->sleep_clk);
-	clk_disable_unprepare(mdwc->xo_clk);
-
-	dwc3_msm_config_gdsc(mdwc, 0);
+	if (!mdwc->fw_managed_pwr) {
+		clk_disable_unprepare(mdwc->utmi_clk);
+		clk_set_rate(mdwc->core_clk, 19200000);
+		clk_disable_unprepare(mdwc->core_clk);
+		clk_disable_unprepare(mdwc->iface_clk);
+		clk_disable_unprepare(mdwc->sleep_clk);
+		clk_disable_unprepare(mdwc->xo_clk);
+		dwc3_msm_config_gdsc(mdwc, 0);
+	} else {
+		dwc3_msm_modeled_d0_to_d1(mdwc);
+		dwc3_msm_modeled_d0_to_d3(mdwc);
+	}
 
 	destroy_workqueue(mdwc->sm_usb_wq);
 	destroy_workqueue(mdwc->dwc3_wq);
 
 	dwc3_msm_debug_exit(mdwc);
+
+	dwc3_msm_modeled_domain_detach(mdwc);
 
 	kfree(mdwc->xhci_pm_ops);
 	kfree(mdwc->dwc3_pm_ops);
@@ -6607,9 +6856,25 @@ static int dwc3_msm_host_ss_powerdown(struct dwc3_msm *mdwc)
 	dwc3_msm_write_reg(mdwc->base, EXTRA_INP_REG, reg);
 	dwc3_msm_switch_utmi(mdwc, 1);
 
+	/*
+	 * Set Dynamic Powerdown flag to indicate SS PHY driver to not reset
+	 * GDSC ON flags during bus suspend.
+	 */
+	dwc3_msm_set_usbphy_flags(mdwc->ss_phy, PHY_SS_DYNAMIC_POWERDOWN);
+
 	usb_phy_notify_disconnect(mdwc->ss_phy,
 					USB_SPEED_SUPER);
 	usb_phy_set_suspend(mdwc->ss_phy, 1);
+	phy_power_off(mdwc->usb3_phy);
+	phy_exit(mdwc->usb3_phy);
+	mdwc->is_ssphy_powerdown = true;
+
+	/*
+	 * Clear Dynamic Powerdown flag to allow SS PHY driver to reset GDSC ON
+	 * flags.
+	 */
+	dwc3_msm_clear_usbphy_flags(mdwc->ss_phy, PHY_SS_DYNAMIC_POWERDOWN);
+
 	phy_power_off(mdwc->usb3_phy);
 	phy_exit(mdwc->usb3_phy);
 	mdwc->is_ssphy_powerdown = true;
@@ -6640,6 +6905,67 @@ static int dwc3_msm_host_ss_powerup(struct dwc3_msm *mdwc)
 	mdwc->is_ssphy_powerdown = false;
 
 	return 0;
+}
+
+static int usb_audio_pre_reset(struct usb_interface *intf)
+{
+	return 0;
+}
+
+static int usb_audio_post_reset(struct usb_interface *intf)
+{
+	struct usb_device *udev = interface_to_usbdev(intf);
+
+	dev_info(&udev->dev, "USB bus reset recovery triggered\n");
+	/* Only notify to recover on devices connected to RH */
+	if (!udev->parent->parent)
+		kobject_uevent(&intf->dev.kobj, KOBJ_CHANGE);
+
+	return 0;
+}
+
+static void dwc3_msm_override_audio_drv_ops(struct device *dev)
+{
+	struct usb_driver *usb_drv;
+
+	if (!dev->driver) {
+		dev_err(dev, "can't override USB audio OPs\n");
+		return;
+	}
+
+	usb_drv = to_usb_driver(dev->driver);
+	usb_drv->pre_reset = usb_audio_pre_reset;
+	usb_drv->post_reset = usb_audio_post_reset;
+}
+
+/*
+ * dwc3_msm_update_interfaces - override USB SND driver
+ *
+ * Intention of this is to add the pre and post USB bus reset callbacks
+ * to the generic USB SND driver.  This allows for the DWC3 MSM to
+ * generate a kernel uevent to the USB HAL for it to trigger a recovery
+ * for USB audio use cases.
+ *
+ * One use case is that the USB HAL utilizes the roothub's authorized
+ * sysfs to trigger a device disconnect/connect.  This allows for the
+ * userspace entities to detect an audio device removal, so it can stop
+ * the current session.
+ */
+static void dwc3_msm_update_interfaces(struct usb_device *udev)
+{
+	int i;
+
+	if (!udev->actconfig)
+		return;
+
+	for (i = 0; i < udev->actconfig->desc.bNumInterfaces; i++) {
+		struct usb_interface *intf = udev->actconfig->interface[i];
+		struct usb_interface_descriptor *desc = NULL;
+
+		desc = &intf->altsetting->desc;
+		if (desc->bInterfaceClass == USB_CLASS_AUDIO)
+			dwc3_msm_override_audio_drv_ops(&intf->dev);
+	}
 }
 
 static int dwc3_msm_host_notifier(struct notifier_block *nb,
@@ -6695,15 +7021,18 @@ static int dwc3_msm_host_notifier(struct notifier_block *nb,
 			udev->dev.parent->parent == &dwc->xhci->dev) {
 		if (event == USB_DEVICE_ADD) {
 			if (!dwc3_msm_is_ss_rhport_connected(mdwc)) {
-				/*
-				 * Core clock rate can be reduced only if root
-				 * hub SS port is not enabled/connected.
-				 */
-				clk_set_rate(mdwc->core_clk,
-				mdwc->core_clk_rate_hs);
-				dev_dbg(mdwc->dev,
-					"set hs core clk rate %ld\n",
-					mdwc->core_clk_rate_hs);
+				if (!mdwc->fw_managed_pwr) {
+					/*
+					 * Core clock rate can be reduced only
+					 * if root hub SS port is not enabled/
+					 * connected.
+					 */
+					clk_set_rate(mdwc->core_clk,
+						mdwc->core_clk_rate_hs);
+					dev_dbg(mdwc->dev,
+						"set hs core clk rate %ld\n",
+						mdwc->core_clk_rate_hs);
+				}
 				mdwc->max_rh_port_speed = USB_SPEED_HIGH;
 				dwc3_msm_update_bus_bw(mdwc, BUS_VOTE_SVS);
 				dwc3_msm_host_ss_powerdown(mdwc);
@@ -6711,16 +7040,17 @@ static int dwc3_msm_host_notifier(struct notifier_block *nb,
 				if (mdwc->wcd_usbss)
 					wcd_usbss_dpdm_switch_update(true,
 							udev->speed == USB_SPEED_HIGH);
+				dwc3_msm_update_interfaces(udev);
 			} else {
-				if (mdwc->max_rh_port_speed < USB_SPEED_SUPER)
-					dwc3_msm_host_ss_powerup(mdwc);
 				mdwc->max_rh_port_speed = USB_SPEED_SUPER;
 			}
 		} else {
-			/* set rate back to default core clk rate */
-			clk_set_rate(mdwc->core_clk, mdwc->core_clk_rate);
-			dev_dbg(mdwc->dev, "set core clk rate %ld\n",
-				mdwc->core_clk_rate);
+			if (!mdwc->fw_managed_pwr) {
+				/* set rate back to default core clk rate */
+				clk_set_rate(mdwc->core_clk, mdwc->core_clk_rate);
+				dev_dbg(mdwc->dev, "set core clk rate %ld\n",
+					mdwc->core_clk_rate);
+			}
 			mdwc->max_rh_port_speed = USB_SPEED_UNKNOWN;
 			dwc3_msm_update_bus_bw(mdwc, mdwc->default_bus_vote);
 			dwc3_msm_host_ss_powerup(mdwc);
@@ -6809,6 +7139,9 @@ static void msm_dwc3_perf_vote_work(struct work_struct *w)
 static void msm_dwc3_perf_vote_enable(struct dwc3_msm *mdwc, bool enable)
 {
 	struct irq_desc *irq_desc = irq_to_desc(mdwc->core_irq);
+
+	if (mdwc->fw_managed_pwr)
+		return;
 
 	if (!irq_desc)
 		return;
@@ -7207,6 +7540,7 @@ static void dwc3_otg_sm_work(struct work_struct *w)
 		if (ret < 0) {
 			dev_err(mdwc->dev, "%s: pm_runtime_resume_and_get failed\n", __func__);
 			pm_runtime_set_suspended(mdwc->dev);
+			pm_runtime_disable(mdwc->dev);
 			break;
 		}
 		ret = dwc3_msm_core_init(mdwc);
@@ -7424,7 +7758,6 @@ static int dwc3_msm_pm_suspend(struct device *dev)
 
 static int dwc3_msm_pm_resume(struct device *dev)
 {
-	int ret;
 	struct dwc3_msm *mdwc = dev_get_drvdata(dev);
 
 	dev_dbg(dev, "dwc3-msm PM resume\n");
@@ -7436,17 +7769,6 @@ static int dwc3_msm_pm_resume(struct device *dev)
 	if (!mdwc->in_host_mode)
 		return 0;
 
-	/* Resume dwc to avoid unclocked access by xhci_plat_resume */
-	ret = dwc3_msm_resume(mdwc);
-	if (ret) {
-		dev_err(mdwc->dev, "%s: dwc3_msm_resume failed\n", __func__);
-		atomic_set(&mdwc->pm_suspended, 1);
-		return ret;
-	}
-	pm_runtime_disable(dev);
-	pm_runtime_set_active(dev);
-	pm_runtime_enable(dev);
-
 	if (mdwc->host_poweroff_in_pm_suspend && mdwc->in_host_mode) {
 		/* Restore PHY flags if hibernated in host mode */
 		dwc3_msm_set_usbphy_flags(mdwc->hs_phy, PHY_HOST_MODE);
@@ -7457,8 +7779,6 @@ static int dwc3_msm_pm_resume(struct device *dev)
 						USB_SPEED_SUPER);
 		}
 	}
-	/* kick in otg state machine */
-	queue_work(mdwc->dwc3_wq, &mdwc->resume_work);
 
 	return 0;
 }
@@ -7589,6 +7909,9 @@ static const struct dev_pm_ops dwc3_msm_dev_pm_ops = {
 static const struct of_device_id of_dwc3_matach[] = {
 	{
 		.compatible = "qcom,dwc-usb3-msm",
+	},
+	{
+		.compatible = "qcom,dwc3-msm-fw-managed",
 	},
 	{ },
 };

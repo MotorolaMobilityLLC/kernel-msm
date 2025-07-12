@@ -67,8 +67,8 @@ enum ufs_qcom_ber_mode {
 #define UFS_QCOM_LIMIT_PHY_SUBMODE	UFS_QCOM_PHY_SUBMODE_G4
 #define UFS_MEM_REG_PA_ERR_CODE	0xCC
 
-/* default value of auto suspend is 3 seconds */
-#define UFS_QCOM_AUTO_SUSPEND_DELAY	3000
+/* default value of auto suspend is 50 msecs */
+#define UFS_QCOM_AUTO_SUSPEND_DELAY		50
 #define UFS_QCOM_CLK_GATING_DELAY_MS_PWR_SAVE	10
 #define UFS_QCOM_CLK_GATING_DELAY_MS_PERF	50
 
@@ -590,6 +590,7 @@ struct ufs_qcom_host {
 	bool irq_affinity_support;
 	bool esi_enabled;
 	bool enforce_high_irq_cpus;
+	bool cap_hs_gear_limit;
 
 	bool bypass_pbl_rst_wa;
 	atomic_t cqhp_update_pending;

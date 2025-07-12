@@ -5,7 +5,7 @@
  * Copyright (C) 2016 Linaro Ltd
  * Copyright (C) 2014 Sony Mobile Communications AB
  * Copyright (c) 2012-2013, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/clk.h>
@@ -1215,6 +1215,23 @@ static int adsp_attach(struct rproc *rproc)
 			panic("Panicking, timed out on ping/pong for %s\n", rproc->name);
 		}
 		adsp->q6v5.running = true;
+
+		if (!adsp->firmware) {
+			ret = request_firmware(&adsp->firmware, rproc->firmware, adsp->dev);
+			if (ret) {
+				dev_err(adsp->dev, "request_firmware failed during attach: %d\n",
+					ret);
+				if (ret == -ENOENT)
+					ret = 0;
+
+				return ret;
+			}
+			adsp_add_coredump_segments(adsp, adsp->firmware);
+			release_firmware(adsp->firmware);
+			adsp->firmware = NULL;
+		} else {
+			adsp_add_coredump_segments(adsp, adsp->firmware);
+		}
 	}
 
 	return ret;
@@ -1238,6 +1255,7 @@ static const struct rproc_ops adsp_minidump_ops = {
 	.parse_fw = qcom_register_dump_segments,
 	.load = adsp_load,
 	.panic = adsp_panic,
+	.attach = adsp_attach,
 	.coredump = adsp_minidump,
 };
 
@@ -2501,6 +2519,8 @@ static const struct adsp_data canoe_soccp_resource = {
 	.dtb_firmware_name = "soccp_dtb.mbn",
 	.pas_id = 51,
 	.dtb_pas_id = 0x41,
+	.minidump_id = 24,
+	.uses_elf64 = true,
 	.ssr_name = "soccp",
 	.sysmon_name = "soccp",
 	.early_boot = true,
@@ -2591,6 +2611,7 @@ static const struct adsp_data vienna_cdsp_resource = {
 	.region_assign_vmid = QCOM_SCM_VMID_CDSP,
 	.crash_reason_stack = 660,
 	.smem_host_id = 5,
+	.auto_boot = true,
 };
 
 static const struct adsp_data vienna_mpss_resource = {
@@ -2620,6 +2641,135 @@ static const struct adsp_data tuna_wpss_resource = {
 	.ssr_name = "wpss",
 	.sysmon_name = "wpss",
 	.ssctl_id = 0x19,
+};
+
+static const struct adsp_data yupik_adsp_resource = {
+	.crash_reason_smem = 423,
+	.firmware_name = "adsp.mdt",
+	.pas_id = 1,
+	.minidump_id = 5,
+	.load_state = "adsp",
+	.ssr_name = "lpass",
+	.sysmon_name = "adsp",
+	.ssctl_id = 0x14,
+	.uses_elf64 = true,
+};
+
+static const struct adsp_data yupik_cdsp_resource = {
+	.crash_reason_smem = 601,
+	.firmware_name = "cdsp.mdt",
+	.pas_id = 18,
+	.minidump_id = 7,
+	.load_state = "cdsp",
+	.ssr_name = "cdsp",
+	.sysmon_name = "cdsp",
+	.ssctl_id = 0x17,
+	.uses_elf64 = true,
+	.auto_boot = true,
+};
+
+static const struct adsp_data yupik_mpss_resource = {
+	.crash_reason_smem = 421,
+	.firmware_name = "modem.mdt",
+	.pas_id = 4,
+	.minidump_id = 3,
+	.load_state = "modem",
+	.ssr_name = "mpss",
+	.uses_elf64 = true,
+	.sysmon_name = "modem",
+	.ssctl_id = 0x12,
+	.decrypt_shutdown = true,
+	.both_dumps = true,
+};
+
+static const struct adsp_data yupik_wpss_resource = {
+	.crash_reason_smem = 626,
+	.firmware_name = "wpss.mdt",
+	.pas_id = 6,
+	.minidump_id = 4,
+	.load_state = "wpss",
+	.ssr_name = "wpss",
+	.uses_elf64 = true,
+	.sysmon_name = "wpss",
+	.ssctl_id = 0x19,
+};
+
+static const struct adsp_data alor_wpss_resource = {
+	.crash_reason_smem = 626,
+	.firmware_name = "wpss.mdt",
+	.pas_id = 6,
+	.minidump_id = 4,
+	.load_state = "wpss",
+	.uses_elf64 = true,
+	.ssr_name = "wpss",
+	.sysmon_name = "wpss",
+	.ssctl_id = 0x19,
+};
+
+static const struct adsp_data alor_mpss_resource = {
+	.crash_reason_smem = 421,
+	.firmware_name = "modem.mdt",
+	.dtb_firmware_name = "modem_dtb.mdt",
+	.pas_id = 4,
+	.dtb_pas_id = 0x26,
+	.minidump_id = 3,
+	.decrypt_shutdown = true,
+	.load_state = "modem",
+	.ssr_name = "mpss",
+	.uses_elf64 = true,
+	.sysmon_name = "modem",
+	.ssctl_id = 0x12,
+	.region_assign_idx = 3,
+	.region_assign_count = 2,
+	.region_assign_vmid = QCOM_SCM_VMID_MSS_MSA,
+	.dma_phys_below_32b = true,
+	.both_dumps = true,
+};
+
+static const struct adsp_data alor_adsp_resource = {
+	.crash_reason_smem = 423,
+	.firmware_name = "adsp.mdt",
+	.dtb_firmware_name = "adsp_dtb.mdt",
+	.pas_id = 1,
+	.dtb_pas_id = 0x24,
+	.minidump_id = 5,
+	.load_state = "adsp",
+	.ssr_name = "lpass",
+	.sysmon_name = "adsp",
+	.ssctl_id = 0x14,
+	.uses_elf64 = true,
+	.crash_reason_stack = 660,
+	.smem_host_id = 2,
+	.auto_boot = true,
+};
+
+static const struct adsp_data alor_cdsp_resource = {
+	.crash_reason_smem = 601,
+	.firmware_name = "cdsp.mdt",
+	.dtb_firmware_name = "cdsp_dtb.mdt",
+	.pas_id = 18,
+	.dtb_pas_id = 0x25,
+	.minidump_id = 7,
+	.load_state = "cdsp",
+	.ssr_name = "cdsp",
+	.sysmon_name = "cdsp",
+	.ssctl_id = 0x17,
+	.uses_elf64 = true,
+	.crash_reason_stack = 660,
+	.smem_host_id = 5,
+	.auto_boot = true,
+};
+
+static const struct adsp_data alor_soccp_resource = {
+	.crash_reason_smem = 656,
+	.firmware_name = "soccp.mbn",
+	.dtb_firmware_name = "soccp_dtb.mbn",
+	.pas_id = 51,
+	.dtb_pas_id = 0x41,
+	.ssr_name = "soccp",
+	.sysmon_name = "soccp",
+	.early_boot = true,
+	.auto_boot = true,
 };
 
 static const struct of_device_id adsp_of_match[] = {
@@ -2700,6 +2850,15 @@ static const struct of_device_id adsp_of_match[] = {
 	{ .compatible = "qcom,tuna-cdsp-pas", .data = &tuna_cdsp_resource},
 	{ .compatible = "qcom,tuna-modem-pas", .data = &tuna_mpss_resource},
 	{ .compatible = "qcom,tuna-wpss-pas", .data = &tuna_wpss_resource},
+	{ .compatible = "qcom,yupik-wpss-pas", .data = &yupik_wpss_resource},
+	{ .compatible = "qcom,yupik-adsp-pas", .data = &yupik_adsp_resource},
+	{ .compatible = "qcom,yupik-cdsp-pas", .data = &yupik_cdsp_resource},
+	{ .compatible = "qcom,yupik-modem-pas", .data = &yupik_mpss_resource},
+	{ .compatible = "qcom,alor-wpss-pas", .data = &alor_wpss_resource},
+	{ .compatible = "qcom,alor-modem-pas", .data = &alor_mpss_resource},
+	{ .compatible = "qcom,alor-adsp-pas", .data = &alor_adsp_resource},
+	{ .compatible = "qcom,alor-cdsp-pas", .data = &alor_cdsp_resource},
+	{ .compatible = "qcom,alor-soccp-pas", .data = &alor_soccp_resource},
 	{ },
 };
 MODULE_DEVICE_TABLE(of, adsp_of_match);

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef __MSM_GPI_H_
@@ -130,13 +130,17 @@ enum msm_gpi_tre_type {
 	(ieob << 8) | ch)
 
 /* SPI Go TRE */
-#define MSM_GPI_SPI_GO_TRE_DWORD0(flags, cs, command) ((flags << 20) | \
+#define MSM_GPI_SPI_GO_TRE_DWORD0(flags, cs, command) ((flags << 24) | \
 	(cs << 8) | command)
 #define MSM_GPI_SPI_GO_TRE_DWORD1 (0)
 #define MSM_GPI_SPI_GO_TRE_DWORD2(rx_len) (rx_len)
 #define MSM_GPI_SPI_GO_TRE_DWORD3(link_rx, bei, ieot, ieob, ch) ((0x2 << 20) | \
 	(0x0 << 16) | (link_rx << 11) | (bei << 10) | (ieot << 9) | \
 	(ieob << 8) | ch)
+
+/* QSPI Go TRE */
+#define MSM_GPI_QSPI_GO_TRE_DWORD0(flags, cs, command) ((flags << 20) | \
+	(cs << 8) | command)
 
 /* SPI Config0 TRE */
 #define MSM_GPI_SPI_CONFIG0_TRE_DWORD0(pack, flags, word_size, dummy_clk_cnt) ((pack << 24) | \
@@ -255,18 +259,27 @@ if (print) { \
 #define CONFIG_TRE_SET		BIT(1)
 #define GO_TRE_SET		BIT(2)
 #define DMA_TRE_SET		BIT(3)
-#define UNLOCK_TRE_SET		BIT(4)
-#define GSI_MAX_TRE_TYPES	(5)
+#define DMA1_TRE_SET		BIT(4)
+#define DMA2_TRE_SET		BIT(5)
+#define UNLOCK_TRE_SET		BIT(6)
+#define GSI_MAX_TRE_TYPES	(7)
 
 #define GSI_MAX_NUM_TRE_MSGS		(448)
 #define GSI_MAX_IMMEDIATE_DMA_LEN	(8)
+#define DEFAULT_TRE_SIZE		(64)
+
+#define QUP_DMA_ADDR_ALIGN_BYTE		(16)
+#define QUP_SPLIT_DMA_TRE_SIZE		(16)
+#define QUP_MAX_SPLIT_TRE_MSGS		(3)
 
 /* cmds to perform by using dmaengine_slave_config() */
 enum msm_gpi_ctrl_cmd {
+	MSM_GPI_DEFAULT,
 	MSM_GPI_INIT,
 	MSM_GPI_CMD_UART_SW_STALE,
 	MSM_GPI_CMD_UART_RFR_READY,
 	MSM_GPI_CMD_UART_RFR_NOT_READY,
+	MSM_GPI_DEEP_SLEEP_INIT,
 };
 
 enum msm_gpi_cb_event {
@@ -375,7 +388,7 @@ struct gsi_tre_info {
 	struct msm_gpi_tre lock_t;
 	struct msm_gpi_tre go_t;
 	struct msm_gpi_tre config_t;
-	struct msm_gpi_tre dma_t;
+	struct msm_gpi_tre dma_t[QUP_MAX_SPLIT_TRE_MSGS];
 	struct msm_gpi_tre unlock_t;
 	u8 flags;
 };
@@ -417,6 +430,15 @@ struct gsi_common {
 	int *protocol_err; /* protocol specific error*/
 	void (*ev_cb_fun)(struct dma_chan *ch, struct msm_gpi_cb const *cb_str, void *ptr);
 };
+
+/**
+ * get_gpii_chan_req_tres() - Retrieve the TRE size (`req_tres`) for
+ *                            the specified GPII channel from the DTSI
+ * @chan: Base address of the DMA channel
+ *
+ * Return: The TRE size of the GPII channel.
+ */
+u32 get_gpii_chan_req_tres(struct dma_chan *chan);
 
 /* Client drivers of the GPI can call this function to dump the GPI registers
  * whenever client met some scenario like timeout, error in GPI transfer mode.

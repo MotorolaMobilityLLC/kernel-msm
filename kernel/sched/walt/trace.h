@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2019-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #undef TRACE_SYSTEM
@@ -659,9 +659,10 @@ TRACE_EVENT(core_ctl_sbt,
  * Tracepoint for sched_get_nr_running_avg
  */
 TRACE_EVENT(sched_get_nr_running_avg,
-	TP_PROTO(int cpu, int nr, int nr_misfit, int nr_max, int nr_scaled, int nr_trailblazer),
+	TP_PROTO(int cpu, int nr, int nr_misfit, int nr_max, int nr_scaled, int nr_trailblazer,
+		 bool trailblazer_boost_cpu),
 
-	TP_ARGS(cpu, nr, nr_misfit, nr_max, nr_scaled, nr_trailblazer),
+	TP_ARGS(cpu, nr, nr_misfit, nr_max, nr_scaled, nr_trailblazer, trailblazer_boost_cpu),
 
 	TP_STRUCT__entry(
 		__field(int, cpu)
@@ -670,6 +671,7 @@ TRACE_EVENT(sched_get_nr_running_avg,
 		__field(int, nr_max)
 		__field(int, nr_scaled)
 		__field(int, nr_trailblazer)
+		__field(bool, trailblazer_boost_cpu)
 	),
 
 	TP_fast_assign(
@@ -679,11 +681,12 @@ TRACE_EVENT(sched_get_nr_running_avg,
 		__entry->nr_max		= nr_max;
 		__entry->nr_scaled	= nr_scaled;
 		__entry->nr_trailblazer	= nr_trailblazer;
+		__entry->trailblazer_boost_cpu	= trailblazer_boost_cpu;
 	),
 
-	TP_printk("cpu=%d nr=%d nr_misfit=%d nr_max=%d nr_scaled=%d nr_trailblazer=%d",
+	TP_printk("cpu=%d nr=%d nr_misfit=%d nr_max=%d nr_scaled=%d nr_trailblazer=%d trailblazer_boost_cpu=%d",
 		__entry->cpu, __entry->nr, __entry->nr_misfit, __entry->nr_max,
-		__entry->nr_scaled, __entry->nr_trailblazer)
+		__entry->nr_scaled, __entry->nr_trailblazer, __entry->trailblazer_boost_cpu)
 );
 
 TRACE_EVENT(sched_busy_hyst_time,
@@ -753,8 +756,8 @@ TRACE_EVENT(waltgov_util_update,
 	    TP_PROTO(int cpu,
 		     unsigned long util, unsigned long avg_cap,
 		     unsigned long max_cap, unsigned long nl, unsigned long pl,
-		     unsigned int rtgb, unsigned int flags, int boost),
-	    TP_ARGS(cpu, util, avg_cap, max_cap, nl, pl, rtgb, flags, boost),
+		     unsigned int rtgb, unsigned int flags, int boost, bool pl_on),
+	    TP_ARGS(cpu, util, avg_cap, max_cap, nl, pl, rtgb, flags, boost, pl_on),
 	    TP_STRUCT__entry(
 		    __field(int, cpu)
 		    __field(unsigned long, util)
@@ -765,6 +768,7 @@ TRACE_EVENT(waltgov_util_update,
 		    __field(unsigned int, rtgb)
 		    __field(unsigned int, flags)
 		    __field(int, boost)
+		    __field(bool, pl_on)
 	    ),
 	    TP_fast_assign(
 		    __entry->cpu	= cpu;
@@ -776,12 +780,13 @@ TRACE_EVENT(waltgov_util_update,
 		    __entry->rtgb	= rtgb;
 		    __entry->flags	= flags;
 		    __entry->boost	= boost;
+		    __entry->pl_on	= pl_on;
 	    ),
-	    TP_printk("cpu=%d util=%lu avg_cap=%lu max_cap=%lu nl=%lu pl=%lu rtgb=%u flags=0x%x boost_to_apply=%d",
+	    TP_printk("cpu=%d util=%lu avg_cap=%lu max_cap=%lu nl=%lu pl=%lu rtgb=%u flags=0x%x boost_to_apply=%d pl_on=%d",
 		      __entry->cpu, __entry->util, __entry->avg_cap,
 		      __entry->max_cap, __entry->nl,
 		      __entry->pl, __entry->rtgb, __entry->flags,
-		      __entry->boost)
+		      __entry->boost, __entry->pl_on)
 );
 
 TRACE_EVENT(waltgov_next_freq,
@@ -1667,7 +1672,7 @@ TRACE_EVENT(sched_freq_uncap,
 		__entry->max_reason = BIT(max_reason);
 	),
 
-	TP_printk("cluster=%d nr_big=%d wakeup_ctr_sum=%d cuuret_reasons=0x%x cluster_active_reason=0x%x max_cap=%lu max_reason=0x%x",
+	TP_printk("cluster=%d nr_big=%d wakeup_ctr_sum=%d current_reasons=0x%x cluster_active_reason=0x%x max_cap=%lu max_reason=0x%x",
 		  __entry->id, __entry->nr_big, __entry->wakeup_ctr_sum, __entry->reasons,
 		  __entry->cluster_active_reason, __entry->max_cap, __entry->max_reason)
 );
@@ -1701,7 +1706,7 @@ TRACE_EVENT(ipc_freq,
 		__entry->ipc_cnt = ipc_cnt;
 	),
 
-	TP_printk("cluster=%d winning_cpu=%d winning_index=%d winning_freq=%u curr_time=%llu dactivate_time=%llu current_cpu=%d current_cpu_ipc_count=%lu",
+	TP_printk("cluster=%d winning_cpu=%d winning_index=%d winning_freq=%u curr_time=%llu deactivate_time=%llu current_cpu=%d current_cpu_ipc_count=%lu",
 		  __entry->id, __entry->cpu, __entry->index, __entry->freq,
 		  __entry->time, __entry->deactivate_ns, __entry->curr_cpu, __entry->ipc_cnt)
 );
@@ -1752,8 +1757,11 @@ TRACE_EVENT(sched_update_updown_migrate_values,
 	),
 
 	TP_fast_assign(
+		unsigned int __len = strlen(cgroup_names[cgroup_id]);
+
+		__len = min_t(unsigned int, __len, TASK_COMM_LEN);
 		__entry->cluster	= cluster;
-		memcpy(__entry->cgroup_name, cgroup_names[cgroup_id], TASK_COMM_LEN);
+		memcpy(__entry->cgroup_name, cgroup_names[cgroup_id], __len);
 		__entry->cluster_up	= sched_capacity_margin_up[cgroup_id][cluster];
 		__entry->cluster_down	= sched_capacity_margin_down[cgroup_id][cluster];
 	),
@@ -1766,9 +1774,9 @@ TRACE_EVENT(sched_update_updown_migrate_values,
 TRACE_EVENT(sched_pipeline_tasks,
 
 	TP_PROTO(int type, int index, struct walt_task_struct *heavy_wts, int nr, u32 total_util,
-		bool pipeline_pinning),
+		bool pipeline_pinning, int config, bool t0_bias),
 
-	TP_ARGS(type, index, heavy_wts, nr, total_util, pipeline_pinning),
+	TP_ARGS(type, index, heavy_wts, nr, total_util, pipeline_pinning, config, t0_bias),
 
 	TP_STRUCT__entry(
 		__field(int, index)
@@ -1783,7 +1791,14 @@ TRACE_EVENT(sched_pipeline_tasks,
 		__field(int, special_pid)
 		__field(unsigned int, util_thres)
 		__field(u32, total_util)
+		__field(unsigned int, pipeline_activity_cnt)
+		__field(int, event_windows)
 		__field(bool, pipeline_pinning)
+		__field(bool, lst)
+		__field(u64, scaled_gold_demand)
+		__field(u64, scaled_prime_demand)
+		__field(int, config)
+		__field(bool, t0_bias)
 	),
 
 	TP_fast_assign(
@@ -1800,14 +1815,24 @@ TRACE_EVENT(sched_pipeline_tasks,
 		__entry->util_thres	= sysctl_sched_pipeline_util_thres;
 		__entry->total_util	= total_util;
 		__entry->pipeline_pinning = pipeline_pinning;
+		__entry->pipeline_activity_cnt = heavy_wts->pipeline_activity_cnt;
+		__entry->lst		= heavy_wts->lst;
+		__entry->event_windows	= atomic_read(&heavy_wts->event_windows);
+		pipeline_demand(heavy_wts, &__entry->scaled_gold_demand,
+			&__entry->scaled_prime_demand);
+		__entry->config		= config;
+		__entry->t0_bias	= t0_bias;
 	),
 
-	TP_printk("type=%d index=%d pid=%d comm=%s demand=%d coloc_demand=%d pipeline_cpu=%d low_latency=0x%x nr_pipeline=%d special_pid=%d util_thres=%u total_util=%u pipeline_pin=%d",
+	TP_printk("type=%d index=%d pid=%d comm=%s demand=%d coloc_demand=%d pipeline_cpu=%d low_latency=0x%x nr_pipeline=%d special_pid=%d util_thres=%u total_util=%u pipeline_pin=%d event_windows=%d pipeline_activity_cnt=%u lst=%d gold_demand=%llu prime_demand=%llu config=%d t0_bias=%d",
 			__entry->type, __entry->index, __entry->pid,
 			__entry->comm, __entry->demand_scaled, __entry->coloc_demand,
 			__entry->pipeline_cpu, __entry->low_latency, __entry->nr,
 			__entry->special_pid, __entry->util_thres, __entry->total_util,
-			__entry->pipeline_pinning)
+			__entry->pipeline_pinning, __entry->event_windows,
+			__entry->pipeline_activity_cnt, __entry->lst,
+			__entry->scaled_gold_demand, __entry->scaled_prime_demand,
+			__entry->config, __entry->t0_bias)
 );
 
 TRACE_EVENT(sched_pipeline_swapped,
@@ -1871,34 +1896,36 @@ TRACE_EVENT(sched_pipeline_swapped,
 
 TRACE_EVENT(sched_boost_bus_dcvs,
 
-	TP_PROTO(int oscillate_cpu),
+	TP_PROTO(int oscillate_cpu, bool trailblazer_boost_active),
 
-	TP_ARGS(oscillate_cpu),
+	TP_ARGS(oscillate_cpu, trailblazer_boost_active),
 
 	TP_STRUCT__entry(
 		__field(bool,           oscillation_enabled)
 		__field(bool,           storage_boosted)
+		__field(bool,           trailblazer_boost_active)
 		),
 
 	TP_fast_assign(
 		__entry->oscillation_enabled    = oscillate_cpu != -1 ? true : false;
 		__entry->storage_boosted        = is_storage_boost();
+		__entry->trailblazer_boost_active = trailblazer_boost_active;
 		),
 
 
-	TP_printk("rotation_enabled=%d storage_boosted=%d",
+	TP_printk("rotation_enabled=%d storage_boosted=%d trailblazer_boost_active=%d",
 		__entry->oscillation_enabled,
-		__entry->storage_boosted)
+		__entry->storage_boosted,
+		__entry->trailblazer_boost_active)
 );
 
-TRACE_EVENT(sched_yielder,
+TRACE_EVENT(walt_account_yields,
 	TP_PROTO(u64 wc, u64 start_ts, u8 window_cnt,
 		 unsigned int total_yield_cnt, unsigned int target_threshold_wake,
-		 unsigned int total_sleep_cnt, unsigned int target_threshold_sleep,
-		 unsigned int in_legacy_uncap),
+		 unsigned int total_sleep_cnt, unsigned int target_threshold_sleep),
 
 	TP_ARGS(wc, start_ts, window_cnt, total_yield_cnt, target_threshold_wake,
-		total_sleep_cnt, target_threshold_sleep, in_legacy_uncap),
+		total_sleep_cnt, target_threshold_sleep),
 
 	TP_STRUCT__entry(
 		__field(u64,		wc)
@@ -1908,7 +1935,6 @@ TRACE_EVENT(sched_yielder,
 		 __field(unsigned int,	target_threshold_wake)
 		 __field(unsigned int,	total_sleep_cnt)
 		 __field(unsigned int,	target_threshold_sleep)
-		 __field(unsigned int,	in_legacy_uncap)
 	),
 
 	TP_fast_assign(
@@ -1919,13 +1945,12 @@ TRACE_EVENT(sched_yielder,
 		__entry->target_threshold_wake	= target_threshold_wake;
 		__entry->total_sleep_cnt	= total_sleep_cnt;
 		__entry->target_threshold_sleep	= target_threshold_sleep;
-		__entry->in_legacy_uncap	= in_legacy_uncap;
 	),
 
-	TP_printk("wallclock=%llu start_ts=%llu continous_windows=%u global_yield_cnt=%u target_yield_th=%u global_sleep_cnt=%u target_induced_sleep_th=%u in_legacy_frequency_uncap=0x%x",
+	TP_printk("wallclock=%llu start_ts=%llu continuous_windows=%u global_yield_cnt=%u target_yield_th=%u global_sleep_cnt=%u target_induced_sleep_th=%u",
 		  __entry->wc, __entry->start_ts, __entry->window_cnt, __entry->total_yield_cnt,
 		  __entry->target_threshold_wake, __entry->total_sleep_cnt,
-		  __entry->target_threshold_sleep, __entry->in_legacy_uncap)
+		  __entry->target_threshold_sleep)
 );
 
 TRACE_EVENT(sched_update_busy_bitmap,
@@ -2105,6 +2130,32 @@ TRACE_EVENT(sched_votable_result,
 			__entry->enable[7], __entry->vote[7]
 		 )
 );
+
+TRACE_EVENT(freq_qos_request,
+
+	TP_PROTO(const char *variation, void *addr, enum freq_qos_req_type type, int val),
+
+	TP_ARGS(variation, addr, type, val),
+
+	TP_STRUCT__entry(
+		__string(variation, variation)
+		__array(char,		variation, TASK_COMM_LEN)
+		__field(void *,		addr)
+		__field(int,		type)
+		__field(int,		val)
+		),
+
+	TP_fast_assign(
+		__assign_str(variation);
+		__entry->addr	= addr;
+		__entry->type	= type;
+		__entry->val	= val;
+		),
+
+	TP_printk("variation=%s client=%pS type=%d val=%d",
+			__get_str(variation), __entry->addr, __entry->type, __entry->val)
+);
+
 
 #endif /* _TRACE_WALT_H */
 

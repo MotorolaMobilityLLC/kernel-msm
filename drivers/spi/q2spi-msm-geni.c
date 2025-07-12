@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/device.h>
@@ -117,6 +117,7 @@ void q2spi_dump_ipc_always(struct q2spi_geni *q2spi, char *prefix, char *str, in
 		return;
 	}
 
+	spin_lock(&q2spi->data_dump_lock);
 	if (q2spi->max_data_dump_size > 0 && size > q2spi->max_data_dump_size)
 		size = q2spi->max_data_dump_size;
 
@@ -127,6 +128,7 @@ void q2spi_dump_ipc_always(struct q2spi_geni *q2spi, char *prefix, char *str, in
 		size -= Q2SPI_DATA_DUMP_SIZE;
 	}
 	__q2spi_dump_ipc(q2spi, prefix, (char *)str + offset, total_bytes, offset, size);
+	spin_unlock(&q2spi->data_dump_lock);
 }
 
 /**
@@ -217,13 +219,16 @@ static ssize_t max_dump_size_store(struct device *dev, struct device_attribute *
 {
 	struct q2spi_geni *q2spi = get_q2spi(dev);
 
+	spin_lock(&q2spi->data_dump_lock);
 	if (kstrtoint(buf, 0, &q2spi->max_data_dump_size)) {
 		dev_err(dev, "%s Invalid input\n", __func__);
+		spin_unlock(&q2spi->data_dump_lock);
 		return -EINVAL;
 	}
 
 	if (q2spi->max_data_dump_size <= 0)
 		q2spi->max_data_dump_size = Q2SPI_DATA_DUMP_SIZE;
+	spin_unlock(&q2spi->data_dump_lock);
 	return size;
 }
 
@@ -1496,6 +1501,17 @@ static int q2spi_abort_command(struct q2spi_geni *q2spi, struct q2spi_request q2
 	Q2SPI_DBG_1(q2spi, "%s cmd:%d addr:%d flow_id:%d data_len:%d\n",
 		    __func__, q2spi_req.cmd, q2spi_req.addr,
 		    q2spi_req.flow_id, q2spi_req.data_len);
+
+	if (q2spi_req.flow_id < Q2SPI_START_TID_ID || q2spi_req.flow_id > Q2SPI_END_TID_ID) {
+		Q2SPI_ERROR(q2spi, "%s Err Invalid tid:%d\n", __func__, q2spi_req.flow_id);
+		return -EINVAL;
+	}
+
+	if (q2spi_req.data_len > 0) {
+		Q2SPI_ERROR(q2spi, "%s Invalid data_len:%d\n", __func__, q2spi_req.data_len);
+		return -EINVAL;
+	}
+
 	q2spi_pkt = q2spi_alloc_q2spi_pkt(q2spi, __LINE__);
 	if (!q2spi_pkt)
 		return -ENOMEM;
@@ -1531,6 +1547,17 @@ static int q2spi_soft_reset(struct q2spi_geni *q2spi, struct q2spi_request q2spi
 	Q2SPI_DBG_1(q2spi, "%s cmd:%d addr:%d flow_id:%d data_len:%d\n",
 		    __func__, q2spi_req.cmd, q2spi_req.addr,
 		    q2spi_req.flow_id, q2spi_req.data_len);
+
+	if (q2spi_req.flow_id < Q2SPI_START_TID_ID || q2spi_req.flow_id > Q2SPI_END_TID_ID) {
+		Q2SPI_ERROR(q2spi, "%s Err Invalid tid:%d\n", __func__, q2spi_req.flow_id);
+		return -EINVAL;
+	}
+
+	if (q2spi_req.data_len > 0) {
+		Q2SPI_ERROR(q2spi, "%s Invalid data_len:%d\n", __func__, q2spi_req.data_len);
+		return -EINVAL;
+	}
+
 	q2spi_pkt = q2spi_alloc_q2spi_pkt(q2spi, __LINE__);
 	if (!q2spi_pkt)
 		return -ENOMEM;
@@ -4468,6 +4495,7 @@ static int q2spi_geni_probe(struct platform_device *pdev)
 	mutex_init(&q2spi->queue_lock);
 	mutex_init(&q2spi->send_msgs_lock);
 	spin_lock_init(&q2spi->cr_queue_lock);
+	spin_lock_init(&q2spi->data_dump_lock);
 	q2spi->port_release = true;
 	q2spi->q2spi_sleep_cmd_enable = false;
 

@@ -6,6 +6,9 @@ targets = [
     #"gen3auto",
     "sun",
     #"vienna",
+    #"lahaina",
+    #"vienna",
+    #"x1p42100",
 ]
 
 la_variants = [

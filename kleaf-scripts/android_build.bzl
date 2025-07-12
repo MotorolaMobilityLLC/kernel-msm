@@ -18,6 +18,7 @@ load(":kleaf-scripts/consolidate.bzl", "define_consolidated_kernel")
 load(":kleaf-scripts/dtbs.bzl", "define_qcom_dtbs")
 load(":kleaf-scripts/modules_unprotected.bzl", "get_unprotected_vendor_modules_list")
 load(":kleaf-scripts/msm_dtc.bzl", "define_dtc_dist")
+load(":kleaf-scripts/techpack_modules.bzl", "define_techpack_modules")
 load(":qcom_modules.bzl", "registry")
 
 def define_common_android_rules():
@@ -307,6 +308,8 @@ def define_single_android_build(
 
     define_dtc_dist(stem, name, variant)
 
+    define_techpack_modules(stem, name, variant)
+
     define_extras(stem, kbuild_config = base_kernel)
 
 def define_android_build(
@@ -368,7 +371,7 @@ def define_typical_android_build(
         configs = {
             "perf": {
                 "config_fragment": perf_config,
-                "base_kernel": "//common:kernel_aarch64",
+                "base_kernel": ":msm_kernel_build",
                 "build_img_opts": perf_build_img_opts,
                 "ddk_config_deps": [common_info],
             } | perf_kwargs,

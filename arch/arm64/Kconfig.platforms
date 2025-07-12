@@ -25,6 +25,26 @@ config ARCH_ALOR
 	  chipset. If you do not wish to build a kernel that runs on this
 	  chipset or if you are unsure, say 'N' here.
 
+config ARCH_CHORA
+	bool "Enable support for Qualcomm Technologies, Inc. Chora"
+	depends on ARCH_QCOM
+	help
+	  This enables support for Qualcomm Technologies, Inc. Chora
+	  chipset. It is based on Kryo cores.
+
+	  If you do not wish to build a kernel that runs on this
+	  chipset or if you are unsure, say 'N' here.
+
+config ARCH_MALABAR
+	bool "Enable support for Qualcomm Technologies, Inc. Malabar"
+	depends on ARCH_QCOM
+	help
+	  This enables support for Qualcomm Technologies, Inc. Malabar
+	  chipset.
+
+	  If you do not wish to build a kernel that runs on this
+	  chipset or if you are unsure, say 'N' here.
+
 config ARCH_QTI_VM
        bool "Enable Virtual Machines Support for Qualcomm Technologies, Inc."
        depends on ARCH_QCOM
@@ -67,6 +87,15 @@ config ARCH_VIENNA
 	  If you do not wish to build a kernel that runs on this
 	  chipset or if you are unsure, say 'N' here.
 
+config ARCH_X1P42100
+	bool "Enable support for Qualcomm Technologies, Inc. X1p42100"
+	depends on ARCH_QCOM
+	help
+	  This enables support for Qualcomm Technologies, Inc. X1p42100
+	  chipset.
+          If you do not wish to build a kernel that runs on this
+	  chipset or if you are unsure, say 'N' here.
+
 config ARCH_YUPIK
 	bool "Enable Support for Qualcomm Technologies, Inc. YUPIK"
 	depends on ARCH_QCOM
@@ -75,6 +104,15 @@ config ARCH_YUPIK
 	  Inc.'s YUPIK chipset. If you do not wish to build a
 	  kernel that runs on this chipset or if you are unsure,
 	  say 'N' here.
+
+
+config ARCH_DIREWOLF
+	bool "Enable Support for Qualcomm Technologies, Inc. DIREWOLF"
+	depends on ARCH_QCOM
+	help
+	  This enables support for the Qualcomm Technologies, Inc.'s
+	  DIREWOLF chipset. If you do not wish to build a kernel that
+	  runs on this chipset or if you are unsure, say 'N' here.
 
 config ARCH_LEMANS
 	bool "Enable Support for Qualcomm Technologies, Inc. LEMANS"

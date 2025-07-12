@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/amba/bus.h>
@@ -641,7 +641,7 @@ static ssize_t integration_test_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	if (val != 1 && val != 2)
+	if (val != 1)
 		return -EINVAL;
 
 	if (coresight_get_mode(drvdata->csdev) != CS_MODE_SYSFS)
@@ -649,18 +649,11 @@ static ssize_t integration_test_store(struct device *dev,
 
 	CS_UNLOCK(drvdata->base);
 	writel_relaxed(0x1, drvdata->base + TPDM_ITCNTRL);
-	for (i = 0; i < INTEGRATION_TEST_CYCLE; i++) {
-		if (val == 1) {
-			writel_relaxed(ATBCNTRL_VAL_64_CMB,
-				       drvdata->base + TPDM_ITATBCNTRL);
-			writel_relaxed(ATBCNTRL_VAL_64,
-				       drvdata->base + TPDM_ITATBCNTRL);
-		} else {
-			writel_relaxed(ATBCNTRL_VAL_32_CMB,
-				       drvdata->base + TPDM_ITATBCNTRL);
-			writel_relaxed(ATBCNTRL_VAL_32,
-				       drvdata->base + TPDM_ITATBCNTRL);
-		}
+	for (i = 1; i < INTEGRATION_TEST_CYCLE; i++) {
+		writel_relaxed(ATBCNTRL_VAL_32_CMB, drvdata->base +  TPDM_ITATBCNTRL);
+		writel_relaxed(ATBCNTRL_VAL_64_CMB, drvdata->base + TPDM_ITATBCNTRL);
+		writel_relaxed(ATBCNTRL_VAL_64, drvdata->base + TPDM_ITATBCNTRL);
+		writel_relaxed(ATBCNTRL_VAL_32, drvdata->base + TPDM_ITATBCNTRL);
 	}
 	writel_relaxed(0, drvdata->base + TPDM_ITCNTRL);
 	CS_LOCK(drvdata->base);
@@ -707,10 +700,11 @@ static int coresight_get_aggre_atid(struct coresight_device *csdev)
 		struct coresight_device *child_dev;
 
 		child_dev = csdev->pdata->out_conns[i]->dest_dev;
-		if (child_dev)
+		if (child_dev) {
 			atid = coresight_get_aggre_atid(child_dev);
-		if (atid > 0)
-			return atid;
+			if (atid > 0)
+				return atid;
+		}
 	}
 
 	return -EINVAL;

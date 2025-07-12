@@ -305,9 +305,14 @@ int devm_clk_register_regmap(struct device *dev, struct clk_regmap *rclk)
 		spin_unlock(&clk_regmap_lock);
 
 		ret = clk_hw_debug_register(dev, &rclk->hw);
+		if (ret)
+			return ret;
 	}
 
-	return ret;
+	if (rclk->flags & QCOM_CLK_MINIDUMP_ENABLE)
+		clk_debug_register_minidump(&rclk->hw);
+
+	return 0;
 }
 EXPORT_SYMBOL_GPL(devm_clk_register_regmap);
 
@@ -340,3 +345,19 @@ void clk_runtime_put_regmap(struct clk_regmap *rclk)
 		pm_runtime_put_sync(rclk->dev->parent);
 }
 EXPORT_SYMBOL(clk_runtime_put_regmap);
+
+void clk_restore_critical_clocks(struct device *dev)
+{
+	struct qcom_cc_desc *desc = dev_get_drvdata(dev);
+	struct regmap *regmap = dev_get_regmap(dev, NULL);
+	struct critical_clk_offset *cclks = desc->critical_clk_en;
+	int i;
+
+	if (!regmap)
+		return;
+
+	for (i = 0; i < desc->num_critical_clk; i++)
+		regmap_update_bits(regmap, cclks[i].offset, cclks[i].mask,
+					 cclks[i].mask);
+}
+EXPORT_SYMBOL_GPL(clk_restore_critical_clocks);

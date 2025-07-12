@@ -458,6 +458,15 @@ config SM_GCC_ALOR
 	  Say Y if you want to use peripheral devices such as UART,
 	  SPI, I2C, USB, SD/UFS, PCIe etc.
 
+config SM_CAMCC_ALOR
+	tristate "ALOR Camera Clock Controller"
+	depends on SM_GCC_ALOR
+	help
+	  Support for the camera clock controller on Qualcomm Technologies, Inc
+	  Alor devices.
+	  Say Y if you want to support camera devices and functionality such as
+	  capturing pictures.
+
 config VIRTIO_CLK
         tristate "Virtio clock driver"
         depends on VIRTIO
@@ -593,5 +602,32 @@ config SM_DEBUGCC_TUNA
 	  Sun devices.
 	  Say Y if you want to support the debug clocks such as clock
 	  measurement functionality.
+
+config SC_DEBUGCC_7280
+	tristate "SC7280 Debug Clock Controller"
+	depends on SC_GCC_7280
+	help
+	  Support for the debug clock controller on Qualcomm Technologies, Inc.
+	  SC7280 devices.
+	  Say Y if you want to support the debug clocks such as clock measurement
+	  functionality.
+
+config SM_DEBUGCC_ALOR
+	tristate "ALOR Debug Clock Controller"
+	depends on COMMON_CLK_QCOM
+	help
+	  Support for the debug clock controller on Qualcomm Technologies, Inc
+	  ALOR devices.
+	  Say Y if you want to support the debug clocks such as clock
+	  measurement functionality.
+
+config QCOM_MINIDUMP_CLK
+	bool "QCOM Minidump clocks Support"
+	depends on QCOM_MINIDUMP
+	help
+	  Enables clock information collection in minidump, with clocks registered
+	  to minidump being collected as minidump entries during a crash.
+	  Say Y if you want to register the clocks with minidump framework and
+	  collect their info in minidump.
 
 endif

@@ -28,12 +28,15 @@ hvc_gunyah.ko
 qcom_dma_heaps.ko
 virtio_clk_monaco.ko
 virtio_clk_lemans.ko
+virtio_clk_direwolf.ko
 virtio_clk.ko
 debug-regulator.ko
 virtio_regulator.ko
 iommu-logger.ko
 qcom_iommu_util.ko
 arm_smmu.ko
+crypto-qti-virt.ko
+virtio_blk_qti_crypto.ko
 virtio_blk.ko
 rename_devices.ko
 qcom-ipcc.ko

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/syscore_ops.h>
@@ -20,6 +20,7 @@
 
 #include <trace/hooks/sched.h>
 #include <trace/hooks/cpufreq.h>
+#include <trace/hooks/power.h>
 #include <trace/events/power.h>
 #include "walt.h"
 #include "trace.h"
@@ -85,6 +86,15 @@ unsigned int __read_mostly sched_init_task_load_windows;
  * sched_load_granule.
  */
 unsigned int __read_mostly sched_load_granule;
+
+static u64 last_migration_irqwork_ts;
+static u64 last_rollover_irqwork_ts;
+static struct walt_related_thread_group
+			*related_thread_groups[MAX_NUM_CGROUP_COLOC_ID];
+static LIST_HEAD(active_related_thread_groups);
+static DEFINE_RWLOCK(related_thread_group_lock);
+
+#define sub_clamp(a, b) (((a) < (b)) ? 0 : (a) - (b))
 
 bool walt_is_idle_task(struct task_struct *p)
 {
@@ -220,6 +230,7 @@ void walt_task_dump(struct task_struct *p)
 	SCHED_PRINT(p->policy);
 	SCHED_PRINT(p->prio);
 	SCHED_PRINT(wts->mark_start);
+	SCHED_PRINT(wts->window_start);
 	SCHED_PRINT(wts->demand);
 	SCHED_PRINT(wts->coloc_demand);
 	SCHED_PRINT(wts->enqueue_after_migration);
@@ -297,15 +308,12 @@ void walt_rq_dump(int cpu)
 				wrq->load_subs[i].new_subs);
 	}
 	walt_task_dump(tsk);
-	for (i = 0; i < ANDROID_CGROUPS; i++) {
-		SCHED_PRINT(sched_capacity_margin_up[i][cpu_cluster(cpu)->id]);
-		SCHED_PRINT(sched_capacity_margin_down[i][cpu_cluster(cpu)->id]);
-	}
 }
 
 void walt_dump(void)
 {
-	int cpu;
+	int cpu, i;
+	struct walt_sched_cluster *cluster;
 
 	printk_deferred("============ WALT RQ DUMP START ==============\n");
 	printk_deferred("Sched clock: %llu\n", walt_sched_clock());
@@ -313,11 +321,22 @@ void walt_dump(void)
 			sched_ravg_window_change_time);
 	printk_deferred("global_ws=%llu\n",
 			 atomic64_read(&walt_irq_work_lastq_ws));
+
+	printk_deferred("last_migration_irqwork_ts=%llu last_rollover_irqwork_ts=%llu\n",
+			last_migration_irqwork_ts, last_rollover_irqwork_ts);
 	SCHED_PRINT(sched_ravg_window);
 	SCHED_PRINT(new_sched_ravg_window);
 	for_each_online_cpu(cpu)
 		walt_rq_dump(cpu);
 	SCHED_PRINT(max_possible_cluster_id);
+
+	for_each_sched_cluster(cluster) {
+		for (i = 0; i < ANDROID_CGROUPS; i++)
+			printk_deferred("up=%u down=%u cluster=%d cgroup=%s\n",
+					sched_capacity_margin_up[i][cluster->id],
+					sched_capacity_margin_down[i][cluster->id],
+					cluster->id, cgroup_names[i]);
+	}
 	printk_deferred("============ WALT RQ DUMP END ==============\n");
 }
 
@@ -622,7 +641,6 @@ should_apply_suh_freq_boost(struct walt_sched_cluster *cluster)
 	return is_cluster_hosting_top_app(cluster);
 }
 
-#define HISPEED_BASED_ON_TOPAPP_ONLY 0
 static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason,
 		bool trace, u64 *non_boosted_load)
 {
@@ -632,12 +650,32 @@ static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason,
 	u64 load, tt_load = 0, kload = 0;
 	struct task_struct *cpu_ksoftirqd = per_cpu(ksoftirqd, cpu_of(rq));
 
+	if (walt_rotation_enabled) {
+		load = sched_ravg_window;
+		*reason = CPUFREQ_REASON_BTR_BIT;
+		goto out_max;
+	}
+
+	if (walt_trailblazer_tasks(cpu_of(rq)) && sysctl_walt_feat(WALT_FEAT_TRAILBLAZER_BIT)) {
+		load = sched_ravg_window;
+		*reason = CPUFREQ_REASON_TRAILBLAZER_CPU_BIT;
+		goto out_max;
+	}
+
+	if (should_apply_suh_freq_boost(cluster)) {
+		if (is_suh_max()) {
+			load = sched_ravg_window;
+			*reason = CPUFREQ_REASON_SUH_BIT;
+			goto out_max;
+		}
+	}
+
 	if (sched_freq_aggr_en) {
 		load = wrq->prev_runnable_sum + aggr_grp_load;
 		*reason = CPUFREQ_REASON_FREQ_AGR_BIT;
 	} else {
 		load = wrq->prev_runnable_sum +
-					wrq->grp_time.prev_runnable_sum;
+			mult_frac(wrq->grp_time.prev_runnable_sum, sysctl_topapp_weight_pct, 100);
 	}
 
 	if (cpu_ksoftirqd && READ_ONCE(cpu_ksoftirqd->__state) == TASK_RUNNING) {
@@ -655,16 +693,12 @@ static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason,
 	}
 
 	if (should_apply_suh_freq_boost(cluster)) {
-		if (is_suh_max())
-			load = sched_ravg_window;
-		else
-			load = div64_u64(load * sysctl_sched_user_hint,
-					 (u64)100);
+		load = div64_u64(load * sysctl_sched_user_hint, (u64)100);
 		*reason = CPUFREQ_REASON_SUH_BIT;
 	}
 
 	*non_boosted_load = load;
-	if (HISPEED_BASED_ON_TOPAPP_ONLY)
+	if (sysctl_walt_feat(WALT_FEAT_TOPAPP_BASED_HISPEED))
 		*non_boosted_load = wrq->grp_time.prev_runnable_sum;
 
 	if (wrq->ed_task) {
@@ -677,16 +711,7 @@ static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason,
 		*reason = CPUFREQ_REASON_PIPELINE_BUSY_BIT;
 	}
 
-	if (walt_rotation_enabled) {
-		load = sched_ravg_window;
-		*reason = CPUFREQ_REASON_BTR_BIT;
-	}
-
-	if (walt_trailblazer_tasks(cpu_of(rq)) && walt_feat(WALT_FEAT_TRAILBLAZER_BIT)) {
-		load = sched_ravg_window;
-		*reason = CPUFREQ_REASON_TRAILBLAZER_CPU_BIT;
-	}
-
+out_max:
 	if (trace)
 		trace_sched_load_to_gov(rq, aggr_grp_load, tt_load, sched_freq_aggr_en,
 				*non_boosted_load, load, 0, walt_rotation_enabled,
@@ -732,6 +757,7 @@ __cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *rea
 			walt_load->ed_active = false;
 		walt_load->trailblazer_state = trailblazer_state;
 		walt_load->non_boosted_load = non_boosted_load;
+		walt_load->trailblazer_boost_state = trailblazer_boost_state_ns ? true : false;
 	}
 
 	return (util >= capacity) ? capacity : util;
@@ -871,38 +897,47 @@ static inline void account_load_subtractions(struct rq *rq)
 	struct load_subtractions *ls = wrq->load_subs;
 	int i;
 
+	/* busy time checks start */
 	for (i = 0; i < NUM_TRACKED_WINDOWS; i++) {
 		if (ls[i].window_start == ws) {
-			wrq->curr_runnable_sum -= ls[i].subs;
-			wrq->nt_curr_runnable_sum -= ls[i].new_subs;
+			if (wrq->curr_runnable_sum < ls[i].subs) {
+				WALT_BUG(WALT_BUG_WALT, NULL,
+					"for ws=%llu i=%d wrq->curr_runnable_sum=%llu is lesser than ls[i].subs=%llu",
+					ws, i, wrq->curr_runnable_sum, ls[i].subs);
+			}
+			if (wrq->nt_curr_runnable_sum < ls[i].new_subs) {
+				WALT_BUG(WALT_BUG_WALT, NULL,
+					"for ws=%llu i=%d wrq->nt_curr_runnable_sum=%llu is lesser than ls[i].new_subs=%llu",
+					ws, i, wrq->nt_curr_runnable_sum, ls[i].new_subs);
+			}
 		} else if (ls[i].window_start == prev_ws) {
-			wrq->prev_runnable_sum -= ls[i].subs;
-			wrq->nt_prev_runnable_sum -= ls[i].new_subs;
+			if (wrq->prev_runnable_sum < ls[i].subs) {
+				WALT_BUG(WALT_BUG_WALT, NULL,
+					"for prev_ws=%llu i=%d wrq->prev_runnable_sum=%llu is lesser than ls[i].subs=%llu",
+					prev_ws, i, wrq->prev_runnable_sum, ls[i].subs);
+			}
+			if (wrq->nt_prev_runnable_sum < ls[i].new_subs) {
+				WALT_BUG(WALT_BUG_WALT, NULL,
+					"for prev_ws=%llu i=%d wrq->nt_prev_runnable_sum=%llu is lesser than ls[i].new_subs=%llu",
+					prev_ws, i, wrq->nt_prev_runnable_sum, ls[i].new_subs);
+			}
+		}
+	}
+	/* busy time checks ends */
+
+	for (i = 0; i < NUM_TRACKED_WINDOWS; i++) {
+		if (ls[i].window_start == ws) {
+			wrq->curr_runnable_sum = sub_clamp(wrq->curr_runnable_sum, ls[i].subs);
+			wrq->nt_curr_runnable_sum =
+				sub_clamp(wrq->nt_curr_runnable_sum, ls[i].new_subs);
+		} else if (ls[i].window_start == prev_ws) {
+			wrq->prev_runnable_sum = sub_clamp(wrq->prev_runnable_sum, ls[i].subs);
+			wrq->nt_prev_runnable_sum =
+				sub_clamp(wrq->nt_prev_runnable_sum, ls[i].new_subs);
 		}
 
 		ls[i].subs = 0;
 		ls[i].new_subs = 0;
-	}
-
-	if ((s64)wrq->prev_runnable_sum < 0) {
-		WALT_BUG(WALT_BUG_WALT, NULL, "wrq->prev_runnable_sum=%llu < 0",
-				(s64)wrq->prev_runnable_sum);
-		wrq->prev_runnable_sum = 0;
-	}
-	if ((s64)wrq->curr_runnable_sum < 0) {
-		WALT_BUG(WALT_BUG_WALT, NULL, "wrq->curr_runnable_sum=%llu < 0",
-				(s64)wrq->curr_runnable_sum);
-		wrq->curr_runnable_sum = 0;
-	}
-	if ((s64)wrq->nt_prev_runnable_sum < 0) {
-		WALT_BUG(WALT_BUG_WALT, NULL, "wrq->nt_prev_runnable_sum=%llu < 0",
-				(s64)wrq->nt_prev_runnable_sum);
-		wrq->nt_prev_runnable_sum = 0;
-	}
-	if ((s64)wrq->nt_curr_runnable_sum < 0) {
-		WALT_BUG(WALT_BUG_WALT, NULL, "wrq->nt_curr_runnable_sum=%llu < 0",
-				(s64)wrq->nt_curr_runnable_sum);
-		wrq->nt_curr_runnable_sum = 0;
 	}
 }
 
@@ -1000,15 +1035,14 @@ static inline void migrate_inter_cluster_subtraction(struct task_struct *p, int 
 	struct walt_rq *src_wrq = &per_cpu(walt_rq, task_cpu);
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
 
+	/* busy time checks start */
 	if (src_wrq->curr_runnable_sum < wts->curr_window_cpu[task_cpu]) {
 		WALT_BUG(WALT_BUG_WALT, p,
 			 "pid=%u CPU%d src_crs=%llu is lesser than task_contrib=%u",
 			 p->pid, src_rq->cpu,
 			 src_wrq->curr_runnable_sum,
 			 wts->curr_window_cpu[task_cpu]);
-		src_wrq->curr_runnable_sum = wts->curr_window_cpu[task_cpu];
 	}
-	src_wrq->curr_runnable_sum -= wts->curr_window_cpu[task_cpu];
 
 	if (src_wrq->prev_runnable_sum < wts->prev_window_cpu[task_cpu]) {
 		WALT_BUG(WALT_BUG_WALT, p,
@@ -1016,9 +1050,7 @@ static inline void migrate_inter_cluster_subtraction(struct task_struct *p, int 
 			 p->pid, src_rq->cpu,
 			 src_wrq->prev_runnable_sum,
 			 wts->prev_window_cpu[task_cpu]);
-		 src_wrq->prev_runnable_sum = wts->prev_window_cpu[task_cpu];
 	}
-	src_wrq->prev_runnable_sum -= wts->prev_window_cpu[task_cpu];
 
 	if (new_task) {
 		if (src_wrq->nt_curr_runnable_sum < wts->curr_window_cpu[task_cpu]) {
@@ -1027,10 +1059,7 @@ static inline void migrate_inter_cluster_subtraction(struct task_struct *p, int 
 				 p->pid, src_rq->cpu,
 				 src_wrq->nt_curr_runnable_sum,
 				 wts->curr_window_cpu[task_cpu]);
-			src_wrq->nt_curr_runnable_sum = wts->curr_window_cpu[task_cpu];
 		}
-		src_wrq->nt_curr_runnable_sum -=
-				wts->curr_window_cpu[task_cpu];
 
 		if (src_wrq->nt_prev_runnable_sum < wts->prev_window_cpu[task_cpu]) {
 			WALT_BUG(WALT_BUG_WALT, p,
@@ -1038,10 +1067,19 @@ static inline void migrate_inter_cluster_subtraction(struct task_struct *p, int 
 				 p->pid, src_rq->cpu,
 				 src_wrq->nt_prev_runnable_sum,
 				 wts->prev_window_cpu[task_cpu]);
-			src_wrq->nt_prev_runnable_sum = wts->prev_window_cpu[task_cpu];
 		}
-		src_wrq->nt_prev_runnable_sum -=
-				wts->prev_window_cpu[task_cpu];
+	}
+	/* busy time checks ends */
+
+	src_wrq->curr_runnable_sum =
+		sub_clamp(src_wrq->curr_runnable_sum, wts->curr_window_cpu[task_cpu]);
+	src_wrq->prev_runnable_sum =
+		sub_clamp(src_wrq->prev_runnable_sum, wts->prev_window_cpu[task_cpu]);
+	if (new_task) {
+		src_wrq->nt_curr_runnable_sum =
+			sub_clamp(src_wrq->nt_curr_runnable_sum, wts->curr_window_cpu[task_cpu]);
+		src_wrq->nt_prev_runnable_sum =
+			sub_clamp(src_wrq->nt_prev_runnable_sum, wts->prev_window_cpu[task_cpu]);
 	}
 
 	wts->curr_window_cpu[task_cpu] = 0;
@@ -1177,6 +1215,7 @@ static void migrate_busy_time_subtraction(struct task_struct *p, int new_cpu)
 	long pstate;
 	struct walt_rq *src_wrq = &per_cpu(walt_rq, cpu_of(src_rq));
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
+	bool double_migrate = false;
 
 	if (!p->on_rq && READ_ONCE(p->__state) != TASK_WAKING) {
 		WALT_BUG(WALT_BUG_WALT, p,
@@ -1198,6 +1237,14 @@ static void migrate_busy_time_subtraction(struct task_struct *p, int new_cpu)
 		WALT_BUG(WALT_BUG_UPSTREAM, p, "on CPU %d task %s(%d) not on src_rq %d",
 				raw_smp_processor_id(), p->comm, p->pid, src_rq->cpu);
 
+	/* For sched_delayed tasks, enqueue_after_migration hasn't been
+	 * consumed yet at enqueue time.
+	 * A second migration can occur before any actual scheduling switch
+	 * happens.
+	 */
+	if (wts->enqueue_after_migration)
+		double_migrate = true;
+
 	wts->new_cpu = new_cpu;
 
 	if (!same_freq_domain(task_cpu(p), new_cpu))
@@ -1208,15 +1255,19 @@ static void migrate_busy_time_subtraction(struct task_struct *p, int new_cpu)
 	wallclock = walt_sched_clock();
 	walt_update_task_ravg(p, task_rq(p), TASK_MIGRATE, wallclock, 0);
 
+	/*
+	 * Update task's cycles wrt to the new cpu.
+	 */
+	wts->cpu_cycles = walt_get_cycle_counts_cb(new_cpu, wallclock);
+
+	if (double_migrate)
+		goto skip_src_rq_sub;
+
 	if (wts->window_start != src_wrq->window_start)
 		WALT_BUG(WALT_BUG_WALT, p,
 				"CPU%d: %s task %s(%d)'s ws=%llu not equal to src_rq %d's ws=%llu",
 				raw_smp_processor_id(), __func__, p->comm, p->pid,
 				wts->window_start, src_rq->cpu, src_wrq->window_start);
-
-
-	/* safe to update the task cyc cntr for new_cpu without the new_cpu rq_lock */
-	update_task_cpu_cycles(p, new_cpu, wallclock);
 
 	new_task = is_new_task(p);
 	/* Protected by rq_lock */
@@ -1228,23 +1279,70 @@ static void migrate_busy_time_subtraction(struct task_struct *p, int new_cpu)
 	 * load has to reported on a single CPU regardless.
 	 */
 	if (grp) {
-		struct group_cpu_time *cpu_time = &src_wrq->grp_time;
+		struct group_cpu_time *cpu_time;
 
+		if (grp != related_thread_groups[DEFAULT_CGROUP_COLOC_ID])
+			WALT_BUG(WALT_BUG_WALT, p,
+				"CPU%d: %s task %s(%d)'s grp=%p not equal to rtg[1]=%p'",
+				raw_smp_processor_id(), __func__, p->comm, p->pid,
+				grp, related_thread_groups[DEFAULT_CGROUP_COLOC_ID]);
+
+		cpu_time = &src_wrq->grp_time;
 		src_curr_runnable_sum = &cpu_time->curr_runnable_sum;
 		src_prev_runnable_sum = &cpu_time->prev_runnable_sum;
 		src_nt_curr_runnable_sum = &cpu_time->nt_curr_runnable_sum;
 		src_nt_prev_runnable_sum = &cpu_time->nt_prev_runnable_sum;
 
+		/* busy time checks start */
 		if (wts->curr_window) {
-			*src_curr_runnable_sum -= wts->curr_window;
-			if (new_task)
-				*src_nt_curr_runnable_sum -= wts->curr_window;
+			if (*src_curr_runnable_sum < wts->curr_window) {
+				WALT_BUG(WALT_BUG_WALT, p,
+					 "migration subtraction for grp pid=%d CPU=%d src_crs=%llu is lesser than task_contrib=%u",
+					 p->pid, cpu_of(src_rq), *src_curr_runnable_sum,
+					 wts->curr_window);
+			}
+			if (new_task) {
+				if (*src_nt_curr_runnable_sum < wts->curr_window) {
+					WALT_BUG(WALT_BUG_WALT, p,
+					 "migration subtraction for grp pid=%d CPU=%d src_nt_crs=%llu is lesser than task_contrib=%u",
+					 p->pid, cpu_of(src_rq), *src_nt_curr_runnable_sum,
+					 wts->curr_window);
+				}
+			}
 		}
 
 		if (wts->prev_window) {
-			*src_prev_runnable_sum -= wts->prev_window;
+			if (*src_prev_runnable_sum < wts->prev_window) {
+				WALT_BUG(WALT_BUG_WALT, p,
+				 "migration subtraction for grp pid=%d CPU=%d src_prs=%llu is lesser than task_contrib=%u",
+				 p->pid, cpu_of(src_rq), *src_prev_runnable_sum,
+				 wts->prev_window);
+			}
+			if (new_task) {
+				if (*src_nt_prev_runnable_sum < wts->prev_window) {
+					WALT_BUG(WALT_BUG_WALT, p,
+					 "migration subtraction for grp pid=%d CPU=%d src_nt_prs=%llu is lesser than task_contrib=%u",
+					 p->pid, cpu_of(src_rq), *src_nt_prev_runnable_sum,
+					 wts->prev_window);
+				}
+			}
+		}
+		/* busy time checks ends */
+
+		if (wts->curr_window) {
+			*src_curr_runnable_sum =
+				sub_clamp(*src_curr_runnable_sum, wts->curr_window);
 			if (new_task)
-				*src_nt_prev_runnable_sum -= wts->prev_window;
+				*src_nt_curr_runnable_sum =
+					sub_clamp(*src_nt_curr_runnable_sum, wts->curr_window);
+		}
+
+		if (wts->prev_window) {
+			*src_prev_runnable_sum =
+				sub_clamp(*src_prev_runnable_sum, wts->prev_window);
+			if (new_task)
+				*src_nt_prev_runnable_sum =
+					sub_clamp(*src_nt_prev_runnable_sum, wts->prev_window);
 		}
 	} else {
 		if (wts->enqueue_after_migration == 2)
@@ -1253,6 +1351,7 @@ static void migrate_busy_time_subtraction(struct task_struct *p, int new_cpu)
 
 	migrate_top_tasks_subtraction(p, src_rq);
 
+skip_src_rq_sub:
 	if (is_ed_enabled() && (p == src_wrq->ed_task))
 		src_wrq->ed_task = NULL;
 
@@ -1294,8 +1393,15 @@ static void migrate_busy_time_addition(struct task_struct *p, int new_cpu, u64 w
 	 * load has to reported on a single CPU regardless.
 	 */
 	if (grp) {
-		struct group_cpu_time *cpu_time = &dest_wrq->grp_time;
+		struct group_cpu_time *cpu_time;
 
+		if (grp != related_thread_groups[DEFAULT_CGROUP_COLOC_ID])
+			WALT_BUG(WALT_BUG_WALT, p,
+				"CPU%d: %s task %s(%d)'s grp=%p not equal to rtg[1]=%p'",
+				raw_smp_processor_id(), __func__, p->comm, p->pid,
+				grp, related_thread_groups[DEFAULT_CGROUP_COLOC_ID]);
+
+		cpu_time = &dest_wrq->grp_time;
 		dst_curr_runnable_sum = &cpu_time->curr_runnable_sum;
 		dst_prev_runnable_sum = &cpu_time->prev_runnable_sum;
 		dst_nt_curr_runnable_sum = &cpu_time->nt_curr_runnable_sum;
@@ -2137,6 +2243,7 @@ static inline u32 scale_util_to_time(u16 util)
 	return util * walt_scale_demand_divisor;
 }
 
+#define PIPELINE_IDLE_MS 100000000
 static void update_trailblazer_accounting(struct task_struct *p, struct rq *rq,
 		u32 runtime, u16 runtime_scaled, u32 *demand, u16 *trailblazer_demand)
 {
@@ -2145,7 +2252,11 @@ static void update_trailblazer_accounting(struct task_struct *p, struct rq *rq,
 	bool is_prev_trailblazer = walt_flag_test(p, WALT_TRAILBLAZER_BIT);
 	u64 trailblazer_capacity;
 
-	if (walt_feat(WALT_FEAT_TRAILBLAZER_BIT) &&
+	if (sysctl_walt_feat(WALT_FEAT_TRAILBLAZER_BIT) &&
+		((wts->mark_start + PIPELINE_IDLE_MS) <  walt_rq_clock(rq)))
+		wts->high_util_history = 0;
+
+	if (!pipeline_in_progress() && sysctl_walt_feat(WALT_FEAT_TRAILBLAZER_BIT) &&
 			(((runtime >= *demand) && (wts->high_util_history >= TRAILBLAZER_THRES)) ||
 			wts->high_util_history >= TRAILBLAZER_BYPASS)) {
 		*trailblazer_demand = 1 << SCHED_CAPACITY_SHIFT;
@@ -2184,6 +2295,69 @@ static void update_trailblazer_accounting(struct task_struct *p, struct rq *rq,
 	} else if (wts->high_util_history) {
 		wts->high_util_history -= FINAL_BUCKET_STEP_DOWN;
 	}
+}
+
+#define MIN_WINDOWS_FOR_LST	3ULL
+#define LST_ACTIVATION_TIMEOUT	250ULL
+#define LST_DELAY_MULTIPLIER	5
+/*
+ * LST detection and timeout flow:
+ * - For > 3 windows didn't receive any event thus marked as LST
+ * - LST timeout
+ * ms                                         ms   ms    ms    ms             ms
+ * |        |         |         |         |    |    |     |     |              |
+ * |        |         |         |         |    |    |     |     |              |
+ * v--------|---------|---------|---------|----v----v-----v-----v--------------v
+ *          |         |         |         |   LST(marked here)
+ *          |         |         |         |    |                           |
+ *       window    window    window    window  |<------------------------->|
+ *          1         2         3         4    |  Task in LST state        |
+ *								        LST timeout
+ */
+static void update_lst(struct walt_task_struct *wts, u64 wallclock,
+		       int new_window)
+{
+	u64 lst_delay_factor;
+	u64 activity_target_hyst_ns = MIN_WINDOWS_FOR_LST * sched_ravg_window;
+
+	if ((wts->mark_start != 0) && ((wts->mark_start + activity_target_hyst_ns) < wallclock)) {
+		/*
+		 * task has been inactive for the threshold period treat it as
+		 * LST task.
+		 */
+		wts->lst = true;
+		wts->lst_state_counter++;
+
+		/* LST delay calculation based on how frequent task was in LST */
+		lst_delay_factor = min((wts->lst_state_counter  + LST_DELAY_MULTIPLIER)  /
+				       LST_DELAY_MULTIPLIER, 10);
+
+		/* target time after which task will come out of LST state */
+		wts->lst_tgt_ns = wallclock +
+			(LST_ACTIVATION_TIMEOUT * MSEC_TO_NSEC * lst_delay_factor);
+		wts->continuous_active = 0;
+	} else {
+		if (wts->lst_tgt_ns && (wts->lst_tgt_ns < wallclock)) {
+			wts->lst = false;
+			wts->lst_tgt_ns = 0;
+		}
+
+		wts->continuous_active++;
+
+		/*
+		 * reduce lst_state_counter for active task if task is active, this in-turn
+		 * influences calculation for LST delay.
+		 */
+		if (wts->continuous_active > 10) {
+			wts->lst_state_counter = max_t(s64, wts->lst_state_counter - 10, 0);
+			wts->continuous_active = 0;
+		}
+	}
+
+	/* tracking the number of windows where a task has encountered an event. */
+	if (new_window)
+		atomic_inc(&wts->event_windows);
+
 }
 
 /*
@@ -2348,6 +2522,7 @@ static u64 update_task_demand(struct task_struct *p, struct rq *rq,
 			       int event, u64 wallclock)
 {
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
+	struct walt_related_thread_group *rtg = wts->grp;
 	u64 mark_start = wts->mark_start;
 	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
 	u64 delta, window_start = wrq->window_start;
@@ -2356,6 +2531,13 @@ static u64 update_task_demand(struct task_struct *p, struct rq *rq,
 	u64 runtime;
 
 	new_window = mark_start < window_start;
+	/*
+	 * activity count is only used for pipeline filtering
+	 * update activity count only if pipleine is in progress.
+	 */
+	if (pipeline_in_progress() && rtg && rtg->id == DEFAULT_CGROUP_COLOC_ID)
+		update_lst(wts, wallclock, new_window);
+
 	if (!account_busy_for_task_demand(rq, p, event)) {
 		if (new_window)
 			/*
@@ -2637,45 +2819,39 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 	if (running)
 		wts->period_contrib_run = wallclock % NSEC_PER_MSEC;
 
-	/* task had already set a boost since wakeup, boost just once since wakeup */
-	if (walt_flag_test(p, WALT_LRB_PIPELINE_BIT)) {
-		no_boost_reason = 1;
-		goto out;
-	}
-
 	/*
 	 * task is not on_rq - if it is in the process of waking up, boost will be applied on the
 	 * right cpu at PICK event
 	 */
 	if (!task_is_runnable(p)) {
-		no_boost_reason = 2;
+		no_boost_reason = 1;
 		goto out;
 	}
 
 	if (sched_ravg_window <= SCHED_RAVG_8MS_WINDOW &&
 			((hweight16(wts->busy_bitmap & 0x00FF) < sysctl_sched_lrpb_active_ms[0]) ||
 			!sysctl_sched_lrpb_active_ms[0])) {
-		no_boost_reason = 3;
+		no_boost_reason = 2;
 		goto out;
 	}
 
 	if (sched_ravg_window == SCHED_RAVG_12MS_WINDOW &&
 			((hweight16(wts->busy_bitmap & 0x0FFF) < sysctl_sched_lrpb_active_ms[1]) ||
 			 !sysctl_sched_lrpb_active_ms[1])) {
-		no_boost_reason = 4;
+		no_boost_reason = 3;
 		goto out;
 	}
 
 	if (sched_ravg_window >= SCHED_RAVG_16MS_WINDOW &&
 			((hweight16(wts->busy_bitmap) < sysctl_sched_lrpb_active_ms[2]) ||
 			 !sysctl_sched_lrpb_active_ms[2])) {
-		no_boost_reason = 5;
+		no_boost_reason = 4;
 		goto out;
 	}
 
 	/* cpu already boosted, so don't extend */
 	if (wrq->lrb_pipeline_start_time != 0) {
-		no_boost_reason = 6;
+		no_boost_reason = 5;
 		goto out;
 	}
 
@@ -2768,6 +2944,12 @@ static inline void __sched_fork_init(struct task_struct *p)
 	wts->load_boost		= 0;
 	wts->boosted_task_load	= 0;
 	wts->reduce_mask	= CPU_MASK_ALL;
+	wts->lst		= false;
+	wts->lst_tgt_ns		= 0;
+	wts->lst_state_counter	= 0;
+	wts->continuous_active	= 0;
+	wts->pipeline_activity_cnt = 0;
+	atomic_set(&wts->event_windows, 0);
 }
 
 static void init_new_task_load(struct task_struct *p)
@@ -2842,11 +3024,12 @@ static void init_new_task_load(struct task_struct *p)
 }
 
 int remove_heavy(struct walt_task_struct *wts);
+static int __sched_set_group_id(struct task_struct *p, unsigned int group_id);
 static void walt_task_dead(struct task_struct *p)
 {
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
 
-	sched_set_group_id(p, 0);
+	__sched_set_group_id(p, 0);
 
 	if (wts->low_latency & WALT_LOW_LATENCY_PIPELINE_BIT)
 		remove_pipeline(wts);
@@ -3264,7 +3447,8 @@ static void walt_update_cluster_topology(void)
 	build_cpu_array();
 	find_cache_siblings();
 
-	create_util_to_cost();
+	early_walt_config();
+	create_freq_to_cost();
 	walt_clusters_parsed = true;
 }
 
@@ -3285,17 +3469,12 @@ static void walt_init_cycle_counter(void)
 
 static void transfer_busy_time(struct rq *rq,
 				struct walt_related_thread_group *grp,
-					struct task_struct *p, int event);
+					struct task_struct *p, int event, u64 wallclock);
 
 /*
  * Enable colocation and frequency aggregation for all threads in a process.
  * The children inherits the group id from the parent.
  */
-
-static struct walt_related_thread_group
-			*related_thread_groups[MAX_NUM_CGROUP_COLOC_ID];
-static LIST_HEAD(active_related_thread_groups);
-static DEFINE_RWLOCK(related_thread_group_lock);
 
 static inline
 void update_best_cluster(struct walt_related_thread_group *grp,
@@ -3339,12 +3518,11 @@ void update_best_cluster(struct walt_related_thread_group *grp,
 		grp->downmigrate_ts = 0;
 }
 
-static void _set_preferred_cluster(struct walt_related_thread_group *grp)
+static void _set_preferred_cluster(struct walt_related_thread_group *grp, u64 wallclock)
 {
 	struct task_struct *p;
 	u64 combined_demand = 0;
 	bool group_boost = false;
-	u64 wallclock;
 	bool prev_skip_min = grp->skip_min;
 	struct walt_task_struct *wts;
 
@@ -3362,8 +3540,6 @@ static void _set_preferred_cluster(struct walt_related_thread_group *grp)
 		grp->skip_min = false;
 		goto out;
 	}
-
-	wallclock = walt_sched_clock();
 
 	/*
 	 * wakeup of two or more related tasks could race with each other and
@@ -3408,15 +3584,15 @@ out:
 	}
 }
 
-static void set_preferred_cluster(struct walt_related_thread_group *grp)
+static void set_preferred_cluster(struct walt_related_thread_group *grp, u64 wallclock)
 {
 	raw_spin_lock(&grp->lock);
-	_set_preferred_cluster(grp);
+	_set_preferred_cluster(grp, wallclock);
 	raw_spin_unlock(&grp->lock);
 }
 
-static int update_preferred_cluster(struct walt_related_thread_group *grp,
-		struct task_struct *p, u32 old_load, bool from_tick)
+static int should_update_preferred_cluster(struct walt_related_thread_group *grp,
+		struct task_struct *p, u32 old_load, bool from_tick, u64 now)
 {
 	u32 new_load = task_load(p);
 
@@ -3434,7 +3610,7 @@ static int update_preferred_cluster(struct walt_related_thread_group *grp,
 	if (abs(new_load - old_load) > sched_ravg_window / 4)
 		return 1;
 
-	if (walt_sched_clock() - grp->last_update > sched_ravg_window)
+	if (now - grp->last_update > sched_ravg_window)
 		return 1;
 
 	return 0;
@@ -3477,18 +3653,20 @@ static void remove_task_from_group(struct task_struct *p)
 	struct rq *rq;
 	int empty_group = 1;
 	struct rq_flags rf;
+	u64 wallclock;
 
 	raw_spin_lock(&grp->lock);
 
 	rq = __task_rq_lock(p, &rf);
-	transfer_busy_time(rq, wts->grp, p, REM_TASK);
+	wallclock = walt_sched_clock();
+	transfer_busy_time(rq, wts->grp, p, REM_TASK, wallclock);
 	list_del_init(&wts->grp_list);
 	rcu_assign_pointer(wts->grp, NULL);
 	__task_rq_unlock(rq, &rf);
 
 	if (!list_empty(&grp->tasks)) {
 		empty_group = 0;
-		_set_preferred_cluster(grp);
+		_set_preferred_cluster(grp, wallclock);
 	}
 
 	raw_spin_unlock(&grp->lock);
@@ -3508,6 +3686,7 @@ add_task_to_group(struct task_struct *p, struct walt_related_thread_group *grp)
 	struct rq *rq;
 	struct rq_flags rf;
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
+	u64 wallclock;
 
 	raw_spin_lock(&grp->lock);
 
@@ -3516,12 +3695,13 @@ add_task_to_group(struct task_struct *p, struct walt_related_thread_group *grp)
 	 * reference of wts->grp in various hot-paths
 	 */
 	rq = __task_rq_lock(p, &rf);
-	transfer_busy_time(rq, grp, p, ADD_TASK);
+	wallclock = walt_sched_clock();
+	transfer_busy_time(rq, grp, p, ADD_TASK, wallclock);
 	list_add(&wts->grp_list, &grp->tasks);
 	rcu_assign_pointer(wts->grp, grp);
 	__task_rq_unlock(rq, &rf);
 
-	_set_preferred_cluster(grp);
+	_set_preferred_cluster(grp, wallclock);
 
 	raw_spin_unlock(&grp->lock);
 
@@ -3636,7 +3816,7 @@ int sched_set_group_id(struct task_struct *p, unsigned int group_id)
 	if (group_id == DEFAULT_CGROUP_COLOC_ID)
 		return -EINVAL;
 
-	return __sched_set_group_id(p, group_id);
+	return 0;
 }
 
 unsigned int sched_get_group_id(struct task_struct *p)
@@ -3779,9 +3959,8 @@ static void note_task_waking(struct task_struct *p, u64 wallclock)
  */
 static void transfer_busy_time(struct rq *rq,
 				struct walt_related_thread_group *grp,
-					struct task_struct *p, int event)
+					struct task_struct *p, int event, u64 wallclock)
 {
-	u64 wallclock;
 	struct group_cpu_time *cpu_time;
 	u64 *src_curr_runnable_sum, *dst_curr_runnable_sum;
 	u64 *src_prev_runnable_sum, *dst_prev_runnable_sum;
@@ -3794,7 +3973,6 @@ static void transfer_busy_time(struct rq *rq,
 	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
 
-	wallclock = walt_sched_clock();
 
 	walt_update_task_ravg(p, rq, TASK_UPDATE, wallclock, 0);
 
@@ -3826,23 +4004,20 @@ static void transfer_busy_time(struct rq *rq,
 		src_nt_prev_runnable_sum = &wrq->nt_prev_runnable_sum;
 		dst_nt_prev_runnable_sum = &cpu_time->nt_prev_runnable_sum;
 
+		/* busy time checks start */
 		if (*src_curr_runnable_sum < wts->curr_window_cpu[cpu]) {
 			WALT_BUG(WALT_BUG_WALT, p,
 				 "pid=%u CPU=%d event=%d src_crs=%llu is lesser than task_contrib=%u",
 				 p->pid, cpu, event, *src_curr_runnable_sum,
 				 wts->curr_window_cpu[cpu]);
-			*src_curr_runnable_sum = wts->curr_window_cpu[cpu];
 		}
-		*src_curr_runnable_sum -= wts->curr_window_cpu[cpu];
 
 		if (*src_prev_runnable_sum < wts->prev_window_cpu[cpu]) {
 			WALT_BUG(WALT_BUG_WALT, p,
 				 "pid=%u CPU=%d event=%d src_prs=%llu is lesser than task_contrib=%u",
 				 p->pid, cpu, event, *src_prev_runnable_sum,
 				 wts->prev_window_cpu[cpu]);
-			*src_prev_runnable_sum = wts->prev_window_cpu[cpu];
 		}
-		*src_prev_runnable_sum -= wts->prev_window_cpu[cpu];
 
 		if (new_task) {
 			if (*src_nt_curr_runnable_sum < wts->curr_window_cpu[cpu]) {
@@ -3851,10 +4026,7 @@ static void transfer_busy_time(struct rq *rq,
 					 p->pid, cpu, event,
 					 *src_nt_curr_runnable_sum,
 					 wts->curr_window_cpu[cpu]);
-				*src_nt_curr_runnable_sum = wts->curr_window_cpu[cpu];
 			}
-			*src_nt_curr_runnable_sum -=
-					wts->curr_window_cpu[cpu];
 
 			if (*src_nt_prev_runnable_sum < wts->prev_window_cpu[cpu]) {
 				WALT_BUG(WALT_BUG_WALT, p,
@@ -3862,10 +4034,19 @@ static void transfer_busy_time(struct rq *rq,
 					 p->pid, cpu, event,
 					 *src_nt_prev_runnable_sum,
 					 wts->prev_window_cpu[cpu]);
-				*src_nt_prev_runnable_sum = wts->prev_window_cpu[cpu];
 			}
-			*src_nt_prev_runnable_sum -=
-					wts->prev_window_cpu[cpu];
+		}
+		/* busy time checks ends */
+
+		*src_curr_runnable_sum =
+			sub_clamp(*src_curr_runnable_sum, wts->curr_window_cpu[cpu]);
+		*src_prev_runnable_sum =
+			sub_clamp(*src_prev_runnable_sum, wts->prev_window_cpu[cpu]);
+		if (new_task) {
+			*src_nt_curr_runnable_sum =
+				sub_clamp(*src_nt_curr_runnable_sum, wts->curr_window_cpu[cpu]);
+			*src_nt_prev_runnable_sum =
+				sub_clamp(*src_nt_prev_runnable_sum, wts->prev_window_cpu[cpu]);
 		}
 
 		update_cluster_load_subtractions(p, cpu,
@@ -3884,23 +4065,20 @@ static void transfer_busy_time(struct rq *rq,
 		src_nt_prev_runnable_sum = &cpu_time->nt_prev_runnable_sum;
 		dst_nt_prev_runnable_sum = &wrq->nt_prev_runnable_sum;
 
+		/* busy time checks start */
 		if (*src_curr_runnable_sum < wts->curr_window) {
 			WALT_BUG(WALT_BUG_WALT, p,
 				 "WALT-UG pid=%u CPU=%d event=%d src_crs=%llu is lesser than task_contrib=%u",
 				 p->pid, cpu, event, *src_curr_runnable_sum,
 				 wts->curr_window);
-			*src_curr_runnable_sum = wts->curr_window;
 		}
-		*src_curr_runnable_sum -= wts->curr_window;
 
 		if (*src_prev_runnable_sum < wts->prev_window) {
 			WALT_BUG(WALT_BUG_WALT, p,
 				 "pid=%u CPU=%d event=%d src_prs=%llu is lesser than task_contrib=%u",
 				 p->pid, cpu, event, *src_prev_runnable_sum,
 				 wts->prev_window);
-			*src_prev_runnable_sum = wts->prev_window;
 		}
-		*src_prev_runnable_sum -= wts->prev_window;
 
 		if (new_task) {
 			if (*src_nt_curr_runnable_sum < wts->curr_window) {
@@ -3909,9 +4087,7 @@ static void transfer_busy_time(struct rq *rq,
 						p->pid, cpu, event,
 						*src_nt_curr_runnable_sum,
 						wts->curr_window);
-				*src_nt_curr_runnable_sum = wts->curr_window;
 			}
-			*src_nt_curr_runnable_sum -= wts->curr_window;
 
 			if (*src_nt_prev_runnable_sum < wts->prev_window) {
 				WALT_BUG(WALT_BUG_WALT, p,
@@ -3919,11 +4095,18 @@ static void transfer_busy_time(struct rq *rq,
 					 p->pid, cpu, event,
 					 *src_nt_prev_runnable_sum,
 					 wts->prev_window);
-				*src_nt_prev_runnable_sum = wts->prev_window;
 			}
-			*src_nt_prev_runnable_sum -= wts->prev_window;
 		}
+		/* busy time checks ends */
 
+		*src_curr_runnable_sum = sub_clamp(*src_curr_runnable_sum, wts->curr_window);
+		*src_prev_runnable_sum = sub_clamp(*src_prev_runnable_sum, wts->prev_window);
+		if (new_task) {
+			*src_nt_curr_runnable_sum =
+				sub_clamp(*src_nt_curr_runnable_sum, wts->curr_window);
+			*src_nt_prev_runnable_sum =
+				sub_clamp(*src_nt_prev_runnable_sum, wts->prev_window);
+		}
 		/*
 		 * Need to reset curr/prev windows for all CPUs, not just the
 		 * ones in the same cluster. Since inter cluster migrations
@@ -4035,6 +4218,7 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 				bool is_pipeline_sync_migration, struct cpumask *lock_cpus)
 {
 	struct walt_sched_cluster *cluster;
+	bool force_fmax;
 	struct rq *rq;
 	int cpu;
 	u64 wc;
@@ -4100,6 +4284,7 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 		cpumask_and(&cluster_online_cpus, &cluster->cpus,
 						cpu_online_mask);
 		num_cpus = cpumask_weight(&cluster_online_cpus);
+		force_fmax = false;
 		for_each_cpu(cpu, &cluster_online_cpus) {
 			int wflag = 0;
 
@@ -4119,15 +4304,28 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 				wflag |= WALT_CPUFREQ_ROLLOVER_BIT;
 			}
 
-			if (i == num_cpus)
+			if (walt_rotation_enabled ||
+				(should_apply_suh_freq_boost(cluster) && is_suh_max()) ||
+				(walt_trailblazer_tasks(cpu)
+					&& sysctl_walt_feat(WALT_FEAT_TRAILBLAZER_BIT))) {
+				force_fmax = true;
+			}
+
+			if (i == num_cpus || force_fmax)
 				waltgov_run_callback(cpu_rq(cpu), wflag);
 			else
 				waltgov_run_callback(cpu_rq(cpu), wflag |
 							WALT_CPUFREQ_CONTINUE_BIT);
 			i++;
 
-			if (!is_migration)
-				walt_update_irqload(rq);
+			if (force_fmax)
+				break;
+		}
+
+		if (!is_migration) {
+			for_each_cpu(cpu, &cluster_online_cpus) {
+				walt_update_irqload(cpu_rq(cpu));
+			}
 		}
 	}
 
@@ -4156,6 +4354,11 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 		}
 		spin_unlock_irqrestore(&sched_ravg_window_lock, flags);
 	}
+
+	if (!is_migration)
+		last_migration_irqwork_ts = wc;
+	else
+		last_rollover_irqwork_ts = wc;
 }
 
 /**
@@ -4374,7 +4577,7 @@ static void walt_irq_work(struct irq_work *irq_work)
 	bool is_migration = false, is_asym_migration = false, is_pipeline_sync_migration = false;
 	u32 wakeup_ctr_sum = 0;
 	struct walt_sched_cluster *cluster;
-	bool need_assign_heavy = false;
+	int need_assign_heavy;
 
 	if (irq_work == &walt_migration_irq_work)
 		is_migration = true;
@@ -4438,6 +4641,8 @@ static void walt_irq_work(struct irq_work *irq_work)
 			update_smart_freq_legacy_reason_hyst_time(cluster);
 		}
 		check_obet_set_boost();
+		if (trailblazer_boost_state_ns + TRAILBLAZER_BOOST_THRESH_NS < wrq->window_start)
+			trailblazer_boost_state_ns = 0;
 	}
 }
 
@@ -4937,9 +5142,9 @@ static void android_rvh_update_misfit_status(void *unused, struct task_struct *p
 	change = misfit - old_misfit;
 	if (change) {
 		sched_update_nr_prod(rq->cpu, 0);
-		wts->misfit = misfit;
 		wrq->walt_stats.nr_big_tasks += change;
 		BUG_ON(wrq->walt_stats.nr_big_tasks < 0);
+		wts->misfit = misfit;
 	}
 }
 
@@ -4978,8 +5183,8 @@ static void android_rvh_try_to_wake_up(void *unused, struct task_struct *p)
 
 	rcu_read_lock();
 	grp = task_related_thread_group(p);
-	if (update_preferred_cluster(grp, p, old_load, false))
-		set_preferred_cluster(grp);
+	if (should_update_preferred_cluster(grp, p, old_load, false, wallclock))
+		set_preferred_cluster(grp, wallclock);
 	rcu_read_unlock();
 }
 
@@ -5042,9 +5247,14 @@ bool is_sbt_or_oscillate(void)
 
 bool should_boost_bus_dcvs(void)
 {
-	trace_sched_boost_bus_dcvs(oscillate_cpu);
+	bool trailblazer_boost_active = false;
 
-	return (oscillate_cpu != -1) || is_storage_boost();
+	if (trailblazer_boost_state_ns + TRAILBLAZER_BOOST_THRESH_NS >= walt_sched_clock())
+		trailblazer_boost_active = true;
+
+	trace_sched_boost_bus_dcvs(oscillate_cpu, trailblazer_boost_active);
+
+	return (oscillate_cpu != -1) || is_storage_boost() || trailblazer_boost_active;
 }
 EXPORT_SYMBOL_GPL(should_boost_bus_dcvs);
 
@@ -5121,8 +5331,8 @@ static void android_vh_scheduler_tick(void *unused, struct rq *rq)
 	old_load = task_load(rq->curr);
 	rcu_read_lock();
 	grp = task_related_thread_group(rq->curr);
-	if (update_preferred_cluster(grp, rq->curr, old_load, true))
-		set_preferred_cluster(grp);
+	if (should_update_preferred_cluster(grp, rq->curr, old_load, true, rq->clock))
+		set_preferred_cluster(grp, rq->clock);
 	rcu_read_unlock();
 
 	walt_lb_tick(rq);
@@ -5163,7 +5373,15 @@ static void android_vh_scheduler_tick(void *unused, struct rq *rq)
 		if (inform_governor) {
 			per_cpu(ipc_level, cpu) = curr_ipc_level;
 			per_cpu(ipc_deactivate_ns, cpu) = 0;
-			waltgov_run_callback(rq, WALT_CPUFREQ_SMART_FREQ_BIT);
+			/*
+			 * update this and bigger clusters. The bigger clusters will update their
+			 * caps to ensure their capacities are higher than the smaller ones
+			 */
+			for_each_sched_cluster(cluster) {
+				struct rq *rq_iter = cpu_rq(cpumask_first(&cluster->cpus));
+
+				waltgov_run_callback(rq_iter, WALT_CPUFREQ_SMART_FREQ_BIT);
+			}
 		}
 	}
 }
@@ -5285,8 +5503,10 @@ static void walt_do_sched_yield(void *unused, struct rq *rq)
 
 	walt_lockdep_assert_rq(rq, NULL);
 
-	if (!list_empty(&wts->mvp_list) && wts->mvp_list.next)
-		walt_cfs_deactivate_mvp_task(rq, curr);
+	if (!list_empty(&wts->mvp_list) && wts->mvp_list.next) {
+		if (!pipeline_in_progress() || !walt_pipeline_low_latency_task(curr))
+			walt_cfs_deactivate_mvp_task(rq, curr);
+	}
 
 	if (per_cpu(rt_task_arrival_time, cpu_of(rq)))
 		per_cpu(rt_task_arrival_time, cpu_of(rq)) = 0;
@@ -5399,6 +5619,32 @@ cpumask_t walt_get_halted_cpus(void)
 }
 EXPORT_SYMBOL_GPL(walt_get_halted_cpus);
 
+static void android_vh_freq_qos_add_request(void *unused, struct freq_constraints *qos,
+		struct freq_qos_request *req, enum freq_qos_req_type type, int value, int ret)
+{
+	if (unlikely(walt_disabled))
+		return;
+
+	trace_freq_qos_request("add", __builtin_return_address(2), type, value);
+}
+
+static void android_vh_freq_qos_update_request(void *unused, struct freq_qos_request *req,
+		int value)
+{
+	if (unlikely(walt_disabled))
+		return;
+
+	trace_freq_qos_request("update", __builtin_return_address(2), req->type, value);
+}
+
+static void android_vh_freq_qos_remove_request(void *unused, struct freq_qos_request *req)
+{
+	if (unlikely(walt_disabled))
+		return;
+
+	trace_freq_qos_request("remove", __builtin_return_address(2), req->type, -1);
+}
+
 static void register_walt_hooks(void)
 {
 	register_trace_android_rvh_wake_up_new_task(android_rvh_wake_up_new_task, NULL);
@@ -5426,6 +5672,9 @@ static void register_walt_hooks(void)
 	register_trace_android_rvh_do_sched_yield(walt_do_sched_yield, NULL);
 	register_trace_android_rvh_update_thermal_stats(android_rvh_update_thermal_stats, NULL);
 	register_trace_android_vh_dup_task_struct(android_vh_dup_task_struct, NULL);
+	register_trace_android_vh_freq_qos_add_request(android_vh_freq_qos_add_request, NULL);
+	register_trace_android_vh_freq_qos_update_request(android_vh_freq_qos_update_request, NULL);
+	register_trace_android_vh_freq_qos_remove_request(android_vh_freq_qos_remove_request, NULL);
 }
 
 atomic64_t walt_irq_work_lastq_ws;
@@ -5539,7 +5788,7 @@ static void walt_init(struct work_struct *work)
 	if (!rcu_access_pointer(rd->pd)) {
 		/*
 		 * perf domains not properly configured.  this is a must as
-		 * create_util_to_cost depends on rd->pd being properly
+		 * create_freq_to_cost depends on rd->pd being properly
 		 * initialized.
 		 */
 		schedule_work(&rebuild_sd_work);
@@ -5558,7 +5807,7 @@ static void walt_init(struct work_struct *work)
 	 * to work with an asymmetrical soc. This is necessary
 	 * for load balance and task placement to work properly.
 	 * see walt_find_energy_efficient_cpu(), and
-	 * create_util_to_cost().
+	 * create_freq_to_cost().
 	 */
 	if (!rcu_access_pointer(rd->pd) && num_sched_clusters > 1)
 		WALT_BUG(WALT_BUG_WALT, NULL,

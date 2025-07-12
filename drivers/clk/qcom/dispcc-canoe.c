@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
 /*
- * Copyright (c) 2024-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/clk.h>
@@ -10,6 +10,7 @@
 #include <linux/module.h>
 #include <linux/of_device.h>
 #include <linux/of.h>
+#include <linux/of_platform.h>
 #include <linux/regmap.h>
 #include <linux/pm_runtime.h>
 
@@ -80,7 +81,7 @@ static const struct pll_vco taycan_eko_t_vco[] = {
 };
 
 /* 257.142858 MHz Configuration */
-static const struct alpha_pll_config disp_cc_pll0_config = {
+static struct alpha_pll_config disp_cc_pll0_config = {
 	.l = 0xd,
 	.cal_l = 0x48,
 	.alpha = 0x6492,
@@ -112,6 +113,7 @@ static struct clk_alpha_pll disp_cc_pll0 = {
 			.num_rate_max = VDD_NUM,
 			.rate_max = (unsigned long[VDD_NUM]) {
 				[VDD_LOWER_D2] = 621000000,
+				[VDD_LOWER] = 700000000,
 				[VDD_LOW] = 1066000000,
 				[VDD_LOW_L1] = 1600000000,
 				[VDD_NOMINAL] = 2000000000,
@@ -121,7 +123,7 @@ static struct clk_alpha_pll disp_cc_pll0 = {
 };
 
 /* 300.0 MHz Configuration */
-static const struct alpha_pll_config disp_cc_pll1_config = {
+static struct alpha_pll_config disp_cc_pll1_config = {
 	.l = 0xf,
 	.cal_l = 0x48,
 	.alpha = 0xa000,
@@ -137,6 +139,7 @@ static struct clk_alpha_pll disp_cc_pll1 = {
 	.vco_table = taycan_eko_t_vco,
 	.num_vco = ARRAY_SIZE(taycan_eko_t_vco),
 	.regs = clk_alpha_pll_regs[CLK_ALPHA_PLL_TYPE_TAYCAN_EKO_T],
+	.flags = DISABLE_TO_OFF,
 	.clkr = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "disp_cc_pll1",
@@ -152,6 +155,7 @@ static struct clk_alpha_pll disp_cc_pll1 = {
 			.num_rate_max = VDD_NUM,
 			.rate_max = (unsigned long[VDD_NUM]) {
 				[VDD_LOWER_D2] = 621000000,
+				[VDD_LOWER] = 700000000,
 				[VDD_LOW] = 1066000000,
 				[VDD_LOW_L1] = 1600000000,
 				[VDD_NOMINAL] = 2000000000,
@@ -366,7 +370,7 @@ static struct clk_rcg2 disp_cc_esync0_clk_src = {
 		.parent_data = disp_cc_parent_data_4,
 		.num_parents = ARRAY_SIZE(disp_cc_parent_data_4),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_byte2_ops,
+		.ops = &clk_pixel_ops,
 	},
 	.clkr.vdd_data = {
 		.vdd_class = &vdd_mx,
@@ -390,7 +394,7 @@ static struct clk_rcg2 disp_cc_esync1_clk_src = {
 		.parent_data = disp_cc_parent_data_4,
 		.num_parents = ARRAY_SIZE(disp_cc_parent_data_4),
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_byte2_ops,
+		.ops = &clk_pixel_ops,
 	},
 	.clkr.vdd_data = {
 		.vdd_class = &vdd_mx,
@@ -2127,10 +2131,13 @@ static struct clk_regmap *disp_cc_canoe_clocks[] = {
 	[DISP_CC_MDSS_VSYNC1_CLK] = &disp_cc_mdss_vsync1_clk.clkr,
 	[DISP_CC_MDSS_VSYNC_CLK] = &disp_cc_mdss_vsync_clk.clkr,
 	[DISP_CC_MDSS_VSYNC_CLK_SRC] = &disp_cc_mdss_vsync_clk_src.clkr,
-	[DISP_CC_OSC_CLK] = &disp_cc_osc_clk.clkr,
-	[DISP_CC_OSC_CLK_SRC] = &disp_cc_osc_clk_src.clkr,
 	[DISP_CC_PLL0] = &disp_cc_pll0.clkr,
 	[DISP_CC_PLL1] = &disp_cc_pll1.clkr,
+};
+
+static struct clk_regmap *disp_cc_mx_canoe_clocks[] = {
+	[DISP_CC_OSC_CLK] = &disp_cc_osc_clk.clkr,
+	[DISP_CC_OSC_CLK_SRC] = &disp_cc_osc_clk_src.clkr,
 	[DISP_CC_PLL2] = &disp_cc_pll2.clkr,
 };
 
@@ -2143,7 +2150,7 @@ static struct gdsc disp_cc_mdss_core_gdsc = {
 		.name = "disp_cc_mdss_core_gdsc",
 	},
 	.pwrsts = PWRSTS_OFF_ON,
-	.flags = POLL_CFG_GDSCR | RETAIN_FF_ENABLE | HW_CTRL_SKIP_DIS | HW_CTRL_TRIGGER | HW_CTRL,
+	.flags = POLL_CFG_GDSCR | RETAIN_FF_ENABLE | SKIP_DIS | HW_CTRL_TRIGGER,
 	.supply = "vdd_mm",
 };
 
@@ -2156,7 +2163,7 @@ static struct gdsc disp_cc_mdss_core_int2_gdsc = {
 		.name = "disp_cc_mdss_core_int2_gdsc",
 	},
 	.pwrsts = PWRSTS_OFF_ON,
-	.flags = POLL_CFG_GDSCR | RETAIN_FF_ENABLE | HW_CTRL_SKIP_DIS | HW_CTRL_TRIGGER,
+	.flags = POLL_CFG_GDSCR | RETAIN_FF_ENABLE | SKIP_DIS | HW_CTRL_TRIGGER,
 	.supply = "vdd_mm",
 };
 
@@ -2191,11 +2198,38 @@ static struct qcom_cc_desc disp_cc_canoe_desc = {
 	.num_gdscs = ARRAY_SIZE(disp_cc_canoe_gdscs),
 };
 
+static struct qcom_cc_desc disp_cc_mx_canoe_desc = {
+	.clks = disp_cc_mx_canoe_clocks,
+	.num_clks = ARRAY_SIZE(disp_cc_mx_canoe_clocks),
+};
+
 static const struct of_device_id disp_cc_canoe_match_table[] = {
 	{ .compatible = "qcom,canoe-dispcc" },
+	{ .compatible = "qcom,alor-dispcc" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, disp_cc_canoe_match_table);
+
+static void disp_cc_alor_fixup(struct regmap *regmap)
+{
+	disp_cc_pll0_config.config_ctl_hi_val = 0x0a8060e0;
+	disp_cc_pll1_config.config_ctl_hi_val = 0x0a8060e0;
+}
+
+static int disp_cc_canoe_fixup(struct platform_device *pdev, struct regmap *regmap)
+{
+	const char *compat = NULL;
+	int compatlen = 0;
+
+	compat = of_get_property(pdev->dev.of_node, "compatible", &compatlen);
+	if (!compat || compatlen <= 0)
+		return -EINVAL;
+
+	if (!strcmp(compat, "qcom,alor-dispcc"))
+		disp_cc_alor_fixup(regmap);
+
+	return 0;
+}
 
 static int disp_cc_canoe_probe(struct platform_device *pdev)
 {
@@ -2214,9 +2248,12 @@ static int disp_cc_canoe_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	ret = disp_cc_canoe_fixup(pdev, regmap);
+	if (ret)
+		return ret;
+
 	clk_taycan_eko_t_pll_configure(&disp_cc_pll0, regmap, &disp_cc_pll0_config);
 	clk_taycan_eko_t_pll_configure(&disp_cc_pll1, regmap, &disp_cc_pll1_config);
-	clk_pongo_eko_t_pll_configure(&disp_cc_pll2, regmap, &disp_cc_pll2_config);
 
 	/* Enable clock gating for MDP clocks */
 	regmap_update_bits(regmap, DISP_CC_MISC_CMD, 0x10, 0x10);
@@ -2235,14 +2272,14 @@ static int disp_cc_canoe_probe(struct platform_device *pdev)
 
 	ret = qcom_cc_really_probe(&pdev->dev, &disp_cc_canoe_desc, regmap);
 	if (ret) {
-		if (ret != -EPROBE_DEFER)
-			dev_err(&pdev->dev, "Failed to register DISP CC clocks ret=%d\n", ret);
+		dev_err_probe(&pdev->dev, ret, "Failed to register DISP CC clocks\n");
 		goto err;
 	}
 
 	dev_info(&pdev->dev, "Registered DISP CC clocks\n");
 
 err:
+	ret = devm_of_platform_populate(&pdev->dev);
 	pm_runtime_put_sync(&pdev->dev);
 
 	return ret;
@@ -2269,7 +2306,61 @@ static struct platform_driver disp_cc_canoe_driver = {
 	},
 };
 
-module_platform_driver(disp_cc_canoe_driver);
+static const struct of_device_id disp_cc_mx_canoe_match_table[] = {
+	{ .compatible = "qcom,canoe-dispcc_mx" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, disp_cc_mx_canoe_match_table);
+
+static int disp_cc_mx_canoe_probe(struct platform_device *pdev)
+{
+	struct regmap *regmap = dev_get_regmap(pdev->dev.parent, NULL);
+	int ret;
+
+	clk_pongo_eko_t_pll_configure(&disp_cc_pll2, regmap, &disp_cc_pll2_config);
+
+	ret = qcom_cc_really_probe(&pdev->dev, &disp_cc_mx_canoe_desc, regmap);
+	if (ret) {
+		dev_err(&pdev->dev, "Failed to register DISP CC MX clocks\n");
+		return ret;
+	}
+
+	dev_info(&pdev->dev, "Registered DISP CC MX clocks\n");
+	return ret;
+}
+
+static void disp_cc_mx_canoe_sync_state(struct device *dev)
+{
+	qcom_cc_sync_state(dev, &disp_cc_mx_canoe_desc);
+}
+
+static struct platform_driver disp_cc_mx_canoe_driver = {
+	.probe = disp_cc_mx_canoe_probe,
+	.driver = {
+		.name = "disp_cc_mx-canoe",
+		.of_match_table = disp_cc_mx_canoe_match_table,
+		.sync_state = disp_cc_mx_canoe_sync_state,
+	},
+};
+
+static int __init disp_cc_canoe_init(void)
+{
+	int ret;
+
+	ret = platform_driver_register(&disp_cc_canoe_driver);
+	if (ret)
+		return ret;
+
+	return platform_driver_register(&disp_cc_mx_canoe_driver);
+}
+module_init(disp_cc_canoe_init);
+
+static void __exit disp_cc_canoe_exit(void)
+{
+	platform_driver_unregister(&disp_cc_mx_canoe_driver);
+	platform_driver_unregister(&disp_cc_canoe_driver);
+}
+module_exit(disp_cc_canoe_exit);
 
 MODULE_DESCRIPTION("QTI DISP_CC CANOE Driver");
 MODULE_LICENSE("GPL");

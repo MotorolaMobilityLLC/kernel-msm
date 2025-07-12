@@ -41,6 +41,7 @@ nvmem_qcom-spmi-sdam.ko
 rtc-pm8xxx.ko
 pmic-pon-log.ko
 qcom-pdc.ko
+minidump.ko
 qcom-dload-mode.ko
 pinctrl-msm.ko
 pinctrl-yupik.ko
@@ -89,3 +90,5 @@ icc-clk.ko
 cqhci.ko
 sdhci-msm.ko
 deferred-free-helper.ko
+msm_sharedmem.ko
+nvmem_qfprom.ko

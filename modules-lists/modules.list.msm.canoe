@@ -4,15 +4,15 @@ arm_smmu.ko
 gic_intr_routing.ko
 llcc-qcom.ko
 cambistmclkcc-canoe.ko
+camcc-alor.ko
 camcc-canoe.ko
 clk-dummy.ko
 clk-qcom.ko
 clk-rpmh.ko
+midpoint.ko
 clk-scmi.ko
 sched-walt.ko
 sched-walt-debug.ko
-thermal_pause.ko
-cpu_hotplug.ko
 cmd-db.ko
 qcom_rpmh.ko
 crm-v2.ko
@@ -61,6 +61,7 @@ qcom_logbuf_boot_log.ko
 pinctrl-msm.ko
 pinctrl-alor.ko
 pinctrl-canoe.ko
+pinctrl-chora.ko
 qcom_tsens.ko
 qcom-ipcc.ko
 qcom-reboot-reason.ko
@@ -77,6 +78,7 @@ qcom_ipc_logging.ko
 iommu-logger.ko
 qcom_iommu_util.ko
 secure_buffer.ko
+mem-prot.ko
 mem_buf.ko
 mem_buf_dev.ko
 mem_buf_msgq.ko
@@ -99,6 +101,7 @@ gh_ctrl.ko
 gh_guest_pops.ko
 gh_irq_lend.ko
 gh_panic_notifier.ko
+gh_rm_heap_manager.ko
 gunyah_loader.ko
 mdt_loader.ko
 qcom_wdt_core.ko
@@ -106,7 +109,6 @@ qcom_tzmem.ko
 icc-clk.ko
 cqhci.ko
 sdhci-msm.ko
-bcl_pmic5.ko
 arm_smmu_pmu.ko
 deferred-free-helper.ko
 gunyah_hypercall.ko
@@ -118,3 +120,5 @@ gunyah_qcom.ko
 gunyah_qtvm.ko
 gunyah_rsc_mgr.ko
 gunyah_vcpu.ko
+i2c-msm-geni.ko
+msm_gpi.ko

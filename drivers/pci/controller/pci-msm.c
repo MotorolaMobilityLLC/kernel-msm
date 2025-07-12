@@ -112,6 +112,7 @@
 
 #define PCIE20_PARF_DEBUG_INT_EN (0x190)
 #define PCIE20_PARF_DEBUG_INT_EN_L1SUB_TIMEOUT_BIT (BIT(0))
+#define PCIE20_PARF_AXI_MSTR_WR_NS_BDF_HALT (0x4A0)
 #define PCIE20_PARF_INT_ALL_2_STATUS (0x500)
 #define PCIE20_PARF_INT_ALL_2_CLEAR (0x504)
 #define PCIE20_PARF_INT_ALL_2_MASK (0X508)
@@ -221,7 +222,6 @@
 #define LINK_UP_CHECK_MAX_COUNT (20)
 #define EP_UP_TIMEOUT_US_MIN (1000)
 #define EP_UP_TIMEOUT_US_MAX (1005)
-#define EP_UP_TIMEOUT_US (1000000)
 #define PHY_STABILIZATION_DELAY_US_MIN (995)
 #define PHY_STABILIZATION_DELAY_US_MAX (1005)
 
@@ -1187,6 +1187,7 @@ struct msm_pcie_dev_t {
 	bool lpi_enable;
 	bool linkdown_recovery_enable;
 	bool gdsc_clk_drv_ss_nonvotable;
+	bool bdf_change_halt_en;
 
 	uint32_t pcie_parf_cesta_config;
 
@@ -6064,7 +6065,6 @@ static int msm_pcie_enable_link(struct msm_pcie_dev_t *dev)
 {
 	int ret = 0;
 	uint32_t val;
-	unsigned long ep_up_timeout = 0;
 	struct resource *dbi = dev->res[MSM_PCIE_RES_DM_CORE].resource;
 	unsigned long cfg0_ecam_base, cfg0_ecam_limit;
 	unsigned long cfg1_ecam_base, cfg1_ecam_limit;
@@ -6114,6 +6114,18 @@ static int msm_pcie_enable_link(struct msm_pcie_dev_t *dev)
 		readl_relaxed(dev->parf + PCIE20_PARF_AXI_MSTR_WR_ADDR_HALT);
 	msm_pcie_write_reg(dev->parf, PCIE20_PARF_AXI_MSTR_WR_ADDR_HALT,
 				BIT(31) | val);
+
+	/**
+	 * By default explicitly mark BDF_CHANGE_HALT_EN to zero unless
+	 * bdf_change_halt_en is set from DT. there is HW errata in few devices
+	 * which is set to 1 by default.
+	 */
+	if (dev->bdf_change_halt_en)
+		msm_pcie_write_mask(dev->parf + PCIE20_PARF_AXI_MSTR_WR_NS_BDF_HALT,
+				   0, 1);
+	else
+		msm_pcie_write_mask(dev->parf + PCIE20_PARF_AXI_MSTR_WR_NS_BDF_HALT,
+				   0, 0);
 
 	/*
 	 * Clear PCIE_BW_MGT_INT_STATUS and PCIE_LINK_AUTO_BW_INT_STATUS to get
@@ -6179,8 +6191,6 @@ static int msm_pcie_enable_link(struct msm_pcie_dev_t *dev)
 		dev->rc_idx);
 	msm_pcie_config_perst(dev, false);
 	usleep_range(dev->perst_delay_us_min, dev->perst_delay_us_max);
-
-	ep_up_timeout = jiffies + usecs_to_jiffies(EP_UP_TIMEOUT_US);
 
 	ret = msm_pcie_link_train(dev);
 	if (ret)
@@ -8365,6 +8375,10 @@ static void msm_pcie_read_dt(struct msm_pcie_dev_t *pcie_dev, int rc_idx,
 	PCIE_DBG(pcie_dev, "L1ss is %s supported.\n", pcie_dev->l1ss_supported ?
 		"" : "not");
 
+	pcie_dev->bdf_change_halt_en = of_property_read_bool(of_node,
+				"qcom,bdf-change-halt-en");
+	PCIE_DBG(pcie_dev, "bdf_change_halt_en is %s supported.\n", pcie_dev->bdf_change_halt_en ?
+		"" : "not");
 	pcie_dev->l1_1_aspm_supported = pcie_dev->l1ss_supported;
 	pcie_dev->l1_2_aspm_supported = pcie_dev->l1ss_supported;
 	pcie_dev->l1_1_pcipm_supported = pcie_dev->l1ss_supported;
@@ -8972,6 +8986,8 @@ int msm_pcie_allow_l1(struct pci_dev *pci_dev)
 		return -ENODEV;
 
 	pcie_dev = msm_pcie_bus_priv_data(root_pci_dev->bus);
+	if (!pcie_dev)
+		return 0;
 
 	mutex_lock(&pcie_dev->setup_lock);
 	mutex_lock(&pcie_dev->aspm_lock);
@@ -9039,6 +9055,8 @@ int msm_pcie_prevent_l1(struct pci_dev *pci_dev)
 		return -ENODEV;
 
 	pcie_dev = msm_pcie_bus_priv_data(root_pci_dev->bus);
+	if (!pcie_dev)
+		return 0;
 
 	/* disable L1 */
 	mutex_lock(&pcie_dev->setup_lock);
@@ -9303,6 +9321,10 @@ static int msm_pci_probe(struct pci_dev *pci_dev,
 	struct msm_pcie_dev_t *pcie_dev = msm_pcie_bus_priv_data(pci_dev->bus);
 	struct msm_root_dev_t *root_dev;
 
+	if (!pcie_dev || !pcie_dev->pdev) {
+		pr_err("PCIe: Skip probe as platform device not registered.\n");
+		return -ENODEV;
+	}
 	PCIE_DBG(pcie_dev, "PCIe: RC%d: PCI Probe\n", pcie_dev->rc_idx);
 
 	if (!pci_dev->dev.of_node)

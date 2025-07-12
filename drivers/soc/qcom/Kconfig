@@ -111,6 +111,15 @@ config QCOM_GENI_SE
 	  driver is also used to manage the common aspects of multiple Serial
 	  Engines present in the QUP.
 
+config QCOM_GENI_SE_MSM
+	tristate "MSM GENI Serial Engine Driver"
+	depends on ARCH_QCOM || COMPILE_TEST
+	help
+	  This driver is used to manage Generic Interface (GENI) firmware based
+	  Qualcomm Technologies, Inc. Universal Peripheral (QUP) Wrapper. This
+	  driver is also used to manage the SCMI of multiple Serial
+	  Engines present in the QUP.
+
 config QCOM_CPUCP
         tristate "Qualcomm Technologies, Inc. CPUCP driver"
         depends on MAILBOX
@@ -179,6 +188,14 @@ config QCOM_LLCC_HEURISTICS
 	  HEURISTICS SCID. Parameters taken from DTB and can determine feature
 	  enablement from DTB itself. Also Provide the capability to disable,
 	  enable HERISTIC SCID functionality from SYSFS.
+
+config QCOM_SLC_PERFMON
+	tristate "Qualcomm Technologies, Inc. SLC PERFMON Driver"
+	help
+	  This option enables driver to pass the configuration parameters to
+	  SLC Performance Monitoring feature implemented in CPUCP and collect
+	  SLC data traffic dumps from SLC Performance Monitoring Tool.
+	  Configuration and collecting dumps can be done using SYSFS nodes.
 
 config QCOM_MDT_LOADER
 	tristate
@@ -259,6 +276,14 @@ config QCOM_RPMH_TIMEOUT
 	  The amount of time, in milliseconds that should enough to get
 	  response from RPMh for the resource request from APSS.
 	  Wait this much time before a warning is emitted.
+
+config QCOM_RUN_QUEUE_STATS
+	tristate "Enable collection and exporting of QTI Run Queue stats to userspace"
+	help
+	  This option enables the driver to periodically collecting the statistics
+	  of kernel run queue information and calculate the load of the system.
+	  This information is exported to usespace via sysfs entries and userspace
+	  algorithms uses info and decide when to turn on/off the cpu cores.
 
 config QCOM_SMEM
 	tristate "Qualcomm Shared Memory Manager (SMEM)"
@@ -615,14 +640,52 @@ config QCOM_RAMDUMP
 	  userspace. Say 'Y' here to enable this driver. It's safe to say
 	  'N' here if you don't plan on collecting ramdumps.
 
+config QCOM_MICRODUMP
+	tristate "Qualcomm Technologies, Inc. Microdump Support"
+	depends on QCOM_RAMDUMP
+	depends on QCOM_SMEM
+	help
+	 This enables microdump feature. It collects
+	 crash data from SMEM whenever modem subsytem
+	 crashes and stores it under /devcd to expose
+	 to user space.
+
 config QCOM_MINIDUMP
 	tristate "QCOM Minidump Support"
-	depends on (QCOM_SMEM || ARCH_QTI_VM) && KALLSYMS
+	depends on QCOM_SMEM || GUNYAH_DRIVERS
 	help
 	  This enables minidump feature. It allows various clients to
 	  register to dump their state at system bad state (panic/WDT,etc.,).
 	  Minidump would dump all registered entries, only when DLOAD mode
 	  is enabled.
+
+config QCOM_MINIDUMP_SMEM
+	bool "QCOM Minidump SMEM Support"
+	depends on QCOM_MINIDUMP && QCOM_SMEM
+	default y
+	help
+	  This enables minidump smem transport layer.
+	  If minidump and smem are enabled,
+	  this config option shall be enabled by
+	  default.
+
+config QCOM_MINIDUMP_RM
+	bool "QCOM Minidump RM Support"
+	depends on QCOM_MINIDUMP && GUNYAH_DRIVERS
+	help
+	  This enables minidump rm on gunyah platform transport layer.
+	  If minidump and gunyah are enabled,
+	  say yes to enable minidump feature.
+	  If unsure, say no.
+
+config QCOM_MINIDUMP_VIRTIO
+	tristate "QCOM Minidump based on VIRTIO Support"
+	depends on QCOM_MINIDUMP && VIRTIO
+	help
+	  This enables VirtIO minidump transport layer.
+	  If minidump and VirtIO are enabled,
+	  say yes to enable minidump feature.
+	  If unsure, say no.
 
 config QCOM_VA_MINIDUMP
 	tristate "QCOM VA Minidump Support"
@@ -749,6 +812,15 @@ config QCOM_INLINE_CRYPTO_ENGINE
 	tristate
 	select QCOM_SCM
 
+config QTI_CRYPTO_VIRTUALIZATION
+	tristate "Enable hypervysor to be used for FBE"
+	depends on MSM_HAB
+	help
+	 Say 'Y or M' to enable routing of crypto requests to different operating
+	 system in virtualized environment. Driver uses a hardware abstraction(hab)
+	 layer where the APIs exposed by that operationg systems are used to send
+	 requests to perform the hardware crypto operation.
+
 config QTI_PAGE_COMPRESSION_ENGINE
 	tristate "QTI Page Compression Engine Driver"
 	depends on ARCH_QCOM
@@ -786,7 +858,27 @@ config QCOM_MEM_HOOKS
 	  If unsure, say 'M' here to ensure that the hooks are compiled
 	  in.
 
+config CMA_BEST_FIT
+	bool "Use best fit over first fit for CMA allocations"
+	depends on CMA
+	help
+	  This options uses best fit algorithm over first fit algorithm
+	  which help to allocate the pages coming from CMA requests in
+	  optimized manner to reduce the fragmentation in the CMA area
+	  and can help to reduce the total CMA area reserved size.
+
 source "$(KCONFIG_EXT_PREFIX)drivers/soc/qcom/mem_buf/Kconfig"
+
+config QCOM_FSA4480_I2C
+	tristate "Fairchild FSA4480 chip with I2C"
+	select REGMAP_I2C
+	depends on TYPEC
+	depends on I2C
+	help
+	  Support for the Fairchild FSA4480 IC switch chip controlled
+	  using I2C. This driver provides common support
+	  for accessing the device, switching between USB and Audio
+	  modes, changing orientation.
 
 config QCOM_MEM_OFFLINE
 	tristate "Dynamic Memory Region Offline driver"
@@ -833,6 +925,15 @@ config RENAME_DEVICES
 	  which is needed during android verified boot process and it
 	  also maps to physical partition names on gvm side which help
 	  identify the block and network devices.
+
+config QCOM_SPMI_PMIC_ERR_DBG
+	tristate "Qualcomm SPMI protocol error IRQ handler"
+	depends on QCOM_SCM
+	help
+	  Enabling this option adds SPMI PMIC error debug driver.
+	  It configures SPMI protocol IRQ to be triggered during SPMI HW error
+	  conditions, to collect and dump several PMIC arbiter registers and
+	  optionally some more debug data from test bus registers.
 
 config QTI_PMIC_GLINK
 	tristate "Enable support for PMIC GLINK"
@@ -950,6 +1051,15 @@ config QCOM_DEBUG_SYMBOL
 	  driver allows other modules to get symbol addresses by traversing
 	  kallsyms table for debug usage.
 
+config QCOM_SDEI
+	tristate "Enable QCOM SDEI Support"
+	depends on ARM_SDE_INTERFACE
+	help
+	  This enables QCOM SDEI Support. This driver is based on ARM SDEI
+	  (Software Delegated Exception Interface) feature, allowing to register
+	  and enable vendor specific events such as watchdog bite, so that critical
+	  operations can be done in these scenarios.
+
 config MSM_PERFORMANCE
         tristate "msm performance driver to support userspace fmin/fmax request"
         help
@@ -1029,4 +1139,63 @@ config QCOM_PMIC_ECID
 	  This driver reads the chipset ECID details from the respective address and
 	  exposes the details via sysfs interface.
 	  This helps in identification of PMIC part information.
+
+config QCOM_VADJ
+	tristate "Qualcomm voltage adjustment driver"
+	default n
+	help
+	  This is a qcom voltage adjustment driver. This driver realizes two APIs and two
+	  debugfs nodes for set/get global/CPUSS rails overrides settings. For example,
+	  Users could call the set API to select global rails overrides set number, then
+	  after system reboots, the selected set would take effect. For CPUSS rails, Users
+	  could also select a set number, after system reboots, it will take effect.
+
+config QCOM_FDCVS
+	tristate "Qualcomm Technologies Inc. FDCVS"
+	default n
+	help
+	  This is a FDCVS driver. It realizes various sysfs nodes which could be used
+	  to config fdcvs. These config parameters would be sent to AOP in the format
+	  of QMP message for further processing.
+
+	  Users could dynamically select different fdcvs configs according to different
+	  use cases.
+
+config MEM_PROT
+	tristate "DDR Memory protection support"
+	depends on ARCH_QCOM
+	default n
+	help
+	  This is a mem-prot kernel driver. The driver helps facilitate dynamic
+	  enable/disable of memory protection for DDR regions. This feature is also needed
+	  to enable support for dynamic hypervisor heap memory management.
+	  Say N if unsure.
+
+config QCOM_S2D_VENDOR_HOOK
+	tristate "Vendor hook module to route flow of the core Kernel"
+	help
+	  This options enable vendor hook callbacks for bootloader based
+	  hibernation. Callbacks implemented here are called from the
+          core kernel and help to do bootloader hibernation specific job.
+	  Enable this if bootloader hibernation is enabled.
+
+config QCOM_SECURE_HIBERNATION
+	tristate "Add security support to hibernation"
+	depends on HIBERNATION
+	help
+	  Secure the hibernation snapshot by encrypting
+	  the snapshot at kernel before saving to disk.
+	  This uses GCM-AES crypto algorithm to encrypt the
+	  pages at the kernel.
+	  If not sure, say N.
+
+config QCOM_LPM_MONITOR
+	tristate "Qualcomm LPM monitor driver"
+	depends on DEBUG_FS && QCOM_RPROC_COMMON && QCOM_QMI_HELPERS
+	help
+	  This is a qcom low power mode monitor driver. This driver realizes the APIs and
+	  debugfs nodes to obtain the clock status of the subsystem. When the user calls
+	  the interface, it sends an indication to the subsystem via the QMI framework and
+	  then waits for the subsystem to return the data of the last ON/OFF timestamps
+	  for each clock.
 endmenu

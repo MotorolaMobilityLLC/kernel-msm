@@ -159,6 +159,26 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/pinctrl/qcom/pinctrl-chora",
+        out = "pinctrl-chora.ko",
+        config = "CONFIG_PINCTRL_CHORA",
+        srcs = [
+            # do not sort
+            "drivers/pinctrl/qcom/pinctrl-chora.c",
+            "drivers/pinctrl/qcom/pinctrl-msm.h",
+        ],
+        deps = [
+            # do not sort
+            "drivers/pinctrl/qcom/pinctrl-msm",
+            "drivers/firmware/qcom/qcom-scm",
+            "drivers/virt/gunyah/gh_rm_drv",
+            "drivers/virt/gunyah/gh_msgq",
+            "drivers/virt/gunyah/gh_dbl",
+            "arch/arm64/gunyah/gh_arm_drv",
+        ],
+    )
+
+    registry.register(
         name = "drivers/pinctrl/qcom/pinctrl-yupik",
         out = "pinctrl-yupik.ko",
         config = "CONFIG_PINCTRL_YUPIK",
@@ -214,6 +234,26 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/pinctrl/qcom/pinctrl-x1e80100",
+        out = "pinctrl-x1e80100.ko",
+        config = "CONFIG_PINCTRL_X1E80100",
+        srcs = [
+            # do not sort
+            "drivers/pinctrl/qcom/pinctrl-msm.h",
+            "drivers/pinctrl/qcom/pinctrl-x1e80100.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/pinctrl/qcom/pinctrl-msm",
+            "drivers/firmware/qcom/qcom-scm",
+            "drivers/virt/gunyah/gh_rm_drv",
+            "drivers/virt/gunyah/gh_msgq",
+            "drivers/virt/gunyah/gh_dbl",
+            "arch/arm64/gunyah/gh_arm_drv",
+        ],
+    )
+
+    registry.register(
         name = "drivers/pinctrl/qcom/pinctrl-monaco_auto",
         out = "pinctrl-monaco_auto.ko",
         config = "CONFIG_PINCTRL_MONACO_AUTO",
@@ -221,6 +261,26 @@ def register_modules(registry):
             # do not sort
             "drivers/pinctrl/qcom/pinctrl-msm.h",
             "drivers/pinctrl/qcom/pinctrl-monaco_auto.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/pinctrl/qcom/pinctrl-msm",
+            "drivers/firmware/qcom/qcom-scm",
+            "drivers/virt/gunyah/gh_rm_drv",
+            "drivers/virt/gunyah/gh_msgq",
+            "drivers/virt/gunyah/gh_dbl",
+            "arch/arm64/gunyah/gh_arm_drv",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/pinctrl/qcom/pinctrl-sa8797p",
+        out = "pinctrl-sa8797p.ko",
+        config = "CONFIG_PINCTRL_SA8797P",
+        srcs = [
+            # do not sort
+            "drivers/pinctrl/qcom/pinctrl-msm.h",
+            "drivers/pinctrl/qcom/pinctrl-sa8797p.c",
         ],
         deps = [
             # do not sort

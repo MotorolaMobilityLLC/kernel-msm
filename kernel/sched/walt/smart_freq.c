@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2024-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/tick.h>
@@ -88,12 +88,13 @@ int sched_smart_freq_legacy_freq_handler(const struct ctl_table *table, int writ
 		void __user *buffer, size_t *lenp,
 		loff_t *ppos)
 {
-	int ret;
+	int ret = 0;
 	int i;
 	int id = -1;
 	unsigned int size = 0;
 	unsigned int *data = (unsigned int *)table->data;
 	int val[LEGACY_SMART_FREQ*2] = {[0 ... (LEGACY_SMART_FREQ*2)-1] = -1};
+	unsigned long no_reason_freq = 0;
 	struct ctl_table tmp = {
 		.data	= &val,
 		.maxlen	= sizeof(unsigned int) * (LEGACY_SMART_FREQ*2),
@@ -110,6 +111,35 @@ int sched_smart_freq_legacy_freq_handler(const struct ctl_table *table, int writ
 				write, buffer, lenp, ppos);
 	}
 
+	/*
+	 * if a malformed (odd number of entries) or beyond LEGACY_MART_FREQ reason
+	 * is specified reject all
+	 */
+	ret = proc_dointvec(&tmp, write, buffer, lenp, ppos);
+	if (ret)
+		goto out;
+
+
+	for (i = 0; i < LEGACY_SMART_FREQ*2; i++) {
+		if (val[i] == -1)
+			break;
+
+		if (i%2 == 0 && (val[i] < 0 || val[i] >= LEGACY_SMART_FREQ)) {
+			ret = -EINVAL;
+			goto out;
+		}
+
+		if (i%2 == 0 && val[i] == NO_REASON_SMART_FREQ && val[i+1] != -1)
+			no_reason_freq = val[i + 1];
+
+		size++;
+	}
+
+	if (size%2 != 0) {
+		ret = -EINVAL;
+		goto out;
+	}
+
 	mutex_lock(&freq_reason_mutex);
 
 	if (data == &sysctl_legacy_freq_levels_cluster0[0])
@@ -121,24 +151,23 @@ int sched_smart_freq_legacy_freq_handler(const struct ctl_table *table, int writ
 	else if (data == &sysctl_legacy_freq_levels_cluster3[0])
 		id = 3;
 
-	ret = proc_dointvec(&tmp, write, buffer, lenp, ppos);
-	if (ret)
-		goto exit;
+	/*
+	 * IPC/freq should be in increasing order, and since NO_REASON_SMART_FREQ and IPC_A  need
+	 * to be same ensure the no_reason_freq if set here is lesser than IPC_B and when so
+	 * update both IPC_A as well as NO_REASON_SMART_FREQ
+	 */
+	if (no_reason_freq != 0
+		&& default_freq_config[id].smart_freq_ipc_participation_mask) {
+		if (no_reason_freq >
+			default_freq_config[id].ipc_reason_config[IPC_B].freq_allowed) {
+			ret = -EINVAL;
+			goto unlock;
+		}
 
-	ret = -EINVAL;
-
-	for (i = 0; i < LEGACY_SMART_FREQ*2; i++) {
-		if (val[i] == -1)
-			break;
-
-		if (i%2 == 0 && (val[i] < 0 || val[i] >= LEGACY_SMART_FREQ))
-			goto exit;
-
-		size++;
+		default_freq_config[id].legacy_reason_config[NO_REASON_SMART_FREQ].freq_allowed =
+			no_reason_freq;
+		default_freq_config[id].ipc_reason_config[IPC_A].freq_allowed = no_reason_freq;
 	}
-
-	if (size%2 != 0)
-		goto exit;
 
 	for (i = 0; i < size; i += 2) {
 		default_freq_config[id].legacy_reason_config[val[i]].freq_allowed =
@@ -147,23 +176,80 @@ int sched_smart_freq_legacy_freq_handler(const struct ctl_table *table, int writ
 			BIT(val[i]);
 	}
 
-	ret = 0;
-	goto out;
-
-exit:
-	default_freq_config[id].smart_freq_participation_mask = BIT(NO_REASON_SMART_FREQ);
-
-	for (i = 0; i < LEGACY_SMART_FREQ; i++) {
-		default_freq_config[id].legacy_reason_config[i].freq_allowed =
-			FREQ_QOS_MAX_DEFAULT_VALUE;
-	}
-
+unlock:
+	mutex_unlock(&freq_reason_mutex);
 out:
-	if (default_freq_config[id].smart_freq_ipc_participation_mask) {
-		default_freq_config[id].legacy_reason_config[NO_REASON_SMART_FREQ].freq_allowed =
-			default_freq_config[id].ipc_reason_config[IPC_A].freq_allowed;
+	return ret;
+}
+
+int sched_smart_freq_ipc_levels_handler(const struct ctl_table *table, int write,
+				      void __user *buffer, size_t *lenp,
+				      loff_t *ppos)
+{
+	int i;
+	int ret;
+	int cluster_id = -1;
+	int count = 0;
+	unsigned int val[SMART_FMAX_IPC_MAX] = {[0 ... SMART_FMAX_IPC_MAX-1] = UINT_MAX};
+	unsigned int *data = (unsigned int *)table->data;
+	struct ctl_table tmp = {
+		.data	= &val,
+		.maxlen	= sizeof(unsigned int) * SMART_FMAX_IPC_MAX,
+		.mode	= table->mode,
+	};
+
+	if (!smart_freq_init_done)
+		return -EINVAL;
+
+	mutex_lock(&freq_reason_mutex);
+
+	if (!write) {
+		tmp.data = table->data;
+		ret = proc_dointvec(&tmp, write, buffer, lenp, ppos);
+		goto unlock;
 	}
 
+	ret = proc_dointvec(&tmp, write, buffer, lenp, ppos);
+	if (ret)
+		goto unlock;
+
+	ret = -EINVAL;
+
+	if (data == &sysctl_ipc_levels_cluster0[0])
+		cluster_id = 0;
+	if (data == &sysctl_ipc_levels_cluster1[0])
+		cluster_id = 1;
+	if (data == &sysctl_ipc_levels_cluster2[0])
+		cluster_id = 2;
+	if (data == &sysctl_ipc_levels_cluster3[0])
+		cluster_id = 3;
+
+	/*
+	 * Make sure all ipc levels are in increasing order
+	 */
+	count = 1;
+	for (i = 1; i < SMART_FMAX_IPC_MAX; i++) {
+		if (val[i] == UINT_MAX)
+			break;
+		if (val[i] < val[i-1])
+			goto unlock;
+		count++;
+	}
+	if (count != SMART_FMAX_IPC_MAX) {
+		if (default_freq_config[cluster_id].ipc_reason_config[count].ipc < val[count-1])
+			goto unlock;
+	}
+
+	for (i = 0; i < SMART_FMAX_IPC_MAX; i++) {
+		if (val[i] == UINT_MAX)
+			break;
+		default_freq_config[cluster_id].ipc_reason_config[i].ipc = val[i];
+		data[i] = val[i];
+	}
+
+	ret = 0;
+
+unlock:
 	mutex_unlock(&freq_reason_mutex);
 	return ret;
 }
@@ -287,6 +373,9 @@ static inline bool has_internal_freq_limit_changed(struct walt_sched_cluster *cl
 	unsigned int internal_freq, ipc_freq;
 	int i;
 	struct smart_freq_cluster_info *smci = cluster->smart_freq_info;
+	unsigned int prev_id;
+	struct walt_sched_cluster *prev_cluster;
+	unsigned long prev_cluster_limit = 0;
 
 	internal_freq = cluster->walt_internal_freq_limit;
 	cluster->walt_internal_freq_limit = cluster->max_freq;
@@ -301,6 +390,16 @@ static inline bool has_internal_freq_limit_changed(struct walt_sched_cluster *cl
 	cluster->walt_internal_freq_limit = max(ipc_freq,
 			     cluster->walt_internal_freq_limit);
 
+	if (cluster->id > 0 && sysctl_walt_feat(WALT_FEAT_SYNC_FREQ_CAP_BIT)) {
+		prev_id = cluster->id - 1;
+		prev_cluster = sched_cluster[prev_id];
+		prev_cluster_limit = prev_cluster->walt_internal_freq_limit;
+		if (prev_cluster_limit == FREQ_QOS_MAX_DEFAULT_VALUE)
+			prev_cluster_limit = prev_cluster->max_possible_freq;
+
+		if (cluster->walt_internal_freq_limit < prev_cluster_limit)
+			cluster->walt_internal_freq_limit = prev_cluster_limit;
+	}
 	return cluster->walt_internal_freq_limit != internal_freq;
 }
 
@@ -631,7 +730,8 @@ void smart_freq_init(const char *name)
 	if (!name)
 		goto done;
 
-	if (!strcmp(name, "SUN") || !strcmp(name, "SUNP") || !strcmp(name, "CANOE")) {
+	if (!strcmp(name, "SUN") || !strcmp(name, "SUNP") || !strcmp(name, "CANOE")
+			|| !strcmp(name, "ALOR_INTERPOSER")) {
 		for_each_sched_cluster(cluster) {
 			if (cluster->id == 0) {
 				/* Legacy */
@@ -655,11 +755,15 @@ void smart_freq_init(const char *name)
 					BIT(THERMAL_ROTATION_SMART_FREQ);
 
 				/* IPC */
-				cluster->smart_freq_info->ipc_reason_config[0].ipc = 120;
-				cluster->smart_freq_info->ipc_reason_config[1].ipc = 180;
-				cluster->smart_freq_info->ipc_reason_config[2].ipc = 220;
-				cluster->smart_freq_info->ipc_reason_config[3].ipc = 260;
-				cluster->smart_freq_info->ipc_reason_config[4].ipc = 300;
+				sysctl_ipc_levels_cluster0[0] = 120;
+				sysctl_ipc_levels_cluster0[1] = 180;
+				sysctl_ipc_levels_cluster0[2] = 220;
+				sysctl_ipc_levels_cluster0[3] = 260;
+				sysctl_ipc_levels_cluster0[4] = 300;
+				for (i = 0; i < SMART_FMAX_IPC_MAX; i++)
+					cluster->smart_freq_info->ipc_reason_config[i].ipc =
+						sysctl_ipc_levels_cluster0[i];
+
 				cluster->smart_freq_info->smart_freq_ipc_participation_mask =
 					BIT(IPC_A) | BIT(IPC_B) | BIT(IPC_C) | BIT(IPC_D) |
 					BIT(IPC_E);
@@ -686,15 +790,63 @@ void smart_freq_init(const char *name)
 					BIT(THERMAL_ROTATION_SMART_FREQ);
 
 				/* IPC */
-				cluster->smart_freq_info->ipc_reason_config[0].ipc = 220;
-				cluster->smart_freq_info->ipc_reason_config[1].ipc = 260;
-				cluster->smart_freq_info->ipc_reason_config[2].ipc = 280;
-				cluster->smart_freq_info->ipc_reason_config[3].ipc = 320;
-				cluster->smart_freq_info->ipc_reason_config[4].ipc = 400;
+				sysctl_ipc_levels_cluster1[0] = 220;
+				sysctl_ipc_levels_cluster1[1] = 260;
+				sysctl_ipc_levels_cluster1[2] = 280;
+				sysctl_ipc_levels_cluster1[3] = 320;
+				sysctl_ipc_levels_cluster1[4] = 400;
+				for (i = 0; i < SMART_FMAX_IPC_MAX; i++)
+					cluster->smart_freq_info->ipc_reason_config[i].ipc =
+						sysctl_ipc_levels_cluster1[i];
+
 				cluster->smart_freq_info->smart_freq_ipc_participation_mask =
 					BIT(IPC_A) | BIT(IPC_B) | BIT(IPC_C) | BIT(IPC_D) |
 					BIT(IPC_E);
 				cluster->smart_freq_info->min_cycles = 7004160;
+			}
+		}
+	} else if (!strcmp(name, "ALOR")) {
+		for_each_sched_cluster(cluster) {
+			if (cluster->id == 0) {
+				/* Legacy */
+				cluster->smart_freq_info->legacy_reason_config[0].freq_allowed =
+					2400000;
+				cluster->smart_freq_info->legacy_reason_config[2].hyst_ns =
+					1000000000;
+				cluster->smart_freq_info->legacy_reason_config[3].hyst_ns =
+					1000000000;
+				cluster->smart_freq_info->legacy_reason_config[4].hyst_ns =
+					300000000;
+				cluster->smart_freq_info->smart_freq_participation_mask |=
+					BIT(BOOST_SMART_FREQ) |
+					BIT(SUSTAINED_HIGH_UTIL_SMART_FREQ) |
+					BIT(BIG_TASKCNT_SMART_FREQ) |
+					BIT(TRAILBLAZER_SMART_FREQ) |
+					BIT(SBT_SMART_FREQ) |
+					BIT(PIPELINE_60FPS_OR_LESSER_SMART_FREQ) |
+					BIT(PIPELINE_90FPS_SMART_FREQ) |
+					BIT(PIPELINE_120FPS_OR_GREATER_SMART_FREQ) |
+					BIT(THERMAL_ROTATION_SMART_FREQ);
+			} else if (cluster->id == 1) {
+				/* Legacy */
+				cluster->smart_freq_info->legacy_reason_config[0].freq_allowed =
+					3513600;
+				cluster->smart_freq_info->legacy_reason_config[2].hyst_ns =
+					1000000000;
+				cluster->smart_freq_info->legacy_reason_config[3].hyst_ns =
+					1000000000;
+				cluster->smart_freq_info->legacy_reason_config[4].hyst_ns =
+					300000000;
+				cluster->smart_freq_info->smart_freq_participation_mask |=
+					BIT(BOOST_SMART_FREQ) |
+					BIT(SUSTAINED_HIGH_UTIL_SMART_FREQ) |
+					BIT(BIG_TASKCNT_SMART_FREQ) |
+					BIT(TRAILBLAZER_SMART_FREQ) |
+					BIT(SBT_SMART_FREQ) |
+					BIT(PIPELINE_60FPS_OR_LESSER_SMART_FREQ) |
+					BIT(PIPELINE_90FPS_SMART_FREQ) |
+					BIT(PIPELINE_120FPS_OR_GREATER_SMART_FREQ) |
+					BIT(THERMAL_ROTATION_SMART_FREQ);
 			}
 		}
 	} else if (!strcmp(name, "TUNA") || !strcmp(name, "TUNA7") || !strcmp(name, "TUNAP")) {

@@ -2,7 +2,7 @@
 /*
  * Copyright (c) 2009-2017, 2021 The Linux Foundation. All rights reserved.
  * Copyright (c) 2017-2019, Linaro Ltd.
- * Copyright (c) 2022-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/debugfs.h>
@@ -52,6 +52,9 @@ enum {
 	HW_PLATFORM_HDK = 31,
 	HW_PLATFORM_ATP = 33,
 	HW_PLATFORM_IDP = 34,
+	HW_PLATFORM_WDP = 36,
+	HW_PLATFORM_CRD = 40,
+	HW_PLATFORM_WRD = 45,
 	HW_PLATFORM_INVALID
 };
 
@@ -76,6 +79,9 @@ static const char * const hw_platform[] = {
 	[HW_PLATFORM_HDK] = "HDK",
 	[HW_PLATFORM_ATP] = "ATP",
 	[HW_PLATFORM_IDP] = "IDP",
+	[HW_PLATFORM_WDP] = "WDP",
+	[HW_PLATFORM_CRD] = "CRD",
+	[HW_PLATFORM_WRD] = "WRD",
 };
 
 enum {
@@ -459,6 +465,7 @@ static const struct soc_id soc_id[] = {
 	{ qcom_board_id(MSM8326) },
 	{ qcom_board_id(MSM8916) },
 	{ qcom_board_id(MSM8994) },
+	{ qcom_board_id(X1P42100) },
 	{ qcom_board_id_named(APQ8074PRO_AA, "APQ8074PRO-AA") },
 	{ qcom_board_id_named(APQ8074PRO_AB, "APQ8074PRO-AB") },
 	{ qcom_board_id_named(APQ8074PRO_AC, "APQ8074PRO-AC") },
@@ -617,9 +624,11 @@ static const struct soc_id soc_id[] = {
 	{ qcom_board_id(QCS4290) },
 	{ qcom_board_id_named(SM8450_2, "SM8450") },
 	{ qcom_board_id_named(SM8450_3, "SM8450") },
+	{ qcom_board_id(MONACO) },
 	{ qcom_board_id(SC7280) },
 	{ qcom_board_id(SC7180P) },
 	{ qcom_board_id(QCM6490) },
+	{ qcom_board_id(QCS6490) },
 	{ qcom_board_id(IPQ5000) },
 	{ qcom_board_id(IPQ0509) },
 	{ qcom_board_id(IPQ0518) },
@@ -668,6 +677,7 @@ static const struct soc_id soc_id[] = {
 	{ qcom_board_id(ALOR_INTERPOSER) },
 	{ qcom_board_id(VIENNA) },
 	{ qcom_board_id(VIENNAP) },
+	{ qcom_board_id(CHORA) },
 };
 
 static struct attribute *msm_custom_socinfo_attrs[MAX_SOCINFO_ATTRS];

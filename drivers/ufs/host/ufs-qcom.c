@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2013-2022, Linux Foundation. All rights reserved.
+ * Copyright (c) 2013-2021, Linux Foundation. All rights reserved.
  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
@@ -288,6 +288,22 @@ static inline bool ufs_qcom_partial_cpu_found(struct ufs_qcom_host *host)
 }
 
 /**
+ * ufs_qcom_is_genpd_supported - Check if Generic Power Domain (genpd) is supported
+ * @hba: Pointer to the UFS host bus adapter structure
+ *
+ * Return: true if genpd is supported, false otherwise.
+ */
+static inline bool ufs_qcom_is_genpd_supported(struct ufs_hba *hba)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct phy *phy = host->generic_phy;
+
+	return !(IS_ERR_OR_NULL(hba->dev->pm_domain) ||
+		 IS_ERR_OR_NULL(phy->dev.parent) ||
+		 IS_ERR_OR_NULL(phy->dev.parent->pm_domain));
+}
+
+/**
  * ufs_qcom_save_regs - read register value and save to memory for specified domain.
  * If it is a new domain which never been saved, allocate memory for it and add to list.
  * @host - ufs_qcom_host
@@ -468,6 +484,8 @@ static int ufs_qcom_get_pwr_dev_param(struct ufs_qcom_dev_params *qcom_param,
 	int min_dev_gear;
 	bool is_dev_sup_hs = false;
 	bool is_qcom_max_hs = false;
+	struct ufs_qcom_host *host =
+		container_of(qcom_param, struct ufs_qcom_host, host_pwr_cap);
 
 	if (dev_max->pwr_rx == FAST_MODE)
 		is_dev_sup_hs = true;
@@ -539,6 +557,11 @@ static int ufs_qcom_get_pwr_dev_param(struct ufs_qcom_dev_params *qcom_param,
 	else
 		agreed_pwr->gear_rx = agreed_pwr->gear_tx = min_qcom_gear;
 
+	if (host->cap_hs_gear_limit && is_qcom_max_hs) {
+		dev_info(host->hba->dev, "Gear limit active: setting to UFS_HS_G1\n");
+		agreed_pwr->gear_rx = agreed_pwr->gear_tx = min_qcom_gear = UFS_HS_G1;
+	}
+
 	agreed_pwr->hs_rate = qcom_param->hs_rate;
 	return 0;
 }
@@ -584,8 +607,18 @@ static int ufs_qcom_get_connected_rx_lanes(struct ufs_hba *hba, u32 *rx_lanes)
 
 static inline void ufs_qcom_ice_enable(struct ufs_qcom_host *host)
 {
+	int err = 0;
+
 	if (host->hba->caps & UFSHCD_CAP_CRYPTO)
-		qcom_ice_enable(host->ice);
+		err = qcom_ice_enable(host->ice);
+
+	if (err) {
+		dev_warn(
+			host->hba->dev,
+			"ICE could not be enabled err=%d. Disabling inline encryption support.\n",
+			err);
+		host->hba->caps &= ~UFSHCD_CAP_CRYPTO;
+	}
 }
 
 static const struct blk_crypto_ll_ops ufs_qcom_crypto_ops; /* forward decl */
@@ -656,10 +689,20 @@ static int ufs_qcom_ice_init(struct ufs_qcom_host *host)
 
 static inline int ufs_qcom_ice_resume(struct ufs_qcom_host *host)
 {
-	if (host->hba->caps & UFSHCD_CAP_CRYPTO)
-		return qcom_ice_resume(host->ice);
+	int err = 0;
 
-	return 0;
+	if (host->hba->caps & UFSHCD_CAP_CRYPTO)
+		err = qcom_ice_resume(host->ice);
+
+	if (err) {
+		dev_warn(
+			host->hba->dev,
+			"ICE could not be resumed err=%d. Disabling inline encryption support.\n",
+			err);
+		host->hba->caps &= ~UFSHCD_CAP_CRYPTO;
+	}
+
+	return err;
 }
 
 static inline int ufs_qcom_ice_suspend(struct ufs_qcom_host *host)
@@ -1918,8 +1961,7 @@ static void ufs_qcom_genpd_setup(struct ufs_hba *hba, bool always_on)
 	struct generic_pm_domain *core_genpd;
 	struct generic_pm_domain *phy_genpd;
 
-	if (IS_ERR_OR_NULL(hba->dev->pm_domain) ||
-		IS_ERR_OR_NULL(phy->dev.parent->pm_domain))
+	if (!ufs_qcom_is_genpd_supported(hba))
 		return;
 
 	core_genpd = pd_to_genpd(hba->dev->pm_domain);
@@ -2098,6 +2140,23 @@ store_ufs_to_mem_max_bus_bw(struct device *dev, struct device_attribute *attr,
 	return count;
 }
 
+/**
+ * ufs_qcom_enable_crash_on_err - read from DTS whether crash_on_err
+ * should be enabled during boot.
+ * @hba: per adapter instance
+ */
+static void ufs_qcom_enable_crash_on_err(struct ufs_hba *hba)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct device *dev = hba->dev;
+	struct device_node *np = dev->of_node;
+
+	if (!np)
+		return;
+	host->crash_on_err =
+		of_property_read_bool(np, "qcom,enable-crash-on-err");
+}
+
 static void ufs_qcom_dev_ref_clk_ctrl(struct ufs_qcom_host *host, bool enable)
 {
 	if (host->dev_ref_clk_ctrl_mmio &&
@@ -2162,6 +2221,24 @@ static void ufs_qcom_set_tx_hs_equalizer(struct ufs_hba *hba,
 	u32 equalizer_val = 0;
 	int ret, i;
 
+	/*
+	 * There are two methods to enable the TX de-emphasis.
+	 * The first method involves setting the UFS PHY register
+	 * UFS_PHY_TX_POST_EMP_xx_xx during the PHY calibration and
+	 * one time setting after phy init.
+	 * The second method involves sending a DME command to select
+	 * the TX_HS_EQUALIZER setting prior to each PMC command.
+	 * Only one method should be implemented. Not both.
+	 */
+	ret = ufs_qcom_phy_tx_hs_equalizer_config(phy);
+	if (!ret)
+		return;
+
+	/*
+	 * Try the second method. With this method, the UFS_PHY_TX_POST_EMP_xx_xx
+	 * regiter should not have been set (use its default setting) during the
+	 * phy calibration.
+	 */
 	ret = ufs_qcom_phy_get_tx_hs_equalizer(phy, gear, &equalizer_val);
 	if (ret)
 		return;
@@ -2496,6 +2573,12 @@ static void ufs_qcom_set_caps(struct ufs_hba *hba)
 
 	if (host->hw_ver.major == 0x5 || host->hw_ver.major == 0x6)
 		host->caps |= UFS_QCOM_CAP_SHARED_ICE;
+
+	if (ufs_qcom_is_genpd_supported(hba)) {
+		hba->caps |= UFSHCD_CAP_RPM_AUTOSUSPEND;
+		hba->caps &= ~(UFSHCD_CAP_CLK_GATING |
+			       UFSHCD_CAP_HIBERN8_WITH_CLK_GATING);
+	}
 }
 
 static int ufs_qcom_unvote_qos_all(struct ufs_hba *hba)
@@ -2646,9 +2729,10 @@ static int ufs_qcom_setup_clocks(struct ufs_hba *hba, bool on,
 				idle_time[mode] += ktime_to_ms(ktime_sub(ktime_get(),
 									idle_start));
 
-			if (!host->cpufreq_dis && !atomic_read(&host->therm_mitigation)) {
+			if (!host->cpufreq_dis && !atomic_read(&host->therm_mitigation) &&
+			    host->ufs_qos) {
 				queue_delayed_work(host->ufs_qos->workq, &host->fwork,
-				msecs_to_jiffies(host->boost_monitor_timer));
+						   msecs_to_jiffies(host->boost_monitor_timer));
 			}
 		}
 		if (!err)
@@ -3801,6 +3885,8 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	host->dbg_en = true;
 #endif
 
+	ufs_qcom_enable_crash_on_err(hba);
+
 	/* Setup the optional reset control of HCI */
 	host->core_reset = devm_reset_control_get_optional(hba->dev, "rst");
 	if (IS_ERR(host->core_reset)) {
@@ -3899,6 +3985,11 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	err = ufs_qcom_init_lane_clks(host);
 	if (err)
 		goto out_disable_vccq_parent;
+
+	if (ufs_qcom_is_genpd_supported(hba)) {
+		hba->host->rpm_autosuspend_delay = UFS_QCOM_AUTO_SUSPEND_DELAY;
+		hba->rpm_lvl = 1;
+	}
 
 	ufs_qcom_get_device_id(host);
 	ufs_qcom_parse_pm_levels(hba);
@@ -4113,7 +4204,7 @@ static int ufs_qcom_core_clk_ctrl(struct ufs_hba *hba, unsigned long freq)
 	return ret;
 }
 
-static int ufs_qcom_clk_scale_up_pre_change(struct ufs_hba *hba)
+static int ufs_qcom_clk_scale_up_pre_change(struct ufs_hba *hba, unsigned long freq)
 {
 	int err;
 
@@ -4123,9 +4214,7 @@ static int ufs_qcom_clk_scale_up_pre_change(struct ufs_hba *hba)
 		return err;
 	}
 
-	err = ufs_qcom_set_dme_vs_core_clk_ctrl_max_freq_mode(hba);
-
-	return err;
+	return ufs_qcom_core_clk_ctrl(hba, freq);
 }
 
 static int ufs_qcom_clk_scale_up_post_change(struct ufs_hba *hba)
@@ -4143,13 +4232,10 @@ static int ufs_qcom_clk_scale_down_pre_change(struct ufs_hba *hba)
 	return 0;
 }
 
-static int ufs_qcom_clk_scale_down_post_change(struct ufs_hba *hba)
+static int ufs_qcom_clk_scale_down_post_change(struct ufs_hba *hba, unsigned long freq)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	struct ufs_pa_layer_attr *attr = &host->dev_req_params;
-	struct ufs_clk_info *clki;
-	struct list_head *head = &hba->clk_list_head;
-	unsigned long curr_freq = 0;
 	unsigned long flags;
 
 	spin_lock_irqsave(hba->host->host_lock, flags);
@@ -4159,15 +4245,7 @@ static int ufs_qcom_clk_scale_down_post_change(struct ufs_hba *hba)
 	if (attr)
 		ufs_qcom_cfg_timers(hba, false);
 
-	list_for_each_entry(clki, head, list) {
-		if (!IS_ERR_OR_NULL(clki->clk) &&
-		    (!strcmp(clki->name, "core_clk_unipro"))) {
-			curr_freq = clk_get_rate(clki->clk);
-			break;
-		}
-	}
-
-	return ufs_qcom_core_clk_ctrl(hba, curr_freq);
+	return ufs_qcom_core_clk_ctrl(hba, freq);
 }
 
 static int ufs_qcom_clk_scale_notify(struct ufs_hba *hba, bool scale_up,
@@ -4188,7 +4266,7 @@ static int ufs_qcom_clk_scale_notify(struct ufs_hba *hba, bool scale_up,
 		if (err)
 			return err;
 		if (scale_up) {
-			err = ufs_qcom_clk_scale_up_pre_change(hba);
+			err = ufs_qcom_clk_scale_up_pre_change(hba, target_freq);
 		} else {
 			err = ufs_qcom_clk_scale_down_pre_change(hba);
 			cancel_dwork_unvote_cpufreq(hba);
@@ -4197,10 +4275,15 @@ static int ufs_qcom_clk_scale_notify(struct ufs_hba *hba, bool scale_up,
 		if (err)
 			ufshcd_uic_hibern8_exit(hba);
 	} else {
-		if (scale_up)
+		if (scale_up) {
 			err = ufs_qcom_clk_scale_up_post_change(hba);
-		else
-			err = ufs_qcom_clk_scale_down_post_change(hba);
+			if (!host->cpufreq_dis && !atomic_read(&host->therm_mitigation) &&
+			    host->ufs_qos)
+				queue_delayed_work(host->ufs_qos->workq, &host->fwork,
+						   msecs_to_jiffies(host->boost_monitor_timer));
+		} else {
+			err = ufs_qcom_clk_scale_down_post_change(hba, target_freq);
+		}
 
 
 		if (err || !dev_req_params) {
@@ -5075,6 +5158,31 @@ static struct ufs_dev_quirk ufs_qcom_dev_fixups[] = {
 	  .model = UFS_ANY_MODEL,
 	  .quirk = UFS_DEVICE_QUIRK_PA_TX_HSG1_SYNC_LENGTH |
 			UFS_DEVICE_QUIRK_PA_TX_DEEMPHASIS_TUNING },
+	{ .wmanufacturerid = UFS_VENDOR_SAMSUNG,
+	  .model = UFS_ANY_MODEL,
+	  .quirk = UFS_DEVICE_QUIRK_PA_HIBER8TIME |
+			UFS_DEVICE_QUIRK_PA_TX_HSG1_SYNC_LENGTH },
+	{ .wmanufacturerid = UFS_VENDOR_SAMSUNG,
+	  .model = "KLUEG4RHHD-B0G1",
+	  .quirk = UFS_DEVICE_QUIRK_PA_TX_DEEMPHASIS_TUNING },
+	{ .wmanufacturerid = UFS_VENDOR_SAMSUNG,
+	  .model = "KLUFG8RHHD-B0G1",
+	  .quirk = UFS_DEVICE_QUIRK_PA_TX_DEEMPHASIS_TUNING },
+	{ .wmanufacturerid = UFS_VENDOR_SAMSUNG,
+	  .model = "KLUGGARHHD-B0G1",
+	  .quirk = UFS_DEVICE_QUIRK_PA_TX_DEEMPHASIS_TUNING },
+	{ .wmanufacturerid = UFS_VENDOR_SAMSUNG,
+	  .model = "KLUEG4RHHF-F0G1",
+	  .quirk = UFS_DEVICE_QUIRK_PA_TX_DEEMPHASIS_TUNING },
+	{ .wmanufacturerid = UFS_VENDOR_SAMSUNG,
+	  .model = "KLUFG8RHHF-F0G1",
+	  .quirk = UFS_DEVICE_QUIRK_PA_TX_DEEMPHASIS_TUNING },
+	{ .wmanufacturerid = UFS_VENDOR_SAMSUNG,
+	  .model = "KLUFG4NHHB-F0G1",
+	  .quirk = UFS_DEVICE_QUIRK_PA_TX_DEEMPHASIS_TUNING },
+	{ .wmanufacturerid = UFS_VENDOR_SAMSUNG,
+	  .model = "KLUGG8NHHB-F0G1",
+	  .quirk = UFS_DEVICE_QUIRK_PA_TX_DEEMPHASIS_TUNING },
 	{ .wmanufacturerid = UFS_VENDOR_MICRON,
 	  .model = UFS_ANY_MODEL,
 	  .quirk = UFS_DEVICE_QUIRK_DELAY_BEFORE_LPM },
@@ -5318,6 +5426,36 @@ static int ufs_qcom_config_esi(struct ufs_hba *hba)
 	return ret;
 }
 
+static u32 ufs_qcom_freq_to_gear_speed(struct ufs_hba *hba, unsigned long freq)
+{
+	u32 gear = UFS_HS_DONT_CHANGE;
+
+	switch (freq) {
+	case 403000000:
+		gear = UFS_HS_G5;
+		break;
+	case 300000000:
+		gear = UFS_HS_G4;
+		break;
+	case 201500000:
+		gear = UFS_HS_G3;
+		break;
+	case 150000000:
+	case 100000000:
+		gear = UFS_HS_G2;
+		break;
+	case 75000000:
+	case 37500000:
+		gear = UFS_HS_G1;
+		break;
+	default:
+		dev_err(hba->dev, "%s: Unsupported clock freq : %lu\n", __func__, freq);
+		return UFS_HS_DONT_CHANGE;
+	}
+
+	return min_t(u32, gear, hba->max_pwr_info.info.gear_rx);
+}
+
 /*
  * struct ufs_hba_qcom_vops - UFS QCOM specific variant operations
  *
@@ -5348,6 +5486,7 @@ static const struct ufs_hba_variant_ops ufs_hba_qcom_vops = {
 	.op_runtime_config	= ufs_qcom_op_runtime_config,
 	.get_outstanding_cqs	= ufs_qcom_get_outstanding_cqs,
 	.config_esi		= ufs_qcom_config_esi,
+	.freq_to_gear_speed	= ufs_qcom_freq_to_gear_speed,
 };
 
 /**
@@ -5727,6 +5866,34 @@ static ssize_t boost_monitor_timer_ms_show(struct device *dev,
 
 static DEVICE_ATTR_RW(boost_monitor_timer_ms);
 
+static ssize_t cap_hs_gear_limit_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct ufs_hba *hba = dev_get_drvdata(dev);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+
+	return scnprintf(buf, PAGE_SIZE, "%d\n", !!host->cap_hs_gear_limit);
+}
+
+static ssize_t cap_hs_gear_limit_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct ufs_hba *hba = dev_get_drvdata(dev);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	bool value;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EACCES;
+
+	if (kstrtobool(buf, &value))
+		return -EINVAL;
+
+	host->cap_hs_gear_limit = !!value;
+	return count;
+}
+
+static DEVICE_ATTR_RW(cap_hs_gear_limit);
+
 static struct attribute *ufs_qcom_sysfs_attrs[] = {
 	&dev_attr_err_state.attr,
 	&dev_attr_power_mode.attr,
@@ -5741,6 +5908,7 @@ static struct attribute *ufs_qcom_sysfs_attrs[] = {
 	&dev_attr_boost_min_threshold.attr,
 	&dev_attr_boost_max_threshold.attr,
 	&dev_attr_boost_monitor_timer_ms.attr,
+	&dev_attr_cap_hs_gear_limit.attr,
 	NULL
 };
 

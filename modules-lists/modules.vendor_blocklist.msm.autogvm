@@ -4,6 +4,7 @@
 blocklist 8250_of
 blocklist adc-tm
 blocklist atomic64_test
+blocklist boot_stats
 blocklist dummy-cpufreq
 blocklist dummy_hcd
 blocklist dummy_hcd
@@ -12,6 +13,7 @@ blocklist fc0011
 blocklist fc0012
 blocklist fc0013
 blocklist fc2580
+blocklist hsi2s
 blocklist it913x
 blocklist limits_stat
 blocklist limits_stress
@@ -57,3 +59,9 @@ blocklist vsock
 blocklist vsock_diag
 blocklist xc4000
 blocklist xc5000
+blocklist pcie-qcom-ecam
+blocklist qca_cld3_kiwi_v2
+blocklist qca_cld3_qca6390
+blocklist qca_cld3_qca6490
+blocklist qca_cld3_qca6490_cnss2
+blocklist qca_cld3_qcn7605

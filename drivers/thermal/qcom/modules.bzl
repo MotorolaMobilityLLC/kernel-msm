@@ -198,3 +198,66 @@ def register_modules(registry):
             "drivers/soc/qcom/smem",
         ],
     )
+
+    registry.register(
+        name = "drivers/thermal/qcom/qti_thermal_vendor_hooks",
+        out = "qti_thermal_vendor_hooks.ko",
+        config = "CONFIG_QTI_THERMAL_VENDOR_HOOK",
+        srcs = [
+            # do not sort
+            "drivers/thermal/qcom/qti_thermal_vendor_hooks.c",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/thermal/qcom/qti_dynamic_hw_trip",
+        out = "qti_dynamic_hw_trip.ko",
+        config = "CONFIG_QTI_DYNAMIC_HW_THERMAL_TRIP",
+        srcs = [
+            # do not sort
+            "drivers/thermal/qcom/qti_dynamic_hw_trip.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/soc/qcom/dcvs/qcom_scmi_client",
+            "kernel/trace/qcom_ipc_logging",
+            "drivers/soc/qcom/minidump",
+            "drivers/soc/qcom/smem",
+            "drivers/soc/qcom/debug_symbol",
+            "drivers/dma-buf/heaps/qcom_dma_heaps",
+            "drivers/iommu/msm_dma_iommu_mapping",
+            "drivers/soc/qcom/mem_buf/mem_buf_dev",
+            "drivers/soc/qcom/secure_buffer",
+            "drivers/firmware/qcom/qcom-scm",
+            "drivers/virt/gunyah/gh_rm_drv",
+            "drivers/virt/gunyah/gh_msgq",
+            "drivers/virt/gunyah/gh_dbl",
+            "arch/arm64/gunyah/gh_arm_drv",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/thermal/qcom/lmh_stats",
+        out = "lmh_stats.ko",
+        config = "CONFIG_QTI_THERMAL_LMH_STATS",
+        srcs = [
+            # do not sort
+            "drivers/thermal/qcom/lmh_stats.c",
+            "drivers/thermal/qcom/trace_lmh_stats.h",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/thermal/qcom/qcom-spmi-adc-tm5",
+        out = "qcom-spmi-adc-tm5.ko",
+        config = "CONFIG_QCOM_SPMI_ADC_TM5",
+        srcs = [
+            # do not sort
+            "drivers/thermal/qcom/qcom-spmi-adc-tm5.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/thermal/qcom/qcom-spmi-adc5",
+            "drivers/iio/adc/qcom-vadc-common",
+        ],
+    )

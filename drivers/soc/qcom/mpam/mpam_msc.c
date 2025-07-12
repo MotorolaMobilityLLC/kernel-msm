@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #define pr_fmt(fmt) "mpam_msc: " fmt
@@ -54,6 +54,32 @@ static struct qcom_mpam_msc *msc_param_verification(uint32_t msc_id, struct msc_
 
 	return qcom_msc;
 }
+
+int msc_system_get_mpam_version(uint32_t msc_id, void *arg1)
+{
+	struct qcom_mpam_msc *qcom_msc;
+
+	if (arg1 == NULL)
+		return -EINVAL;
+
+	qcom_msc = qcom_msc_lookup(msc_id);
+	if (qcom_msc == NULL) {
+		pr_err("msc_id is not correct %d\n", msc_id);
+		return -EINVAL;
+	}
+
+	switch (qcom_msc->qcom_msc_id.qcom_msc_type) {
+	case SLC:
+		if (qcom_msc->ops->get_firmware_version)
+			return qcom_msc->ops->get_firmware_version(qcom_msc->dev, arg1);
+		break;
+	default:
+		break;
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(msc_system_get_mpam_version);
 
 int msc_system_get_partition(uint32_t msc_id, void *arg1, void *arg2)
 {
@@ -176,6 +202,87 @@ int msc_system_reset_partition(uint32_t msc_id, void *arg1, void *arg2)
 }
 EXPORT_SYMBOL_GPL(msc_system_reset_partition);
 
+int msc_system_mon_fe_bw_info(uint32_t msc_id, void *arg1, void *arg2)
+{
+	struct qcom_mpam_msc *qcom_msc;
+	union mon_values *mon_data;
+
+	if ((arg1 == NULL) || (arg2 == NULL))
+		return -EINVAL;
+
+	qcom_msc = msc_param_verification(msc_id, (struct msc_query *)arg1);
+	if (qcom_msc == NULL)
+		return -EINVAL;
+
+	mon_data = (union mon_values *)arg2;
+	mon_data->ref.slc_mon_function = CACHE_FE_MON_CONFIG;
+	switch (qcom_msc->qcom_msc_id.qcom_msc_type) {
+	case SLC:
+		if (qcom_msc->ops->mon_stats_read)
+			return qcom_msc->ops->mon_stats_read(qcom_msc->dev, arg1, arg2);
+		break;
+	default:
+		break;
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(msc_system_mon_fe_bw_info);
+
+int msc_system_mon_stats_read(uint32_t msc_id, void *arg1, void *arg2)
+{
+	struct qcom_mpam_msc *qcom_msc;
+	union mon_values *mon_data;
+
+	if ((arg1 == NULL) || (arg2 == NULL))
+		return -EINVAL;
+
+	qcom_msc = msc_param_verification(msc_id, (struct msc_query *)arg1);
+	if (qcom_msc == NULL)
+		return -EINVAL;
+
+	mon_data = (union mon_values *)arg2;
+	mon_data->ref.slc_mon_function = CACHE_MON_STATS_READ;
+	switch (qcom_msc->qcom_msc_id.qcom_msc_type) {
+	case SLC:
+		if (qcom_msc->ops->mon_stats_read)
+			return qcom_msc->ops->mon_stats_read(qcom_msc->dev, arg1, arg2);
+		break;
+	default:
+		break;
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(msc_system_mon_stats_read);
+
+int msc_system_mon_be_bw_info(uint32_t msc_id, void *arg1, void *arg2)
+{
+	struct qcom_mpam_msc *qcom_msc;
+	union mon_values *mon_data;
+
+	if ((arg1 == NULL) || (arg2 == NULL))
+		return -EINVAL;
+
+	qcom_msc = msc_param_verification(msc_id, (struct msc_query *)arg1);
+	if (qcom_msc == NULL)
+		return -EINVAL;
+
+	mon_data = (union mon_values *)arg2;
+	mon_data->ref.slc_mon_function = CACHE_BE_MON_CONFIG;
+	switch (qcom_msc->qcom_msc_id.qcom_msc_type) {
+	case SLC:
+		if (qcom_msc->ops->mon_stats_read)
+			return qcom_msc->ops->mon_stats_read(qcom_msc->dev, arg1, arg2);
+		break;
+	default:
+		break;
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(msc_system_mon_be_bw_info);
+
 int msc_system_mon_alloc_info(uint32_t msc_id, void *arg1, void *arg2)
 {
 	struct qcom_mpam_msc *qcom_msc;
@@ -229,6 +336,30 @@ int msc_system_mon_read_miss_info(uint32_t msc_id, void *arg1, void *arg2)
 	return 0;
 }
 EXPORT_SYMBOL_GPL(msc_system_mon_read_miss_info);
+
+int msc_system_mon_read_all(uint32_t msc_id, void *arg1, void *arg2)
+{
+	struct qcom_mpam_msc *qcom_msc;
+
+	if ((arg1 == NULL) || (arg2 == NULL))
+		return -EINVAL;
+
+	qcom_msc = msc_param_verification(msc_id, (struct msc_query *)arg1);
+	if (qcom_msc == NULL)
+		return -EINVAL;
+
+	switch (qcom_msc->qcom_msc_id.qcom_msc_type) {
+	case SLC:
+		if (qcom_msc->ops->mon_stats_print)
+			return qcom_msc->ops->mon_stats_print(qcom_msc->dev, arg1, arg2);
+		break;
+	default:
+		break;
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(msc_system_mon_read_all);
 
 int attach_mpam_msc(struct device *dev, struct qcom_mpam_msc *qcom_msc,
 		uint32_t msc_type)

@@ -3,7 +3,7 @@
  * drivers/mmc/host/sdhci-msm.c - Qualcomm SDHCI Platform driver
  *
  * Copyright (c) 2013-2014, The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/module.h>
@@ -3020,16 +3020,35 @@ static int sdhci_msm_ice_init(struct sdhci_msm_host *msm_host,
 
 static void sdhci_msm_ice_enable(struct sdhci_msm_host *msm_host)
 {
+	int err = 0;
 	if (msm_host->mmc->caps2 & MMC_CAP2_CRYPTO)
-		qcom_ice_enable(msm_host->ice);
+		err = qcom_ice_enable(msm_host->ice);
+
+	if (err) {
+		dev_warn(
+			mmc_dev(msm_host->mmc),
+			"Could not enable ICE err=%d, Disabling inline encryption capability.\n",
+			err);
+		msm_host->mmc->caps2 &= ~MMC_CAP2_CRYPTO;
+	}
 }
 
 static __maybe_unused int sdhci_msm_ice_resume(struct sdhci_msm_host *msm_host)
 {
-	if (msm_host->mmc->caps2 & MMC_CAP2_CRYPTO)
-		return qcom_ice_resume(msm_host->ice);
+	int err = 0;
 
-	return 0;
+	if (msm_host->mmc->caps2 & MMC_CAP2_CRYPTO)
+		err = qcom_ice_resume(msm_host->ice);
+
+	if (err) {
+		dev_warn(
+			mmc_dev(msm_host->mmc),
+			"Could not resume ICE err=%d, Disabling inline encryption capability.\n",
+			err);
+		msm_host->mmc->caps2 &= ~MMC_CAP2_CRYPTO;
+	}
+
+	return err;
 }
 
 static __maybe_unused int sdhci_msm_ice_suspend(struct sdhci_msm_host *msm_host)
@@ -3073,9 +3092,6 @@ void sdhci_msm_ice_disable(struct sdhci_msm_host *msm_host)
 {
 	if (!(msm_host->mmc->caps2 & MMC_CAP2_CRYPTO))
 		return;
-#if IS_ENABLED(CONFIG_MMC_CRYPTO_QTI)
-	crypto_qti_disable();
-#endif
 }
 #else /* CONFIG_MMC_CRYPTO */
 
@@ -3250,6 +3266,9 @@ static int sdhci_msm_cqe_add_host(struct sdhci_host *host,
 	if (ret)
 		goto cleanup;
 
+#if IS_ENABLED(CONFIG_MMC_CRYPTO_QTI)
+	cq_host->ice = msm_host->ice;
+#endif
 	ret = cqhci_init(cq_host, host->mmc, dma64);
 	if (ret) {
 		dev_err(&pdev->dev, "%s: CQE init: failed (%d)\n",
@@ -4623,10 +4642,11 @@ static void sdhci_msm_qos_init(struct sdhci_msm_host *msm_host)
 					err);
 			continue;
 		}
-		qcg->mask.bits[0] = mask;
-		if (!cpumask_subset(&qcg->mask, cpu_possible_mask)) {
-			dev_err(&pdev->dev, "Invalid group mask\n");
-			goto out_vote_err;
+
+		qcg->mask.bits[0] = mask & cpu_possible_mask->bits[0];
+		if (!qcg->mask.bits[0]) {
+			dev_err(&pdev->dev, "Invalid group mask, use default\n");
+			qcg->mask.bits[0] = cpu_possible_mask->bits[0];
 		}
 
 		err = of_property_count_u32_elems(group_node, "vote");
@@ -5414,11 +5434,12 @@ static __maybe_unused int sdhci_msm_runtime_resume(struct device *dev)
 	}
 
 	if (!qos_req)
-		return 0;
+		goto skip_qos;
 
 	sdhci_msm_vote_pmqos(msm_host->mmc,
 			msm_host->sdhci_qos->active_mask);
 
+skip_qos:
 	ret = sdhci_msm_ice_resume(msm_host);
 	if (ret)
 		return ret;

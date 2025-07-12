@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2016-2017, Linaro Ltd
- * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/idr.h>
@@ -670,6 +670,8 @@ static int qcom_glink_send_rx_done(struct qcom_glink *glink,
 	cmd.lcid = cid;
 	cmd.liid = iid;
 
+	intent->offset = 0;
+
 	ret = qcom_glink_tx(glink, &cmd, sizeof(cmd), NULL, 0, wait);
 	if (ret)
 		return ret;
@@ -678,14 +680,12 @@ static int qcom_glink_send_rx_done(struct qcom_glink *glink,
 	if (!intent->size)
 		intent->data = NULL;
 
-	ret = intent->offset;
-
 	if (!reuse) {
 		kfree(intent->data);
 		kfree(intent);
 	}
 
-	CH_INFO(channel, "reuse:%d liid:%d data_size:%d", reuse, iid, ret);
+	CH_INFO(channel, "reuse:%d liid:%d", reuse, iid);
 	return 0;
 }
 
@@ -1152,11 +1152,9 @@ static int qcom_glink_rx_thread(void *data)
 			}
 
 			if (qcom_glink_is_wakeup(true))
-				pr_info("%s[%d:%d] %s: wakeup packet size:%d\n",
+				pr_info("%s[%d:%d] %s: wakeup packet\n",
 					channel->name, channel->lcid, channel->rcid,
-					__func__, intent->offset);
-
-			intent->offset = 0;
+					__func__);
 
 			if (!(qcom_glink_rx_done_supported(&channel->ept) && ret == RPMSG_DEFER))
 				__qcom_glink_rx_done(glink, channel, intent, true);
@@ -2562,8 +2560,6 @@ void qcom_glink_native_remove(struct qcom_glink *glink)
 	int cid;
 	int ret;
 
-	qcom_glink_cancel_rx_work(glink);
-
 	/* Fail all attempts at sending messages */
 	spin_lock_irqsave(&glink->tx_lock, flags);
 	glink->abort_tx = true;
@@ -2575,6 +2571,8 @@ void qcom_glink_native_remove(struct qcom_glink *glink)
 	idr_for_each_entry(&glink->lcids, channel, cid)
 		qcom_glink_intent_req_abort(channel);
 	spin_unlock_irqrestore(&glink->idr_lock, flags);
+
+	qcom_glink_cancel_rx_work(glink);
 
 	ret = device_for_each_child(glink->dev, NULL, qcom_glink_remove_device);
 	if (ret)

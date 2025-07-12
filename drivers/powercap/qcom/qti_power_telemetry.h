@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef __QCOM_QPT_H__
@@ -117,7 +117,7 @@ struct qpt_sdam {
  * @data_offset:	qpt channel power data offset from DATA sdam base
  * @last_data:	qpt channel last adc data from SDAM
  * @last_data_uw:	qpt channel last cumulative data without time
- * @total_energey_uj:	qpt channel cumulative energy data after read
+ * @total_energy_uj:	qpt channel cumulative energy data after read
  * @pavg:	qpt channel average power data over reporting interval
  * @prev_buffer_energy:	 Previously accumulated energy before overflow
  * @prev_buffer_data_uw:  Previously accumulated power value before overflow
@@ -136,7 +136,7 @@ struct qpt_device {
 	uint8_t				data_offset;
 	u64				last_data;
 	u64				last_data_uw;
-	u64				total_energey_uj;
+	u64				total_energy_uj;
 	u64				pavg;
 	u64				prev_buffer_energy;
 	u64				prev_buffer_data_uw;
@@ -166,9 +166,9 @@ struct qpt_device {
  * @config_sdam_data:	Config sdam data dump collected at init
  * @ipc_log_data:	Handle to ipc_logging for data update buffer
  * @ipc_log_event:	Handle to ipc_logging for qpt events
+ * @adc_scaling_factor: ADC to power unit scaling factor
  * @tperiod:		channel pmic hardware time period
  * @bob_tperiod:	BoB channel pmic hardware time period
- * @data_update_sampling: Hardware data reporting period in milliseconds
  * @overflow_counter:   Counter to capture number of channel overflow trigger
  * @rtc_ts:		RTC Timestamp collected just after qpt irq data update
  * @hw_read_ts:		Timestamp collected just after qpt irq data update
@@ -201,9 +201,9 @@ struct qpt_priv {
 	uint8_t			*config_sdam_data;
 	void			*ipc_log_data;
 	void			*ipc_log_event;
+	u32			adc_scaling_factor;
 	u32			tperiod;
 	u32			bob_tperiod;
-	u32			data_update_sampling;
 	u32			overflow_counter;
 	u32			rtc_ts;
 	u64			hw_read_ts;

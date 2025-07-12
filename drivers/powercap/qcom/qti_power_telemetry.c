@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #define pr_fmt(fmt)	"qpt_hw: %s: " fmt, __func__
@@ -28,13 +28,19 @@
 
 #define QPT_CONFIG_SDAM_BASE_OFF	0x45
 #define QPT_DATA_SDAM_BASE_OFF		0x45
-#define QPT_CH_ENABLE_MASK		BIT(7)
+#define QPT_CH_ENABLE_MASK_0		BIT(7)
+#define QPT_CH_ENABLE_MASK_1		BIT(3)
 #define QPT_SID_MASK			GENMASK(4, 0)
 #define QPT_DATA_BYTE_SIZE		5
-#define QPT_DATA_TO_POWER_UW		3200L  /* 1 LSB = 3.2 mW */
+#define QPT_ADC_SF_MASK			GENMASK(2, 0)
+#define QPT_DEFAULT_SF			6400L
+#define QPT_DATA_SF_BASE		400L
 
-#define QPT_GET_CMLTV_POWER_UW_FROM_ADC(adc)	((adc) * QPT_DATA_TO_POWER_UW)
+#define QPT_GET_CMLTV_POWER_UW_FROM_ADC(qpt, adc)	(adc * qpt->adc_scaling_factor)
 #define QPT_HW "qpt-hw"
+
+static int qpt_update_interval_ms;
+module_param_named(reporting_interval, qpt_update_interval_ms, int, 0444);
 
 static int qpt_sdam_nvmem_write(struct qpt_priv *qpt, struct qpt_sdam *sdam,
 		uint16_t offset, size_t bytes, void *data)
@@ -76,7 +82,7 @@ static void qti_qpt_clear_all_channel_data(struct qpt_priv *qpt)
 		mutex_lock(&qpt_dev->lock);
 		qpt_dev->last_data = 0;
 		qpt_dev->last_data_uw = 0;
-		qpt_dev->total_energey_uj = 0;
+		qpt_dev->total_energy_uj = 0;
 		qpt_dev->pavg = 0;
 		qpt_dev->prev_buffer_energy = 0;
 		qpt_dev->prev_buffer_data_uw = 0;
@@ -99,6 +105,16 @@ static u32 get_data_update_rate_from_config(uint8_t timer_lb, uint8_t timer_ub,
 	return (timer * max_count  * 1000 / hz);
 }
 
+static u32 get_scaling_factor_from_config(uint8_t config, uint8_t config2)
+{
+	u32 mltplr = config & QPT_ADC_SF_MASK;
+
+	if (config2)
+		return QPT_DEFAULT_SF;
+
+	return (QPT_DATA_SF_BASE * (1 << mltplr));
+}
+
 static u32 get_tperiod_from_config(uint8_t timer_lb, uint8_t timer_ub,
 		uint8_t config0, uint8_t config1)
 {
@@ -109,7 +125,7 @@ static u32 get_tperiod_from_config(uint8_t timer_lb, uint8_t timer_ub,
 	return (timer * shift * 1000 / hz);
 }
 
-static int qti_qpt_sync_telemetry_config(struct qpt_priv *qpt)
+static int qti_qpt_sync_common_telemetry_config(struct qpt_priv *qpt)
 {
 	uint8_t *config_sdam = NULL;
 	int rc = 0;
@@ -121,10 +137,13 @@ static int qti_qpt_sync_telemetry_config(struct qpt_priv *qpt)
 
 	config_sdam = qpt->config_sdam_data;
 	if (!config_sdam) {
-		dev_err(qpt->dev, "Unexpected NULL\n");
-		return -EINVAL;
+		config_sdam = devm_kcalloc(qpt->dev, MAX_CONFIG_SDAM_DATA,
+				sizeof(*config_sdam), GFP_KERNEL);
+		if (!config_sdam)
+			return -ENOMEM;
+	} else {
+		memset(config_sdam, 0, MAX_CONFIG_SDAM_DATA);
 	}
-	memset(config_sdam, MAX_CONFIG_SDAM_DATA, 0);
 
 	mutex_lock(&qpt->hw_read_lock);
 	rc = qpt_sdam_nvmem_read(qpt, &qpt->sdam[CONFIG_SDAM],
@@ -136,7 +155,7 @@ static int qti_qpt_sync_telemetry_config(struct qpt_priv *qpt)
 	qpt->ready_max_count = config_sdam[CONFIG_SDAM_DATA_READY_MAX_COUNT];
 	qpt->bob_max_count = config_sdam[CONFIG_SDAM_BOB_MAX_COUNT];
 	qpt->hsr_ver = config_sdam[CONFIG_SDAM_HSR_VER];
-	qpt->data_update_sampling = get_data_update_rate_from_config(
+	qpt_update_interval_ms = get_data_update_rate_from_config(
 				config_sdam[CONFIG_SDAM_TELEMETRY_TIMER_LB],
 				config_sdam[CONFIG_SDAM_TELEMETRY_TIMER_UB],
 				config_sdam[CONFIG_SDAM_TELEMETRY_CONFIG0],
@@ -146,12 +165,16 @@ static int qti_qpt_sync_telemetry_config(struct qpt_priv *qpt)
 				config_sdam[CONFIG_SDAM_TELEMETRY_TIMER_UB],
 				config_sdam[CONFIG_SDAM_TELEMETRY_CONFIG0],
 				config_sdam[CONFIG_SDAM_TELEMETRY_CONFIG1]);
-	qpt->bob_tperiod = qpt->data_update_sampling / qpt->bob_max_count;
+	qpt->bob_tperiod = qpt_update_interval_ms / qpt->bob_max_count;
+	qpt->adc_scaling_factor = get_scaling_factor_from_config(
+					config_sdam[CONFIG_SDAM_TELEMETRY_CONFIG0],
+					config_sdam[CONFIG_SDAM_SPARE]);
 	qpt->config_sdam_data = config_sdam;
-	QPT_DBG_EVENT(qpt,
-	"ready_cnt:%d bob count:%d b_tperiod:%d tperiod:%d update sampling:%d",
-		qpt->ready_max_count, qpt->bob_max_count, qpt->bob_tperiod,
-		qpt->tperiod, qpt->data_update_sampling);
+	QPT_DBG_EVENT(qpt, "ready_cnt:%d bob count:%d b_tperiod:%d tperiod:%d",
+			qpt->ready_max_count, qpt->bob_max_count, qpt->bob_tperiod,
+			qpt->tperiod);
+	QPT_DBG_EVENT(qpt, "scaling_factor:%d reporting sampling:%d",
+			qpt->adc_scaling_factor, qpt_update_interval_ms);
 
 unlock_exit:
 	mutex_unlock(&qpt->hw_read_lock);
@@ -232,7 +255,7 @@ static int qti_qpt_cache_data_to_overflow_buffer(struct qpt_priv *qpt)
 	list_for_each_entry(qpt_dev, &qpt->qpt_dev_head, qpt_node) {
 		if (!qpt_dev->enabled)
 			continue;
-		qpt_dev->prev_buffer_energy += qpt_dev->total_energey_uj;
+		qpt_dev->prev_buffer_energy += qpt_dev->total_energy_uj;
 		qpt_dev->prev_buffer_data_uw += qpt_dev->last_data_uw;
 		qpt_dev->prev_buffer_data_adc += qpt_dev->last_data;
 
@@ -261,7 +284,7 @@ static void qpt_channel_avg_data_update(struct qpt_device *qpt_dev,
 	mutex_lock(&qpt_dev->lock);
 
 	cur_last_data = get_unaligned_le40(base);
-	cur_last_data_uw = QPT_GET_CMLTV_POWER_UW_FROM_ADC(cur_last_data);
+	cur_last_data_uw = QPT_GET_CMLTV_POWER_UW_FROM_ADC(qpt, cur_last_data);
 
 	/*
 	 * Calculate cumulative energy
@@ -281,7 +304,7 @@ static void qpt_channel_avg_data_update(struct qpt_device *qpt_dev,
 		tot_np = rtcdiff / qpt->tperiod;
 	}
 
-	qpt_dev->total_energey_uj = curr_total_energy + qpt_dev->prev_buffer_energy;
+	qpt_dev->total_energy_uj = curr_total_energy + qpt_dev->prev_buffer_energy;
 	qpt_dev->pavg = (cur_last_data_uw - qpt_dev->last_data_uw) / tot_np;
 
 	qpt_dev->last_data = cur_last_data;
@@ -290,11 +313,11 @@ static void qpt_channel_avg_data_update(struct qpt_device *qpt_dev,
 	mutex_unlock(&qpt_dev->lock);
 
 	trace_qpt_data_update(qpt_dev->ch_id, qpt_dev->last_data,
-				qpt_dev->total_energey_uj, qpt_dev->pavg);
+				qpt_dev->total_energy_uj, qpt_dev->pavg);
 	QPT_DBG_DATA(qpt_dev->priv,
 		"qpt[0x%x]: tot_power:%lluuw ADC:0x%llx tot_energy:%lluuj powavg %lluuw",
 			qpt_dev->ch_id, qpt_dev->last_data_uw, qpt_dev->last_data,
-			qpt_dev->total_energey_uj, qpt_dev->pavg);
+			qpt_dev->total_energy_uj, qpt_dev->pavg);
 }
 
 static int qti_qpt_read_seq_count(struct qpt_priv *qpt, int *seq_count,
@@ -366,7 +389,7 @@ static u64 qti_qpt_get_energy(struct powerzone *pz)
 	struct qpt_device *qpt_dev = (struct qpt_device *)pz->devdata;
 
 	mutex_lock(&qpt_dev->lock);
-	energy = qpt_dev->total_energey_uj;
+	energy = qpt_dev->total_energy_uj;
 	mutex_unlock(&qpt_dev->lock);
 
 	return energy;
@@ -394,7 +417,7 @@ static int qti_qpt_set_enable(struct powerzone *pz, bool enable)
 		return 0;
 
 	if (enable) {
-		ret = qti_qpt_sync_telemetry_config(qpt);
+		ret = qti_qpt_sync_common_telemetry_config(qpt);
 		if (ret)
 			return ret;
 	}
@@ -454,6 +477,9 @@ static irqreturn_t qpt_sdam_irq_handler(int irq, void *data)
 
 	qti_qpt_read_data_update(qpt);
 
+	/* notify qptf about data update */
+	qptm_power_data_update();
+
 	return IRQ_HANDLED;
 }
 
@@ -495,49 +521,19 @@ static int qti_qpt_config_sdam_initialize(struct qpt_priv *qpt)
 	int rc = 0;
 	uint8_t conf_idx, data_idx;
 
-	if (!qpt->sdam[DATA_AVG_SDAM].nvmem || !qpt->sdam[CONFIG_SDAM].nvmem) {
-		dev_err(qpt->dev, "Invalid sdam nvmem\n");
-		return -EINVAL;
-	}
-
-	config_sdam = devm_kcalloc(qpt->dev, MAX_CONFIG_SDAM_DATA,
-				sizeof(*config_sdam), GFP_KERNEL);
-	if (!config_sdam)
-		return -ENOMEM;
-
-	rc = qpt_sdam_nvmem_read(qpt, &qpt->sdam[CONFIG_SDAM],
-			QPT_CONFIG_SDAM_BASE_OFF,
-			MAX_CONFIG_SDAM_DATA, config_sdam);
+	rc = qti_qpt_sync_common_telemetry_config(qpt);
 	if (rc < 0)
 		return rc;
 
-	qpt->ready_max_count = config_sdam[CONFIG_SDAM_DATA_READY_MAX_COUNT];
-	qpt->bob_max_count = config_sdam[CONFIG_SDAM_BOB_MAX_COUNT];
-	qpt->hsr_ver = config_sdam[CONFIG_SDAM_HSR_VER];
-	qpt->data_update_sampling = get_data_update_rate_from_config(
-				config_sdam[CONFIG_SDAM_TELEMETRY_TIMER_LB],
-				config_sdam[CONFIG_SDAM_TELEMETRY_TIMER_UB],
-				config_sdam[CONFIG_SDAM_TELEMETRY_CONFIG0],
-					qpt->ready_max_count);
-	qpt->tperiod =  get_tperiod_from_config(
-				config_sdam[CONFIG_SDAM_TELEMETRY_TIMER_LB],
-				config_sdam[CONFIG_SDAM_TELEMETRY_TIMER_UB],
-				config_sdam[CONFIG_SDAM_TELEMETRY_CONFIG0],
-				config_sdam[CONFIG_SDAM_TELEMETRY_CONFIG1]);
-	qpt->bob_tperiod = qpt->data_update_sampling / qpt->bob_max_count;
-	qpt->config_sdam_data = config_sdam;
 	qpt->first_bob_offset = 0xff;
-	QPT_DBG_EVENT(qpt,
-	"ready_cnt :%d bob count:%d b_period:%d tperiod:%d update sampling:%d",
-		qpt->ready_max_count, qpt->bob_max_count, qpt->bob_tperiod,
-		qpt->tperiod, qpt->data_update_sampling);
-
+	config_sdam = qpt->config_sdam_data;
 	/* logic to read number of channels and die_temps */
 	for (conf_idx = CONFIG_SDAM_CH1_CONFIG0, data_idx = 0;
 	 conf_idx <= CONFIG_SDAM_CH23_CONFIG0;
 	 conf_idx += 3, data_idx += QPT_DATA_BYTE_SIZE) {
 
-		if (!(config_sdam[conf_idx] & QPT_CH_ENABLE_MASK))
+		if ((!(config_sdam[conf_idx] & QPT_CH_ENABLE_MASK_0)) ||
+			(!(config_sdam[conf_idx + 2] & QPT_CH_ENABLE_MASK_1)))
 			continue;
 
 		qpt->num_reg++;
@@ -569,6 +565,10 @@ static int qti_qpt_config_sdam_initialize(struct qpt_priv *qpt)
 		list_add(&qpt_dev->qpt_node, &qpt->qpt_dev_head);
 		qpt_dev->pz = qptm_channel_register(qpt->dev, qpt_dev->ch_id,
 					&qpt_ops, qpt_dev);
+		if (IS_ERR_OR_NULL(qpt_dev->pz)) {
+			dev_dbg(qpt->dev, "channel id:0x%x failed to register\n", qpt_dev->ch_id);
+			qpt_dev->pz = NULL;
+		}
 	}
 
 	return 0;
@@ -663,7 +663,7 @@ static int qpt_pd_callback(struct notifier_block *nfb,
 			break;
 		now = ktime_get();
 		diff = ktime_to_ms(ktime_sub(now, qpt->hw_read_ts));
-		if (diff > qpt->data_update_sampling) {
+		if (diff > qpt_update_interval_ms) {
 			list_for_each_entry(qpt_dev, &qpt->qpt_dev_head,
 					qpt_node)
 				qpt_dev->pavg = 0;
@@ -819,7 +819,7 @@ static int qti_qpt_resume(struct device *dev)
 
 	now = ktime_get();
 	diff = ktime_to_ms(ktime_sub(now, qpt->hw_read_ts));
-	if (diff > qpt->data_update_sampling) {
+	if (diff > qpt_update_interval_ms) {
 		list_for_each_entry(qpt_dev, &qpt->qpt_dev_head,
 					qpt_node)
 			qpt_dev->pavg = 0;

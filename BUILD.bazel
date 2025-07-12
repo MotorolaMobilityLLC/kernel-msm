@@ -23,6 +23,7 @@ load(
     "define_canoe_tuivm",
 )
 load(":kleaf-scripts/targets/canoe_vms.bzl", "define_canoe_vms")
+load(":kleaf-scripts/targets/lahaina.bzl", "define_lahaina")
 load(
     ":kleaf-scripts/targets/sun.bzl",
     "define_sun",
@@ -31,6 +32,7 @@ load(
 )
 load(":kleaf-scripts/targets/sun_vms.bzl", "define_sun_vms")
 load(":kleaf-scripts/targets/vienna.bzl", "define_vienna")
+load(":kleaf-scripts/targets/x1p42100.bzl", "define_x1p42100")
 
 exports_files(["android/abi_gki_aarch64_qcom"])
 
@@ -153,7 +155,8 @@ ddk_uapi_headers(
     name = "msm_uapi_headers",
     srcs = glob(["include/uapi/**/*.h"]),
     out = "msm_uapi_headers.tar.gz",
-    kernel_build = "//common:kernel_aarch64",
+    kernel_build = ":msm_kernel_build",
+    visibility = ["//visibility:public"],
 )
 
 ddk_uapi_headers_cc_library(
@@ -231,6 +234,7 @@ filegroup(
         "//common:drivers/usb/typec/ucsi/ucsi.h",
         "//common:fs/proc/internal.h",
         "//common:kernel/locking/mutex.h",
+        "//common:kernel/power/power.h",
         "//common:kernel/printk/printk_ringbuffer.h",
         "//common:kernel/rcu/rcu.h",
         "//common:kernel/sched/cpudeadline.h",
@@ -243,6 +247,7 @@ filegroup(
         "//common:kernel/time/tick-sched.h",
         "//common:kernel/time/timekeeping.h",
         "//common:kernel/workqueue_internal.h",
+        "//common:mm/cma.h",
         "//common:mm/internal.h",
         "//common:mm/slab.h",
         "//common:mm/vma.h",
@@ -254,6 +259,33 @@ filegroup(
         "//common:sound/usb/usbaudio.h",
     ],
     visibility = ["//visibility:public"],
+)
+
+label_flag(
+    name = "msm_kernel_build",
+    build_setting_default = "//common:kernel_aarch64",
+    visibility = [
+        "//private/devices/google/aarch64/qcom:__subpackages__",
+        "//private/google-modules/qcom:__subpackages__",
+    ],
+)
+
+label_flag(
+    name = "msm_kernel_build_gki_artifacts",
+    build_setting_default = "//common:kernel_aarch64_gki_artifacts",
+    visibility = [
+        "//private/devices/google/aarch64/qcom:__subpackages__",
+        "//private/google-modules/qcom:__subpackages__",
+    ],
+)
+
+label_flag(
+    name = "msm_kernel_build_images",
+    build_setting_default = "//common:kernel_aarch64_images",
+    visibility = [
+        "//private/devices/google/aarch64/qcom:__subpackages__",
+        "//private/google-modules/qcom:__subpackages__",
+    ],
 )
 
 define_sun()
@@ -279,3 +311,9 @@ define_art()
 #define_art_oemvm()
 
 #define_art_vms()
+
+#define_vienna()
+
+#define_lahaina()
+
+#define_x1p42100()

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/clk.h>
@@ -22,6 +22,7 @@
 #include <linux/msm_gpi.h>
 #include <linux/spi/spi.h>
 #include <linux/spinlock.h>
+#include <linux/suspend.h>
 #include <linux/pinctrl/consumer.h>
 
 #define SPI_NUM_CHIPSELECT	(4)
@@ -102,9 +103,6 @@
 #define GSI_CPHA		(BIT(4))
 #define GSI_CPOL		(BIT(5))
 
-#define MAX_TX_SG		(3)
-#define NUM_SPI_XFER		(8)
-
 /* SPI sampling registers */
 #define SE_GENI_CGC_CTRL	(0x28)
 #define SE_GENI_CFG_REG108	(0x2B0)
@@ -113,6 +111,7 @@
 #define RX_IO_POS_FF_EN_SEL_SHFT	4
 #define RX_IO_EN2CORE_EN_DELAY_SHFT	8
 #define RX_SI_EN2IO_DELAY_SHFT 12
+#define SW_CTRL_RX_SI_EN2IO_DELAY	31
 
 #define PINCTRL_DEFAULT "default"
 #define PINCTRL_ACTIVE  "active"
@@ -121,6 +120,15 @@
 #define DATA_BYTES_PER_LINE	(32)
 #define MAX_IPC_NAME_BUF	(36)
 #define SPI_DATA_DUMP_SIZE	(16)
+
+#define TX_SPLIT_ADDITIONAL_TRE	(2)
+#define MAX_TX_SG		(3 + TX_SPLIT_ADDITIONAL_TRE)
+#define NUM_SPI_XFER		(8 + TX_SPLIT_ADDITIONAL_TRE)
+#define MAX_TX_DMA_TRE		(1 + TX_SPLIT_ADDITIONAL_TRE)
+#define SPI_DMA_ADDR_ALIGN_BYTE	(QUP_DMA_ADDR_ALIGN_BYTE)
+#define SPI_SPLIT_DMA_TRE_SIZE	(QUP_SPLIT_DMA_TRE_SIZE)
+#define SPI_DMA_BUF_SIZE_MAX	(64 * 1024)
+#define SPI_PREALLOC_BUF_SIZE	(SPI_DMA_BUF_SIZE_MAX + SPI_DMA_ADDR_ALIGN_BYTE)
 
 #define	SPI_SUPPORTED_MODES	(SPI_CPOL | SPI_CPHA | SPI_LOOP | SPI_CS_HIGH)
 
@@ -138,6 +146,8 @@
 #define	QSPI_QUAD_DDR		BIT(8)
 
 #define QSPI_DUMMY_CLK_CNT	0x8
+
+#define SPI_PIPELINING_SUPPORT_FW_VER	0x0A
 
 #define SPI_LOG_DBG(log_ctx, print, dev, x...) do { \
 GENI_SE_DBG(log_ctx, print, dev, x); \
@@ -184,7 +194,7 @@ struct spi_geni_gsi {
 	struct msm_gpi_tre unlock_t;
 	struct msm_gpi_tre config0_tre;
 	struct msm_gpi_tre go_tre;
-	struct msm_gpi_tre tx_dma_tre;
+	struct msm_gpi_tre tx_dma_tre[MAX_TX_DMA_TRE];
 	struct msm_gpi_tre rx_dma_tre;
 	struct scatterlist tx_sg[MAX_TX_SG];
 	struct scatterlist rx_sg;
@@ -197,8 +207,28 @@ struct spi_geni_gsi {
 	struct gsi_desc_cb desc_cb;
 };
 
+/**
+ * struct spi_split_dma_tre - holds information to split single tre into multiple tres
+ * @split_tx: boolean to indicate if the tx tre should be split
+ * @last_tx_dma_len: hold length of last tx tre
+ * @aligned_tx_buf: pointer to aligned address of tx buf
+ * @aligned_tx_buf_orig: pointer to allocated address of tx buf
+ * @aligned_tx_dma_buf: pointer to dma address of aligned_tx_buf
+ * @aligned_tx_dma_buf_orig: pointer to dma address of aligned_tx_buf_orig
+ *
+ */
+struct spi_split_dma_tre {
+	bool split_tx;
+	u32 last_tx_dma_len;
+	void *aligned_tx_buf;
+	void *aligned_tx_buf_orig;
+	dma_addr_t aligned_tx_dma_buf;
+	dma_addr_t aligned_tx_dma_buf_orig;
+};
+
 struct spi_geni_master {
 	struct geni_se spi_rsc;
+	struct geni_se_ver_info ver_info;
 	struct clk *m_ahb_clk;
 	struct clk *s_ahb_clk;
 	struct pinctrl *geni_pinctrl;
@@ -259,6 +289,9 @@ struct spi_geni_master {
 	int max_data_dump_size;
 	unsigned int proto;
 	bool qspi_ddr_support;
+	struct spi_split_dma_tre split_tx_dma_tre;
+	u32 geni_init_cfg_revision;
+	bool is_deep_sleep; /* For deep sleep restore the config similar to the probe. */
 };
 
 /**
@@ -408,6 +441,21 @@ static void __spi_dump_ipc(struct spi_geni_master *mas, char *prefix,
 		  offset + len, total, buf);
 
 	SPI_LOG_DBG(mas->ipc_log_tx_rx, false, mas->dev, "%s : %s\n", __func__, data);
+}
+
+/**
+ * spi_geni_enable_loopback: enable spi loopback mode
+ * @mas: Pointer to main spi_geni_master structure
+ *
+ * Return: none
+ */
+static void spi_geni_enable_loopback(struct spi_geni_master *mas)
+{
+	u32 cfg_reg108;
+
+	cfg_reg108 = geni_read_reg(mas->base, SE_GENI_CFG_REG108);
+	cfg_reg108 |= 1 << SW_CTRL_RX_SI_EN2IO_DELAY;
+	geni_write_reg(cfg_reg108, mas->base, SE_GENI_CFG_REG108);
 }
 
 /**
@@ -746,8 +794,20 @@ static int setup_fifo_params(struct spi_device *spi_slv, struct spi_controller *
 	cpol &= ~CPOL;
 	cpha &= ~CPHA;
 
-	if (mode & SPI_LOOP)
+	if (mode & SPI_LOOP) {
 		loopback_cfg |= LOOPBACK_ENABLE;
+		/*
+		 * For QUP HW 4.3.0 version [major = 4, minor = 3],
+		 * internal loopback will not work for spi protocol.
+		 * It's due to pipeline changes happened in HW.
+		 * So the data will not pass through the pipeline stages
+		 * between the CORE and IO Macro.
+		 * To make it working for loopback tests write enable to
+		 * GENI_CFG_REG108[SW_CTRL_RX_SI_EN2IO_DELAY]=1
+		 */
+		if (mas->geni_init_cfg_revision == SPI_PIPELINING_SUPPORT_FW_VER)
+			spi_geni_enable_loopback(mas);
+	}
 
 	if (mode & SPI_CPOL)
 		cpol |= CPOL;
@@ -887,18 +947,20 @@ static struct msm_gpi_tre *setup_config0_tre(struct spi_transfer *xfer,
 		}
 	}
 
-	c0_tre->dword[0] = MSM_GPI_SPI_CONFIG0_TRE_DWORD0(pack, flags, word_len,
-							  dummy_clk_cnt);
-	c0_tre->dword[1] = MSM_GPI_SPI_CONFIG0_TRE_DWORD1(0, cs_clk_delay,
-							inter_words_delay);
+	c0_tre->dword[0] = MSM_GPI_SPI_CONFIG0_TRE_DWORD0(pack, flags, word_len, dummy_clk_cnt);
+	c0_tre->dword[1] = MSM_GPI_SPI_CONFIG0_TRE_DWORD1(0, cs_clk_delay, inter_words_delay);
 	c0_tre->dword[2] = MSM_GPI_SPI_CONFIG0_TRE_DWORD2(idx, div);
 	c0_tre->dword[3] = MSM_GPI_SPI_CONFIG0_TRE_DWORD3(0, 0, 0, 0, 1);
 	SPI_LOG_DBG(mas->ipc, false, mas->dev,
-		"%s: flags 0x%x word %d pack %d freq %d idx %d div %d\n",
-		__func__, flags, word_len, pack, mas->cur_speed_hz, idx, div);
+		    "config0_tre: flags 0x%x word %d pack %d freq %d idx %d div %d\n",
+		    flags, word_len, pack, mas->cur_speed_hz, idx, div);
 	SPI_LOG_DBG(mas->ipc, false, mas->dev,
-		"%s: cs_clk_delay %d inter_words_delay %d dummy_clk_cnt %d\n", __func__,
-				 cs_clk_delay, inter_words_delay, dummy_clk_cnt);
+		    "config0_tre: cs_clk_delay %d inter_words_delay %d dummy_clk_cnt %d\n",
+		    cs_clk_delay, inter_words_delay, dummy_clk_cnt);
+	SPI_LOG_DBG(mas->ipc, false, mas->dev,
+		    "config0_tre: dword[0]:0x%x dword[1]:0x%x dword[2]:0x%x dword[3]:0x%x\n",
+		    c0_tre->dword[0], c0_tre->dword[1], c0_tre->dword[2], c0_tre->dword[3]);
+
 	return c0_tre;
 }
 
@@ -914,7 +976,10 @@ static struct msm_gpi_tre *setup_go_tre(int cmd, int cs, int rx_len, int flags,
 	if (IS_ERR_OR_NULL(go_tre))
 		return go_tre;
 
-	go_tre->dword[0] = MSM_GPI_SPI_GO_TRE_DWORD0(flags, cs, cmd);
+	if (mas->proto == GENI_SE_QSPI)
+		go_tre->dword[0] = MSM_GPI_QSPI_GO_TRE_DWORD0(flags, cs, cmd);
+	else
+		go_tre->dword[0] = MSM_GPI_SPI_GO_TRE_DWORD0(flags, cs, cmd);
 	go_tre->dword[1] = MSM_GPI_SPI_GO_TRE_DWORD1;
 	go_tre->dword[2] = MSM_GPI_SPI_GO_TRE_DWORD2(rx_len);
 	if (cmd == SPI_RX_ONLY) {
@@ -928,26 +993,46 @@ static struct msm_gpi_tre *setup_go_tre(int cmd, int cs, int rx_len, int flags,
 	}
 	if (cmd & SPI_RX_ONLY)
 		link_rx = 1;
-	go_tre->dword[3] = MSM_GPI_SPI_GO_TRE_DWORD3(link_rx, 0, eot, eob,
-								chain);
+	go_tre->dword[3] = MSM_GPI_SPI_GO_TRE_DWORD3(link_rx, 0, eot, eob, chain);
 	SPI_LOG_DBG(mas->ipc, false, mas->dev,
-	"%s: rx len %d flags 0x%x cs %d cmd %d eot %d eob %d chain %d\n",
-		__func__, rx_len, flags, cs, cmd, eot, eob, chain);
+		    "go_tre: rx len %d flags 0x%x cs %d cmd %d eot %d eob %d chain %d\n",
+		    rx_len, flags, cs, cmd, eot, eob, chain);
+	SPI_LOG_DBG(mas->ipc, false, mas->dev,
+		    "go_tre: dword[0]:0x%x dword[1]:0x%x dword[2]:0x%x dword[3]:0x%x\n",
+		    go_tre->dword[0], go_tre->dword[1], go_tre->dword[2], go_tre->dword[3]);
+
 	return go_tre;
 }
 
-static struct msm_gpi_tre *setup_dma_tre(struct msm_gpi_tre *tre,
-					dma_addr_t buf, u32 len,
-					struct spi_geni_master *mas,
-					bool is_tx)
+static struct msm_gpi_tre *setup_dma_tre(struct msm_gpi_tre *tre, struct spi_transfer *xfer,
+					 dma_addr_t dma_buf, const u8 *buf, unsigned int len,
+					 struct spi_geni_master *mas, bool is_tx,
+					 struct msm_tre_flags flags)
 {
 	if (IS_ERR_OR_NULL(tre))
 		return tre;
 
-	tre->dword[0] = MSM_GPI_DMA_W_BUFFER_TRE_DWORD0(buf);
-	tre->dword[1] = MSM_GPI_DMA_W_BUFFER_TRE_DWORD1(buf);
-	tre->dword[2] = MSM_GPI_DMA_W_BUFFER_TRE_DWORD2(len);
-	tre->dword[3] = MSM_GPI_DMA_W_BUFFER_TRE_DWORD3(0, 0, is_tx, 0, 0);
+	if (len <= IMMEDIATE_DMA_LEN && is_tx) {
+		tre->dword[0] = 0;
+		tre->dword[1] = 0;
+		memcpy((u8 *)&tre->dword[0], (u8 *)buf, len);
+		tre->dword[2] = MSM_GPI_DMA_IMMEDIATE_TRE_DWORD2(len);
+		tre->dword[3] = MSM_GPI_DMA_IMMEDIATE_TRE_DWORD3(flags.link_rx, flags.bei,
+								 flags.ieot, flags.ieob,
+								 flags.chain);
+	} else {
+		tre->dword[0] = MSM_GPI_DMA_W_BUFFER_TRE_DWORD0(dma_buf);
+		tre->dword[1] = MSM_GPI_DMA_W_BUFFER_TRE_DWORD1(dma_buf);
+		tre->dword[2] = MSM_GPI_DMA_W_BUFFER_TRE_DWORD2(len);
+		tre->dword[3] = MSM_GPI_DMA_W_BUFFER_TRE_DWORD3(flags.link_rx, flags.bei,
+								flags.ieot, flags.ieob,
+								flags.chain);
+	}
+
+	SPI_LOG_DBG(mas->ipc, false, mas->dev,
+		    "dma_tre: dword[0]:0x%x dword[1]:0x%x dword[2]:0x%x dword[3]:0x%x\n",
+		    tre->dword[0], tre->dword[1], tre->dword[2], tre->dword[3]);
+
 	return tre;
 }
 
@@ -1037,16 +1122,14 @@ static void spi_gsi_rx_callback(void *cb)
 			return;
 		}
 		if (cb_param->length == xfer->len) {
-			SPI_LOG_DBG(mas->ipc, false, mas->dev,
-			"%s\n", __func__);
-
+			SPI_LOG_DBG(mas->ipc, false, mas->dev, "GSI Rx Callback for %d bytes\n",
+				    xfer->len);
 			spi_dump_ipc(mas, "GSI Rx", (char *)xfer->rx_buf, xfer->len);
-
 			complete(&mas->rx_cb);
 		} else {
 			SPI_LOG_ERR(mas->ipc, true, mas->dev,
-			"%s: Length mismatch. Expected %d Callback %d\n",
-			__func__, xfer->len, cb_param->length);
+				    "GSI Rx Callback: Length mismatch. Expected %d Callback %d\n",
+				    xfer->len, cb_param->length);
 		}
 	}
 }
@@ -1058,6 +1141,7 @@ static void spi_gsi_tx_callback(void *cb)
 	struct spi_controller *spi;
 	struct spi_transfer *xfer;
 	struct spi_geni_master *mas;
+	u32 xfer_len;
 
 	if (!(cb_param && cb_param->userdata)) {
 		pr_err("%s: Invalid tx_cb buffer\n", __func__);
@@ -1078,7 +1162,7 @@ static void spi_gsi_tx_callback(void *cb)
 	 */
 	if (!xfer) {
 		SPI_LOG_DBG(mas->ipc, false, mas->dev,
-		"Lock/unlock IEOB received %s\n", __func__);
+			    "GSI Tx Callback: Lock/unlock IEOB received\n");
 		complete(&mas->tx_cb);
 		return;
 	}
@@ -1086,19 +1170,24 @@ static void spi_gsi_tx_callback(void *cb)
 	if (xfer->tx_buf) {
 		if (cb_param->status == MSM_GPI_TCE_UNEXP_ERR) {
 			SPI_LOG_ERR(mas->ipc, true, mas->dev,
-			"%s: Unexpected GSI CB error\n", __func__);
+				    "GSI Tx Callback: Unexpected GSI CB error\n");
 			return;
 		}
-		if (cb_param->length == xfer->len) {
-			SPI_LOG_DBG(mas->ipc, false, mas->dev,
-			"%s\n", __func__);
 
+		if (mas->split_tx_dma_tre.split_tx && mas->split_tx_dma_tre.last_tx_dma_len)
+			xfer_len = mas->split_tx_dma_tre.last_tx_dma_len;
+		else
+			xfer_len = xfer->len;
+
+		if (cb_param->length == xfer_len) {
+			SPI_LOG_DBG(mas->ipc, false, mas->dev, "GSI Tx Callback for %d bytes\n",
+				    xfer_len);
 			spi_dump_ipc(mas, "GSI Tx", (char *)xfer->tx_buf, xfer->len);
 			complete(&mas->tx_cb);
 		} else {
 			SPI_LOG_ERR(mas->ipc, true, mas->dev,
-			"%s: Length mismatch. Expected %d Callback %d\n",
-			__func__, xfer->len, cb_param->length);
+				    "GSI Tx Callback: Length mismatch. Expected %d Callback %d\n",
+				    xfer_len, cb_param->length);
 		}
 	}
 }
@@ -1297,6 +1386,32 @@ static int qspi_gsi_xfer_prepare(struct spi_transfer *xfer, struct spi_geni_mast
 }
 
 /**
+ * spi_split_xfer_tx_nent_update()- update number of spi tx entries
+ * @tx_len: length of tx transfer
+ * @tx_nent: pointer to number of tx entries
+ *
+ * Return: none
+ */
+static void spi_split_xfer_tx_nent_update(u32 tx_len, int *tx_nent)
+{
+	u32 rem;
+
+	while (tx_len) {
+		if (tx_len > SPI_SPLIT_DMA_TRE_SIZE) {
+			rem = tx_len % SPI_SPLIT_DMA_TRE_SIZE;
+			*tx_nent += 1;
+		} else if (tx_len > IMMEDIATE_DMA_LEN) {
+			rem = tx_len % IMMEDIATE_DMA_LEN;
+			*tx_nent += 1;
+		} else {
+			rem = 0;
+			*tx_nent += 1;
+		}
+		tx_len = rem;
+	}
+}
+
+/**
  * spi_xfer_cmd_update() - Update spi transfer command
  * @xfer: pointer to spi transfer
  * @mas: pointer to spi_geni_master
@@ -1316,12 +1431,22 @@ static void spi_xfer_cmd_update(struct spi_transfer *xfer, struct spi_geni_maste
 		else
 			*cmd = SPI_TX_RX;
 
-		*tx_nent += 2;
+		*tx_nent += 1;
 		*rx_nent += 1;
+
+		if (mas->split_tx_dma_tre.split_tx && (xfer->len % SPI_SPLIT_DMA_TRE_SIZE))
+			spi_split_xfer_tx_nent_update(xfer->len, tx_nent);
+		else
+			*tx_nent += 1;
 	} else if (xfer->tx_buf) {
 		*cmd = SPI_TX_ONLY;
-		*tx_nent += 2;
+		*tx_nent += 1;
 		*rx_len = 0;
+
+		if (mas->split_tx_dma_tre.split_tx && (xfer->len % SPI_SPLIT_DMA_TRE_SIZE))
+			spi_split_xfer_tx_nent_update(xfer->len, tx_nent);
+		else
+			*tx_nent += 1;
 	} else if (xfer->rx_buf) {
 		*cmd = SPI_RX_ONLY;
 		*tx_nent += 1;
@@ -1343,9 +1468,16 @@ static int spi_gsi_rx_xfer(struct spi_transfer *xfer, struct spi_geni_master *ma
 			   struct scatterlist *xfer_rx_sg, int rx_nent, unsigned long flags)
 {
 	struct msm_gpi_tre *rx_tre = NULL;
+	struct msm_tre_flags tre_flags;
+
+	tre_flags.link_rx = false;
+	tre_flags.bei = false;
+	tre_flags.ieot = false;
+	tre_flags.ieob = false;
+	tre_flags.chain = false;
 
 	rx_tre = &mas->gsi[mas->num_xfers].rx_dma_tre;
-	rx_tre = setup_dma_tre(rx_tre, xfer->rx_dma, xfer->len, mas, 0);
+	rx_tre = setup_dma_tre(rx_tre, xfer, xfer->rx_dma, NULL, xfer->len, mas, false, tre_flags);
 	if (IS_ERR_OR_NULL(rx_tre)) {
 		dev_err(mas->dev, "Err setting up rx tre\n");
 		return PTR_ERR(rx_tre);
@@ -1372,6 +1504,146 @@ static int spi_gsi_rx_xfer(struct spi_transfer *xfer, struct spi_geni_master *ma
 }
 
 /**
+ * spi_geni_free_aligned_dma_buffers() - deallocates the dma buffers
+ * @mas: pointer to spi_geni_master
+ *
+ * Return: none
+ */
+static void spi_geni_free_aligned_dma_buffers(struct spi_geni_master *mas)
+{
+	if (mas->split_tx_dma_tre.aligned_tx_buf_orig) {
+		geni_se_common_iommu_free_buf(mas->wrapper_dev,
+					      &mas->split_tx_dma_tre.aligned_tx_dma_buf_orig,
+					      mas->split_tx_dma_tre.aligned_tx_buf_orig,
+					      SPI_PREALLOC_BUF_SIZE);
+		mas->split_tx_dma_tre.aligned_tx_buf = NULL;
+		mas->split_tx_dma_tre.aligned_tx_buf_orig = NULL;
+	}
+}
+
+/**
+ * spi_geni_alloc_aligned_dma_buffers() - allocates and aligns dma buffers
+ * @mas: pointer to spi_geni_master
+ *
+ * Return: none
+ */
+static void spi_geni_alloc_aligned_dma_buffers(struct spi_geni_master *mas)
+{
+	if (mas->split_tx_dma_tre.aligned_tx_buf_orig)
+		return;
+
+	mas->split_tx_dma_tre.aligned_tx_buf =
+		geni_se_common_iommu_alloc_buf(mas->wrapper_dev,
+					       &mas->split_tx_dma_tre.aligned_tx_dma_buf,
+					       SPI_PREALLOC_BUF_SIZE);
+	if (IS_ERR_OR_NULL(mas->split_tx_dma_tre.aligned_tx_buf)) {
+		mas->split_tx_dma_tre.aligned_tx_buf_orig = NULL;
+		SPI_LOG_ERR(mas->ipc, false, mas->dev, "Tx DMA buffer allocation failed\n");
+		return;
+	}
+
+	mas->split_tx_dma_tre.aligned_tx_buf_orig = mas->split_tx_dma_tre.aligned_tx_buf;
+	mas->split_tx_dma_tre.aligned_tx_dma_buf_orig = mas->split_tx_dma_tre.aligned_tx_dma_buf;
+
+	/* Ensure DMA buffer address is aligned to SPI_DMA_ADDR_ALIGN_BYTE bytes */
+	if (!IS_ALIGNED(mas->split_tx_dma_tre.aligned_tx_dma_buf, SPI_DMA_ADDR_ALIGN_BYTE)) {
+		mas->split_tx_dma_tre.aligned_tx_dma_buf =
+			(dma_addr_t)ALIGN((uintptr_t)mas->split_tx_dma_tre.aligned_tx_dma_buf,
+			 SPI_DMA_ADDR_ALIGN_BYTE);
+		mas->split_tx_dma_tre.aligned_tx_buf =
+			(void *)ALIGN((uintptr_t)mas->split_tx_dma_tre.aligned_tx_buf,
+			 SPI_DMA_ADDR_ALIGN_BYTE);
+	}
+
+	SPI_LOG_DBG(mas->ipc, false, mas->dev, "SPI aligned tx_buf addr:0x%p, dma addr:0x%p\n",
+		    mas->split_tx_dma_tre.aligned_tx_buf,
+		    (void *)mas->split_tx_dma_tre.aligned_tx_dma_buf);
+}
+
+/**
+ * spi_geni_gsi_split_tx_xfer() - splits tx transfer into multiple tre
+ * @xfer: pointer to spi transfer
+ * @mas: pointer to spi_geni_master
+ * @xfer_tx_sg: pointer to tx scatter gather list
+ *
+ * Return: 0 on success, or a negative error code upon failure.
+ */
+static int spi_geni_gsi_split_tx_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas,
+				      struct scatterlist *xfer_tx_sg)
+{
+	struct msm_gpi_tre *tx_tre = NULL;
+	u32 len = 0, rem = 0, offset = 0, idx = 0;
+	struct msm_tre_flags tre_flags;
+	bool aligned;
+
+	tre_flags.link_rx = false;
+	tre_flags.bei = false;
+	tre_flags.ieot = true;
+	tre_flags.ieob = false;
+	tre_flags.chain = false;
+
+	len = xfer->len;
+	while (len) {
+		aligned = true;
+		if (len > SPI_SPLIT_DMA_TRE_SIZE) {
+			rem = len % SPI_SPLIT_DMA_TRE_SIZE;
+			len = len - rem;
+			tre_flags.ieot = false;
+			tre_flags.chain = true;
+
+			if (!IS_ALIGNED(xfer->tx_dma, SPI_DMA_ADDR_ALIGN_BYTE)) {
+				if (len > SPI_DMA_BUF_SIZE_MAX)
+					return -EINVAL;
+				spi_geni_alloc_aligned_dma_buffers(mas);
+				if (!mas->split_tx_dma_tre.aligned_tx_buf_orig)
+					return -ENOMEM;
+				SPI_LOG_DBG(mas->ipc, false, mas->dev,
+					    "Using aligned address to tx first %d bytes\n", len);
+				memcpy(mas->split_tx_dma_tre.aligned_tx_buf, xfer->tx_buf, len);
+				aligned = false;
+			}
+		} else if (len > IMMEDIATE_DMA_LEN) {
+			rem = len % IMMEDIATE_DMA_LEN;
+			len = len - rem;
+			tre_flags.ieot = false;
+			tre_flags.chain = true;
+		} else {
+			rem = 0;
+			/*
+			 * Enable interrupt only for last Tx DMA TRE by using ieot and
+			 * chain bit flags, also store length of last Tx DMA packet
+			 * being sent in immediate DMA Mode to validate in gsi tx callback
+			 */
+			tre_flags.ieot = true;
+			tre_flags.chain = false;
+			mas->split_tx_dma_tre.last_tx_dma_len = len;
+		}
+
+		tx_tre = &mas->gsi[mas->num_xfers].tx_dma_tre[idx++];
+		if (aligned) {
+			tx_tre = setup_dma_tre(tx_tre, xfer, xfer->tx_dma, xfer->tx_buf + offset,
+					       len, mas, true, tre_flags);
+		} else {
+			tx_tre = setup_dma_tre(tx_tre, xfer,
+					       mas->split_tx_dma_tre.aligned_tx_dma_buf,
+					       mas->split_tx_dma_tre.aligned_tx_buf,
+					       len, mas, true, tre_flags);
+		}
+		if (IS_ERR_OR_NULL(tx_tre)) {
+			dev_err(mas->dev, "Err setting up split tx tre\n");
+			return PTR_ERR(tx_tre);
+		}
+
+		sg_set_buf(xfer_tx_sg++, tx_tre, sizeof(*tx_tre));
+		if (tre_flags.chain)
+			offset += len;
+		len = rem;
+	}
+
+	return 0;
+}
+
+/**
  * spi_gsi_tx_xfer() - SPI GSI Tx transfer
  * @xfer: pointer to spi transfer
  * @mas: pointer to spi_geni_master
@@ -1383,18 +1655,35 @@ static int spi_gsi_tx_xfer(struct spi_transfer *xfer, struct spi_geni_master *ma
 			   struct scatterlist *xfer_tx_sg)
 {
 	struct msm_gpi_tre *tx_tre = NULL;
+	int ret = 0;
+	struct msm_tre_flags tre_flags;
 
-	tx_tre = &mas->gsi[mas->num_xfers].tx_dma_tre;
-	tx_tre = setup_dma_tre(tx_tre, xfer->tx_dma, xfer->len, mas, 1);
-	if (IS_ERR_OR_NULL(tx_tre)) {
-		dev_err(mas->dev, "Err setting up tx tre\n");
-		return PTR_ERR(tx_tre);
+	tre_flags.link_rx = false;
+	tre_flags.bei = false;
+	tre_flags.ieot = true;
+	tre_flags.ieob = false;
+	tre_flags.chain = false;
+
+	if (mas->split_tx_dma_tre.split_tx && (xfer->len % SPI_SPLIT_DMA_TRE_SIZE)) {
+		ret = spi_geni_gsi_split_tx_xfer(xfer, mas, xfer_tx_sg);
+		if (ret)
+			return ret;
+	} else {
+		mas->split_tx_dma_tre.last_tx_dma_len = 0;
+		tx_tre = &mas->gsi[mas->num_xfers].tx_dma_tre[0];
+		tx_tre = setup_dma_tre(tx_tre, xfer, xfer->tx_dma, xfer->tx_buf,
+				       xfer->len, mas, true, tre_flags);
+		if (IS_ERR_OR_NULL(tx_tre)) {
+			dev_err(mas->dev, "Err setting up tx tre\n");
+			return PTR_ERR(tx_tre);
+		}
+		sg_set_buf(xfer_tx_sg++, tx_tre, sizeof(*tx_tre));
 	}
-	sg_set_buf(xfer_tx_sg++, tx_tre, sizeof(*tx_tre));
 	mas->num_tx_eot++;
 
 	return 0;
 }
+
 static int setup_gsi_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas,
 			  struct spi_device *spi_slv, struct spi_controller *spi)
 {
@@ -1783,7 +2072,7 @@ static void spi_geni_set_sampling_rate(struct spi_geni_master *mas,
 static int spi_verify_proto(struct spi_geni_master *mas)
 {
 	struct spi_controller *spi = dev_get_drvdata(mas->dev);
-	int ret;
+	int ret = 0;
 
 	if (!mas->is_le_vm) {
 		ret = geni_se_resources_on(&mas->spi_rsc);
@@ -1807,8 +2096,7 @@ static int spi_verify_proto(struct spi_geni_master *mas)
 	}
 
 	if (!mas->is_le_vm)
-		geni_se_resources_off(&mas->spi_rsc);
-
+		ret = geni_se_resources_off(&mas->spi_rsc);
 	return ret;
 }
 
@@ -1822,8 +2110,7 @@ static int spi_verify_proto(struct spi_geni_master *mas)
 static int spi_geni_mas_setup(struct spi_controller *spi)
 {
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
-	unsigned int major;
-	unsigned int minor;
+	unsigned int major, minor, step;
 	int hw_ver;
 	int ret = 0;
 
@@ -1920,6 +2207,8 @@ static int spi_geni_mas_setup(struct spi_controller *spi)
 		/* Transmit an entire FIFO worth of data per IRQ */
 		mas->tx_wm = 1;
 	}
+
+	mas->geni_init_cfg_revision = geni_read_reg(mas->base, GENI_INIT_CFG_REVISION);
 setup_ipc:
 	dev_info(mas->dev, "tx_fifo %d rx_fifo %d tx_width %d\n",
 		mas->tx_fifo_depth, mas->rx_fifo_depth,
@@ -1943,14 +2232,19 @@ setup_ipc:
 		return -ENXIO;
 	}
 
-	major = GENI_SE_VERSION_MAJOR(hw_ver);
-	minor = GENI_SE_VERSION_MINOR(hw_ver);
+	geni_se_common_get_major_minor_num(hw_ver, &major, &minor, &step);
+
+	mas->ver_info.hw_major_ver = major;
+	mas->ver_info.hw_minor_ver = minor;
+	mas->ver_info.hw_step_ver = step;
+	mas->ver_info.m_fw_ver = geni_se_common_get_m_fw(mas->base);
+	mas->ver_info.s_fw_ver = geni_se_common_get_s_fw(mas->base);
 
 	if (major == 1 && minor == 0)
 		mas->oversampling = 2;
 
-	SPI_LOG_DBG(mas->ipc, false, mas->dev, "%s:Major:%d Minor:%d os%d\n",
-		    __func__, major, minor, mas->oversampling);
+	SPI_LOG_DBG(mas->ipc, false, mas->dev, "%s:Major:%d Minor:%d os%d FW Ver: %d\n",
+		    __func__, major, minor, mas->oversampling, mas->ver_info.s_fw_ver);
 	if (mas->set_miso_sampling)
 		spi_geni_set_sampling_rate(mas, major, minor);
 
@@ -2710,6 +3004,11 @@ static int spi_get_dt_property(struct platform_device *pdev, struct spi_geni_mas
 		return -ENXIO;
 	}
 
+	if (of_property_read_bool(pdev->dev.of_node, "qcom,split-tx-dma-tre")) {
+		geni_mas->split_tx_dma_tre.split_tx = true;
+		dev_dbg(&pdev->dev, "SPI multiple Tx DMA TRE support is enabled\n");
+	}
+
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "se_phys");
 	if (!res) {
 		dev_err(&pdev->dev, "Err getting IO region\n");
@@ -2937,6 +3236,7 @@ static int spi_geni_probe(struct platform_device *pdev)
 		spi->mode_bits = SPI_SUPPORTED_MODES;
 	}
 
+	geni_mas->is_deep_sleep = false;
 	spi->bits_per_word_mask = SPI_BPW_RANGE_MASK(4, 32);
 	spi->num_chipselect = SPI_NUM_CHIPSELECT;
 	spi->prepare_transfer_hardware = spi_geni_prepare_transfer_hardware;
@@ -3022,6 +3322,9 @@ static void spi_geni_remove(struct platform_device *pdev)
 	pm_runtime_put_noidle(&pdev->dev);
 	pm_runtime_disable(&pdev->dev);
 
+	if (geni_mas->split_tx_dma_tre.split_tx)
+		spi_geni_free_aligned_dma_buffers(geni_mas);
+
 	if (geni_mas->ipc)
 		ipc_log_context_destroy(geni_mas->ipc);
 
@@ -3039,11 +3342,30 @@ static int spi_geni_gpi_pause_resume(struct spi_geni_master *geni_mas, bool is_s
 {
 	int tx_ret = 0;
 
+	/*
+	 * Perform DMA operations only for the TX channel, as the GPI driver internally handles
+	 * the RX channel. Calling for both can cause incorrect channel states due to duplicate
+	 * operations.
+	 */
 	if (geni_mas->tx) {
-		if (is_suspend)
+		if (is_suspend) {
 			tx_ret = dmaengine_pause(geni_mas->tx);
-		else
+		} else {
+			/*
+			 * For deep sleep need to restore the config similar to the probe,
+			 * hence using MSM_GPI_DEEP_SLEEP_INIT flag, in gpi_resume it wil
+			 * do similar to the probe. After this we should set this flag to
+			 * MSM_GPI_DEFAULT, means gpi probe state is restored.
+			 */
+			if (geni_mas->is_deep_sleep)
+				geni_mas->tx_event.cmd = MSM_GPI_DEEP_SLEEP_INIT;
+
 			tx_ret = dmaengine_resume(geni_mas->tx);
+			if (geni_mas->is_deep_sleep) {
+				geni_mas->tx_event.cmd = MSM_GPI_DEFAULT;
+				geni_mas->is_deep_sleep = false;
+			}
+		}
 
 		if (tx_ret) {
 			SPI_LOG_ERR(geni_mas->ipc, true, geni_mas->dev,
@@ -3099,11 +3421,11 @@ static int spi_geni_runtime_suspend(struct device *dev)
 	start_time = geni_capture_start_time(&geni_mas->spi_rsc, geni_mas->ipc_log_kpi, __func__,
 					     geni_mas->spi_kpi);
 
+	SPI_LOG_DBG(geni_mas->ipc, false, geni_mas->dev, "%s: %d\n", __func__, ret);
+
 	disable_irq(geni_mas->irq);
 	if (geni_mas->is_le_vm)
 		return spi_geni_levm_suspend_proc(geni_mas, spi, start_time);
-
-	SPI_LOG_DBG(geni_mas->ipc, false, geni_mas->dev, "%s: %d\n", __func__, ret);
 
 	if (geni_mas->gsi_mode) {
 		ret = spi_geni_gpi_pause_resume(geni_mas, true);
@@ -3308,6 +3630,13 @@ static int spi_geni_suspend(struct device *dev)
 
 	geni_capture_stop_time(&geni_mas->spi_rsc, geni_mas->ipc_log_kpi, __func__,
 			       geni_mas->spi_kpi, start_time, 0, 0);
+
+#ifdef CONFIG_DEEPSLEEP
+	if (pm_suspend_target_state == PM_SUSPEND_MEM) {
+		SPI_LOG_ERR(geni_mas->ipc, true, dev, "%s:DEEP SLEEP EXIT", __func__);
+		geni_mas->is_deep_sleep = true;
+	}
+#endif
 	return ret;
 }
 #else
