@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #define pr_fmt(fmt) "gunyah_vm_mgr_cma_mem: " fmt
@@ -256,6 +256,9 @@ static long gunyah_cma_create_mem_fd(struct gunyah_cma *cma)
 	struct inode *inode;
 	struct file *file;
 	int fd, err;
+
+	if (cma->page)
+		return -EBUSY;
 
 	flags |= O_CLOEXEC;
 	fd = get_unused_fd_flags(flags);
