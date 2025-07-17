@@ -3,6 +3,7 @@
  * Qualcomm Protection Domain mapper
  *
  * Copyright (c) 2023 Linaro Ltd.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/auxiliary_bus.h>
@@ -256,6 +257,14 @@ static const struct qcom_pdm_domain_data adsp_audio_pd = {
 	.instance_id = 74,
 	.services = {
 		"avs/audio",
+		NULL,
+	},
+};
+
+static const struct qcom_pdm_domain_data adsp_ois_pd = {
+	.domain = "msm/adsp/ois_pd",
+	.instance_id = 74,
+	.services = {
 		NULL,
 	},
 };
@@ -517,6 +526,16 @@ static const struct qcom_pdm_domain_data *sm8550_domains[] = {
 	NULL,
 };
 
+static const struct qcom_pdm_domain_data *art_domains[] = {
+	&adsp_audio_pd,
+	&adsp_ois_pd,
+	&adsp_root_pd,
+	&adsp_sensor_pd,
+	&cdsp_root_pd,
+	&mpss_root_pd_gps,
+	NULL,
+};
+
 static const struct of_device_id qcom_pdm_domains[] __maybe_unused = {
 	{ .compatible = "qcom,apq8064", .data = NULL, },
 	{ .compatible = "qcom,apq8074", .data = NULL, },
@@ -545,6 +564,7 @@ static const struct of_device_id qcom_pdm_domains[] __maybe_unused = {
 	{ .compatible = "qcom,sm8450", .data = sm8350_domains, },
 	{ .compatible = "qcom,sm8550", .data = sm8550_domains, },
 	{ .compatible = "qcom,sm8650", .data = sm8550_domains, },
+	{ .compatible = "qcom,art", .data = art_domains, },
 	{},
 };
 
@@ -662,7 +682,7 @@ static void qcom_pdm_remove(struct auxiliary_device *auxdev)
 }
 
 static const struct auxiliary_device_id qcom_pdm_table[] = {
-	{ .name = "qcom_common.pd-mapper" },
+	{ .name = "rproc_qcom_common.pd-mapper" },
 	{},
 };
 MODULE_DEVICE_TABLE(auxiliary, qcom_pdm_table);
