@@ -1221,15 +1221,17 @@ static const struct qcom_llcc_config tuna_cfg[] = {
 		.need_llcc_cfg = true,
 		.reg_offset = llcc_v6_reg_offset,
 		.edac_reg_offset = &llcc_v6_edac_reg_offset,
-	}
+	},
 };
 
-static const struct qcom_llcc_config tuna7_cfg = {
-	.sct_data = tuna7_data,
-	.size = ARRAY_SIZE(tuna7_data),
-	.need_llcc_cfg = true,
-	.reg_offset = llcc_v6_reg_offset,
-	.edac_reg_offset = &llcc_v6_edac_reg_offset,
+static const struct qcom_llcc_config tuna7_cfg[] = {
+	{
+		.sct_data = tuna7_data,
+		.size = ARRAY_SIZE(tuna7_data),
+		.need_llcc_cfg = true,
+		.reg_offset = llcc_v6_reg_offset,
+		.edac_reg_offset = &llcc_v6_edac_reg_offset,
+	},
 };
 
 static const struct qcom_llcc_config canoe_cfg[] = {
@@ -1360,6 +1362,16 @@ static const struct qcom_sct_config pineapple_cfgs = {
 static const struct qcom_sct_config sun_cfgs = {
 	.llcc_config	= sun_cfg,
 	.num_config	= ARRAY_SIZE(sun_cfg),
+};
+
+static const struct qcom_sct_config tuna_cfgs = {
+	.llcc_config	= tuna_cfg,
+	.num_config	= ARRAY_SIZE(tuna_cfg),
+};
+
+static const struct qcom_sct_config tuna7_cfgs = {
+	.llcc_config	= tuna7_cfg,
+	.num_config	= ARRAY_SIZE(tuna7_cfg),
 };
 
 static const struct qcom_sct_config canoe_cfgs = {
@@ -2293,8 +2305,8 @@ static const struct of_device_id qcom_llcc_of_match[] = {
 	{ .compatible = "qcom,x1e80100-llcc", .data = &x1e80100_cfgs },
 	{ .compatible = "qcom,pineapple-llcc", .data = &pineapple_cfgs },
 	{ .compatible = "qcom,sun-llcc", .data = &sun_cfgs },
-	{ .compatible = "qcom,tuna-llcc", .data = &tuna_cfg },
-	{ .compatible = "qcom,tuna7-llcc", .data = &tuna7_cfg },
+	{ .compatible = "qcom,tuna-llcc", .data = &tuna_cfgs },
+	{ .compatible = "qcom,tuna7-llcc", .data = &tuna7_cfgs },
 	{ .compatible = "qcom,canoe-llcc", .data = &canoe_cfgs },
 	{ .compatible = "qcom,yupik-llcc", .data = &yupik_cfgs},
 	{ .compatible = "qcom,vienna-llcc", .data = &vienna_cfgs },
