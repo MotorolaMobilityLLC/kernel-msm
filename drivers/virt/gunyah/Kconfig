@@ -238,6 +238,12 @@ config GH_VIRTIO_PCI_EDGE
 	    is Level triggered which gets auto-cleared can cause missing wakeup issues
 	    while system is entering suspend or suspended.
 
+config GH_PVMFW_MEM_RECLAIM
+	tristate "Support for reclaiming PVMFW memory post QTVM bootup"
+	depends on GUNYAH && QTVM_WITH_AVF
+	help
+	  This driver helps to reclaim the PVMFW memory once QTVM boots up.
+
 config GUNYAH_TRACE
 	tristate "Gunyah trace driver"
 	help
