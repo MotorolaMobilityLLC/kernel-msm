@@ -69,6 +69,7 @@
 
 #define UFS_QCOM_BER_TH_DEF_G1_G4	0
 #define UFS_QCOM_BER_TH_DEF_G5	3
+#define UFS_QCOM_BER_TH_DEF_G6	3
 /*
  * Default time window of PHY BER monitor in millisecond.
  * Can be overridden by MODULE CmdLine and MODULE sysfs node.
@@ -224,6 +225,7 @@ static struct ufs_qcom_ber_table ber_table[] = {
 	[UFS_HS_G3] = {UFS_QCOM_BER_MODE_G1_G4, UFS_QCOM_BER_TH_DEF_G1_G4},
 	[UFS_HS_G4] = {UFS_QCOM_BER_MODE_G1_G4, UFS_QCOM_BER_TH_DEF_G1_G4},
 	[UFS_HS_G5] = {UFS_QCOM_BER_MODE_G5, UFS_QCOM_BER_TH_DEF_G5},
+	[UFS_HS_G6] = {UFS_QCOM_BER_MODE_G6, UFS_QCOM_BER_TH_DEF_G6},
 };
 
 module_param(crash_on_ber, bool, 0644);
@@ -236,7 +238,7 @@ static const struct kernel_param_ops ber_threshold_ops = {
 
 module_param_cb(ber_threshold, &ber_threshold_ops, &ber_threshold, 0644);
 MODULE_PARM_DESC(ber_threshold, "Set UFS BER threshold, should be less than 16.\n"
-								"The default value is 3 for G5 and 0 for Non G5.");
+								"The default value is 3 for G5/G6 and 0 for Non G5.");
 
 static int ufs_qcom_ber_threshold_set(const char *val, const struct kernel_param *kp)
 {
@@ -4328,6 +4330,9 @@ static void ufs_qcom_ber_mon_init(struct ufs_hba *hba)
 		case UFS_QCOM_BER_MODE_G5:
 			host->ber_hist[m].name = "gear5";
 			break;
+		case UFS_QCOM_BER_MODE_G6:
+			host->ber_hist[m].name = "gear6";
+			break;
 		default:
 			break;
 		}
@@ -4406,8 +4411,7 @@ static bool ufs_qcom_cal_ber(struct ufs_qcom_host *host, struct ufs_qcom_ber_his
 }
 
 static bool ufs_qcom_update_ber_event(struct ufs_qcom_host *host,
-									  u32 data,
-									  enum ufs_hs_gear_tag gear)
+				      u32 data, enum ufs_hs_gear_tag gear)
 {
 	struct ufs_qcom_ber_hist *h;
 	ktime_t t_prv;
