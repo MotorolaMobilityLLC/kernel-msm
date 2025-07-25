@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
 /*
- * Copyright (c) 2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef _DT_BINDINGS_CLK_QCOM_GPU_CC_ART_H
@@ -36,7 +36,9 @@
 
 /* GPU_CC power domains */
 #define GPU_CC_CX_GDSC						0
-#define GPU_CC_MXG_GDSC						1
+#define GPU_CC_CX_SMMU_GDSC					1
+#define GPU_CC_CX_GMU_GDSC					2
+#define GPU_CC_MXG_GDSC						3
 
 /* GPU_CC resets */
 #define GPU_CC_CB_BCR						0
