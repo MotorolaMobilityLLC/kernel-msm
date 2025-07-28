@@ -311,11 +311,11 @@ define_canoe_vms()
 
 define_art()
 
-#define_art_tuivm()
+define_art_tuivm()
 
-#define_art_oemvm()
+define_art_oemvm()
 
-#define_art_vms()
+define_art_vms()
 
 #define_vienna()
 
