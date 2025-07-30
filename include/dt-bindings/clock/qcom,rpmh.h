@@ -1,13 +1,13 @@
-/* SPDX-License-Identifier: GPL-2.0 */
+/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
 /* Copyright (c) 2018, 2020 The Linux Foundation. All rights reserved. */
-
+/* Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries. */
 
 #ifndef _DT_BINDINGS_CLK_MSM_RPMH_H
 #define _DT_BINDINGS_CLK_MSM_RPMH_H
 
 /* RPMh controlled clocks */
-#define RPMH_CXO_CLK				0
 #define RPMH_CXO_CLK_A				1
+#define RPMH_CXO_CLK				0
 #define RPMH_LN_BB_CLK2				2
 #define RPMH_LN_BB_CLK2_A			3
 #define RPMH_LN_BB_CLK3				4
@@ -37,5 +37,7 @@
 #define RPMH_CXO_PAD_CLK_A			28
 #define RPMH_SLP_CLK2				29
 #define RPMH_SLP_CLK2_A				30
+#define RPMH_LN_BB_CLK4				31
+#define RPMH_LN_BB_CLK4_A			32
 
 #endif
