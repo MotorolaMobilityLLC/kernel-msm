@@ -179,6 +179,27 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/pinctrl/qcom/pinctrl-parrot",
+        out = "pinctrl-parrot.ko",
+        config = "CONFIG_PINCTRL_PARROT",
+        srcs = [
+            # do not sort
+            "drivers/pinctrl/qcom/pinctrl-parrot.c",
+            "drivers/pinctrl/qcom/pinctrl-parrot.h",
+            "drivers/pinctrl/qcom/pinctrl-msm.h",
+        ],
+        deps = [
+            # do not sort
+            "drivers/pinctrl/qcom/pinctrl-msm",
+            "drivers/firmware/qcom/qcom-scm",
+            "drivers/virt/gunyah/gh_rm_drv",
+            "drivers/virt/gunyah/gh_msgq",
+            "drivers/virt/gunyah/gh_dbl",
+            "arch/arm64/gunyah/gh_arm_drv",
+        ],
+    )
+
+    registry.register(
         name = "drivers/pinctrl/qcom/pinctrl-yupik",
         out = "pinctrl-yupik.ko",
         config = "CONFIG_PINCTRL_YUPIK",
