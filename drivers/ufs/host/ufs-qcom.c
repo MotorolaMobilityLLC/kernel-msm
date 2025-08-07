@@ -5009,9 +5009,12 @@ static void ufs_qcom_parse_limits(struct ufs_qcom_host *host)
 	if (host->hw_ver.major == 0x5 && dev_major >= 0x4 && dev_minor >= 0) {
 		host_pwr_cap->hs_rate = PA_HS_MODE_A;
 		host_pwr_cap->phy_submode = UFS_QCOM_PHY_SUBMODE_G5;
-	} else if (host->hw_ver.major >= 0x6 && dev_major >= 0x4 && dev_minor >= 0) {
+	} else if (host->hw_ver.major >= 0x6 && dev_major == 0x4 && dev_minor >= 0) {
 		host_pwr_cap->hs_rate = PA_HS_MODE_B;
 		host_pwr_cap->phy_submode = UFS_QCOM_PHY_SUBMODE_G5;
+	} else if (host->hw_ver.major >= 0x7 && dev_major >= 0x5 && dev_minor >= 0) {
+		host_pwr_cap->hs_rate = PA_HS_MODE_B;
+		host_pwr_cap->phy_submode = UFS_QCOM_PHY_SUBMODE_G6;
 	}
 
 	if (!np) {
