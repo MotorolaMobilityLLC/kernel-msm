@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef _GUNYAH_VM_MGR_PRIV_H
@@ -16,10 +16,12 @@
 #include <linux/rwsem.h>
 #include <linux/set_memory.h>
 #include <linux/wait.h>
+#include <linux/swap.h>
 
 #include <uapi/linux/gunyah.h>
 
 #include "rsc_mgr.h"
+#include "mm/swap.h"
 
 struct gunyah_vm_parcel {
 	u64 start, pages;
