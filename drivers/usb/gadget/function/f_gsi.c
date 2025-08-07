@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2015-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/module.h>
@@ -178,7 +178,7 @@ static int gsi_wakeup_host(struct f_gsi *gsi)
 
 static void gsi_rw_timer_func(struct timer_list *t)
 {
-	struct f_gsi *gsi = from_timer(gsi, t, gsi_rw_timer);
+	struct f_gsi *gsi = timer_container_of(gsi, t, gsi_rw_timer);
 
 	if (!atomic_read(&gsi->connected)) {
 		log_event_dbg("%s: gsi not connected.. bail-out\n", __func__);

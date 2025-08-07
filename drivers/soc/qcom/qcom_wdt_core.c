@@ -535,7 +535,7 @@ static void qcom_wdt_ping_other_cpus(struct msm_watchdog_data *wdog_dd)
 static void qcom_wdt_pet_task_wakeup(struct timer_list *t)
 {
 	struct msm_watchdog_data *wdog_dd =
-		from_timer(wdog_dd, t, pet_timer);
+		timer_container_of(wdog_dd, t, pet_timer);
 	wdog_dd->timer_expired = true;
 	wdog_dd->timer_fired = sched_clock();
 	wake_up(&wdog_dd->pet_complete);
@@ -543,7 +543,7 @@ static void qcom_wdt_pet_task_wakeup(struct timer_list *t)
 static void qcom_wdt_user_pet_bite(struct timer_list *t)
 {
 	struct msm_watchdog_data *wdog_dd =
-		from_timer(wdog_dd, t, user_pet_timer);
+		timer_container_of(wdog_dd, t, user_pet_timer);
 	if (!wdog_dd->user_pet_complete) {
 		dev_info(wdog_dd->dev, "QCOM Apps Watchdog user pet timeout!\n");
 		qcom_wdt_trigger_bite();

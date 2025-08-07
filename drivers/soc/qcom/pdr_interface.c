@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2020 The Linux Foundation. All rights reserved.
- * Copyright (c) 2021,2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/cleanup.h>
@@ -275,7 +275,7 @@ static int pdr_send_indack_msg(struct pdr_handle *pdr, struct pdr_service *pds,
 
 static void ind_notif_timeout_handler(struct timer_list *t)
 {
-	struct pdr_list_node *ind = from_timer(ind, t, timer);
+	struct pdr_list_node *ind = timer_container_of(ind, t, timer);
 	struct pdr_service *pds = ind->pds;
 
 	if (IS_ENABLED(CONFIG_QCOM_PANIC_ON_PDR_NOTIF_TIMEOUT) &&

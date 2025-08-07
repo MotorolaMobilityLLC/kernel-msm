@@ -4301,7 +4301,7 @@ static int q2spi_sleep_config(struct q2spi_geni *q2spi, struct platform_device *
  */
 void q2spi_client_sleep_timeout_handler(struct timer_list *t)
 {
-	struct q2spi_geni *q2spi = from_timer(q2spi, t, slave_sleep_timer);
+	struct q2spi_geni *q2spi = timer_container_of(q2spi, t, slave_sleep_timer);
 
 	Q2SPI_DBG_1(q2spi, "%s: PID=%d\n", __func__, current->pid);
 	if (q2spi_sys_restart || q2spi->port_release) {

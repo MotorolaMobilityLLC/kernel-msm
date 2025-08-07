@@ -495,7 +495,7 @@ static const struct qmi_ops ssctl_ops = {
 
 static void sysmon_notif_timeout_handler(struct timer_list *t)
 {
-	struct notif_timeout_data *td = from_timer(td, t, timer);
+	struct notif_timeout_data *td = timer_container_of(td, t, timer);
 	struct qcom_sysmon *sysmon = container_of(td, struct qcom_sysmon, timeout_data);
 
 	if (IS_ENABLED(CONFIG_QCOM_PANIC_ON_NOTIF_TIMEOUT) &&
@@ -512,7 +512,7 @@ static void sysmon_notif_timeout_handler(struct timer_list *t)
 
 static void sysmon_shutdown_notif_timeout_handler(struct timer_list *t)
 {
-	struct notif_timeout_data *td = from_timer(td, t, timer);
+	struct notif_timeout_data *td = timer_container_of(td, t, timer);
 	struct qcom_sysmon *sysmon = container_of(td, struct qcom_sysmon, timeout_data);
 
 	WARN(1, shutdown_timeout_msg, sysmon->name);
