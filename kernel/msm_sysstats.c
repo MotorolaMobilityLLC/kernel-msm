@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/kernel.h>
@@ -568,7 +568,7 @@ static void sysstats_fill_zoneinfo(struct sysstats_mem *stats)
 	}
 	stats->zram_compressed = K(zspages);
 }
-#elif
+#else
 static void sysstats_fill_zoneinfo(struct sysstats_mem *stats)
 {
 }
