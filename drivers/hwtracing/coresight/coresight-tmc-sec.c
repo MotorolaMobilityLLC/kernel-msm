@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/kernel.h>
@@ -50,13 +50,13 @@ struct secure_etr_buf {
  * @real_name: real etr device name associated with it.
  * @real_sink: real etr drvdata.
  * @sram_node: name of handle "/dev/xxx.tmc" entry
- * @etm_inst_id: supported secure etm inst_id.
  * @secure_etr_buf: secure etr buffer.
  * @mode: how this TMC is being used.
  * @coresight_csr: related csr.
  * @csr_name: name of related csr.
  * @atid_offset: atid register offset of csr.
  * @mem_size: sise of reserved memory region.
+ * @inst_id: qmi instance id of modem etm.
  * @clk: clock of etr
  */
 struct secure_etr_drvdata {
@@ -67,7 +67,6 @@ struct secure_etr_drvdata {
 	struct class	*sram_class;
 	const char	*real_name;
 	struct tmc_drvdata	*real_sink;
-	uint32_t	etm_inst_id;
 
 	struct mutex	mem_lock;
 	spinlock_t	spinlock;
@@ -79,82 +78,54 @@ struct secure_etr_drvdata {
 	const char	*csr_name;
 	u32	atid_offset;
 	u32 mem_size;
+	u32 inst_id;
 	struct clk	*clk;
 };
 
 DEFINE_CORESIGHT_DEVLIST(secure_etr_devs, "secure_etr");
 
-/*
- * TMC SECURE ETR could be connected to a QMI device, which can send commmand
- * to subsystem via QMI. This is represented by the Output port of the TMC
- * (ETR) connected to the input port of the QMI.
- *
- * Returns	: coresight_device ptr for the QMI device if a QMI is found.
- *		: NULL otherwise.
- */
-static struct coresight_device *
-secure_etr_get_qmi_device(struct secure_etr_drvdata *drvdata)
-{
-	int i;
-	struct coresight_device *tmp, *etr = drvdata->csdev;
-
-	if (!IS_ENABLED(CONFIG_CORESIGHT_QMI))
-		return NULL;
-
-	for (i = 0; i < etr->pdata->nr_outconns; i++) {
-		tmp = etr->pdata->out_conns[i]->dest_dev;
-		if (tmp && coresight_is_qmi_device(tmp))
-			return tmp;
-	}
-
-	return NULL;
-}
-
 static int secure_etr_assign_to_mpss(struct secure_etr_drvdata *drvdata)
 {
-	struct coresight_device *qmi = secure_etr_get_qmi_device(drvdata);
-	struct coresight_etr_assign_req_msg_v01 *etr_data;
+	struct coresight_etr_assign_req_msg_v01 etr_data = {};
 
-	etr_data = kzalloc(sizeof(*etr_data), GFP_KERNEL);
-	if (!etr_data)
-		return -ENOMEM;
+	if (!drvdata->inst_id) {
+		dev_err(drvdata->dev, "Invalid QMI instance ID\n");
+		return -EINVAL;
+	}
 
-	etr_data->subsys_id = MPSS;
-	etr_data->etr_id = ETR1;
-	etr_data->buffer_base = drvdata->etr_buf->paddr;
-	etr_data->buffer_size = drvdata->etr_buf->size;
+	etr_data.subsys_id = MPSS;
+	etr_data.etr_id = ETR1;
+	etr_data.buffer_base = drvdata->etr_buf->paddr;
+	etr_data.buffer_size = drvdata->etr_buf->size;
 
-	if (qmi)
-		return coresight_qmi_etr_assign(qmi, etr_data);
-	return 0;
+	return coresight_qmi_etr_assign(drvdata->inst_id, &etr_data);
 }
 
 static int secure_etr_assign_to_apss(struct secure_etr_drvdata *drvdata)
 {
-	struct coresight_device *qmi = secure_etr_get_qmi_device(drvdata);
-	struct coresight_etr_assign_req_msg_v01 *etr_data;
+	struct coresight_etr_assign_req_msg_v01 etr_data = {};
 
-	etr_data = kzalloc(sizeof(*etr_data), GFP_KERNEL);
-	if (!etr_data)
-		return -ENOMEM;
+	if (!drvdata->inst_id) {
+		dev_err(drvdata->dev, "Invalid QMI instance ID\n");
+		return -EINVAL;
+	}
 
-	etr_data->subsys_id = APSS;
-	etr_data->etr_id = ETR1;
-	etr_data->buffer_base = drvdata->etr_buf->paddr;
-	etr_data->buffer_size = drvdata->etr_buf->size;
+	etr_data.subsys_id = APSS;
+	etr_data.etr_id = ETR1;
+	etr_data.buffer_base = drvdata->etr_buf->paddr;
+	etr_data.buffer_size = drvdata->etr_buf->size;
 
-	if (qmi)
-		return coresight_qmi_etr_assign(qmi, etr_data);
-	return 0;
+	return coresight_qmi_etr_assign(drvdata->inst_id, &etr_data);
 }
 
 static int secure_etr_reenable_remote_source(struct secure_etr_drvdata *drvdata)
 {
-	struct coresight_device *qmi = secure_etr_get_qmi_device(drvdata);
+	if (!drvdata->inst_id) {
+		dev_err(drvdata->dev, "Invalid QMI instance ID\n");
+		return -EINVAL;
+	}
 
-	if (qmi)
-		return coresight_qmi_remote_etm_enable(qmi);
-	return 0;
+	return coresight_qmi_remote_etm_enable(drvdata->inst_id);
 }
 
 static int coresight_sink_by_id(struct device *dev, const void *data)
@@ -625,6 +596,11 @@ static int secure_etr_probe(struct platform_device *pdev)
 
 	ret = of_property_read_u32(dev->of_node, "qdss,buffer-size",
 							&drvdata->mem_size);
+	if (ret)
+		return ret;
+
+	ret = of_property_read_u32(dev->of_node, "qcom,qmi-id",
+			&drvdata->inst_id);
 	if (ret)
 		return ret;
 
