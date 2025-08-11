@@ -69,7 +69,6 @@ autogvmlv_config = {
     "CONFIG_QRTR": "m",
     "CONFIG_QTEE_SHM_BRIDGE": "y",
     "CONFIG_QCOM_SI_CORE": "m",
-    "CONFIG_QCOM_SI_CORE_MEM_OBJECT": "m",
     "CONFIG_QCOM_SI_CORE_WQ": "y",
     "CONFIG_QTI_IOMMU_SUPPORT": "y",
     "CONFIG_RENAME_DEVICES": "m",
