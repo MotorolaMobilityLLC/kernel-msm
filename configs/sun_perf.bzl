@@ -86,6 +86,7 @@ sun_perf_config = {
     "CONFIG_IPC_LOGGING": "m",
     "CONFIG_IPC_LOG_MINIDUMP_BUFFERS": "16",
     "CONFIG_LEDS_QCOM_LPG": "m",
+    "CONFIG_LEDS_QPNP_VIBRATOR_LDO": "m",
     "CONFIG_LEDS_QTI_FLASH": "m",
     "CONFIG_MEM_SHARE_QMI_SERVICE": "m",
     "CONFIG_MFD_I2C_PMIC": "m",
