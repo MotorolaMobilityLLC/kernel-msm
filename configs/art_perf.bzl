@@ -78,6 +78,7 @@ art_perf_config = {
     "CONFIG_SHOW_SUSPEND_EPOCH": "m",
     "CONFIG_SM_CAMBISTMCLKCC_ART": "m",
     "CONFIG_SM_CAMCC_ART": "m",
+    "CONFIG_SM_EVACC_ART": "m",
     "CONFIG_SM_GCC_ART": "m",
     "CONFIG_SM_TCSRCC_ART": "m",
     "CONFIG_SM_VIDEOCC_ART": "m",
