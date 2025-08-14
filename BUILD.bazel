@@ -25,6 +25,11 @@ load(
 load(":kleaf-scripts/targets/canoe_vms.bzl", "define_canoe_vms")
 load(":kleaf-scripts/targets/lahaina.bzl", "define_lahaina")
 load(
+    ":kleaf-scripts/targets/parrot.bzl",
+    "define_parrot",
+    "define_parrot_tuivm",
+)
+load(
     ":kleaf-scripts/targets/sun.bzl",
     "define_sun",
     "define_sun_oemvm",
@@ -317,3 +322,7 @@ define_art()
 #define_lahaina()
 
 #define_x1p42100()
+
+define_parrot()
+
+#define_parrot_tuivm()

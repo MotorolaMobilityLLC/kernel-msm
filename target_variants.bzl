@@ -9,6 +9,7 @@ targets = [
     #"lahaina",
     #"vienna",
     #"x1p42100",
+    "parrot",
 ]
 
 la_variants = [
@@ -32,12 +33,17 @@ vm_types = [
     "oemvm",
 ]
 
-vm_target_bases = [
-    "canoe",
-    "sun",
+parrot_vm_types = [
+    #"tuivm",
 ]
 
-vm_targets = ["{}-{}".format(t, vt) for t in vm_target_bases for vt in vm_types]
+vm_target_bases = {
+    "canoe": vm_types,
+    "sun": vm_types,
+    "parrot": parrot_vm_types,
+}
+
+vm_targets = ["{}-{}".format(t, vt) for t in vm_target_bases.keys() for vt in vm_target_bases[t]]
 
 vm_variants = [
     # keep sorted
