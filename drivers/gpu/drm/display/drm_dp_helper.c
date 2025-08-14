@@ -4169,8 +4169,8 @@ EXPORT_SYMBOL(drm_panel_dp_aux_backlight);
 #endif
 
 /* See DP Standard v2.1 2.6.4.4.1.1, 2.8.4.4, 2.8.7 */
-static int drm_dp_link_symbol_cycles(int lane_count, int pixels, int bpp_x16,
-				     int symbol_size, bool is_mst)
+static int _drm_dp_link_symbol_cycles(int lane_count, int pixels, int bpp_x16,
+			       int symbol_size, bool is_mst)
 {
 	int cycles = DIV_ROUND_UP(pixels * bpp_x16, 16 * symbol_size * lane_count);
 	int align = is_mst ? 4 / lane_count : 1;
@@ -4182,8 +4182,9 @@ static int drm_dp_link_dsc_symbol_cycles(int lane_count, int pixels, int slice_c
 					 int bpp_x16, int symbol_size, bool is_mst)
 {
 	int slice_pixels = DIV_ROUND_UP(pixels, slice_count);
-	int slice_data_cycles = drm_dp_link_symbol_cycles(lane_count, slice_pixels,
-							  bpp_x16, symbol_size, is_mst);
+	int slice_data_cycles = _drm_dp_link_symbol_cycles(lane_count, slice_pixels,
+							   bpp_x16, symbol_size,
+							   is_mst);
 	int slice_eoc_cycles = is_mst ? 4 / lane_count : 1;
 
 	return slice_count * (slice_data_cycles + slice_eoc_cycles);
@@ -4268,9 +4269,9 @@ int drm_dp_bw_overhead(int lane_count, int hactive,
 							      bpp_x16, symbol_size,
 							      is_mst);
 	else
-		symbol_cycles = drm_dp_link_symbol_cycles(lane_count, hactive,
-							  bpp_x16, symbol_size,
-							  is_mst);
+		symbol_cycles = _drm_dp_link_symbol_cycles(lane_count, hactive,
+							   bpp_x16, symbol_size,
+							   is_mst);
 
 	return DIV_ROUND_UP_ULL(mul_u32_u32(symbol_cycles * symbol_size * lane_count,
 					    overhead * 16),
