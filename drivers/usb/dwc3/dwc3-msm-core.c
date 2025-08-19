@@ -6875,10 +6875,6 @@ static int dwc3_msm_host_ss_powerdown(struct dwc3_msm *mdwc)
 	 */
 	dwc3_msm_clear_usbphy_flags(mdwc->ss_phy, PHY_SS_DYNAMIC_POWERDOWN);
 
-	phy_power_off(mdwc->usb3_phy);
-	phy_exit(mdwc->usb3_phy);
-	mdwc->is_ssphy_powerdown = true;
-
 	return 0;
 }
 
