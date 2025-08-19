@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef __GH_DBL_H
@@ -28,6 +28,12 @@ enum gh_dbl_label {
 	GH_DBL_TUI_DDUMP,
 	GH_DBL_OEMVM_QRTR,
 	GH_DBL_VM_PANIC_NOTIFY,
+	/* dbl reserved for ssr notifications to svm */
+	GH_DBL_VM_SUBSYS1_NOTIFY,
+	GH_DBL_VM_SUBSYS2_NOTIFY,
+	GH_DBL_VM_SUBSYS3_NOTIFY,
+	GH_DBL_VM_SUBSYS4_NOTIFY,
+	GH_DBL_VM_SUBSYS5_NOTIFY,
 	GH_DBL_LABEL_MAX
 };
 

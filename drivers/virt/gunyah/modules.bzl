@@ -408,3 +408,18 @@ def register_modules(registry):
             "drivers/virt/gunyah/gunyah_rsc_mgr",
         ],
     )
+
+    registry.register(
+        name = "drivers/virt/gunyah/gh_ssr_notification",
+        out = "gh_ssr_notification.ko",
+        config = "CONFIG_GH_SSR_NOTIFICATION",
+        srcs = [
+            # do not sort
+            "drivers/remoteproc/qcom_common.h",
+            "drivers/virt/gunyah/gh_ssr_notification.c",
+        ],
+        deps = [
+            "drivers/virt/gunyah/gh_dbl",
+            "drivers/remoteproc/rproc_qcom_common",
+        ],
+    )
