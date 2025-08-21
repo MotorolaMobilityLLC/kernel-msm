@@ -27,6 +27,22 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/phy/qualcomm/phy-qcom-ufs-qmp-v5-art",
+        out = "phy-qcom-ufs-qmp-v5-art.ko",
+        config = "CONFIG_PHY_QCOM_UFS_V5_ART",
+        srcs = [
+            # do not sort
+            "drivers/phy/qualcomm/phy-qcom-ufs-i.h",
+            "drivers/phy/qualcomm/phy-qcom-ufs-qmp-v5-art.c",
+            "drivers/phy/qualcomm/phy-qcom-ufs-qmp-v5-art.h",
+        ],
+        deps = [
+            # do not sort
+            "drivers/phy/qualcomm/phy-qcom-ufs",
+        ],
+    )
+
+    registry.register(
         name = "drivers/phy/qualcomm/phy-qcom-ufs-qmp-v4-yupik",
         out = "phy-qcom-ufs-qmp-v4-yupik.ko",
         config = "CONFIG_PHY_QCOM_UFS_V4_YUPIK",
