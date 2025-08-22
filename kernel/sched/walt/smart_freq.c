@@ -167,6 +167,15 @@ int sched_smart_freq_legacy_freq_handler(const struct ctl_table *table, int writ
 		default_freq_config[id].legacy_reason_config[NO_REASON_SMART_FREQ].freq_allowed =
 			no_reason_freq;
 		default_freq_config[id].ipc_reason_config[IPC_A].freq_allowed = no_reason_freq;
+
+		if (id == 0)
+			sysctl_ipc_freq_levels_cluster0[IPC_A] = no_reason_freq;
+		else if (id == 1)
+			sysctl_ipc_freq_levels_cluster1[IPC_A] = no_reason_freq;
+		else if (id == 2)
+			sysctl_ipc_freq_levels_cluster2[IPC_A] = no_reason_freq;
+		else if (id == 3)
+			sysctl_ipc_freq_levels_cluster3[IPC_A] = no_reason_freq;
 	}
 
 	for (i = 0; i < size; i += 2) {
@@ -271,6 +280,9 @@ int sched_smart_freq_ipc_handler(const struct ctl_table *table, int write,
 	};
 
 	if (!smart_freq_init_done)
+		return -EINVAL;
+
+	if (!IS_ENABLED(CONFIG_ARM64_AMU_EXTN))
 		return -EINVAL;
 
 	mutex_lock(&freq_reason_mutex);
@@ -588,7 +600,7 @@ void smart_freq_update_reason_common(u64 wallclock, int nr_big, u32 wakeup_ctr_s
 		 * TRAILBLAZER
 		 */
 		if (cluster_participation_mask & BIT(TRAILBLAZER_SMART_FREQ)) {
-			current_state = trailblazer_state;
+			current_state = trailblazer_boost_state_ns ? true : false;
 			if (current_state)
 				cluster_reasons |= BIT(TRAILBLAZER_SMART_FREQ);
 		}

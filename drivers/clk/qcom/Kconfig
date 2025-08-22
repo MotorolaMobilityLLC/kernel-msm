@@ -729,4 +729,47 @@ config SM_DEBUGCC_PARROT
 	  Say Y if you want to support the debug clocks such as clock measurement
 	  functionality.
 
+config SC_GCC_X1P42100
+	tristate "X1P42100 Global Clock Controller"
+	depends on COMMON_CLK_QCOM
+	help
+	  Support for the global clock controller on Qualcomm Technologies, Inc.
+	  X1P42100 devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI, I2C,
+	  USB, SD/eMMC, etc.
+
+config CLK_X1E80100_TCSRCC
+	tristate "X1E80100 TCSR Clock Controller"
+	depends on COMMON_CLK_QCOM
+	help
+	  Support for the TCSR clock controller on X1E80100 devices.
+	  Say Y if you want to use peripheral devices such as SD/UFS.
+
+config CLK_X1E80100_DISPCC
+	tristate "X1E80100 Display Clock Controller"
+	depends on SC_GCC_X1P42100
+	help
+	  Support for the two display clock controllers on Qualcomm
+	  Technologies, Inc. X1E80100 devices.
+	  Say Y if you want to support display devices and functionality such as
+	  splash screen.
+
+config CLK_X1P42100_GPUCC
+	tristate "X1P42100 Graphics Clock Controller"
+	depends on SC_GCC_X1P42100
+	help
+	  Support for the graphics clock controller on Qualcomm Technologies, Inc
+	  X1P42100 devices.
+	  Say Y if you want to support graphics controller devices and
+	  functionality such as 3D graphics.
+
+config SC_CAMCC_X1P42100
+	tristate "X1P42100 Camera Clock Controller"
+	depends on SC_GCC_X1P42100
+	help
+	  Support for the camera clock controller on Qualcomm Technologies, Inc
+	  X1P42100 devices.
+	  Say Y if you want to support camera devices and functionality such as
+	  capturing pictures.
+
 endif

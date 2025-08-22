@@ -128,6 +128,7 @@ void walt_config(void)
 		trailblazer_floor_freq[0] = 2500000;
 		sysctl_walt_features |= WALT_FEAT_TRAILBLAZER_BIT;
 		sysctl_walt_features |= WALT_FEAT_SYNC_FREQ_CAP_BIT;
+		sysctl_walt_features |= WALT_FEAT_TOPAPP_BASED_HISPEED;
 		soc_feat_unset(SOC_ENABLE_COLOCATION_PLACEMENT_BOOST_BIT);
 		soc_feat_set(SOC_ENABLE_FT_BOOST_TO_ALL);
 		oscillate_period_ns = 8000000;
@@ -252,7 +253,13 @@ void walt_config(void)
 		 */
 		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
 
+	} else if (!strcmp(name, "VIENNA") || !strcmp(name, "VIENNAP")) {
+		/*
+		 * Do not put the whole cluster at Fmin during thermal halt condition.
+		 */
+		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
 	}
+
 }
 
 void early_walt_config(void)
@@ -302,71 +309,71 @@ void early_walt_config(void)
 		soc_cluster_freq_table_size[0] = 32;
 		soc_cluster_freq_table_size[1] = 32;
 
-		soc_cluster_freq_table[0][0] = 752;
-		soc_cluster_freq_table[0][1] = 792;
-		soc_cluster_freq_table[0][2] = 834;
-		soc_cluster_freq_table[0][3] = 877;
-		soc_cluster_freq_table[0][4] = 924;
-		soc_cluster_freq_table[0][5] = 972;
-		soc_cluster_freq_table[0][6] = 1023;
-		soc_cluster_freq_table[0][7] = 1053;
-		soc_cluster_freq_table[0][8] = 1065;
-		soc_cluster_freq_table[0][9] = 1068;
-		soc_cluster_freq_table[0][10] = 1078;
-		soc_cluster_freq_table[0][11] = 1089;
-		soc_cluster_freq_table[0][12] = 1110;
-		soc_cluster_freq_table[0][13] = 1137;
-		soc_cluster_freq_table[0][14] = 1180;
-		soc_cluster_freq_table[0][15] = 1227;
-		soc_cluster_freq_table[0][16] = 1303;
-		soc_cluster_freq_table[0][17] = 1352;
-		soc_cluster_freq_table[0][18] = 1439;
-		soc_cluster_freq_table[0][19] = 1582;
-		soc_cluster_freq_table[0][20] = 1797;
-		soc_cluster_freq_table[0][21] = 1889;
-		soc_cluster_freq_table[0][22] = 2003;
-		soc_cluster_freq_table[0][23] = 2202;
-		soc_cluster_freq_table[0][24] = 2338;
-		soc_cluster_freq_table[0][25] = 2499;
-		soc_cluster_freq_table[0][26] = 2659;
-		soc_cluster_freq_table[0][27] = 2832;
-		soc_cluster_freq_table[0][28] = 3019;
-		soc_cluster_freq_table[0][29] = 3238;
-		soc_cluster_freq_table[0][30] = 3458;
-		soc_cluster_freq_table[0][31] = 3714;
+		soc_cluster_freq_table[0][0] = 548;
+		soc_cluster_freq_table[0][1] = 720;
+		soc_cluster_freq_table[0][2] = 816;
+		soc_cluster_freq_table[0][3] = 857;
+		soc_cluster_freq_table[0][4] = 889;
+		soc_cluster_freq_table[0][5] = 919;
+		soc_cluster_freq_table[0][6] = 943;
+		soc_cluster_freq_table[0][7] = 971;
+		soc_cluster_freq_table[0][8] = 991;
+		soc_cluster_freq_table[0][9] = 1011;
+		soc_cluster_freq_table[0][10] = 1029;
+		soc_cluster_freq_table[0][11] = 1068;
+		soc_cluster_freq_table[0][12] = 1102;
+		soc_cluster_freq_table[0][13] = 1131;
+		soc_cluster_freq_table[0][14] = 1169;
+		soc_cluster_freq_table[0][15] = 1209;
+		soc_cluster_freq_table[0][16] = 1245;
+		soc_cluster_freq_table[0][17] = 1318;
+		soc_cluster_freq_table[0][18] = 1397;
+		soc_cluster_freq_table[0][19] = 1458;
+		soc_cluster_freq_table[0][20] = 1524;
+		soc_cluster_freq_table[0][21] = 1724;
+		soc_cluster_freq_table[0][22] = 1882;
+		soc_cluster_freq_table[0][23] = 2047;
+		soc_cluster_freq_table[0][24] = 2149;
+		soc_cluster_freq_table[0][25] = 2256;
+		soc_cluster_freq_table[0][26] = 2369;
+		soc_cluster_freq_table[0][27] = 2525;
+		soc_cluster_freq_table[0][28] = 2776;
+		soc_cluster_freq_table[0][29] = 2974;
+		soc_cluster_freq_table[0][30] = 3199;
+		soc_cluster_freq_table[0][31] = 3377;
 
-		soc_cluster_freq_table[1][0] = 1441;
-		soc_cluster_freq_table[1][1] = 1549;
-		soc_cluster_freq_table[1][2] = 1666;
-		soc_cluster_freq_table[1][3] = 1791;
-		soc_cluster_freq_table[1][4] = 1926;
-		soc_cluster_freq_table[1][5] = 1942;
-		soc_cluster_freq_table[1][6] = 2111;
-		soc_cluster_freq_table[1][7] = 2189;
-		soc_cluster_freq_table[1][8] = 2310;
-		soc_cluster_freq_table[1][9] = 2449;
-		soc_cluster_freq_table[1][10] = 2606;
-		soc_cluster_freq_table[1][11] = 2757;
-		soc_cluster_freq_table[1][12] = 2950;
-		soc_cluster_freq_table[1][13] = 3098;
-		soc_cluster_freq_table[1][14] = 3253;
-		soc_cluster_freq_table[1][15] = 3383;
-		soc_cluster_freq_table[1][16] = 3518;
-		soc_cluster_freq_table[1][17] = 3659;
-		soc_cluster_freq_table[1][18] = 3992;
-		soc_cluster_freq_table[1][19] = 4180;
-		soc_cluster_freq_table[1][20] = 4402;
-		soc_cluster_freq_table[1][21] = 4659;
-		soc_cluster_freq_table[1][22] = 4777;
-		soc_cluster_freq_table[1][23] = 5121;
-		soc_cluster_freq_table[1][24] = 5283;
-		soc_cluster_freq_table[1][25] = 5529;
-		soc_cluster_freq_table[1][26] = 5645;
-		soc_cluster_freq_table[1][27] = 5799;
-		soc_cluster_freq_table[1][28] = 6108;
-		soc_cluster_freq_table[1][29] = 6463;
-		soc_cluster_freq_table[1][30] = 6968;
-		soc_cluster_freq_table[1][31] = 7516;
+		soc_cluster_freq_table[1][0] = 1889;
+		soc_cluster_freq_table[1][1] = 1917;
+		soc_cluster_freq_table[1][2] = 1943;
+		soc_cluster_freq_table[1][3] = 1960;
+		soc_cluster_freq_table[1][4] = 1976;
+		soc_cluster_freq_table[1][5] = 1987;
+		soc_cluster_freq_table[1][6] = 2068;
+		soc_cluster_freq_table[1][7] = 2148;
+		soc_cluster_freq_table[1][8] = 2206;
+		soc_cluster_freq_table[1][9] = 2306;
+		soc_cluster_freq_table[1][10] = 2394;
+		soc_cluster_freq_table[1][11] = 2484;
+		soc_cluster_freq_table[1][12] = 2553;
+		soc_cluster_freq_table[1][13] = 2681;
+		soc_cluster_freq_table[1][14] = 2815;
+		soc_cluster_freq_table[1][15] = 2955;
+		soc_cluster_freq_table[1][16] = 3158;
+		soc_cluster_freq_table[1][17] = 3343;
+		soc_cluster_freq_table[1][18] = 3486;
+		soc_cluster_freq_table[1][19] = 3661;
+		soc_cluster_freq_table[1][20] = 3844;
+		soc_cluster_freq_table[1][21] = 4420;
+		soc_cluster_freq_table[1][22] = 4900;
+		soc_cluster_freq_table[1][23] = 5400;
+		soc_cluster_freq_table[1][24] = 5800;
+		soc_cluster_freq_table[1][25] = 6536;
+		soc_cluster_freq_table[1][26] = 7217;
+		soc_cluster_freq_table[1][27] = 7696;
+		soc_cluster_freq_table[1][28] = 8244;
+		soc_cluster_freq_table[1][29] = 8680;
+		soc_cluster_freq_table[1][30] = 9099;
+		soc_cluster_freq_table[1][31] = 9502;
 	}
 
 }
