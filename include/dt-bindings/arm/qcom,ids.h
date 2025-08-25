@@ -301,6 +301,8 @@
 #define QCOM_ID_PARROTPRO		663
 #define QCOM_ID_PARROTPROP		713
 #define QCOM_ID_PARROTPROQ		714
+#define QCOM_ID_ART			707
+#define QCOM_ID_ARTP			708
 
 /*
  * The board type and revision information, used by Qualcomm bootloaders and
