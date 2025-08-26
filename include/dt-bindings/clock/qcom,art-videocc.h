@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
 /*
- * Copyright (c) 2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef _DT_BINDINGS_CLK_QCOM_VIDEO_CC_ART_H
@@ -10,31 +10,33 @@
 #define VIDEO_CC_AHB_CLK					0
 #define VIDEO_CC_AHB_CLK_SRC					1
 #define VIDEO_CC_CX_AXI0_CLK					2
-#define VIDEO_CC_CX_XO_CLK					3
-#define VIDEO_CC_MVS0_CLK					4
-#define VIDEO_CC_MVS0_CLK_SRC					5
-#define VIDEO_CC_MVS0_SHIFT_CLK					6
-#define VIDEO_CC_MVS0_VPP0_CLK					7
-#define VIDEO_CC_MVS0_VPP0_VPP1_GATING_CLK			8
-#define VIDEO_CC_MVS0_VPP1_CLK					9
-#define VIDEO_CC_MVS0A_CLK					10
-#define VIDEO_CC_MVS0A_CLK_SRC					11
-#define VIDEO_CC_MVS0B_CLK					12
-#define VIDEO_CC_MVS0B_CLK_SRC					13
-#define VIDEO_CC_MVS0C_CLK					14
-#define VIDEO_CC_MVS0C_CLK_SRC					15
-#define VIDEO_CC_MVS0C_CTL_FREERUN_CLK				16
-#define VIDEO_CC_MVS0C_FREERUN_CLK				17
-#define VIDEO_CC_MVS0C_SHIFT_CLK				18
-#define VIDEO_CC_PLL0						19
-#define VIDEO_CC_PLL0_OUT_EVEN					20
-#define VIDEO_CC_PLL1						21
-#define VIDEO_CC_PLL2						22
-#define VIDEO_CC_PLL3						23
-#define VIDEO_CC_SLEEP_CLK					24
-#define VIDEO_CC_TS_XO_CLK					25
-#define VIDEO_CC_XO_CLK						26
-#define VIDEO_CC_XO_CLK_SRC					27
+#define VIDEO_CC_CX_DBGCH_XO_CLK				3
+#define VIDEO_CC_CX_XO_CLK					4
+#define VIDEO_CC_MVS0_CLK					5
+#define VIDEO_CC_MVS0_CLK_SRC					6
+#define VIDEO_CC_MVS0_SHIFT_CLK					7
+#define VIDEO_CC_MVS0_VPP0_CLK					8
+#define VIDEO_CC_MVS0_VPP0_VPP1_GATING_CLK			9
+#define VIDEO_CC_MVS0_VPP1_CLK					10
+#define VIDEO_CC_MVS0A_CLK					11
+#define VIDEO_CC_MVS0A_CLK_SRC					12
+#define VIDEO_CC_MVS0B_CLK					13
+#define VIDEO_CC_MVS0B_CLK_SRC					14
+#define VIDEO_CC_MVS0C_CLK					15
+#define VIDEO_CC_MVS0C_CLK_SRC					16
+#define VIDEO_CC_MVS0C_CTL_FREERUN_CLK				17
+#define VIDEO_CC_MVS0C_DEBUG_CLK				18
+#define VIDEO_CC_MVS0C_FREERUN_CLK				19
+#define VIDEO_CC_MVS0C_SHIFT_CLK				20
+#define VIDEO_CC_PLL0						21
+#define VIDEO_CC_PLL0_OUT_EVEN					22
+#define VIDEO_CC_PLL1						23
+#define VIDEO_CC_PLL2						24
+#define VIDEO_CC_PLL3						25
+#define VIDEO_CC_SLEEP_CLK					26
+#define VIDEO_CC_TS_XO_CLK					27
+#define VIDEO_CC_XO_CLK						28
+#define VIDEO_CC_XO_CLK_SRC					29
 
 /* VIDEO_CC power domains */
 #define VIDEO_CC_AXI0_CX_INT_GDSC				0
