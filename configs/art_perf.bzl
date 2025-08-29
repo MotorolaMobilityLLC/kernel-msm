@@ -37,6 +37,7 @@ art_perf_config = {
     "CONFIG_MHI_UCI": "m",
     "CONFIG_MSM_BOOT_STATS": "m",
     "CONFIG_NOP_USB_XCEIV": "m",
+    "CONFIG_NVMEM_QCOM_QFPROM": "m",
     "CONFIG_PCI_MSM": "m",
     "CONFIG_PHY_QCOM_UFS": "m",
     "CONFIG_PHY_QCOM_UFS_QRBTC_SDM845": "m",
