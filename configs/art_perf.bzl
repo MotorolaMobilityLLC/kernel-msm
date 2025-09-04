@@ -36,6 +36,7 @@ art_perf_config = {
     "CONFIG_MHI_SATELLITE": "m",
     "CONFIG_MHI_UCI": "m",
     "CONFIG_MSM_BOOT_STATS": "m",
+    "CONFIG_MSM_PERFORMANCE": "m",
     "CONFIG_NOP_USB_XCEIV": "m",
     "CONFIG_PCI_MSM": "m",
     "CONFIG_PHY_QCOM_UFS": "m",
