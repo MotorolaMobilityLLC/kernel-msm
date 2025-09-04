@@ -3015,6 +3015,9 @@ static void ufs_qcom_set_caps(struct ufs_hba *hba)
 
 	if (host->hw_ver.major == 0x5 || host->hw_ver.major == 0x6)
 		host->caps |= UFS_QCOM_CAP_SHARED_ICE;
+
+	if (host->hw_ver.major >= 0x7)
+		hba->caps |= UFSHCD_CAP_TX_EQUALIZATION;
 }
 
 static int ufs_qcom_unvote_qos_all(struct ufs_hba *hba)
