@@ -325,4 +325,4 @@ define_art_vms()
 
 define_parrot()
 
-#define_parrot_tuivm()
+define_parrot_tuivm()
