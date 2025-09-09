@@ -155,6 +155,7 @@ struct geni_i2c_gpi_multi_desc_xfer {
  * @tx_irq_cnt: flag used for tx irq count in i2c multi transfer
  * @i2c_multi_desc_config: used for multi transfer support
  * @shared_se: True if SE is shared between multiprocessors.
+ * @is_le_vm: True if SE is used from VM(Virtual machine)
  */
 struct geni_i2c_dev {
 	struct geni_se se;
@@ -184,6 +185,7 @@ struct geni_i2c_dev {
 	u32 tx_irq_cnt;
 	struct geni_i2c_gpi_multi_desc_xfer i2c_multi_desc_config;
 	bool shared_se;
+	bool is_le_vm;
 };
 
 struct geni_i2c_desc {
@@ -247,6 +249,8 @@ static const struct geni_i2c_clk_fld geni_i2c_clk_map_32mhz[] = {
 };
 
 static int log_level = -1; /* Default: disable geni_trace_log unless set */
+
+static int setup_gpi_dma(struct geni_i2c_dev *gi2c);
 
 static ssize_t i2c_log_level_show(struct device *dev,
 				  struct device_attribute *attr, char *buf)
@@ -992,6 +996,16 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "Entry - GPI transfer for %d messages\n", num);
 
+	/* For LE-VM, request GPI DMA channels on first transfer if not already done */
+	if (gi2c->is_le_vm && (!gi2c->tx_c || !gi2c->rx_c)) {
+		ret = setup_gpi_dma(gi2c);
+		if (ret) {
+			I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev,
+				    "Failed to setup GPI DMA channels: %d\n", ret);
+			return ret;
+		}
+	}
+
 	config.peripheral_config = &peripheral;
 	config.peripheral_size = sizeof(peripheral);
 
@@ -1006,6 +1020,7 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 	gi2c->is_tx_multi_desc_xfer = false;
 	gi2c->tx_irq_cnt = 0;
 	peripheral.shared_se = gi2c->shared_se;
+	peripheral.is_le_vm = gi2c->is_le_vm;
 	unsigned long long start_time_xfer = sched_clock();
 
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "GPI config - cycle=%d high=%d low=%d div=%d\n",
@@ -1161,13 +1176,16 @@ static int geni_i2c_xfer(struct i2c_adapter *adap,
 	gi2c->err = 0;
 	gi2c->cnt = 0;
 	reinit_completion(&gi2c->done);
-	ret = pm_runtime_get_sync(gi2c->se.dev);
-	if (ret < 0) {
-		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev, "error turning SE resources:%d\n", ret);
-		pm_runtime_put_noidle(gi2c->se.dev);
-		/* Set device in suspended since resume failed */
-		pm_runtime_set_suspended(gi2c->se.dev);
-		return ret;
+	if (!gi2c->is_le_vm) {
+		ret = pm_runtime_get_sync(gi2c->se.dev);
+		if (ret < 0) {
+			I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev,
+				    "error turning SE resources:%d\n", ret);
+			pm_runtime_put_noidle(gi2c->se.dev);
+			/* Set device in suspended since resume failed */
+			pm_runtime_set_suspended(gi2c->se.dev);
+			return ret;
+		}
 	}
 
 	qcom_geni_i2c_conf(gi2c);
@@ -1180,8 +1198,11 @@ static int geni_i2c_xfer(struct i2c_adapter *adap,
 		ret = geni_i2c_fifo_xfer(gi2c, msgs, num);
 	}
 
-	pm_runtime_mark_last_busy(gi2c->se.dev);
-	pm_runtime_put_autosuspend(gi2c->se.dev);
+	if (!gi2c->is_le_vm) {
+		pm_runtime_mark_last_busy(gi2c->se.dev);
+		pm_runtime_put_autosuspend(gi2c->se.dev);
+	}
+
 	gi2c->cur = NULL;
 	gi2c->err = 0;
 
@@ -1335,44 +1356,42 @@ static int geni_i2c_init_hw_resources(struct geni_i2c_dev *gi2c,
 	 * register access.
 	 * Set quota for DDR based on bus speed.
 	 */
-	if (of_property_read_bool(dev->of_node, "qcom,high-perf"))
-		gi2c->se.icc_paths[GENI_TO_CORE].avg_bw = 200000;
-	else
-		gi2c->se.icc_paths[GENI_TO_CORE].avg_bw = GENI_DEFAULT_BW;
-
-	gi2c->se.icc_paths[CPU_TO_GENI].avg_bw = GENI_DEFAULT_BW;
+	gi2c->se.icc_paths[GENI_TO_CORE].avg_bw = GENI_DEFAULT_BW;
+	gi2c->se.icc_paths[CPU_TO_GENI].avg_bw = 50000;
 	if (!desc || desc->icc_ddr)
 		gi2c->se.icc_paths[GENI_TO_DDR].avg_bw = Bps_to_icc(gi2c->clk_freq_out);
 
 	ret = geni_icc_set_bw(&gi2c->se);
 	if (ret) {
-		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to set ICC bandwidth\n");
+		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to set ICC bandwidth ret:%d\n", ret);
 		goto err_icc;
 	}
 
 	ret = clk_prepare_enable(gi2c->core_clk);
 	if (ret) {
-		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to enable core clock\n");
+		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to enable core clock ret:%d\n", ret);
 		goto err_icc;
 	}
 
 	ret = geni_se_resources_on(&gi2c->se);
 	if (ret) {
-		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to turn on SE resources\n");
+		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Error:%d turning on resources\n", ret);
 		dev_err_probe(dev, ret, "Error turning on resources\n");
 		goto err_clk;
 	}
 
 	ret = geni_i2c_proto_and_mode_check(gi2c, desc);
-	if (ret)
+	if (ret) {
+		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Protocol and mode check failed ret:%d\n", ret);
 		goto err_resources;
+	}
 
 	clk_disable_unprepare(gi2c->core_clk);
 
 	if (!gi2c->shared_se) {
 		ret = geni_se_resources_off(&gi2c->se);
 		if (ret) {
-			I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to turn off SE resources\n");
+			I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to off SE resources ret:%d\n", ret);
 			dev_err_probe(dev, ret, "Error turning off resources\n");
 			release_gpi_dma(gi2c);
 			goto err_icc;
@@ -1428,6 +1447,11 @@ static int geni_i2c_probe(struct platform_device *pdev)
 
 	desc = device_get_match_data(&pdev->dev);
 
+	if (of_property_read_bool(pdev->dev.of_node, "qcom,le-vm")) {
+		gi2c->is_le_vm = true;
+		I2C_INFO_LOG(LOG_LVL_INFO, dev, "I2C is active over LEVM\n");
+	}
+
 	if (desc && desc->has_core_clk) {
 		gi2c->core_clk = devm_clk_get(dev, "core");
 		if (IS_ERR(gi2c->core_clk)) {
@@ -1436,10 +1460,10 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		}
 	}
 
-	gi2c->se.clk = devm_clk_get(dev, "se");
-	if (IS_ERR(gi2c->se.clk) && !has_acpi_companion(dev)) {
-		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to get SE clock\n");
-		return PTR_ERR(gi2c->se.clk);
+	if (!gi2c->is_le_vm) {
+		gi2c->se.clk = devm_clk_get(dev, "se");
+		if (IS_ERR(gi2c->se.clk) && !has_acpi_companion(dev))
+			return PTR_ERR(gi2c->se.clk);
 	}
 
 	ret = device_property_read_u32(dev, "clock-frequency",
@@ -1461,13 +1485,6 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	if (has_acpi_companion(dev))
 		ACPI_COMPANION_SET(&gi2c->adap.dev, ACPI_COMPANION(dev));
 
-	gi2c->irq = platform_get_irq(pdev, 0);
-	if (gi2c->irq < 0) {
-		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to get IRQ resource\n");
-		return gi2c->irq;
-	}
-	I2C_DBG_LOG(LOG_LVL_DEBUG, dev, "IRQ %d acquired successfully\n", gi2c->irq);
-
 	ret = geni_i2c_clk_map_idx(gi2c);
 	if (ret)
 		return dev_err_probe(dev, ret, "Invalid clk frequency %d Hz\n",
@@ -1478,13 +1495,21 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	spin_lock_init(&gi2c->lock);
 	platform_set_drvdata(pdev, gi2c);
 
-	/* Keep interrupts disabled initially to allow for low-power modes */
-	ret = devm_request_irq(dev, gi2c->irq, geni_i2c_irq, IRQF_NO_AUTOEN,
-			       dev_name(dev), gi2c);
-	if (ret) {
-		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to request IRQ %d\n", gi2c->irq);
-		return dev_err_probe(dev, ret,
-				     "Request_irq failed: %d\n", gi2c->irq);
+	if (!gi2c->is_le_vm) {
+		gi2c->irq = platform_get_irq(pdev, 0);
+		if (gi2c->irq < 0)
+			return gi2c->irq;
+
+		I2C_DBG_LOG(LOG_LVL_DEBUG, dev, "IRQ %d acquired successfully\n", gi2c->irq);
+
+		/* Keep interrupts disabled initially to allow for low-power modes */
+		ret = devm_request_irq(dev, gi2c->irq, geni_i2c_irq, IRQF_NO_AUTOEN,
+				       dev_name(dev), gi2c);
+		if (ret) {
+			I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to request IRQ %d\n", gi2c->irq);
+			return dev_err_probe(dev, ret,
+					     "Request_irq failed: %d\n", gi2c->irq);
+		}
 	}
 
 	i2c_set_adapdata(&gi2c->adap, gi2c);
@@ -1492,16 +1517,25 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	gi2c->adap.dev.of_node = dev->of_node;
 	strscpy(gi2c->adap.name, "Geni-I2C", sizeof(gi2c->adap.name));
 
-	ret = geni_i2c_init_hw_resources(gi2c, desc);
-	if (ret) {
-		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to initialize hardware resources\n");
-		return ret;
+	if (!gi2c->is_le_vm) {
+		ret = geni_i2c_init_hw_resources(gi2c, desc);
+		if (ret) {
+			I2C_ERR_LOG(LOG_LVL_ERROR, dev,
+				    "Failed to initialize hardware resources\n");
+			return ret;
+		}
+	} else {
+		/* For LEVM, force GPI mode and skip hardware initialization */
+		gi2c->gpi_mode = true;
+		I2C_DBG_LOG(LOG_LVL_DEBUG, dev, "LEVM mode: skipping hardware initialization\n");
 	}
 
 	gi2c->suspended = 1;
 	pm_runtime_set_suspended(gi2c->se.dev);
-	pm_runtime_set_autosuspend_delay(gi2c->se.dev, I2C_AUTO_SUSPEND_DELAY);
-	pm_runtime_use_autosuspend(gi2c->se.dev);
+	if (!gi2c->is_le_vm) {
+		pm_runtime_set_autosuspend_delay(gi2c->se.dev, I2C_AUTO_SUSPEND_DELAY);
+		pm_runtime_use_autosuspend(gi2c->se.dev);
+	}
 	pm_runtime_enable(gi2c->se.dev);
 
 	ret = i2c_add_adapter(&gi2c->adap);
@@ -1557,6 +1591,11 @@ static int __maybe_unused geni_i2c_runtime_suspend(struct device *dev)
 	struct geni_i2c_dev *gi2c = dev_get_drvdata(dev);
 
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "Entry - runtime suspend\n");
+	if (gi2c->is_le_vm) {
+		gi2c->suspended = 1;
+		I2C_DBG_LOG(LOG_LVL_ERROR, gi2c->se.dev, "Return early for LE_VM\n");
+		return 0;
+	}
 
 	disable_irq(gi2c->irq);
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "IRQ disabled for suspend\n");
@@ -1594,6 +1633,12 @@ static int __maybe_unused geni_i2c_runtime_resume(struct device *dev)
 	struct geni_i2c_dev *gi2c = dev_get_drvdata(dev);
 
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "Entry - runtime resume\n");
+
+	if (gi2c->is_le_vm) {
+		gi2c->suspended = 0;
+		I2C_DBG_LOG(LOG_LVL_ERROR, gi2c->se.dev, "Return early for LE_VM\n");
+		return 0;
+	}
 
 	ret = geni_icc_enable(&gi2c->se);
 	if (ret) {
