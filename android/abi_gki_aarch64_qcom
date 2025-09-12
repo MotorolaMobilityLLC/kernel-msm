@@ -4064,6 +4064,7 @@
   __uio_register_device
   uio_unregister_device
   unlock_page
+  unmap_mapping_pages
   unpin_user_page
   unpin_user_pages
   unregister_blkdev
