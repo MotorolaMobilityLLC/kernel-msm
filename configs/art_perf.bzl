@@ -108,6 +108,7 @@ art_perf_config = {
     "CONFIG_SM_GPUCC_ART": "m",
     "CONFIG_SM_TCSRCC_ART": "m",
     "CONFIG_SM_VIDEOCC_ART": "m",
+    "CONFIG_SM_DEBUGCC_ART": "m",
     "CONFIG_STM": "m",
     "CONFIG_STM_DUMMY": "n",
     "CONFIG_STM_PROTO_BASIC": "n",
