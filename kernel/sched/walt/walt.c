@@ -20,7 +20,9 @@
 
 #include <trace/hooks/sched.h>
 #include <trace/hooks/cpufreq.h>
+#ifdef UNMET_ACK_DEPENDENCY
 #include <trace/hooks/power.h>
+#endif
 #include <trace/events/power.h>
 #include "walt.h"
 #include "trace.h"
@@ -5619,6 +5621,7 @@ cpumask_t walt_get_halted_cpus(void)
 }
 EXPORT_SYMBOL_GPL(walt_get_halted_cpus);
 
+#ifdef UNMET_ACK_DEPENDENCY
 static void android_vh_freq_qos_add_request(void *unused, struct freq_constraints *qos,
 		struct freq_qos_request *req, enum freq_qos_req_type type, int value, int ret)
 {
@@ -5644,6 +5647,7 @@ static void android_vh_freq_qos_remove_request(void *unused, struct freq_qos_req
 
 	trace_freq_qos_request("remove", __builtin_return_address(2), req->type, -1);
 }
+#endif
 
 static void register_walt_hooks(void)
 {
@@ -5672,9 +5676,11 @@ static void register_walt_hooks(void)
 	register_trace_android_rvh_do_sched_yield(walt_do_sched_yield, NULL);
 	register_trace_android_rvh_update_thermal_stats(android_rvh_update_thermal_stats, NULL);
 	register_trace_android_vh_dup_task_struct(android_vh_dup_task_struct, NULL);
+#ifdef UNMET_ACK_DEPENDENCY
 	register_trace_android_vh_freq_qos_add_request(android_vh_freq_qos_add_request, NULL);
 	register_trace_android_vh_freq_qos_update_request(android_vh_freq_qos_update_request, NULL);
 	register_trace_android_vh_freq_qos_remove_request(android_vh_freq_qos_remove_request, NULL);
+#endif
 }
 
 atomic64_t walt_irq_work_lastq_ws;
