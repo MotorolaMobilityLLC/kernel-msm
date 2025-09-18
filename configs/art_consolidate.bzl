@@ -10,5 +10,7 @@ art_consolidate_config = {
     "CONFIG_MHI_BUS_DEBUG": "y",
     "CONFIG_PAGE_OWNER": "y",
     "CONFIG_RUNTIME_TESTING_MENU": "y",
+    "CONFIG_SCHED_WALT": "m",
+    "CONFIG_SCHED_WALT_DEBUG": "m",
     "CONFIG_UFS_DBG": "y",
 }

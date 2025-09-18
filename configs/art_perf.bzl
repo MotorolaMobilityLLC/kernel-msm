@@ -98,6 +98,7 @@ art_perf_config = {
     "CONFIG_REGULATOR_STUB": "m",
     "CONFIG_RPMSG_QCOM_GLINK": "m",
     "CONFIG_RPMSG_QCOM_GLINK_SMEM": "m",
+    "CONFIG_SCHED_WALT": "m",
     "CONFIG_SCSI_UFS_QCOM": "m",
     "CONFIG_SHOW_SUSPEND_EPOCH": "m",
     "CONFIG_SM_CAMBISTMCLKCC_ART": "m",
