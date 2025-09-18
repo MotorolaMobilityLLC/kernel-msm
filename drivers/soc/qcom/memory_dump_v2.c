@@ -1530,6 +1530,9 @@ static int mem_dump_probe(struct platform_device *pdev)
 	phys_addr_t phys_addr;
 	struct md_region md_entry;
 
+	if (!qcom_scm_is_available())
+		return -EPROBE_DEFER;
+
 	ret = dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(64));
 	if (ret < 0)
 		return ret;
