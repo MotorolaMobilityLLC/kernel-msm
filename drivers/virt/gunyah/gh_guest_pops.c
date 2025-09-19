@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
@@ -138,7 +138,6 @@ fail_ws:
 fail_init:
 	input_unregister_device(gh_vm_poff_input);
 fail_register:
-	input_free_device(gh_vm_poff_input);
 	return ret;
 }
 
@@ -221,7 +220,6 @@ static void gh_guest_pops_exit_poff(void)
 	gh_rm_unregister_notifier(&rm_nb);
 
 	input_unregister_device(gh_vm_poff_input);
-	input_free_device(gh_vm_poff_input);
 }
 
 static int __init gh_guest_pops_init(void)
