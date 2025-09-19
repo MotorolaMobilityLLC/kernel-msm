@@ -104,6 +104,7 @@ art_perf_config = {
     "CONFIG_SM_CAMCC_ART": "m",
     "CONFIG_SM_EVACC_ART": "m",
     "CONFIG_SM_GCC_ART": "m",
+    "CONFIG_SM_GPUCC_ART": "m",
     "CONFIG_SM_TCSRCC_ART": "m",
     "CONFIG_SM_VIDEOCC_ART": "m",
     "CONFIG_STM": "m",
