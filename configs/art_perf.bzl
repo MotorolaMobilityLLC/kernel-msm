@@ -76,6 +76,7 @@ art_perf_config = {
     "CONFIG_QCOM_LLCC_PERFMON": "n",
     "CONFIG_QCOM_PDC": "m",
     "CONFIG_QCOM_PD_MAPPER": "n",
+    "CONFIG_QCOM_RAMDUMP": "m",
     "CONFIG_QCOM_RPMH": "m",
     "CONFIG_QCOM_RUN_QUEUE_STATS": "m",
     "CONFIG_QCOM_SCM": "m",
