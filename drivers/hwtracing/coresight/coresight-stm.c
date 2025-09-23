@@ -2,7 +2,7 @@
 /*
  * Copyright (c) 2015-2016, The Linux Foundation. All rights reserved.
  *
- * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Description: CoreSight System Trace Macrocell driver
  *
@@ -38,6 +38,7 @@
 #include "coresight-trace-id.h"
 #include "coresight-common.h"
 #include "../stm/stm.h"
+#include "coresight-qmi.h"
 
 #define STMDMASTARTR			0xc04
 #define STMDMASTOPR			0xc08
@@ -124,6 +125,7 @@ DEFINE_CORESIGHT_DEVLIST(stm_devs, "stm");
  * @pclk:		APB clock if present, otherwise NULL
  * @csdev:		component vitals needed by the framework.
  * @spinlock:		only one at a time pls.
+ * @mutex:		lock for QMI calls.
  * @chs:		the channels accociated to this STM.
  * @stm:		structure associated to the generic STM interface.
  * @traceid:		value of the current ID for this component.
@@ -134,6 +136,8 @@ DEFINE_CORESIGHT_DEVLIST(stm_devs, "stm");
  * @stmheer:		settings for register STMHEER.
  * @stmheter:		settings for register STMHETER.
  * @stmhebsr:		settings for register STMHEBSR.
+ * @trace_source_id:	base address of STM as id for QDCP communication.
+ * @static_atid:		Indicates that ATID is static.
  */
 struct stm_drvdata {
 	void __iomem		*base;
@@ -141,6 +145,7 @@ struct stm_drvdata {
 	struct clk		*pclk;
 	struct coresight_device	*csdev;
 	spinlock_t		spinlock;
+	struct mutex	mutex;
 	struct channel_space	chs;
 	struct stm_data		stm;
 	u8			traceid;
@@ -151,6 +156,7 @@ struct stm_drvdata {
 	u32			stmheer;
 	u32			stmheter;
 	u32			stmhebsr;
+	u64			trace_source_id;
 	bool			static_atid;
 };
 
@@ -311,6 +317,105 @@ static const struct coresight_ops_source stm_source_ops = {
 
 static const struct coresight_ops stm_cs_ops = {
 	.source_ops	= &stm_source_ops,
+};
+
+static int stm_qcdp_set_atid(struct stm_drvdata *drvdata)
+{
+	return coresight_qmi_qdcp_set_atid(CORESIGHT_QDCP_TRACE_SOURCE_STM_V01,
+			drvdata->trace_source_id, &drvdata->traceid, 1);
+}
+
+static int stm_qcdp_clear_atid(struct stm_drvdata *drvdata)
+{
+	u8 traceid = 0;
+
+	return coresight_qmi_qdcp_set_atid(CORESIGHT_QDCP_TRACE_SOURCE_STM_V01,
+			drvdata->trace_source_id, &traceid, 1);
+}
+
+static int stm_qdcp_enable(struct coresight_device *csdev, struct perf_event *event,
+		      enum cs_mode mode)
+{
+	int ret;
+	struct stm_drvdata *drvdata = dev_get_drvdata(csdev->dev.parent);
+
+	if (mode != CS_MODE_SYSFS)
+		return -EINVAL;
+
+	if (!coresight_take_mode(csdev, mode)) {
+		/* Someone is already using the tracer */
+		return -EBUSY;
+	}
+
+	if (drvdata->static_atid) {
+		ret = coresight_trace_id_reserve_id(drvdata->traceid);
+		if (ret) {
+			coresight_set_mode(csdev, CS_MODE_DISABLED);
+			dev_err(&csdev->dev, "reserve ATID: %d fail\n", drvdata->traceid);
+			return ret;
+		}
+	}
+
+	pm_runtime_get_sync(csdev->dev.parent);
+	mutex_lock(&drvdata->mutex);
+	ret = stm_qcdp_set_atid(drvdata);
+	if (ret)
+		goto fail_unlock_mutex;
+
+	if (drvdata->stmheer) {
+		ret = coresight_qmi_stm_hwevent_enable(drvdata->trace_source_id);
+		if (ret)
+			goto fail_unlock_mutex;
+	}
+
+	ret = coresight_qmi_stm_port_enable(drvdata->trace_source_id, drvdata->stmsper);
+	if (ret)
+		goto fail_unlock_mutex;
+
+	ret = coresight_qmi_stm_enable(drvdata->trace_source_id);
+	if (ret)
+		goto fail_unlock_mutex;
+
+	mutex_unlock(&drvdata->mutex);
+	return 0;
+
+fail_unlock_mutex:
+	mutex_unlock(&drvdata->mutex);
+	pm_runtime_put_sync(csdev->dev.parent);
+	if (drvdata->static_atid)
+		coresight_trace_id_free_reserved_id(drvdata->traceid);
+
+	coresight_set_mode(csdev, CS_MODE_DISABLED);
+	return ret;
+}
+
+static void stm_qdcp_disable(struct coresight_device *csdev,
+			struct perf_event *event)
+{
+	struct stm_drvdata *drvdata = dev_get_drvdata(csdev->dev.parent);
+
+	mutex_lock(&drvdata->mutex);
+	if (coresight_get_mode(csdev) == CS_MODE_SYSFS) {
+		coresight_qmi_stm_port_disable(drvdata->trace_source_id);
+		coresight_qmi_stm_disable(drvdata->trace_source_id);
+		if (drvdata->stmheer)
+			coresight_qmi_stm_hwevent_disable(drvdata->trace_source_id);
+		coresight_set_mode(csdev, CS_MODE_DISABLED);
+		if (drvdata->static_atid)
+			coresight_trace_id_free_reserved_id(drvdata->traceid);
+		stm_qcdp_clear_atid(drvdata);
+	}
+	mutex_unlock(&drvdata->mutex);
+	pm_runtime_put_sync(csdev->dev.parent);
+}
+
+static const struct coresight_ops_source stm_qdcp_source_ops = {
+	.enable		= stm_qdcp_enable,
+	.disable	= stm_qdcp_disable,
+};
+
+static const struct coresight_ops stm_qdcp_cs_ops = {
+	.source_ops	= &stm_qdcp_source_ops,
 };
 
 static inline bool stm_addr_unaligned(const void *addr, u8 write_bytes)
@@ -536,17 +641,28 @@ static ssize_t port_select_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
 {
 	struct stm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	unsigned long val;
+	u32 val;
+	int ret;
 
 	if (!coresight_get_mode(drvdata->csdev)) {
 		val = drvdata->stmspscr;
 	} else {
-		spin_lock(&drvdata->spinlock);
-		val = readl_relaxed(drvdata->base + STMSPSCR);
-		spin_unlock(&drvdata->spinlock);
+		if (drvdata->trace_source_id) {
+			mutex_lock(&drvdata->mutex);
+			ret = coresight_qmi_stm_get_param_value(drvdata->trace_source_id,
+						CORESIGHT_QDCP_STM_PORTSEL_V01, &val);
+			mutex_unlock(&drvdata->mutex);
+
+			if (ret)
+				return ret;
+		} else {
+			spin_lock(&drvdata->spinlock);
+			val = readl_relaxed(drvdata->base + STMSPSCR);
+			spin_unlock(&drvdata->spinlock);
+		}
 	}
 
-	return scnprintf(buf, PAGE_SIZE, "%#lx\n", val);
+	return scnprintf(buf, PAGE_SIZE, "%#x\n", val);
 }
 
 static ssize_t port_select_store(struct device *dev,
@@ -564,7 +680,7 @@ static ssize_t port_select_store(struct device *dev,
 	spin_lock(&drvdata->spinlock);
 	drvdata->stmspscr = val;
 
-	if (coresight_get_mode(drvdata->csdev)) {
+	if (coresight_get_mode(drvdata->csdev) && !drvdata->trace_source_id) {
 		CS_UNLOCK(drvdata->base);
 		/* Process as per ARM's TRM recommendation */
 		stmsper = readl_relaxed(drvdata->base + STMSPER);
@@ -575,6 +691,17 @@ static ssize_t port_select_store(struct device *dev,
 	}
 	spin_unlock(&drvdata->spinlock);
 
+	/* If trace_source_id is set, use QMI to configure port. */
+	if (coresight_get_mode(drvdata->csdev) && drvdata->trace_source_id) {
+		mutex_lock(&drvdata->mutex);
+		ret = coresight_qmi_stm_port_select(drvdata->trace_source_id,
+					drvdata->stmspscr);
+		mutex_unlock(&drvdata->mutex);
+
+		if (ret)
+			return ret;
+	}
+
 	return size;
 }
 static DEVICE_ATTR_RW(port_select);
@@ -583,17 +710,28 @@ static ssize_t port_enable_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
 {
 	struct stm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	unsigned long val;
+	u32 val;
+	int ret;
 
 	if (!coresight_get_mode(drvdata->csdev)) {
 		val = drvdata->stmsper;
 	} else {
-		spin_lock(&drvdata->spinlock);
-		val = readl_relaxed(drvdata->base + STMSPER);
-		spin_unlock(&drvdata->spinlock);
+		if (drvdata->trace_source_id) {
+			mutex_lock(&drvdata->mutex);
+			ret = coresight_qmi_stm_get_param_value(drvdata->trace_source_id,
+						CORESIGHT_QDCP_STM_PORTENABLE_V01, &val);
+			mutex_unlock(&drvdata->mutex);
+
+			if (ret)
+				return ret;
+		} else {
+			spin_lock(&drvdata->spinlock);
+			val = readl_relaxed(drvdata->base + STMSPER);
+			spin_unlock(&drvdata->spinlock);
+		}
 	}
 
-	return scnprintf(buf, PAGE_SIZE, "%#lx\n", val);
+	return scnprintf(buf, PAGE_SIZE, "%#x\n", val);
 }
 
 static ssize_t port_enable_store(struct device *dev,
@@ -611,16 +749,77 @@ static ssize_t port_enable_store(struct device *dev,
 	spin_lock(&drvdata->spinlock);
 	drvdata->stmsper = val;
 
-	if (coresight_get_mode(drvdata->csdev)) {
+	if (coresight_get_mode(drvdata->csdev) && !drvdata->trace_source_id) {
 		CS_UNLOCK(drvdata->base);
 		writel_relaxed(drvdata->stmsper, drvdata->base + STMSPER);
 		CS_LOCK(drvdata->base);
 	}
 	spin_unlock(&drvdata->spinlock);
 
+	/* If trace_source_id is set, use QMI to configure port. */
+	if (coresight_get_mode(drvdata->csdev) && drvdata->trace_source_id) {
+		mutex_lock(&drvdata->mutex);
+		ret = coresight_qmi_stm_port_enable(drvdata->trace_source_id,
+					drvdata->stmsper);
+		mutex_unlock(&drvdata->mutex);
+
+		if (ret)
+			return ret;
+	}
 	return size;
 }
 static DEVICE_ATTR_RW(port_enable);
+
+static ssize_t coresight_stm_qdcp_param_show32(struct device *_dev,
+			      struct device_attribute *attr, char *buf)
+{
+	struct stm_param_attribute *stm_attr = container_of(attr, struct stm_param_attribute, attr);
+	struct stm_drvdata *drvdata = dev_get_drvdata(_dev->parent);
+	u32 val;
+	int ret;
+
+	mutex_lock(&drvdata->mutex);
+	ret = coresight_qmi_stm_get_param_value(drvdata->trace_source_id, stm_attr->param_id,
+				&val);
+	mutex_unlock(&drvdata->mutex);
+
+	if (ret)
+		return ret;
+
+	return sysfs_emit(buf, "0x%x\n", val);
+}
+
+static struct attribute *coresight_stm_qdcp_mgmt_attrs[] = {
+	coresight_stm_qdcp_reg32(tcsr, CORESIGHT_QDCP_STMTCSR_V01),
+	coresight_stm_qdcp_reg32(tsfreqr, CORESIGHT_QDCP_STMTSFREQR_V01),
+	coresight_stm_qdcp_reg32(syncr, CORESIGHT_QDCP_STMSYNCR_V01),
+	coresight_stm_qdcp_reg32(sper, CORESIGHT_QDCP_STMSPER_V01),
+	coresight_stm_qdcp_reg32(spter, CORESIGHT_QDCP_STMSPTER_V01),
+	coresight_stm_qdcp_reg32(privmaskr, CORESIGHT_QDCP_STMPRIVMASKR_V01),
+	coresight_stm_qdcp_reg32(spscr, CORESIGHT_QDCP_STMSPSCR_V01),
+	coresight_stm_qdcp_reg32(spmscr, CORESIGHT_QDCP_STMSPMSCR_V01),
+	coresight_stm_qdcp_reg32(spfeat1r, CORESIGHT_QDCP_STMSPFEAT1R_V01),
+	coresight_stm_qdcp_reg32(spfeat2r, CORESIGHT_QDCP_STMSPFEAT2R_V01),
+	coresight_stm_qdcp_reg32(spfeat3r, CORESIGHT_QDCP_STMSPFEAT3R_V01),
+	coresight_stm_qdcp_reg32(devid, CORESIGHT_QDCP_STMDEVID_V01),
+	NULL,
+};
+
+static struct attribute *coresight_stm_mgmt_attrs[] = {
+	coresight_simple_reg32(tcsr, STMTCSR),
+	coresight_simple_reg32(tsfreqr, STMTSFREQR),
+	coresight_simple_reg32(syncr, STMSYNCR),
+	coresight_simple_reg32(sper, STMSPER),
+	coresight_simple_reg32(spter, STMSPTER),
+	coresight_simple_reg32(privmaskr, STMPRIVMASKR),
+	coresight_simple_reg32(spscr, STMSPSCR),
+	coresight_simple_reg32(spmscr, STMSPMSCR),
+	coresight_simple_reg32(spfeat1r, STMSPFEAT1R),
+	coresight_simple_reg32(spfeat2r, STMSPFEAT2R),
+	coresight_simple_reg32(spfeat3r, STMSPFEAT3R),
+	coresight_simple_reg32(devid, CORESIGHT_DEVID),
+	NULL,
+};
 
 static ssize_t traceid_show(struct device *dev,
 			    struct device_attribute *attr, char *buf)
@@ -642,22 +841,6 @@ static struct attribute *coresight_stm_attrs[] = {
 	NULL,
 };
 
-static struct attribute *coresight_stm_mgmt_attrs[] = {
-	coresight_simple_reg32(tcsr, STMTCSR),
-	coresight_simple_reg32(tsfreqr, STMTSFREQR),
-	coresight_simple_reg32(syncr, STMSYNCR),
-	coresight_simple_reg32(sper, STMSPER),
-	coresight_simple_reg32(spter, STMSPTER),
-	coresight_simple_reg32(privmaskr, STMPRIVMASKR),
-	coresight_simple_reg32(spscr, STMSPSCR),
-	coresight_simple_reg32(spmscr, STMSPMSCR),
-	coresight_simple_reg32(spfeat1r, STMSPFEAT1R),
-	coresight_simple_reg32(spfeat2r, STMSPFEAT2R),
-	coresight_simple_reg32(spfeat3r, STMSPFEAT3R),
-	coresight_simple_reg32(devid, CORESIGHT_DEVID),
-	NULL,
-};
-
 static const struct attribute_group coresight_stm_group = {
 	.attrs = coresight_stm_attrs,
 };
@@ -667,9 +850,20 @@ static const struct attribute_group coresight_stm_mgmt_group = {
 	.name = "mgmt",
 };
 
+static const struct attribute_group coresight_stm_qdcp_mgmt_group = {
+	.attrs = coresight_stm_qdcp_mgmt_attrs,
+	.name = "mgmt",
+};
+
 static const struct attribute_group *coresight_stm_groups[] = {
 	&coresight_stm_group,
 	&coresight_stm_mgmt_group,
+	NULL,
+};
+
+static const struct attribute_group *coresight_stm_qdcp_groups[] = {
+	&coresight_stm_group,
+	&coresight_stm_qdcp_mgmt_group,
 	NULL,
 };
 
@@ -762,11 +956,19 @@ static int stm_get_stimulus_area(struct device *dev, struct resource *res)
 static u32 stm_fundamental_data_size(struct stm_drvdata *drvdata)
 {
 	u32 stmspfeat2r;
+	int ret;
 
 	if (!IS_ENABLED(CONFIG_64BIT))
 		return 4;
 
-	stmspfeat2r = readl_relaxed(drvdata->base + STMSPFEAT2R);
+	if (drvdata->trace_source_id) {
+		ret = coresight_qmi_stm_get_param_value(drvdata->trace_source_id,
+				CORESIGHT_QDCP_STMSPFEAT2R_V01, &stmspfeat2r);
+
+		if (ret)
+			return 4;
+	} else
+		stmspfeat2r = readl_relaxed(drvdata->base + STMSPFEAT2R);
 
 	/*
 	 * bit[15:12] represents the fundamental data size
@@ -779,8 +981,17 @@ static u32 stm_fundamental_data_size(struct stm_drvdata *drvdata)
 static u32 stm_num_stimulus_port(struct stm_drvdata *drvdata)
 {
 	u32 numsp;
+	int ret;
 
-	numsp = readl_relaxed(drvdata->base + CORESIGHT_DEVID);
+	if (drvdata->trace_source_id) {
+		ret = coresight_qmi_stm_get_param_value(drvdata->trace_source_id,
+				CORESIGHT_QDCP_STMDEVID_V01, &numsp);
+		if (ret)
+			return 0;
+	} else {
+		numsp = readl_relaxed(drvdata->base + CORESIGHT_DEVID);
+	}
+
 	/*
 	 * NUMPS in STMDEVID is 17 bit long and if equal to 0x0,
 	 * 32 stimulus ports are supported.
@@ -831,10 +1042,17 @@ static const struct amba_id stm_ids[];
 
 static char *stm_csdev_name(struct coresight_device *csdev)
 {
-	u32 stm_pid = coresight_get_pid(&csdev->access);
-	void *uci_data = coresight_get_uci_data_from_amba(stm_ids, stm_pid);
+	struct stm_drvdata *drvdata = dev_get_drvdata(csdev->dev.parent);
+	u32 stm_pid;
+	void *uci_data;
 
-	return uci_data ? (char *)uci_data : "STM";
+	if (!drvdata->trace_source_id) {
+		stm_pid = coresight_get_pid(&csdev->access);
+		uci_data = coresight_get_uci_data_from_amba(stm_ids, stm_pid);
+		return uci_data ? (char *)uci_data : "STM";
+	} else
+		return "STM";
+
 }
 
 static int __stm_probe(struct device *dev, struct resource *res)
@@ -866,11 +1084,22 @@ static int __stm_probe(struct device *dev, struct resource *res)
 		return -ENODEV;
 	dev_set_drvdata(dev, drvdata);
 
-	base = devm_ioremap_resource(dev, res);
-	if (IS_ERR(base))
-		return PTR_ERR(base);
-	drvdata->base = base;
-	desc.access = CSDEV_ACCESS_IOMEM(base);
+	if (fwnode_device_is_compatible(dev->fwnode, "qcom,coresight-stm-qdcp")) {
+		if (!is_qdcp_service_connected())
+			return -EPROBE_DEFER;
+
+		ret = fwnode_property_read_u64(dev->fwnode, "qcom,trace-source-id",
+						&drvdata->trace_source_id);
+		if (ret)
+			return ret;
+
+	} else {
+		base = devm_ioremap_resource(dev, res);
+		if (IS_ERR(base))
+			return PTR_ERR(base);
+		drvdata->base = base;
+		desc.access = CSDEV_ACCESS_IOMEM(base);
+	}
 
 	ret = stm_get_stimulus_area(dev, &ch_res);
 	if (ret)
@@ -895,6 +1124,7 @@ static int __stm_probe(struct device *dev, struct resource *res)
 		return -ENOMEM;
 
 	spin_lock_init(&drvdata->spinlock);
+	mutex_init(&drvdata->mutex);
 
 	stm_init_default_data(drvdata);
 	stm_init_generic_data(drvdata, desc.name);
@@ -916,10 +1146,15 @@ static int __stm_probe(struct device *dev, struct resource *res)
 
 	desc.type = CORESIGHT_DEV_TYPE_SOURCE;
 	desc.subtype.source_subtype = CORESIGHT_DEV_SUBTYPE_SOURCE_SOFTWARE;
-	desc.ops = &stm_cs_ops;
+	if (drvdata->trace_source_id) {
+		desc.ops = &stm_qdcp_cs_ops;
+		desc.groups = coresight_stm_qdcp_groups;
+	} else {
+		desc.ops = &stm_cs_ops;
+		desc.groups = coresight_stm_groups;
+	}
 	desc.pdata = pdata;
 	desc.dev = dev;
-	desc.groups = coresight_stm_groups;
 	drvdata->csdev = coresight_register(&desc);
 	if (IS_ERR(drvdata->csdev)) {
 		ret = PTR_ERR(drvdata->csdev);
@@ -1149,11 +1384,17 @@ static const struct acpi_device_id stm_acpi_ids[] = {
 MODULE_DEVICE_TABLE(acpi, stm_acpi_ids);
 #endif
 
+static const struct of_device_id stm_match[] = {
+	{.compatible = "qcom,coresight-stm-qdcp"},
+	{}
+};
+
 static struct platform_driver stm_platform_driver = {
 	.probe	= stm_platform_probe,
 	.remove = stm_platform_remove,
 	.driver	= {
 		.name			= "coresight-stm-platform",
+		.of_match_table		= stm_match,
 		.acpi_match_table	= ACPI_PTR(stm_acpi_ids),
 		.suppress_bind_attrs	= true,
 		.pm			= &stm_dev_pm_ops,

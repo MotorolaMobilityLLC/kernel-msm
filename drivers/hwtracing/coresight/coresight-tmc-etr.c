@@ -290,9 +290,20 @@ static long tmc_flat_get_rwp_offset(struct tmc_drvdata *drvdata)
 {
 	dma_addr_t paddr = drvdata->sysfs_buf->hwaddr;
 	u64 rwp;
+	int ret;
 
-	rwp = tmc_read_rwp(drvdata);
-	return rwp - paddr;
+	if (drvdata->tmc_id) {
+		ret = coresight_qmi_tmc_get_param(drvdata->tmc_id,
+					CORESIGHT_QDCP_TMC_RWP_HILO_V01, &rwp);
+		if (ret)
+			return ret;
+	} else
+		rwp = tmc_read_rwp(drvdata);
+
+	if (rwp < (u64)paddr)
+		return -EINVAL;
+
+	return (long)(rwp - (u64)paddr);
 }
 
 static long tmc_sg_get_rwp_offset(struct tmc_drvdata *drvdata)
@@ -302,8 +313,15 @@ static long tmc_sg_get_rwp_offset(struct tmc_drvdata *drvdata)
 	struct tmc_sg_table *table = etr_table->sg_table;
 	u64 rwp;
 	long w_offset;
+	int ret;
 
-	rwp = tmc_read_rwp(drvdata);
+	if (drvdata->tmc_id) {
+		ret = coresight_qmi_tmc_get_param(drvdata->tmc_id,
+					CORESIGHT_QDCP_TMC_RWP_HILO_V01, &rwp);
+		if (ret)
+			return ret;
+	} else
+		rwp = tmc_read_rwp(drvdata);
 	w_offset = tmc_sg_get_data_page_offset(table, rwp);
 
 	return w_offset;
@@ -1055,11 +1073,28 @@ static void tmc_sync_etr_buf(struct tmc_drvdata *drvdata)
 {
 	struct etr_buf *etr_buf = drvdata->etr_buf;
 	u64 rrp, rwp;
-	u32 status;
+	u64 status;
+	int ret;
 
-	rrp = tmc_read_rrp(drvdata);
-	rwp = tmc_read_rwp(drvdata);
-	status = readl_relaxed(drvdata->base + TMC_STS);
+	if (drvdata->tmc_id) {
+		ret = coresight_qmi_tmc_get_param(drvdata->tmc_id,
+					CORESIGHT_QDCP_TMC_RRP_HILO_V01, &rrp);
+		if (ret)
+			return;
+
+		ret = coresight_qmi_tmc_get_param(drvdata->tmc_id,
+					CORESIGHT_QDCP_TMC_RWP_HILO_V01, &rwp);
+		if (ret)
+			return;
+
+		ret = coresight_qmi_tmc_get_param(drvdata->tmc_id, TMC_STS, &status);
+		if (ret)
+			return;
+	} else {
+		rrp = tmc_read_rrp(drvdata);
+		rwp = tmc_read_rwp(drvdata);
+		status = readl_relaxed(drvdata->base + TMC_STS);
+	}
 
 	/*
 	 * If there were memory errors in the session, truncate the
@@ -1176,6 +1211,44 @@ static int tmc_etr_enable_hw(struct tmc_drvdata *drvdata,
 	return rc;
 }
 
+static int __tmc_etr_qmi_enable_hw(struct tmc_drvdata *drvdata)
+{
+	struct etr_buf *etr_buf = drvdata->etr_buf;
+	int rc = 0;
+
+	rc = coresight_qmi_tmc_assign_buffer(drvdata->tmc_id, etr_buf->hwaddr,
+				etr_buf->hwaddr, etr_buf->size);
+	if (rc)
+		return rc;
+
+	if (etr_buf->mode == ETR_MODE_ETR_SG) {
+		rc = coresight_qmi_tmc_set_param(drvdata->tmc_id,
+					CORESIGHT_QDCP_TMC_SG_MODE_V01, 0x1);
+		if (rc)
+			return rc;
+	}
+
+	return coresight_qmi_tmc_enable(drvdata->tmc_id);
+}
+
+static int tmc_etr_qmi_enable_hw(struct tmc_drvdata *drvdata,
+			     struct etr_buf *etr_buf)
+{
+	/* Callers should provide an appropriate buffer for use */
+	if (WARN_ON(!etr_buf))
+		return -EINVAL;
+
+	if ((etr_buf->mode == ETR_MODE_ETR_SG) &&
+	    WARN_ON(!tmc_etr_has_cap(drvdata, TMC_ETR_SG)))
+		return -EINVAL;
+
+	if (WARN_ON(drvdata->etr_buf))
+		return -EBUSY;
+
+	drvdata->etr_buf = etr_buf;
+	return __tmc_etr_qmi_enable_hw(drvdata);
+}
+
 /*
  * Return the available trace data in the buffer (starts at etr_buf->offset,
  * limited by etr_buf->len) from @pos, with a maximum limit of @len,
@@ -1241,6 +1314,21 @@ static void tmc_etr_sync_sysfs_buf(struct tmc_drvdata *drvdata)
 			tmc_etr_buf_insert_barrier_packet(etr_buf,
 							  etr_buf->offset);
 	}
+}
+
+static void __tmc_etr_qmi_disable_hw(struct tmc_drvdata *drvdata)
+{
+	if (coresight_get_mode(drvdata->csdev) == CS_MODE_SYSFS)
+		tmc_etr_sync_sysfs_buf(drvdata);
+
+	coresight_qmi_tmc_disable(drvdata->tmc_id);
+}
+
+void tmc_etr_qmi_disable_hw(struct tmc_drvdata *drvdata)
+{
+	__tmc_etr_qmi_disable_hw(drvdata);
+	/* Reset the ETR buf used by hardware */
+	drvdata->etr_buf = NULL;
 }
 
 static void __tmc_etr_disable_hw(struct tmc_drvdata *drvdata)
@@ -1356,10 +1444,16 @@ static int tmc_enable_etr_sink_sysfs(struct coresight_device *csdev)
 		(drvdata->out_mode == TMC_ETR_OUT_MODE_USB &&
 			drvdata->usb_data->usb_mode ==
 			TMC_ETR_USB_SW)) {
-		ret = tmc_etr_enable_hw(drvdata, sysfs_buf);
+		if (drvdata->tmc_id) {
+			spin_unlock_irqrestore(&drvdata->spinlock, flags);
+			ret = tmc_etr_qmi_enable_hw(drvdata, sysfs_buf);
+			spin_lock_irqsave(&drvdata->spinlock, flags);
+		} else
+			ret = tmc_etr_enable_hw(drvdata, sysfs_buf);
 		if (ret)
 			goto unlock_out;
 	}
+
 	if (!ret) {
 		coresight_set_mode(csdev, CS_MODE_SYSFS);
 		csdev->refcnt++;
@@ -1880,7 +1974,12 @@ static int _tmc_disable_etr_sink(struct coresight_device *csdev,
 			tmc_usb_disable(drvdata->usb_data);
 			spin_lock_irqsave(&drvdata->spinlock, flags);
 		}
-		tmc_etr_disable_hw(drvdata);
+		if (drvdata->tmc_id) {
+			spin_unlock_irqrestore(&drvdata->spinlock, flags);
+			tmc_etr_qmi_disable_hw(drvdata);
+			spin_lock_irqsave(&drvdata->spinlock, flags);
+		} else
+			tmc_etr_disable_hw(drvdata);
 	} else {
 		spin_unlock_irqrestore(&drvdata->spinlock, flags);
 		tmc_usb_disable(drvdata->usb_data);
@@ -2027,8 +2126,15 @@ int tmc_read_prepare_etr(struct tmc_drvdata *drvdata)
 	}
 
 	/* Disable the TMC if we are trying to read from a running session. */
-	if (coresight_get_mode(drvdata->csdev) == CS_MODE_SYSFS)
-		__tmc_etr_disable_hw(drvdata);
+	if (coresight_get_mode(drvdata->csdev) == CS_MODE_SYSFS) {
+		if (drvdata->tmc_id) {
+			spin_unlock_irqrestore(&drvdata->spinlock, flags);
+			coresight_qmi_tmc_begin_read(drvdata->tmc_id);
+			__tmc_etr_qmi_disable_hw(drvdata);
+			spin_lock_irqsave(&drvdata->spinlock, flags);
+		} else
+			__tmc_etr_disable_hw(drvdata);
+	}
 
 	drvdata->reading = true;
 out:
@@ -2057,7 +2163,13 @@ int tmc_read_unprepare_etr(struct tmc_drvdata *drvdata)
 		 * buffer. Since the tracer is still enabled drvdata::buf can't
 		 * be NULL.
 		 */
-		__tmc_etr_enable_hw(drvdata);
+		if (drvdata->tmc_id) {
+			spin_unlock_irqrestore(&drvdata->spinlock, flags);
+			coresight_qmi_tmc_end_read(drvdata->tmc_id);
+			__tmc_etr_qmi_enable_hw(drvdata);
+			spin_lock_irqsave(&drvdata->spinlock, flags);
+		} else
+			__tmc_etr_enable_hw(drvdata);
 	} else {
 		/*
 		 * The ETR is not tracing and the buffer was just read.
