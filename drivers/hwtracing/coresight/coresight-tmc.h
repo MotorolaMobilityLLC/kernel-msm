@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright(C) 2015 Linaro Limited. All rights reserved.
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  * Author: Mathieu Poirier <mathieu.poirier@linaro.org>
  */
 
@@ -16,6 +16,7 @@
 #include "coresight-priv.h"
 #include "coresight-byte-cntr.h"
 #include "coresight-tmc-usb.h"
+#include "coresight-qmi.h"
 
 #define TMC_RSZ			0x004
 #define TMC_STS			0x00c
@@ -216,6 +217,7 @@ struct etr_buf {
  * @stop_on_flush: flag of stop_on_flush for ETR.
  * @delayed:	parameter for delayed probe.
  * @atclk:	optional clock for the core parts of the TMC.
+ * @tmc_id:	The base address of device to communicate with QDCP
  */
 struct tmc_drvdata {
 	struct clk		*pclk;
@@ -254,6 +256,7 @@ struct tmc_drvdata {
 	struct clk		*atclk;
 	struct pm_config	pm_config;
 	struct list_head	link;
+	u64			tmc_id;
 };
 
 struct etr_buf_operations {

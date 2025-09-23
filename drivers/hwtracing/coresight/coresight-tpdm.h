@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef _CORESIGHT_CORESIGHT_TPDM_H
@@ -304,12 +304,14 @@ struct cmb_dataset {
  * @dev:        The device entity associated to this component.
  * @csdev:      component vitals needed by the framework.
  * @spinlock:   lock for the drvdata value.
+ * @mutex:     mutex to protect the QECP calls.
  * @enable:     enable status of the component.
  * @datasets:   The datasets types present of the TPDM.
  * @dsb         Specifics associated to TPDM DSB.
  * @cmb         Specifics associated to TPDM CMB.
  * @dsb_msr_num Number of MSR supported by DSB TPDM
  * @cmb_msr_num Number of MSR supported by CMB TPDM
+ * @trace_source_id: base address of TPDM as id for QDCP communication.
  */
 
 struct tpdm_drvdata {
@@ -317,13 +319,17 @@ struct tpdm_drvdata {
 	struct device		*dev;
 	struct coresight_device	*csdev;
 	spinlock_t		spinlock;
-	int			traceid;
+	struct mutex		mutex;
+	u8			traceid;
 	unsigned long		datasets;
 	struct dsb_dataset	*dsb;
 	struct cmb_dataset	*cmb;
 	u32			dsb_msr_num;
 	u32			cmb_msr_num;
+	u64			trace_source_id;
 	struct clk		*atclk;
+	struct clk		*pclk;
+	bool		qdcp_static;
 };
 
 /* Enumerate members of various datasets */

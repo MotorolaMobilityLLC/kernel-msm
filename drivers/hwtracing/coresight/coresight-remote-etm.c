@@ -39,6 +39,7 @@ struct remote_etm_drvdata {
 	u32				num_trcid;
 	u32				inst_id;
 	bool				static_atid;
+	bool			qdcp_support;
 };
 
 static int qmi_assign_remote_etm_atid(struct remote_etm_drvdata *drvdata)
@@ -97,8 +98,17 @@ static int remote_etm_enable(struct coresight_device *csdev,
 		}
 	}
 
-	for (i = 0; i < drvdata->num_trcid; i++)
-		coresight_csr_set_etr_atid(csdev, drvdata->traceids[i], true, NULL);
+	if (drvdata->qdcp_support) {
+		ret = coresight_qmi_trace_path_set(CORESIGHT_QDCP_TRACE_SOURCE_ETM_V01,
+					drvdata->inst_id, CORESIGHT_QDCP_STATE_ENABLED_V01);
+		if (ret) {
+			dev_err(drvdata->dev, "Enable trace path fail\n");
+			goto error;
+		}
+	} else {
+		for (i = 0; i < drvdata->num_trcid; i++)
+			coresight_csr_set_etr_atid(csdev, drvdata->traceids[i], true, NULL);
+	}
 
 	ret = coresight_qmi_remote_etm_enable(drvdata->inst_id);
 	if (ret) {
@@ -112,7 +122,8 @@ static int remote_etm_enable(struct coresight_device *csdev,
 
 error:
 	for (i = 0; i < drvdata->num_trcid; i++) {
-		coresight_csr_set_etr_atid(csdev, drvdata->traceids[i], false, NULL);
+		if (!drvdata->qdcp_support)
+			coresight_csr_set_etr_atid(csdev, drvdata->traceids[i], false, NULL);
 		if (drvdata->static_atid)
 			coresight_trace_id_free_reserved_id(drvdata->traceids[i]);
 	}
@@ -135,8 +146,14 @@ static void remote_etm_disable(struct coresight_device *csdev,
 	if (coresight_get_mode(csdev) == CS_MODE_SYSFS) {
 		coresight_qmi_remote_etm_disable(drvdata->inst_id);
 
-		for (i = 0; i < drvdata->num_trcid; i++)
-			coresight_csr_set_etr_atid(csdev, drvdata->traceids[i], false, NULL);
+		if (drvdata->qdcp_support)
+			coresight_qmi_trace_path_set(CORESIGHT_QDCP_TRACE_SOURCE_ETM_V01,
+					drvdata->inst_id, CORESIGHT_QDCP_STATE_DISABLED_V01);
+		else {
+			for (i = 0; i < drvdata->num_trcid; i++)
+				coresight_csr_set_etr_atid(csdev,
+						drvdata->traceids[i], false, NULL);
+		}
 
 		for (i = 0; i < drvdata->num_trcid; i++) {
 			if (drvdata->static_atid)
@@ -239,6 +256,7 @@ static int remote_etm_probe(struct platform_device *pdev)
 	struct coresight_platform_data *pdata;
 	struct remote_etm_drvdata *drvdata;
 	struct coresight_desc desc = {0 };
+	struct device_node *node = dev->of_node;
 	int ret;
 
 	desc.name = coresight_alloc_device_name(&remote_etm_devs, dev);
@@ -281,6 +299,9 @@ static int remote_etm_probe(struct platform_device *pdev)
 		return ret;
 	}
 
+	if (of_device_is_compatible(node, "qcom,coresight-remote-etm-qdcp"))
+		drvdata->qdcp_support = true;
+
 	dev_info(dev, "Remote ETM initialized\n");
 
 	if (boot_enable)
@@ -306,6 +327,7 @@ static void remote_etm_remove(struct platform_device *pdev)
 
 static const struct of_device_id remote_etm_match[] = {
 	{.compatible = "qcom,coresight-remote-etm"},
+	{.compatible = "qcom,coresight-remote-etm-qdcp"},
 	{}
 };
 

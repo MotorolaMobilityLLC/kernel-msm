@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2018 Linaro Limited, All rights reserved.
- * Copyright (c) 2024-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  * Author: Mike Leach <mike.leach@linaro.org>
  */
 
@@ -25,6 +25,7 @@
 
 #include "coresight-priv.h"
 #include "coresight-cti.h"
+#include "coresight-qmi.h"
 
 /*
  * CTI devices can be associated with a PE, or be connected to CoreSight
@@ -60,6 +61,30 @@ static struct cti_drvdata *cti_cpu_drvdata[NR_CPUS];
  * CTI device name list - for CTI not bound to cores.
  */
 DEFINE_CORESIGHT_DEVLIST(cti_sys_devs, "cti_sys");
+
+void cti_qmi_write_all_hw_regs(struct cti_drvdata *drvdata)
+{
+	struct cti_config *config = &drvdata->config;
+	int i, j;
+
+	for (i = 0; i < config->nr_trig_max; i++) {
+		for (j = 0; j < config->nr_ctm_channels; j++) {
+			if (config->ctiinen[i] & BIT(j))
+				coresight_qmi_cti_map(drvdata->cti_id,
+							CORESIGHT_QDCP_CTI_TRIGIN_V01, i, j);
+			if (config->ctiouten[i] & BIT(j))
+				coresight_qmi_cti_map(drvdata->cti_id,
+							CORESIGHT_QDCP_CTI_TRIGOUT_V01, i, j);
+		}
+	}
+
+	coresight_qmi_cti_set_param(drvdata->cti_id,
+				CORESIGHT_QDCP_CTI_GATE_V01, config->ctigate);
+	coresight_qmi_cti_set_param(drvdata->cti_id,
+				CORESIGHT_QDCP_CTI_ASICCTL_V01, config->asicctl);
+	coresight_qmi_cti_set_param(drvdata->cti_id,
+				CORESIGHT_QDCP_CTI_APPSET_V01, config->ctiappset);
+}
 
 /* write set of regs to hardware - call with spinlock claimed */
 void cti_write_all_hw_regs(struct cti_drvdata *drvdata)
@@ -116,14 +141,19 @@ static int cti_enable_hw(struct cti_drvdata *drvdata)
 	if (config->hw_enabled || !config->hw_powered)
 		goto cti_state_unchanged;
 
-	if (!drvdata->extended_cti) {
-		/* claim the device */
-		rc = coresight_claim_device(drvdata->csdev);
-		if (rc)
-			goto cti_err_not_enabled;
+	if (drvdata->cti_id) {
+		spin_unlock_irqrestore(&drvdata->spinlock, flags);
+		cti_qmi_write_all_hw_regs(drvdata);
+		spin_lock_irqsave(&drvdata->spinlock, flags);
+	} else {
+		if (!drvdata->extended_cti) {
+			/* claim the device */
+			rc = coresight_claim_device(drvdata->csdev);
+			if (rc)
+				goto cti_err_not_enabled;
+		}
+		cti_write_all_hw_regs(drvdata);
 	}
-
-	cti_write_all_hw_regs(drvdata);
 
 	config->hw_enabled = true;
 	drvdata->config.enable_req_count++;
@@ -151,11 +181,18 @@ static void cti_cpuhp_enable_hw(struct cti_drvdata *drvdata)
 	if (!drvdata->config.enable_req_count)
 		goto cti_hp_not_enabled;
 
+	if (drvdata->cti_id) {
+		spin_unlock(&drvdata->spinlock);
+		cti_qmi_write_all_hw_regs(drvdata);
+		spin_lock(&drvdata->spinlock);
+	} else {
 	/* try to claim the device */
-	if (coresight_claim_device(drvdata->csdev))
-		goto cti_hp_not_enabled;
+		if (coresight_claim_device(drvdata->csdev))
+			goto cti_hp_not_enabled;
 
-	cti_write_all_hw_regs(drvdata);
+		cti_write_all_hw_regs(drvdata);
+	}
+
 	config->hw_enabled = true;
 	spin_unlock(&drvdata->spinlock);
 	return;
@@ -188,15 +225,20 @@ static int cti_disable_hw(struct cti_drvdata *drvdata)
 	if (!config->hw_enabled || !config->hw_powered)
 		goto cti_not_disabled;
 
-	CS_UNLOCK(drvdata->base);
+	if (drvdata->cti_id)
+		coresight_qmi_cti_reset(drvdata->cti_id);
+	else {
+		CS_UNLOCK(drvdata->base);
 
-	/* disable CTI */
-	writel_relaxed(0, drvdata->base + CTICONTROL);
+		/* disable CTI */
+		writel_relaxed(0, drvdata->base + CTICONTROL);
+
+		if (!drvdata->extended_cti)
+			coresight_disclaim_device_unlocked(csdev);
+		CS_LOCK(drvdata->base);
+	}
+
 	config->hw_enabled = false;
-
-	if (!drvdata->extended_cti)
-		coresight_disclaim_device_unlocked(csdev);
-	CS_LOCK(drvdata->base);
 	spin_unlock(&drvdata->spinlock);
 	return ret;
 
@@ -220,9 +262,13 @@ void cti_write_intack(struct device *dev, u32 ackval)
 
 	spin_lock(&drvdata->spinlock);
 	/* write if enabled */
-	if (cti_active(config))
+	if (cti_active(config) && !drvdata->cti_id)
 		cti_write_single_reg(drvdata, CTIINTACK, ackval);
 	spin_unlock(&drvdata->spinlock);
+
+	if (cti_active(config) && drvdata->cti_id)
+		coresight_qmi_cti_set_param(drvdata->cti_id,
+				CORESIGHT_QDCP_CTI_INTACK_V01, ackval);
 }
 
 /*
@@ -240,7 +286,12 @@ static void cti_set_default_config(struct device *dev,
 	struct cti_config *config = &drvdata->config;
 	u32 devid;
 
-	devid = readl_relaxed(drvdata->base + CORESIGHT_DEVID);
+	if (!drvdata->cti_id)
+		devid = readl_relaxed(drvdata->base + CORESIGHT_DEVID);
+	else
+		coresight_qmi_cti_get_param(drvdata->cti_id,
+					CORESIGHT_QDCP_CTI_DEVID_V01, &devid);
+
 	config->nr_trig_max = CTI_DEVID_MAXTRIGS(devid);
 
 	/*
@@ -518,8 +569,22 @@ int cti_channel_trig_op(struct device *dev, enum cti_chan_op op,
 	spin_lock(&drvdata->spinlock);
 
 	/* write through if enabled */
-	if (cti_active(config))
-		cti_write_single_reg(drvdata, reg_offset, reg_value);
+	if (cti_active(config)) {
+		if (drvdata->cti_id) {
+			spin_unlock(&drvdata->spinlock);
+			if (direction == CTI_TRIG_IN)
+				coresight_qmi_cti_map(drvdata->cti_id,
+					CORESIGHT_QDCP_CTI_TRIGIN_V01, trigger_idx,
+					channel_idx);
+			else
+				coresight_qmi_cti_map(drvdata->cti_id,
+					CORESIGHT_QDCP_CTI_TRIGOUT_V01, trigger_idx,
+					channel_idx);
+			spin_lock(&drvdata->spinlock);
+
+		} else
+			cti_write_single_reg(drvdata, reg_offset, reg_value);
+	}
 	spin_unlock(&drvdata->spinlock);
 	return 0;
 }
@@ -555,11 +620,18 @@ int cti_channel_gate_op(struct device *dev, enum cti_chan_gate_op op,
 	}
 	if (err == 0) {
 		config->ctigate = reg_value;
-		if (cti_active(config)) {
+		if (cti_active(config) && !drvdata->cti_id) {
 			if (drvdata->extended_cti)
 				cti_write_single_reg(drvdata, CTIGATE_EXTENDED, reg_value);
 			else
 				cti_write_single_reg(drvdata, CTIGATE, reg_value);
+		}
+
+		if (cti_active(config) && drvdata->cti_id) {
+			spin_unlock(&drvdata->spinlock);
+			coresight_qmi_cti_set_param(drvdata->cti_id,
+					CORESIGHT_QDCP_CTI_GATE_V01, reg_value);
+			spin_lock(&drvdata->spinlock);
 		}
 	}
 	spin_unlock(&drvdata->spinlock);
@@ -616,9 +688,13 @@ int cti_channel_setop(struct device *dev, enum cti_chan_set_op op,
 		break;
 	}
 
-	if ((err == 0) && cti_active(config))
+	if ((err == 0) && cti_active(config) && !drvdata->cti_id)
 		cti_write_single_reg(drvdata, reg_offset, reg_value);
+
 	spin_unlock(&drvdata->spinlock);
+
+	if ((err == 0) && cti_active(config) && drvdata->cti_id)
+		coresight_qmi_cti_set_param(drvdata->cti_id, reg_offset, reg_value);
 
 	return err;
 }
@@ -845,12 +921,18 @@ static int cti_cpu_pm_notify(struct notifier_block *nb, unsigned long cmd,
 
 		/* check enable reference count to enable HW */
 		if (drvdata->config.enable_req_count) {
-			/* check we can claim the device as we re-power */
-			if (coresight_claim_device(csdev))
-				goto cti_notify_exit;
-
 			drvdata->config.hw_enabled = true;
-			cti_write_all_hw_regs(drvdata);
+			if (drvdata->cti_id) {
+				spin_unlock(&drvdata->spinlock);
+				cti_qmi_write_all_hw_regs(drvdata);
+				spin_lock(&drvdata->spinlock);
+			} else {
+				/* check we can claim the device as we re-power */
+				if (coresight_claim_device(csdev))
+					goto cti_notify_exit;
+
+				cti_write_all_hw_regs(drvdata);
+			}
 		}
 		break;
 
@@ -990,10 +1072,9 @@ static void cti_device_release(struct device *dev)
 	if (drvdata->csdev_release)
 		drvdata->csdev_release(dev);
 }
-static void cti_remove(struct amba_device *adev)
-{
-	struct cti_drvdata *drvdata = dev_get_drvdata(&adev->dev);
 
+static void __cti_remove(struct cti_drvdata *drvdata)
+{
 	mutex_lock(&ect_mutex);
 	cti_remove_conn_xrefs(drvdata);
 	mutex_unlock(&ect_mutex);
@@ -1001,36 +1082,53 @@ static void cti_remove(struct amba_device *adev)
 	coresight_unregister(drvdata->csdev);
 }
 
+static void cti_remove(struct amba_device *adev)
+{
+	struct cti_drvdata *drvdata = dev_get_drvdata(&adev->dev);
+
+	__cti_remove(drvdata);
+}
+
+static void cti_platform_remove(struct platform_device *pdev)
+{
+	struct cti_drvdata *drvdata = dev_get_drvdata(&pdev->dev);
+
+	__cti_remove(drvdata);
+	pm_runtime_disable(&pdev->dev);
+	if (!IS_ERR_OR_NULL(drvdata->pclk))
+		clk_put(drvdata->pclk);
+}
+
 static bool is_extended_cti(struct device *dev)
 {
 	return fwnode_property_present(dev->fwnode, "qcom,extended_cti");
 }
 
-static int cti_parse_gpio(struct cti_drvdata *drvdata, struct amba_device *adev)
+static int cti_parse_gpio(struct cti_drvdata *drvdata, struct device *dev)
 {
 	int ret;
 	int trig;
 
-	drvdata->gpio_trigin = devm_kzalloc(&adev->dev,
+	drvdata->gpio_trigin = devm_kzalloc(dev,
 			sizeof(struct cti_pctrl), GFP_KERNEL);
 	if (!drvdata->gpio_trigin)
 		return -ENOMEM;
 
 	drvdata->gpio_trigin->trig = -1;
-	ret = of_property_read_u32(adev->dev.of_node,
+	ret = of_property_read_u32(dev->of_node,
 			"qcom,cti-gpio-trigin", &trig);
 	if (!ret)
 		drvdata->gpio_trigin->trig = trig;
 	else if (ret != -EINVAL)
 		return ret;
 
-	drvdata->gpio_trigout = devm_kzalloc(&adev->dev,
+	drvdata->gpio_trigout = devm_kzalloc(dev,
 			sizeof(struct cti_pctrl), GFP_KERNEL);
 	if (!drvdata->gpio_trigout)
 		return -ENOMEM;
 
 	drvdata->gpio_trigout->trig = -1;
-	ret = of_property_read_u32(adev->dev.of_node,
+	ret = of_property_read_u32(dev->of_node,
 			"qcom,cti-gpio-trigout", &trig);
 
 	if (!ret)
@@ -1041,20 +1139,27 @@ static int cti_parse_gpio(struct cti_drvdata *drvdata, struct amba_device *adev)
 	return 0;
 }
 
-static int cti_probe(struct amba_device *adev, const struct amba_id *id)
+static int __cti_probe(struct device *dev, struct resource *res)
 {
 	int ret = 0;
 	void __iomem *base;
-	struct device *dev = &adev->dev;
 	struct cti_drvdata *drvdata = NULL;
 	struct coresight_desc cti_desc;
 	struct coresight_platform_data *pdata = NULL;
-	struct resource *res = &adev->res;
 
 	/* driver data*/
 	drvdata = devm_kzalloc(dev, sizeof(*drvdata), GFP_KERNEL);
 	if (!drvdata)
 		return -ENOMEM;
+
+	if (fwnode_device_is_compatible(dev->fwnode, "qcom,coresight-cti-qdcp")) {
+		if (!is_qdcp_service_connected())
+			return -EPROBE_DEFER;
+
+		ret = fwnode_property_read_u64(dev->fwnode, "qcom,cti-id", &drvdata->cti_id);
+		if (ret)
+			return ret;
+	}
 
 	drvdata->atclk = devm_clk_get_optional_enabled(dev, "atclk"); /* optional */
 	if (IS_ERR(drvdata->atclk)) {
@@ -1063,13 +1168,19 @@ static int cti_probe(struct amba_device *adev, const struct amba_id *id)
 		return ret == -ETIMEDOUT ? -EPROBE_DEFER : ret;
 	}
 
-	/* Validity for the resource is already checked by the AMBA core */
-	base = devm_ioremap_resource(dev, res);
-	if (IS_ERR(base))
-		return PTR_ERR(base);
+	drvdata->pclk = coresight_get_enable_apb_pclk(dev);
+	if (IS_ERR(drvdata->pclk))
+		return -ENODEV;
 
-	drvdata->base = base;
-	cti_desc.access = CSDEV_ACCESS_IOMEM(base);
+	if (!drvdata->cti_id) {
+		/* Validity for the resource is already checked by the AMBA core */
+		base = devm_ioremap_resource(dev, res);
+		if (IS_ERR(base))
+			return PTR_ERR(base);
+
+		drvdata->base = base;
+		cti_desc.access = CSDEV_ACCESS_IOMEM(base);
+	}
 
 	dev_set_drvdata(dev, drvdata);
 
@@ -1083,7 +1194,6 @@ static int cti_probe(struct amba_device *adev, const struct amba_id *id)
 
 	/* initialise CTI driver config values */
 	cti_set_default_config(dev, drvdata);
-
 	pdata = coresight_cti_get_platform_data(dev);
 	if (IS_ERR(pdata)) {
 		dev_err(dev, "coresight_cti_get_platform_data err\n");
@@ -1102,7 +1212,7 @@ static int cti_probe(struct amba_device *adev, const struct amba_id *id)
 	if (!cti_desc.name)
 		return -ENOMEM;
 
-	ret = cti_parse_gpio(drvdata, adev);
+	ret = cti_parse_gpio(drvdata, dev);
 	if (ret)
 		return ret;
 
@@ -1145,12 +1255,37 @@ static int cti_probe(struct amba_device *adev, const struct amba_id *id)
 
 	drvdata->extended_cti = is_extended_cti(dev);
 	/* all done - dec pm refcount */
-	pm_runtime_put_sync(&adev->dev);
 	dev_info(&drvdata->csdev->dev, "CTI initialized\n");
 	return 0;
 
 pm_release:
 	cti_pm_release(drvdata);
+	return ret;
+}
+
+static int cti_probe(struct amba_device *adev, const struct amba_id *id)
+{
+	int ret = 0;
+
+	ret = __cti_probe(&adev->dev, &adev->res);
+	if (!ret)
+		pm_runtime_put_sync(&adev->dev);
+
+	return ret;
+}
+
+static int cti_platform_probe(struct platform_device *pdev)
+{
+	struct resource *res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	int ret = 0;
+
+	pm_runtime_get_noresume(&pdev->dev);
+	pm_runtime_set_active(&pdev->dev);
+	pm_runtime_enable(&pdev->dev);
+	ret = __cti_probe(&pdev->dev, res);
+	pm_runtime_put_sync(&pdev->dev);
+	if (ret)
+		pm_runtime_disable(&pdev->dev);
 	return ret;
 }
 
@@ -1218,6 +1353,9 @@ static int cti_runtime_suspend(struct device *dev)
 	if (drvdata && !IS_ERR(drvdata->atclk))
 		clk_disable_unprepare(drvdata->atclk);
 
+	if (drvdata && !IS_ERR_OR_NULL(drvdata->pclk))
+		clk_disable_unprepare(drvdata->pclk);
+
 	return 0;
 }
 
@@ -1227,6 +1365,9 @@ static int cti_runtime_resume(struct device *dev)
 
 	if (drvdata && !IS_ERR(drvdata->atclk))
 		clk_prepare_enable(drvdata->atclk);
+
+	if (drvdata && !IS_ERR_OR_NULL(drvdata->pclk))
+		clk_prepare_enable(drvdata->pclk);
 
 	return 0;
 }
@@ -1276,11 +1417,27 @@ static struct amba_driver cti_driver = {
 	.id_table	= cti_ids,
 };
 
+static const struct of_device_id cti_match[] = {
+	{.compatible = "qcom,coresight-cti-qdcp"},
+	{}
+};
+
+static struct platform_driver cti_platform_driver = {
+	.probe	= cti_platform_probe,
+	.remove = cti_platform_remove,
+	.driver	= {
+		.name			= "coresight-cti-platform",
+		.of_match_table		= cti_match,
+		.suppress_bind_attrs	= true,
+		.pm			= pm_ptr(&cti_dev_pm_ops),
+	},
+};
+
 static int __init cti_init(void)
 {
 	int ret;
 
-	ret = amba_driver_register(&cti_driver);
+	ret = coresight_init_driver("cti", &cti_driver, &cti_platform_driver);
 	if (ret)
 		pr_info("Error registering cti driver\n");
 	coresight_set_cti_ops(&cti_assoc_ops);
@@ -1290,7 +1447,7 @@ static int __init cti_init(void)
 static void __exit cti_exit(void)
 {
 	coresight_remove_cti_ops();
-	amba_driver_unregister(&cti_driver);
+	coresight_remove_driver(&cti_driver, &cti_platform_driver);
 }
 
 module_init(cti_init);
