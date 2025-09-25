@@ -25,10 +25,10 @@
 #include "vdd-level.h"
 
 static struct clk_branch tcsr_pcie_0_clkref_en = {
-	.halt_reg = 0x0,
+	.halt_reg = 0x4c,
 	.halt_check = BRANCH_HALT_DELAY,
 	.clkr = {
-		.enable_reg = 0x0,
+		.enable_reg = 0x4c,
 		.enable_mask = BIT(0),
 		.hw.init = &(const struct clk_init_data) {
 			.name = "tcsr_pcie_0_clkref_en",
@@ -39,10 +39,10 @@ static struct clk_branch tcsr_pcie_0_clkref_en = {
 };
 
 static struct clk_branch tcsr_pcie_1_clkref_en = {
-	.halt_reg = 0x4c,
+	.halt_reg = 0x0,
 	.halt_check = BRANCH_HALT_DELAY,
 	.clkr = {
-		.enable_reg = 0x4c,
+		.enable_reg = 0x0,
 		.enable_mask = BIT(0),
 		.hw.init = &(const struct clk_init_data) {
 			.name = "tcsr_pcie_1_clkref_en",
