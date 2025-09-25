@@ -91,6 +91,8 @@
 #define LLCC_CPUSSMPAM        89
 #define LLCC_CPU_MTE          35
 #define LLCC_VIDEO_APV        83
+#define LLCC_QPACE_COMPRESSION 84
+#define LLCC_MODEM_PAGING_FIXED 85
 #define LLCC_COMPUTE1         87
 #define LLCC_CPUSS_OPP        88
 #define LLCC_CPUSS_MPAM1      89
@@ -98,8 +100,10 @@
 #define LLCC_CAM_IPE_STROV    92
 #define LLCC_CAM_OFE_STROV    93
 #define LLCC_CPUSS_HEU        94
-#define LLCC_QPACE_COMPRESSION 95
-#define LLCC_QPACE_DECOMPRESSION 96
+#define LLCC_CAM_IPE_STRIPE_OVERLAP 95
+#define LLCC_CAMSTRIPEOVERLAP 96
+#define LLCC_CPUSS_HEURISTIC 97
+#define LLCC_QPACE_DECOMPRESSION 99
 #define LLCC_MDM_PNG_FIXED   100
 
 #define LLCC_VERSION_2_0_0_0          0x02000000
@@ -167,6 +171,16 @@ struct llcc_edac_reg_offset {
 };
 
 /**
+ * struct llcc_uid_slice_pair - Mapping between UID and slice descriptor
+ * @uid: Unique ID associated with the llcc device
+ * @desc: Pointer to the corresponding slice descriptor
+ */
+struct llcc_uid_slice_pair {
+	uint32_t uid;
+	struct llcc_slice_desc *desc;
+};
+
+/**
  * struct llcc_drv_data - Data associated with the llcc driver
  * @regmaps: regmaps associated with the llcc device
  * @bcast_regmap: regmap associated with llcc broadcast OR offset
@@ -182,6 +196,8 @@ struct llcc_edac_reg_offset {
  * @ecc_irq: interrupt for llcc cache error detection and reporting
  * @version: Indicates the LLCC version
  * @desc: Array pointer of llcc_slice_desc
+ * @uid_slice_lookup: Lookup form UID to slice desc
+ * @sct_initialized: Indicates that SCT is already initialized outside llcc-qcom
  */
 struct llcc_drv_data {
 	struct regmap **regmaps;
@@ -199,6 +215,8 @@ struct llcc_drv_data {
 	u32 version;
 	bool cap_based_alloc_and_pwr_collapse;
 	struct llcc_slice_desc *desc;
+	struct llcc_uid_slice_pair *uid_slice_lookup;
+	bool sct_initialized;
 };
 
 /**
