@@ -98,6 +98,8 @@ static DEFINE_RWLOCK(related_thread_group_lock);
 
 #define sub_clamp(a, b) (((a) < (b)) ? 0 : (a) - (b))
 
+u64 sbt_boost_ns;
+
 bool walt_is_idle_task(struct task_struct *p)
 {
 	return walt_flag_test(p, WALT_IDLE_TASK_BIT);
@@ -757,7 +759,6 @@ __cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *rea
 			walt_load->ed_active = true;
 		else
 			walt_load->ed_active = false;
-		walt_load->trailblazer_state = trailblazer_state;
 		walt_load->non_boosted_load = non_boosted_load;
 		walt_load->trailblazer_boost_state = trailblazer_boost_state_ns ? true : false;
 	}
@@ -2245,7 +2246,7 @@ static inline u32 scale_util_to_time(u16 util)
 	return util * walt_scale_demand_divisor;
 }
 
-#define PIPELINE_IDLE_MS 100000000
+#define PIPELINE_IDLE_NS 3000000000
 static void update_trailblazer_accounting(struct task_struct *p, struct rq *rq,
 		u32 runtime, u16 runtime_scaled, u32 *demand, u16 *trailblazer_demand)
 {
@@ -2255,7 +2256,7 @@ static void update_trailblazer_accounting(struct task_struct *p, struct rq *rq,
 	u64 trailblazer_capacity;
 
 	if (sysctl_walt_feat(WALT_FEAT_TRAILBLAZER_BIT) &&
-		((wts->mark_start + PIPELINE_IDLE_MS) <  walt_rq_clock(rq)))
+		((wts->mark_start + PIPELINE_IDLE_NS) <  walt_rq_clock(rq)))
 		wts->high_util_history = 0;
 
 	if (!pipeline_in_progress() && sysctl_walt_feat(WALT_FEAT_TRAILBLAZER_BIT) &&
@@ -2362,6 +2363,7 @@ static void update_lst(struct walt_task_struct *wts, u64 wallclock,
 
 }
 
+static void update_obet_task(struct task_struct *p, struct rq *rq, u32 demand);
 /*
  * Called when new window is starting for a task, to record cpu usage over
  * recently concluded window(s). Normally 'samples' should be 1. It can be > 1
@@ -2422,9 +2424,11 @@ static void update_history(struct rq *rq, struct task_struct *p,
 		demand = max(avg, runtime);
 	}
 
-	if (walt_fair_task(p))
+	if (walt_fair_task(p) && task_in_related_thread_group(p))
 		update_trailblazer_accounting(p, rq, runtime, runtime_scaled,
 				&demand, &trailblazer_demand);
+	if (walt_fair_task(p))
+		update_obet_task(p, rq, demand);
 	pred_demand_scaled = predict_and_update_buckets(p, runtime_scaled);
 	demand_scaled = scale_time_to_util(demand);
 
@@ -2952,6 +2956,8 @@ static inline void __sched_fork_init(struct task_struct *p)
 	wts->continuous_active	= 0;
 	wts->pipeline_activity_cnt = 0;
 	atomic_set(&wts->event_windows, 0);
+	/* valid lib count is from 0 to 126, initialize 'lib_app_state' to 127 */
+	wts->lib_app_state	= LIB_UPDATE_CNT_MAX;
 }
 
 static void init_new_task_load(struct task_struct *p)
@@ -4459,6 +4465,24 @@ static void android_rvh_update_cpu_capacity(void *unused, int cpu, unsigned long
 DEFINE_PER_CPU(pid_t, big_task_pid);
 bool is_obet;
 
+/* Indicates that a task possibly grew up in size on a prime cpu while it remains
+ * on prime, i.e. no enqueue after growing big. This needs reeval of big_task_pid
+ * on that cpu during window rollover.
+ */
+DEFINE_PER_CPU(bool, force_big_task_pid_eval);
+
+static void update_obet_task(struct task_struct *p, struct rq *rq, u32 demand)
+{
+	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
+	int cpu = task_cpu(p);
+
+	if (is_max_possible_cluster_cpu(cpu) &&
+		per_cpu(big_task_pid, cpu) == 0 &&
+		task_is_runnable(p) &&
+		wts->demand < demand)
+		per_cpu(force_big_task_pid_eval, cpu) = true;
+}
+
 /*
  * check_obet() needs to be called with all the rq locks held.
  * It resets per cpu big_task_pid and does cpu checks on a
@@ -4497,7 +4521,7 @@ static void check_obet(void)
 	for_each_cpu(cpu, &cpu_array[0][num_sched_clusters - 1]) {
 		pid_t pid = per_cpu(big_task_pid, cpu);
 
-		if (pid) {
+		if (pid || per_cpu(force_big_task_pid_eval, cpu)) {
 			int task_count = 0;
 			int big_task_count = 0;
 
@@ -4522,6 +4546,8 @@ static void check_obet(void)
 			else
 				per_cpu(big_task_pid, cpu) = -1;
 		}
+		per_cpu(force_big_task_pid_eval, cpu) = false;
+		trace_walt_obet(cpu, per_cpu(big_task_pid, cpu));
 	}
 }
 
@@ -4645,6 +4671,13 @@ static void walt_irq_work(struct irq_work *irq_work)
 		check_obet_set_boost();
 		if (trailblazer_boost_state_ns + TRAILBLAZER_BOOST_THRESH_NS < wrq->window_start)
 			trailblazer_boost_state_ns = 0;
+
+		if (now_is_sbt) {
+			sbt_boost_ns = wrq->window_start;
+		} else {
+			if (sbt_boost_ns + SBT_BOOST_THRESH_NS < wrq->window_start)
+				sbt_boost_ns = 0;
+		}
 	}
 }
 
@@ -4895,6 +4928,9 @@ static void android_rvh_set_task_cpu(void *unused, struct task_struct *p, unsign
 
 static void android_rvh_new_task_stats(void *unused, struct task_struct *p)
 {
+	if (task_on_scx(p))
+		return;
+
 	if (unlikely(walt_disabled))
 		return;
 	mark_task_starting(p);
@@ -4906,6 +4942,9 @@ static void android_rvh_account_irq(void *unused, struct task_struct *curr, int 
 	struct rq *rq;
 	unsigned long flags;
 	struct walt_rq *wrq;
+
+	if (task_on_scx(curr))
+		return;
 
 	if (unlikely(walt_disabled))
 		return;
@@ -5038,7 +5077,8 @@ static void android_rvh_enqueue_task(void *unused, struct rq *rq,
 		}
 	}
 
-	trace_sched_enq_deq_task(p, 1, cpumask_bits(p->cpus_ptr)[0], is_mvp(wts));
+	trace_sched_enq_deq_task(p, 1, cpumask_bits(p->cpus_ptr)[0], is_mvp(wts),
+			per_cpu(big_task_pid, rq->cpu));
 }
 
 static void android_rvh_dequeue_task(void *unused, struct rq *rq,
@@ -5110,7 +5150,8 @@ static void android_rvh_dequeue_task(void *unused, struct rq *rq,
 			waltgov_run_callback(rq, WALT_CPUFREQ_UCLAMP_BIT);
 		}
 	}
-	trace_sched_enq_deq_task(p, 0, cpumask_bits(p->cpus_ptr)[0], is_mvp(wts));
+	trace_sched_enq_deq_task(p, 0, cpumask_bits(p->cpus_ptr)[0], is_mvp(wts),
+			per_cpu(big_task_pid, rq->cpu));
 }
 
 static void android_rvh_update_misfit_status(void *unused, struct task_struct *p,
@@ -5159,6 +5200,9 @@ static void android_rvh_try_to_wake_up(void *unused, struct task_struct *p)
 	u64 wallclock;
 	unsigned int old_load;
 	struct walt_related_thread_group *grp = NULL;
+
+	if (task_on_scx(p))
+		return;
 
 	if (unlikely(walt_disabled))
 		return;
@@ -5236,7 +5280,8 @@ static void android_rvh_tick_entry(void *unused, struct rq *rq)
 	walt_lockdep_assert_rq(rq, NULL);
 	wallclock = walt_rq_clock(rq);
 
-	walt_update_task_ravg(rq->curr, rq, TASK_UPDATE, wallclock, 0);
+	if (!task_on_scx(rq->curr))
+		walt_update_task_ravg(rq->curr, rq, TASK_UPDATE, wallclock, 0);
 
 	if (is_ed_task_present(rq, wallclock, NULL))
 		waltgov_run_callback(rq, WALT_CPUFREQ_EARLY_DET_BIT);
@@ -5247,16 +5292,28 @@ bool is_sbt_or_oscillate(void)
 	return now_is_sbt || (oscillate_cpu != -1);
 }
 
+#define OSCILLATE_HYSTERESIS_NS 16000000
 bool should_boost_bus_dcvs(void)
 {
 	bool trailblazer_boost_active = false;
+	bool sbt_boost_active = false;
+	bool oscillate_boost_active = false;
+	u64 now = walt_sched_clock();
 
-	if (trailblazer_boost_state_ns + TRAILBLAZER_BOOST_THRESH_NS >= walt_sched_clock())
+	if (trailblazer_boost_state_ns + TRAILBLAZER_BOOST_THRESH_NS >= now)
 		trailblazer_boost_active = true;
 
-	trace_sched_boost_bus_dcvs(oscillate_cpu, trailblazer_boost_active);
+	if (sbt_boost_ns + SBT_BOOST_THRESH_NS >= now)
+		sbt_boost_active = true;
 
-	return (oscillate_cpu != -1) || is_storage_boost() || trailblazer_boost_active;
+	if (oscillate_ts_ns + OSCILLATE_HYSTERESIS_NS >= now)
+		oscillate_boost_active = true;
+
+	trace_sched_boost_bus_dcvs(oscillate_boost_active, trailblazer_boost_active,
+			sbt_boost_active);
+
+	return oscillate_boost_active || is_storage_boost() || trailblazer_boost_active ||
+		sbt_boost_active;
 }
 EXPORT_SYMBOL_GPL(should_boost_bus_dcvs);
 
@@ -5330,20 +5387,24 @@ static void android_vh_scheduler_tick(void *unused, struct rq *rq)
 	if (unlikely(walt_disabled))
 		return;
 
-	old_load = task_load(rq->curr);
-	rcu_read_lock();
-	grp = task_related_thread_group(rq->curr);
-	if (should_update_preferred_cluster(grp, rq->curr, old_load, true, rq->clock))
-		set_preferred_cluster(grp, rq->clock);
-	rcu_read_unlock();
+	if (!task_on_scx(rq->curr)) {
+		old_load = task_load(rq->curr);
+		rcu_read_lock();
+		grp = task_related_thread_group(rq->curr);
+		if (should_update_preferred_cluster(grp, rq->curr, old_load, true, rq->clock))
+			set_preferred_cluster(grp, rq->clock);
+		rcu_read_unlock();
+	}
 
 	walt_lb_tick(rq);
 
 	/* IPC based smart FMAX */
 	cluster = cpu_cluster(cpu);
 	smart_freq_info = cluster->smart_freq_info;
+
 	if (smart_freq_init_done &&
-		smart_freq_info->smart_freq_ipc_participation_mask & IPC_PARTICIPATION) {
+		smart_freq_info->smart_freq_ipc_participation_mask & IPC_PARTICIPATION
+		&& IS_ENABLED(CONFIG_ARM64_AMU_EXTN)) {
 		last_ipc_level = per_cpu(ipc_level, cpu);
 		last_deactivate_ns = per_cpu(ipc_deactivate_ns, cpu);
 		ipc = calculate_ipc(cpu);
@@ -5395,6 +5456,9 @@ static void android_rvh_schedule(void *unused, struct task_struct *prev,
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(prev);
 	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
 
+	if (task_on_scx(prev) && task_on_scx(next))
+		return;
+
 	if (unlikely(walt_disabled))
 		return;
 
@@ -5409,10 +5473,14 @@ static void android_rvh_schedule(void *unused, struct task_struct *prev,
 		wrq->mvp_arrival_time = 0;
 
 	if (likely(prev != next)) {
-		if (!task_is_runnable(prev))
-			wts->last_sleep_ts = wallclock;
-		walt_update_task_ravg(prev, rq, PUT_PREV_TASK, wallclock, 0);
-		walt_update_task_ravg(next, rq, PICK_NEXT_TASK, wallclock, 0);
+		if (!task_on_scx(prev)) {
+			if (!task_is_runnable(prev))
+				wts->last_sleep_ts = wallclock;
+			walt_update_task_ravg(prev, rq, PUT_PREV_TASK, wallclock, 0);
+		}
+
+		if (!task_on_scx(next))
+			walt_update_task_ravg(next, rq, PICK_NEXT_TASK, wallclock, 0);
 	} else {
 		walt_update_task_ravg(prev, rq, TASK_UPDATE, wallclock, 0);
 	}

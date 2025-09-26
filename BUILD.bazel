@@ -16,6 +16,7 @@ load(
 )
 load(":kleaf-scripts/targets/art_vms.bzl", "define_art_vms")
 load(":kleaf-scripts/targets/autogvm.bzl", "define_autogvm")
+load(":kleaf-scripts/targets/autogvmlv.bzl", "define_autogvmlv")
 load(
     ":kleaf-scripts/targets/canoe.bzl",
     "define_canoe",

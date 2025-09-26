@@ -400,6 +400,19 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/soc/qcom/hwkm",
+        out = "hwkm.ko",
+        config = "CONFIG_QTI_HW_KEY_MANAGER_V1",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/hwkm.c",
+            "drivers/soc/qcom/hwkm_v1.h",
+            "drivers/soc/qcom/hwkm_serialize.h",
+            "drivers/soc/qcom/hwkmregs.h",
+        ],
+    )
+
+    registry.register(
         name = "drivers/soc/qcom/llcc_perfmon",
         out = "llcc_perfmon.ko",
         config = "CONFIG_QCOM_LLCC_PERFMON",
@@ -644,6 +657,20 @@ def register_modules(registry):
         srcs = [
             # do not sort
             "drivers/soc/qcom/pcie-pdc.c",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/soc/qcom/power_state",
+        out = "power_state.ko",
+        config = "CONFIG_MSM_POWER_STATE",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/power_state.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/remoteproc/rproc_qcom_common",
         ],
     )
 
@@ -908,6 +935,7 @@ def register_modules(registry):
         srcs = [
             # do not sort
             "drivers/soc/qcom/ice.c",
+            "drivers/soc/qcom/hwkm_v1.h",
         ],
         deps = [
             # do not sort
@@ -916,6 +944,7 @@ def register_modules(registry):
             "drivers/virt/gunyah/gh_msgq",
             "drivers/virt/gunyah/gh_dbl",
             "arch/arm64/gunyah/gh_arm_drv",
+            "drivers/soc/qcom/hwkm",
         ],
     )
 
@@ -1558,7 +1587,7 @@ def register_modules(registry):
     registry.register(
         name = "drivers/soc/qcom/spmi-pmic-err-debug",
         out = "spmi-pmic-err-debug.ko",
-        config = "CONFIG_SPMI_PMIC_ERR_DBG",
+        config = "CONFIG_QCOM_SPMI_PMIC_ERR_DBG",
         srcs = [
             # do not sort
             "drivers/soc/qcom/spmi-pmic-err-debug.c",

@@ -215,6 +215,21 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/pinctrl/qcom/pinctrl-khaje",
+        out = "pinctrl-khaje.ko",
+        config = "CONFIG_PINCTRL_KHAJE",
+        srcs = [
+            # do not sort
+            "drivers/pinctrl/qcom/pinctrl-msm.h",
+            "drivers/pinctrl/qcom/pinctrl-khaje.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/pinctrl/qcom/pinctrl-msm",
+        ],
+    )
+
+    registry.register(
         name = "drivers/pinctrl/qcom/pinctrl-direwolf",
         out = "pinctrl-direwolf.ko",
         config = "CONFIG_PINCTRL_DIREWOLF",

@@ -50,7 +50,6 @@
 
 extern bool walt_disabled;
 extern bool waltgov_disabled;
-extern bool trailblazer_state;
 
 enum task_event {
 	PUT_PREV_TASK	= 0,
@@ -124,7 +123,6 @@ struct walt_cpu_load {
 	u64		ws;
 	bool		rtgb_active;
 	bool		ed_active;
-	bool		trailblazer_state;
 	bool		trailblazer_boost_state;
 };
 
@@ -440,6 +438,8 @@ extern unsigned long __read_mostly soc_flags;
 #define TRAILBLAZER_BOOST_THRESH_IPC 300
 #define TRAILBLAZER_BOOST_THRESH_NS 100000000
 
+#define SBT_BOOST_THRESH_NS 40000000
+
 extern unsigned int sysctl_sched_idle_enough;
 extern unsigned int sysctl_sched_cluster_util_thres_pct;
 extern unsigned int sysctl_sched_idle_enough_clust[MAX_CLUSTERS];
@@ -574,10 +574,12 @@ extern struct irq_work walt_migration_irq_work;
 extern struct irq_work walt_cpufreq_irq_work;
 
 #define LIB_PATH_LENGTH 512
+#define LIB_UPDATE_CNT_MAX 127
 extern unsigned int cpuinfo_max_freq_cached;
 extern char sched_lib_name[LIB_PATH_LENGTH];
 extern char sched_lib_task[LIB_PATH_LENGTH];
 extern unsigned int sched_lib_mask_force;
+extern u8 lib_update_cnt;
 
 extern cpumask_t cpus_for_sbt_pause;
 extern unsigned int sysctl_sched_sbt_enable;
@@ -1307,7 +1309,8 @@ static inline void walt_irq_work_queue(struct irq_work *work)
  */
 static inline bool walt_fair_task(struct task_struct *p)
 {
-	return p->prio >= MAX_RT_PRIO && !walt_is_idle_task(p);
+	return (p->prio >= MAX_RT_PRIO && !walt_is_idle_task(p)) &&
+		!(task_on_scx(p));
 }
 
 extern int sched_long_running_rt_task_ms_handler(const struct ctl_table *table, int write,
@@ -1460,6 +1463,29 @@ static inline int walt_find_and_choose_cluster_packing_cpu(int start_cpu, struct
 
 	/* the packing cpu can be used, so pack! */
 	return packing_cpu;
+}
+
+static inline bool any_large_above_util_threshold(unsigned long util)
+{
+	int cpu;
+
+	for_each_cpu(cpu, &cpu_array[0][num_sched_clusters - 1])
+		if (cpu_util(cpu) > util)
+			return true;
+
+	return false;
+}
+
+#define LARGE_CPU_THROTTLED_CAP_THRESH 700
+static inline bool is_large_cpu_cap_low(void)
+{
+	struct walt_rq *wrq = &per_cpu(walt_rq,
+			cpumask_first(&cpu_array[0][num_sched_clusters - 1]));
+
+	if (wrq->cpu_capacity_orig < LARGE_CPU_THROTTLED_CAP_THRESH)
+		return true;
+
+	return false;
 }
 
 extern void update_smart_freq_capacities(void);
@@ -1642,7 +1668,7 @@ extern bool move_storage_load(struct rq *rq);
 #define MAX_YIELD_CNT_PER_TASK_THR		25
 #define	YIELD_INDUCED_SLEEP			BIT(7)
 #define YIELD_CNT_MASK				0x7F
-#define YIELD_WINDOW_SIZE_USEC			(16ULL * USEC_PER_MSEC)
+#define YIELD_WINDOW_SIZE_USEC			(14 * USEC_PER_MSEC)
 #define YIELD_WINDOW_SIZE_NSEC			(YIELD_WINDOW_SIZE_USEC * NSEC_PER_USEC)
 #define	YIELD_GRACE_PERIOD_NSEC			(4ULL * NSEC_PER_MSEC)
 #define YIELD_SLEEP_TIME_USEC			250
@@ -1711,4 +1737,5 @@ extern unsigned long walt_map_util_freq(unsigned long util,
 extern void early_walt_config(void);
 extern unsigned int sysctl_topapp_weight_pct;
 extern u64 trailblazer_boost_state_ns;
+extern u64 oscillate_ts_ns;
 #endif /* _WALT_H */

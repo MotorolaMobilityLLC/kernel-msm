@@ -96,6 +96,15 @@ config ARCH_VIENNA
 	  If you do not wish to build a kernel that runs on this
 	  chipset or if you are unsure, say 'N' here.
 
+config ARCH_X1E80100
+	bool "Enable support for Qualcomm Technologies, Inc. X1e80100"
+	depends on ARCH_QCOM
+	help
+	  This enables support for Qualcomm Technologies, Inc. X1e80100
+	  chipset.
+          If you do not wish to build a kernel that runs on this
+	  chipset or if you are unsure, say 'N' here.
+
 config ARCH_X1P42100
 	bool "Enable support for Qualcomm Technologies, Inc. X1p42100"
 	depends on ARCH_QCOM
@@ -122,6 +131,23 @@ config ARCH_YUPIK
 	  kernel that runs on this chipset or if you are unsure,
 	  say 'N' here.
 
+config ARCH_BENGAL
+	bool "Enable Support for Qualcomm Technologies, Inc. BENGAL"
+	depends on ARCH_QCOM
+	help
+	  This enables support for the Qualcomm Technologies,
+	  Inc.'s BENGAL chipset. If you do not wish to build a
+	  kernel that runs on this chipset or if you are unsure,
+	  say 'N' here.
+
+config ARCH_KHAJE
+	bool "Enable Support for Qualcomm Technologies, Inc. KHAJE"
+	depends on ARCH_QCOM
+	help
+	  This enables support for the Qualcomm Technologies,
+	  Inc.'s KHAJE chipset. If you do not wish to build a
+	  kernel that runs on this chipset or if you are unsure,
+	  say 'N' here.
 
 config ARCH_DIREWOLF
 	bool "Enable Support for Qualcomm Technologies, Inc. DIREWOLF"
