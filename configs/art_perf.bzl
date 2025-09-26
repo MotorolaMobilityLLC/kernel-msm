@@ -75,6 +75,7 @@ art_perf_config = {
     "CONFIG_QCOM_LLCC": "m",
     "CONFIG_QCOM_LLCC_HEURISTICS": "n",
     "CONFIG_QCOM_LLCC_PERFMON": "n",
+    "CONFIG_QCOM_LOGBUF_BOOTLOG": "m",
     "CONFIG_QCOM_MEMORY_DUMP_V2": "m",
     "CONFIG_QCOM_PDC": "m",
     "CONFIG_QCOM_PD_MAPPER": "n",
