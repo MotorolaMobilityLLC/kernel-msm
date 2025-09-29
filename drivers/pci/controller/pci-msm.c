@@ -57,12 +57,22 @@
 
 #define PCIE_VENDOR_ID_QCOM (0x17cb)
 
+#define PCIE20_PARF_CORE_CONFIG (0x640)
+#define PCIE20_PARF_CORE_CONFIG_MSIX (BIT(30))
+#define PCIE20_PARF_CORE_CONFIG_HDMA (BIT(31))
+
 #define PCIE20_PARF_DBI_BASE_ADDR (0x350)
 #define PCIE20_PARF_DBI_BASE_ADDR_HI (0x354)
 #define PCIE20_PARF_SLV_ADDR_SPACE_SIZE (0x358)
 #define PCIE20_PARF_SLV_ADDR_SPACE_SIZE_HI (0x35C)
 #define PCIE20_PARF_ATU_BASE_ADDR (0x634)
 #define PCIE20_PARF_ATU_BASE_ADDR_HI (0x638)
+#define PCIE20_PARF_DMA_BASE_ADDR (0x64c)
+#define PCIE20_PARF_DMA_BASE_ADDR_HI (0x650)
+#define PCIE20_PARF_MSIX_TBL_BASE_ADDR (0x2da8)
+#define PCIE20_PARF_MSIX_TBL_BASE_ADDR_HI (0x2dac)
+#define PCIE20_PARF_MSIX_PBA_BASE_ADDR (0x2db0)
+#define PCIE20_PARF_MSIX_PBA_BASE_ADDR_HI (0x2db4)
 
 #define PCIE_GEN3_PRESET_DEFAULT (0x55555555)
 #define PCIE_GEN3_SPCIE_CAP (0x0154)
@@ -6057,6 +6067,32 @@ static void msm_pcie_disable_dbi_mirroring(struct msm_pcie_dev_t *dev)
 							slv_addr_space_size);
 }
 
+static void msm_pcie_relocate_hdma(struct msm_pcie_dev_t *dev)
+{
+	u32 has_hdma = readl_relaxed(dev->parf + PCIE20_PARF_CORE_CONFIG) &
+			PCIE20_PARF_CORE_CONFIG_HDMA;
+
+	if (!has_hdma)
+		return;
+
+	msm_pcie_write_reg(dev->parf, PCIE20_PARF_DMA_BASE_ADDR, U32_MAX);
+	msm_pcie_write_reg(dev->parf, PCIE20_PARF_DMA_BASE_ADDR_HI, U32_MAX);
+}
+
+static void msm_pcie_relocate_msix(struct msm_pcie_dev_t *dev)
+{
+	u32 has_msix = readl_relaxed(dev->parf + PCIE20_PARF_CORE_CONFIG) &
+			PCIE20_PARF_CORE_CONFIG_MSIX;
+
+	if (!has_msix)
+		return;
+
+	msm_pcie_write_reg(dev->parf, PCIE20_PARF_MSIX_TBL_BASE_ADDR, U32_MAX);
+	msm_pcie_write_reg(dev->parf, PCIE20_PARF_MSIX_TBL_BASE_ADDR_HI, U32_MAX);
+	msm_pcie_write_reg(dev->parf, PCIE20_PARF_MSIX_PBA_BASE_ADDR, U32_MAX);
+	msm_pcie_write_reg(dev->parf, PCIE20_PARF_MSIX_PBA_BASE_ADDR_HI, U32_MAX);
+}
+
 /**
  * of_pci_parse_bus_range() - parse the bus-range property of a PCI device
  * @node: device node
@@ -6134,6 +6170,10 @@ static int msm_pcie_enable_link(struct msm_pcie_dev_t *dev)
 		readl_relaxed(dev->parf + PCIE20_PARF_INT_ALL_MASK));
 
 	msm_pcie_disable_dbi_mirroring(dev);
+
+	msm_pcie_relocate_hdma(dev);
+
+	msm_pcie_relocate_msix(dev);
 
 	val = dev->wr_halt_size ? dev->wr_halt_size :
 		readl_relaxed(dev->parf + PCIE20_PARF_AXI_MSTR_WR_ADDR_HALT);
