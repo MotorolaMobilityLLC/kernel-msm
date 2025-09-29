@@ -5,9 +5,9 @@
 
 ################################################################################
 ## Variant setup
-MSM_ARCH=PARROT_tuivm
-VARIANTS=(defconfig debug_defconfig)
-[ -z "${VARIANT}" ] && VARIANT=debug_defconfig
+MSM_ARCH=parrot_tuivm
+VARIANTS=(defconfig debug-defconfig)
+[ -z "${VARIANT}" ] && VARIANT=debug-defconfig
 
 if [ -e "${ROOT_DIR}/msm-kernel" ] && [ "${KERNEL_DIR}" = "common" ]; then
 	KERNEL_DIR="msm-kernel"

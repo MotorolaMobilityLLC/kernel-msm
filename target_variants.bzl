@@ -37,7 +37,7 @@ vm_types = [
 ]
 
 parrot_vm_types = [
-    #"tuivm",
+    "tuivm",
 ]
 
 vm_target_bases = {
