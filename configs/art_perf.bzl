@@ -25,6 +25,7 @@ art_perf_config = {
     "CONFIG_CORESIGHT_TPDA": "m",
     "CONFIG_CORESIGHT_TPDM": "m",
     "CONFIG_CORESIGHT_TRACE_NOC": "m",
+    "CONFIG_CRYPTO_DEV_QCOM_RNG": "m",
     "CONFIG_EDAC_QCOM": "m",
     "CONFIG_GH_VIRT_WATCHDOG": "n",
     "CONFIG_HWSPINLOCK_QCOM": "m",
