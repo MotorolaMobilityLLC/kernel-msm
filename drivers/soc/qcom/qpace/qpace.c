@@ -25,6 +25,7 @@
 #include <trace/events/qpace.h>
 
 #define QPACE_REG_PAGE_SIZE (1 << 12)
+#define QPACE_CORE_CACHEINDEX_SIZE (1 << 2)
 
 /*
  * General config, statistic and debug registers for QPaCE
@@ -44,9 +45,23 @@ static void __iomem *qpace_gen_core_regs;
 static void __iomem *qpace_comp_core_regs;
 #define QPACE_READ_COMP_CORE_REG(offset) readl(qpace_comp_core_regs + offset)
 #define QPACE_WRITE_COMP_CORE_REG(offset, val) writel(val, qpace_comp_core_regs + offset)
+#define QPACE_READ_URG_CMD_n_CACHEINDEX(idx, offset)					\
+({											\
+	readl(qpace_gen_regs + (idx * QPACE_CORE_CACHEINDEX_SIZE) + offset);		\
+})											\
+
+#define QPACE_WRITE_URG_CMD_n_CACHEINDEX(idx, offset, val)				\
+({											\
+	writel(val, qpace_gen_regs + (idx * QPACE_CORE_CACHEINDEX_SIZE) + offset);	\
+})											\
 
 static void __iomem *qpace_decomp_core_regs;
+#define QPACE_READ_DECOMP_CORE_REG(offset) readl(qpace_decomp_core_regs + offset)
+#define QPACE_WRITE_DECOMP_CORE_REG(offset, val) writel(val, qpace_decomp_core_regs + offset)
+
 static void __iomem *qpace_copy_core_regs;
+#define QPACE_READ_COPY_CORE_REG(offset) readl(qpace_copy_core_regs + offset)
+#define QPACE_WRITE_COPY_CORE_REG(offset, val) writel(val, qpace_copy_core_regs + offset)
 
 /*
  * Register interface for submitting requests to QPaCE and for getting the
@@ -92,6 +107,7 @@ static void __iomem *qpace_gen_cmd_regs;
 static struct icc_path *qpace_interconnect;
 static struct device *qpace_dev;
 static struct dev_pm_qos_request qos_req;
+static u32 hw_version;
 
 /*
  * =============================================================================
@@ -159,6 +175,35 @@ static inline void program_urg_decomp_context(int urg_reg_num)
 	QPACE_WRITE_URG_CMD_CTX_REG(QPACE_URG_CMD_0_CFG_CNTXT_MISC_n_OFFSET,
 				    urg_reg_num, URG_DECOMP_CNTXT,
 				    urg_cmd_settings);
+}
+
+static void program_urg_cmd_cacheindex(int urg_reg_num)
+{
+	u32 reg_val;
+
+	reg_val = QPACE_READ_URG_CMD_n_CACHEINDEX(urg_reg_num,
+			QPACE_CORE_URG_CMD_n_CACHEINDEX_CFG_OFFSET);
+
+	reg_val &= ~(CORE_URG_CMD_n_CACHEINDEX__ENGINE_CACHEINDEX_OVERRIDE |
+			CORE_URG_CMD_n_CACHEINDEX__ENGINE_CACHEINDEX);
+
+	reg_val |= FIELD_PREP(CORE_URG_CMD_n_CACHEINDEX__ENGINE_CACHEINDEX, 0x24) |
+		FIELD_PREP(CORE_URG_CMD_n_CACHEINDEX__ENGINE_CACHEINDEX_OVERRIDE, 0x1);
+
+	QPACE_WRITE_URG_CMD_n_CACHEINDEX(urg_reg_num,
+			QPACE_CORE_URG_CMD_n_CACHEINDEX_CFG_OFFSET, reg_val);
+}
+
+static void program_urg_command_contexts_v2(void)
+{
+	int urg_reg_num;
+
+	/* Configure the needed contexts for each of the urgent command registers */
+	for (urg_reg_num = 0; urg_reg_num < NUM_TRS_ERS_URG_CMD_REGS; urg_reg_num++) {
+		program_urg_cmd_cacheindex(urg_reg_num);
+		program_urg_comp_context(urg_reg_num);
+		program_urg_decomp_context(urg_reg_num);
+	}
 }
 
 static void program_urg_command_contexts(void)
@@ -1118,6 +1163,86 @@ static inline int qpace_register_ioremap(struct device *dev)
 	return 0;
 }
 
+static int qpace_v2_init(void)
+{
+	int ret;
+	u32 reg_val;
+
+	/* Select CPU SCID for our system cache slice. */
+	reg_val = QPACE_READ_GEN_REG(QPACE_CORE_QNS4_CFG_OFFSET);
+	reg_val &= ~CORE_QNS4_CFG_CACHEINDEX;
+	reg_val |= FIELD_PREP(CORE_QNS4_CFG_CACHEINDEX, 0x1);
+	QPACE_WRITE_GEN_REG(QPACE_CORE_QNS4_CFG_OFFSET, reg_val);
+
+	/* QMB2 register configurations. */
+	reg_val = QPACE_READ_GEN_REG(QPACE_CORE_GEN_CFG_OFFSET);
+	reg_val &= ~(CORE_GEN_CFG_QMB2_MAX_RD_OUTST_LIMIT |
+		    CORE_GEN_CFG_QMB2_MAX_WR_OUTST_LIMIT);
+	reg_val |= FIELD_PREP(CORE_GEN_CFG_QMB2_MAX_RD_OUTST_LIMIT, 0x48) |
+		FIELD_PREP(CORE_GEN_CFG_QMB2_MAX_WR_OUTST_LIMIT, 0x48);
+	QPACE_WRITE_GEN_REG(QPACE_CORE_GEN_CFG_OFFSET, reg_val);
+
+	/* DECOMP_CORE_CFG init steps. */
+	reg_val = QPACE_READ_DECOMP_CORE_REG(QPACE_DECOMP_CORE_CFG_OFFSET);
+	reg_val &= ~(DECOMP_CORE_CFG_DMA_RD_MAX_OT |
+		DECOMP_CORE_CFG_DMA_WR_MAX_OT);
+	reg_val |= FIELD_PREP(DECOMP_CORE_CFG_DMA_RD_MAX_OT, 0x8) |
+		FIELD_PREP(DECOMP_CORE_CFG_DMA_WR_MAX_OT, 0x16);
+	QPACE_WRITE_DECOMP_CORE_REG(QPACE_DECOMP_CORE_CFG_OFFSET, reg_val);
+
+	/*
+	 * Register configurations for DECOMP_CORE_DMA_MEM_MNG_PAGE_SIZE
+	 * is only needed if TD.size is not set. Skipping this.
+	 */
+
+	/* Below settings helps save pwr since all decomp cores are set to sync. */
+	reg_val = QPACE_READ_GEN_CORE_REG(QPACE_CORE_OPER_CFG_OFFSET);
+	reg_val |= CORE_OPER_CFG_COMP_MEM_PWR_DWN_1;
+	QPACE_WRITE_GEN_CORE_REG(QPACE_CORE_OPER_CFG_OFFSET, reg_val);
+
+	reg_val = QPACE_READ_COMP_CORE_REG(QPACE_COMP_CORE_CFG_OFFSET);
+	reg_val &= ~(COMP_CORE_CFG_DMA_WR_MAX_OT |
+		    COMP_CORE_CFG_DMA_RD_MAX_OT);
+	reg_val |= FIELD_PREP(COMP_CORE_CFG_DMA_RD_MAX_OT, 0x8) |
+		FIELD_PREP(COMP_CORE_CFG_DMA_WR_MAX_OT, 0x8);
+	QPACE_WRITE_COMP_CORE_REG(QPACE_COMP_CORE_CFG_OFFSET, reg_val);
+
+	 /* Set COMP engiens to bulk mode. */
+	reg_val = QPACE_READ_COMP_CORE_REG(QPACE_COMP_CORE_BULK_MODE_OFFSET);
+	reg_val |= COMP_CORE_BULK_MODE_CORE_0 | COMP_CORE_BULK_MODE_CORE_1 |
+		   COMP_CORE_BULK_MODE_CORE_2 | COMP_CORE_BULK_MODE_CORE_3 |
+		   COMP_CORE_BULK_MODE_CORE_4 | COMP_CORE_BULK_MODE_CORE_5;
+	QPACE_WRITE_COMP_CORE_REG(QPACE_COMP_CORE_BULK_MODE_OFFSET, reg_val);
+
+	/* Configure max number of DMA RD/WT OT transactions for Copy core. */
+	reg_val = QPACE_READ_COPY_CORE_REG(QPACE_COPY_CORE_CFG_OFFSET);
+	reg_val &= ~(COPY_CORE_CFG_DMA_WR_MAX_OT |
+		    COPY_CORE_CFG_DMA_RD_MAX_OT);
+	reg_val |= FIELD_PREP(COPY_CORE_CFG_DMA_WR_MAX_OT, 0x8) |
+		FIELD_PREP(COPY_CORE_CFG_DMA_RD_MAX_OT, 0x8);
+	QPACE_WRITE_COPY_CORE_REG(QPACE_COPY_CORE_CFG_OFFSET, reg_val);
+
+	/* URG CMD register configurations. */
+	program_urg_command_contexts_v2();
+
+	/* TR configuration for Qpace. */
+	ret = init_transfer_rings();
+	if (ret)
+		return ret;
+
+	/* Event ring configuration for Qpace. */
+	ret = init_event_rings();
+	if (ret)
+		goto deinit_transfer_rings;
+
+	return 0;
+
+deinit_transfer_rings:
+	deinit_transfer_rings(NUM_RINGS);
+
+	return ret;
+}
+
 static int qpace_init(void)
 {
 	int ret;
@@ -1238,7 +1363,18 @@ static int qpace_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	ret = qpace_init();
+	/* Get Qpace HW version. */
+	hw_version = QPACE_READ_GEN_REG(QPACE_CORE_HW_VERSION_OFFSET);
+	if (hw_version != HW_V1 && hw_version != HW_V2) {
+		dev_err(dev, "Unsupported Qpace HW version returned: 0x%x\n", hw_version);
+		ret = -EINVAL;
+		goto power_off;
+	}
+
+	if (hw_version == HW_V2)
+		ret = qpace_v2_init();
+	else
+		ret = qpace_init();
 	if (ret)
 		goto power_off;
 
