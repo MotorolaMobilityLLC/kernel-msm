@@ -1,4 +1,5 @@
-load("//build/bazel_common_rules/dist:dist.bzl", "copy_to_dist_dir")
+load("@rules_pkg//pkg:install.bzl", "pkg_install")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
 load("//build/kernel/kleaf:constants.bzl", "aarch64_outs")
 load(
     "//build/kernel/kleaf:kernel.bzl",
@@ -149,12 +150,17 @@ def define_consolidated_kernel(name, page_size):
         Label("//build/kernel:init_ddk_zip"),
     ]
 
-    copy_to_dist_dir(
-        name = name + "_dist",
-        data = dist_targets,
-        flat = True,
-        dist_dir = "out/{name}/dist".format(name = name),
-        log = "info",
+    pkg_files(
+        name = name + "_dist_files",
+        srcs = dist_targets,
+        strip_prefix = strip_prefix.files_only(),
+        visibility = ["//visibility:private"],
+    )
+
+    pkg_install(
+        name = "{}_dist".format(name),
+        srcs = [":{}_dist_files".format(name)],
+        destdir = "out/{name}/dist".format(name = name),
     )
 
     kernel_compile_commands(

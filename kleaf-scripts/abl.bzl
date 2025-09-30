@@ -1,4 +1,5 @@
-load("//build/bazel_common_rules/dist:dist.bzl", "copy_to_dist_dir")
+load("@rules_pkg//pkg:install.bzl", "pkg_install")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
 load(":kleaf-scripts/msm_common.bzl", "get_out_dir")
 
 def define_abl_dist(target, msm_target, variant):
@@ -8,11 +9,15 @@ def define_abl_dist(target, msm_target, variant):
       target: name of main Bazel target (e.g. `kalama_gki`)
     """
 
-    copy_to_dist_dir(
+    pkg_files(
+        name = target + "_abl_files",
+        srcs = ["//bootable/bootloader/edk2:{}_abl".format(target)],
+        strip_prefix = strip_prefix.files_only(),
+        visibility = ["//visibility:private"],
+    )
+
+    pkg_install(
         name = "{}_abl_dist".format(target),
-        archives = ["//bootable/bootloader/edk2:{}_abl".format(target)],
-        dist_dir = "{}/dist".format(get_out_dir(msm_target, variant)),
-        flat = True,
-        wipe_dist_dir = False,
-        log = "info",
+        srcs = [":{}_abl_files".format(target)],
+        destdir = "out/{}/dist".format(target),
     )
