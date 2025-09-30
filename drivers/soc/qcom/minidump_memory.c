@@ -153,8 +153,7 @@ static void md_dump_meminfo(struct seq_buf *m)
 #endif
 	show_val_kb(m, "PageTables:     ",
 		    global_node_page_state(NR_PAGETABLE));
-	show_val_kb(m, "Bounce:         ",
-		    global_zone_page_state(NR_BOUNCE));
+	show_val_kb(m, "Bounce:         ", 0);
 	show_val_kb(m, "WritebackTmp:   ",
 		    global_node_page_state(NR_WRITEBACK_TEMP));
 	seq_buf_printf(m, "VmallocTotal:   %8lu kB\n",
@@ -1152,6 +1151,26 @@ err:
 	return -ENOSPC;
 }
 
+static int get_dmabuf_debugfs_data(void *private)
+{
+	int ret = 0;
+	struct dma_buf *buf = dma_buf_iter_begin();
+	struct dma_buf *next_buf;
+
+	while (buf) {
+		ret = dump_bufinfo(buf, private);
+		if (ret) {
+			dma_buf_put(buf);
+			break;
+		}
+		next_buf = dma_buf_iter_next(buf);
+		if (!next_buf)
+			dma_buf_put(buf);
+		buf = next_buf;
+	}
+	return ret;
+}
+
 static void md_dma_buf_info(char *m, size_t dump_size)
 {
 	int ret;
@@ -1175,7 +1194,7 @@ static void md_dma_buf_info(char *m, size_t dump_size)
 			"size", "flags", "mode", "count", "ino");
 	buf.offset = ret;
 
-	ret = get_dmabuf_debugfs_data(dump_bufinfo, (void *)&dma_buf_priv);
+	ret = get_dmabuf_debugfs_data((void *)&dma_buf_priv);
 	if (ret)
 		pr_err("Error occurred during dmabuf debugfs data collection!\n");
 
