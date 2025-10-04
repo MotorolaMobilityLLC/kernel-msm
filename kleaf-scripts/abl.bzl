@@ -1,18 +1,20 @@
-load("//build/bazel_common_rules/dist:dist.bzl", "copy_to_dist_dir")
+load("@rules_pkg//pkg:install.bzl", "pkg_install")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
 load(":kleaf-scripts/msm_common.bzl", "get_out_dir")
 
-def define_abl_dist(target, msm_target, variant):
+def define_abl_dist(stem, msm_target, variant):
     """Creates ABL distribution target
-
-    Args:
-      target: name of main Bazel target (e.g. `kalama_gki`)
+    Args
+      stem: target_variant (e.g. `canoe_perf`)
     """
+    pkg_files(
+        name = stem + "_abl_files",
+        srcs = ["//bootable/bootloader/edk2:{}_abl_unpacked".format(stem), "//bootable/bootloader/edk2:{}_copy_unsigned_abl".format(stem), "//bootable/bootloader/edk2:{}_copy_abl".format(stem)],
+        visibility = ["//visibility:public"],
+    )
 
-    copy_to_dist_dir(
-        name = "{}_abl_dist".format(target),
-        archives = ["//bootable/bootloader/edk2:{}_abl".format(target)],
-        dist_dir = "{}/dist".format(get_out_dir(msm_target, variant)),
-        flat = True,
-        wipe_dist_dir = False,
-        log = "info",
+    pkg_install(
+        name = "{}_abl_dist".format(stem),
+        srcs = [":{}_abl_files".format(stem)],
+        destdir = "out/{}/dist".format(stem),
     )

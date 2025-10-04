@@ -1,5 +1,6 @@
+load("@rules_pkg//pkg:install.bzl", "pkg_install")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
 load("//build:msm_kernel_extensions.bzl", "define_combined_vm_image", "define_extras", "get_dtb_list")
-load("//build/bazel_common_rules/dist:dist.bzl", "copy_to_dist_dir")
 load(":kleaf-scripts/image_opts.bzl", "vm_image_opts")
 load(":kleaf-scripts/msm_common.bzl", "get_out_dir")
 load(":kleaf-scripts/msm_dtc.bzl", "define_dtc_dist")
@@ -33,43 +34,47 @@ def define_canoe_vms(vm_image_opts = vm_image_opts()):
             [":canoe-{}_{}_dtb_build".format(vt, variant) for vt in vm_types]
         ) + out_dtb_list
 
-        copy_to_dist_dir(
-            name = "{}_{}_dist".format(target_name, variant),
-            data = dist_targets + compiled_dtbs,
-            dist_dir = "{}/dist".format(get_out_dir(target_name, variant)),
-            flat = True,
-            wipe_dist_dir = True,
-            allow_duplicate_filenames = True,
-            mode_overrides = {
-                "**/vmlinux": "755",
-                "**/Image": "755",
-                "**/*.dtb*": "755",
-                "**/gen_init_cpio": "755",
-                "**/sign-file": "755",
-                "**/*": "644",
-            },
+        pkg_files(
+            name = target_name + variant + "_dist_targets",
+            srcs = dist_targets + compiled_dtbs,
+            strip_prefix = strip_prefix.from_pkg(),
+            visibility = ["//visibility:private"],
         )
 
-        copy_to_dist_dir(
-            name = "{}_{}_host_dist".format(target_name, variant),
-            data = [
+        pkg_install(
+            name = "{}_{}_dist".format(target_name, variant),
+            srcs = [":{}{}_dist_targets".format(target_name, variant)],
+            destdir = "{}/dist".format(get_out_dir(target_name, variant)),
+        )
+
+        pkg_files(
+            name = target_name + variant + "_host_targets",
+            srcs = [
                 ":gen-headers_install.sh",
                 ":unifdef",
             ],
-            dist_dir = "{}/host".format(get_out_dir(target_name, variant)),
-            flat = True,
-            log = "info",
+            strip_prefix = strip_prefix.from_pkg(),
+            visibility = ["//visibility:private"],
+        )
+
+        pkg_install(
+            name = "{}_{}_host_dist".format(target_name, variant),
+            srcs = [":{}{}_host_targets".format(target_name, variant)],
+            destdir = "{}/host".format(get_out_dir(target_name, variant)),
         )
 
         archive_targets = ["canoe-{}_{}_unstripped_modules_tar".format(vt, variant) for vt in vm_types]
-        copy_to_dist_dir(
+        pkg_files(
+            name = "{}_{}_um_files".format(target_name, variant),
+            srcs = archive_targets,
+            strip_prefix = strip_prefix.from_pkg(),
+            visibility = ["//visibility:private"],
+        )
+
+        pkg_install(
             name = "{}_{}_um_dist".format(target_name, variant),
-            archives = archive_targets,
-            dist_dir = "{}/dist".format(get_out_dir(target_name, variant)),
-            flat = True,
-            wipe_dist_dir = False,
-            allow_duplicate_filenames = True,
-            log = "info",
+            srcs = [":{}_{}_um_files".format(target_name, variant)],
+            destdir = "{}/dist".format(get_out_dir(target_name, variant)),
         )
 
         define_dtc_dist("{}_{}".format(target_name, variant), target_name, variant)

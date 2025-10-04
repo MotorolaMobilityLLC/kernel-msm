@@ -104,3 +104,32 @@ def define_common_upstream_files():
         outs = ["drivers/dma/qcom/gpi_fixed.c"],
         cmd = "patch --follow-symlinks -o $@ -i $(execpath :drivers/dma/qcom/gpi_fix.diff) $(execpath //common:drivers/dma/qcom/gpi.c)",
     )
+
+def _unpack_archive_impl(ctx):
+    archive = ctx.file.archive
+    unpack_dir = ctx.actions.declare_directory(ctx.label.name)
+
+    archive_path = archive.path
+    if archive_path.endswith(".zip"):
+        unpack_cmd = "unzip -q {} -d {}".format(archive_path, unpack_dir.path)
+    elif archive_path.endswith(".tar.gz") or archive_path.endswith(".tgz"):
+        unpack_cmd = "tar -xzf {} -C {}".format(archive_path, unpack_dir.path)
+    elif archive_path.endswith(".tar"):
+        unpack_cmd = "tar -xf {} -C {}".format(archive_path, unpack_dir.path)
+    else:
+        fail("Unsupported archive format: {}".format(archive_path))
+
+    ctx.actions.run_shell(
+        inputs = [archive],
+        outputs = [unpack_dir],
+        command = unpack_cmd,
+    )
+
+    return [DefaultInfo(files = depset([unpack_dir]))]
+
+unpack_archive = rule(
+    implementation = _unpack_archive_impl,
+    attrs = {
+        "archive": attr.label(allow_single_file = True),
+    },
+)

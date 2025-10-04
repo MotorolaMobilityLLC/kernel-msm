@@ -145,7 +145,7 @@ class BazelBuilder:
                 )
             else:
                 skip_list_re = [
-                    re.compile(r"//{}:{}[^-]*_{}_{}_dist".format(self.kernel_dir, t, v, s))
+                    re.compile(r"//{}:{}[^-]*_{}_{}_*_dist".format(self.kernel_dir, t, v, s))
                     for s in self.skip_list
                 ]
                 query = 'filter("{}[^-]*_{}.*_dist$", attr(generator_function, define_{}, {}/...))'.format(
@@ -288,7 +288,7 @@ class BazelBuilder:
                 "run",
                 [target],
                 extra_options=self.user_opts,
-                bazel_target_opts=["--dist_dir", out_dir]
+                bazel_target_opts=["--destdir", out_dir]
             )
             self.write_opts(out_dir)
 

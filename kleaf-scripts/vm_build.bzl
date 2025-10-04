@@ -1,10 +1,11 @@
+load("@rules_pkg//pkg:install.bzl", "pkg_install")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
 load(
     "//build:msm_kernel_extensions.bzl",
     "define_extras",
     "get_dtb_list",
     "get_dtbo_list",
 )
-load("//build/bazel_common_rules/dist:dist.bzl", "copy_to_dist_dir")
 load("//build/kernel/kleaf:hermetic_tools.bzl", "hermetic_genrule")
 load(
     "//build/kernel/kleaf:kernel.bzl",
@@ -34,14 +35,19 @@ def define_make_vm_dtb_img(target, dtb_list, page_size):
         cmd = dtb_cmd,
     )
 
-    copy_to_dist_dir(
-        name = "{}_vm_dist".format(target),
-        data = [
+    pkg_files(
+        name = target + "_vm_dtb_files",
+        srcs = [
             "{}-dtb.img".format(target),
         ] + compiled_dtbs,
-        dist_dir = "out/msm-kernel-{}/dist".format(target),
-        flat = True,
-        log = "info",
+        strip_prefix = strip_prefix.from_pkg(),
+        visibility = ["//visibility:private"],
+    )
+
+    pkg_install(
+        name = "{}_vm_dist".format(target),
+        srcs = [":{}_vm_dtb_files".format(target)],
+        destdir = "out/msm-kernel-{}/dist".format(target),
     )
 
 def define_single_vm_build(
@@ -99,20 +105,25 @@ def define_single_vm_build(
         kernel_modules = [":{}/{}".format(name, module) for module in modules],
     )
 
-    copy_to_dist_dir(
-        name = "{}_host_dist".format(name),
-        data = [
+    pkg_files(
+        name = name + "_vm_host_files",
+        srcs = [
             ":gen-headers_install.sh",
             ":unifdef",
         ],
-        dist_dir = "out/msm-kernel-{}/host".format(name),
-        flat = True,
-        log = "info",
+        strip_prefix = strip_prefix.from_pkg(),
+        visibility = ["//visibility:private"],
     )
 
-    copy_to_dist_dir(
-        name = "{}_dist".format(name),
-        data = [
+    pkg_install(
+        name = "{}_host_dist".format(name),
+        srcs = [":{}_vm_host_files".format(name)],
+        destdir = "out/msm-kernel-{}/host".format(name),
+    )
+
+    pkg_files(
+        name = name + "_vm_dist_files",
+        srcs = [
             ":{}_modules_install".format(name),
             ":{}_signed_modules".format(name),
             ":{}_merge_msm_uapi_headers".format(name),
@@ -121,21 +132,29 @@ def define_single_vm_build(
             base_kernel,
             ":{}_dtb_build/.config".format(name),
         ],
-        dist_dir = "out/msm-kernel-{}/dist".format(name),
-        flat = True,
-        allow_duplicate_filenames = True,
-        log = "info",
+        strip_prefix = strip_prefix.from_pkg(),
+        visibility = ["//visibility:private"],
     )
 
-    copy_to_dist_dir(
-        name = "{}_um_dist".format(name),
-        archives = [
+    pkg_install(
+        name = "{}_dist".format(name),
+        srcs = [":{}_vm_dist_files".format(name)],
+        destdir = "out/msm-kernel-{}/dist".format(name),
+    )
+
+    pkg_files(
+        name = name + "_um_files",
+        srcs = [
             "{}_unstripped_modules_tar".format(name),
         ],
-        dist_dir = "out/msm-kernel-{}/dist".format(name),
-        flat = True,
-        wipe_dist_dir = False,
-        log = "info",
+        strip_prefix = strip_prefix.from_pkg(),
+        visibility = ["//visibility:private"],
+    )
+
+    pkg_install(
+        name = "{}_um_dist".format(name),
+        srcs = [":{}_um_files".format(name)],
+        destdir = "out/msm-kernel-{}/dist".format(name),
     )
 
 def define_vm_build(

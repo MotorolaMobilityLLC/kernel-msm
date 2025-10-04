@@ -1,7 +1,8 @@
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_pkg//pkg:install.bzl", "pkg_install")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
 load("//build:msm_kernel_extensions.bzl", "define_extras", "export_init_boot_prebuilt", "get_vendor_ramdisk_binaries")
-load("//build/bazel_common_rules/dist:dist.bzl", "copy_to_dist_dir")
 load("//build/kernel/kleaf:hermetic_tools.bzl", "hermetic_genrule")
 load(
     "//build/kernel/kleaf:kernel.bzl",
@@ -17,6 +18,7 @@ load(":kleaf-scripts/avb_boot_img.bzl", "avb_sign_boot_image")
 load(":kleaf-scripts/consolidate.bzl", "define_consolidated_kernel")
 load(":kleaf-scripts/dtbs.bzl", "define_qcom_dtbs")
 load(":kleaf-scripts/modules_unprotected.bzl", "get_unprotected_vendor_modules_list")
+load(":kleaf-scripts/msm_common.bzl", "get_out_dir")
 load(":kleaf-scripts/msm_dtc.bzl", "define_dtc_dist")
 load(":kleaf-scripts/techpack_modules.bzl", "define_techpack_modules")
 load(":qcom_modules.bzl", "registry")
@@ -249,18 +251,14 @@ def define_single_android_build(
     )
 
     dist_data = [
-        "{}_gki_artifacts".format(base_kernel),
-        ":{}_modules_install".format(stem),
         "{}_dtb_build".format(stem),
-        ":{}_images".format(stem),
-        "{}_images".format(base_kernel),
         "{}_super_image".format(stem),
         "{}_unsparsed_image".format(stem),
         "{}_avb_sign_boot_image".format(stem),
         "{}_merge_msm_uapi_headers".format(stem),
-        "{}_dtb_build_config".format(stem),
         "{}_tar_kernel_headers".format(stem),
-        "{}_system_dlkm_blocklist".format(stem),
+        "{}_images".format(base_kernel),
+        "{}_images".format(stem),
     ] + [
         ":{}/{}".format(stem, module)
         for module in modules
@@ -287,22 +285,17 @@ def define_single_android_build(
         if board_bc_extras:
             dist_data.append("{}_extra_bootconfig".format(stem))
 
-    copy_to_dist_dir(
+    pkg_files(
+        name = stem + "_dist_files",
+        srcs = dist_data,
+        visibility = ["//visibility:private"],
+        strip_prefix = strip_prefix.files_only(),
+    )
+
+    pkg_install(
         name = "{}_dist".format(stem),
-        data = dist_data,
-        dist_dir = "out/msm-kernel-{}-{}/dist".format(name, variant),
-        flat = True,
-        log = "info",
-        allow_duplicate_filenames = True,
-        mode_overrides = {
-            # do not sort
-            "**/*.elf": "755",
-            "**/vmlinux": "755",
-            "**/Image": "755",
-            "**/*.dtb*": "755",
-            "**/LinuxLoader*": "755",
-            "**/*": "644",
-        },
+        srcs = [":{}_dist_files".format(stem)],
+        destdir = "{}/dist".format(get_out_dir(name, variant)),
     )
 
     define_dtc_dist(stem, name, variant)

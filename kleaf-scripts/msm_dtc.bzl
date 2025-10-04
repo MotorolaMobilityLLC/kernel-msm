@@ -1,4 +1,5 @@
-load("//build/bazel_common_rules/dist:dist.bzl", "copy_to_dist_dir")
+load("@rules_pkg//pkg:install.bzl", "pkg_install")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
 load("//build/kernel/kleaf:hermetic_tools.bzl", "hermetic_genrule")
 load(":kleaf-scripts/msm_common.bzl", "get_out_dir")
 
@@ -51,11 +52,15 @@ def define_dtc_dist(target, msm_target, variant):
         actual = ":{}_dtc_tarball".format(target),
     )
 
-    copy_to_dist_dir(
+    pkg_files(
+        name = target + "_dtc_files",
+        srcs = [":{}_dtc_tarball".format(target)],
+        strip_prefix = strip_prefix.files_only(),
+        visibility = ["//visibility:private"],
+    )
+
+    pkg_install(
         name = "{}_dtc_dist".format(target),
-        archives = [":{}_dtc_tarball".format(target)],
-        dist_dir = "{}/host".format(get_out_dir(msm_target, variant)),
-        flat = True,
-        wipe_dist_dir = True,
-        log = "info",
+        srcs = [":{}_dtc_files".format(target)],
+        destdir = "{}/host".format(get_out_dir(msm_target, variant)),
     )
