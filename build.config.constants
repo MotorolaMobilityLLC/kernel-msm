@@ -1,3 +1,4 @@
+BRANCH=android-mainline
 CLANG_VERSION=r547379
 RUSTC_VERSION=1.88.0
 AARCH64_NDK_TRIPLE=aarch64-linux-android31
