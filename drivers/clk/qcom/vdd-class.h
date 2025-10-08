@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2019-2021, The Linux Foundation. All rights reserved. */
+/* Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries. */
 
 #ifndef __QCOM_CLK_VDD_CLASS_H__
 #define __QCOM_CLK_VDD_CLASS_H__
@@ -19,6 +20,7 @@
  * @level_votes:	array of votes for each level
  * @num_levels:		size of level_votes array
  * @cur_level:		the currently set voltage level
+ * @init_level:		the default initial voltage level
  */
 struct clk_vdd_class {
 	const char		*class_name;
@@ -29,6 +31,7 @@ struct clk_vdd_class {
 	int			*level_votes;
 	int			num_levels;
 	int			cur_level;
+	int			init_level;
 };
 
 /**
@@ -51,17 +54,21 @@ struct clk_vdd_class_data {
 	int			num_vdd_classes;
 };
 
-#define DEFINE_VDD_REGULATORS(_name, _num_levels, _num_regulators, _vdd_uv) \
+#define DEFINE_VDD_REGULATORS_EX(_name, _num_levels, _num_regulators, _vdd_uv, _init_level) \
 	struct clk_vdd_class _name = { \
 		.class_name = #_name, \
 		.vdd_uv = _vdd_uv, \
-		.regulator_names = (const char * [_num_regulators]) { #_name}, \
+		.regulator_names = (const char * [_num_regulators]) { #_name }, \
 		.regulator = (struct regulator * [_num_regulators]) {}, \
 		.num_regulators = _num_regulators, \
 		.level_votes = (int [_num_levels]) {}, \
 		.num_levels = _num_levels, \
 		.cur_level = _num_levels, \
+		.init_level = _init_level, \
 	}
+
+#define DEFINE_VDD_REGULATORS(_name, _num_levels, _num_regulators, _vdd_uv) \
+	DEFINE_VDD_REGULATORS_EX(_name, _num_levels, _num_regulators, _vdd_uv, (_num_levels - 1))
 
 #define DEFINE_VDD_REGS_INIT(_name, _num_regulators) \
 	struct clk_vdd_class _name = { \
