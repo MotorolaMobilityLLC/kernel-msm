@@ -68,6 +68,13 @@ COPY_FILES = [
     "net/wireless/wext-priv.c",
     "net/wireless/wext-proc.c",
     "net/wireless/wext-sme.c",
+    "net/wireless/wext-spy.c",
+    "net/sched/sch_mqprio.c",
+    "net/sched/sch_mqprio_lib.c",
+    "net/sched/sch_mqprio_lib.h",
+    "net/sched/sch_cbs.c",
+    "net/sched/sch_etf.c",
+    "net/sched/cls_flower.c",
     # cfg80211.ko files end
     "drivers/mfd/qcom-pm8008.c",
     "drivers/regulator/qcom-pm8008-regulator.c",
@@ -90,6 +97,16 @@ def define_common_upstream_files():
         ],
         outs = ["drivers/regulator/qti_fixed_regulator.c"],
         cmd = "patch --follow-symlinks -o $@ -i $(execpath :drivers/regulator/fixed.diff) $(execpath //common:drivers/regulator/fixed.c)",
+    )
+
+    native.genrule(
+        name = "patched-drivers/net/virtio_net.c",
+        srcs = [
+            "//common:drivers/net/virtio_net.c",
+            ":drivers/net/virtio_net_fix.diff",
+        ],
+        outs = ["drivers/net/virtio_net_fixed.c"],
+        cmd = "patch --follow-symlinks -o $@ -i $(execpath :drivers/net/virtio_net_fix.diff) $(execpath //common:drivers/net/virtio_net.c)",
     )
 
 def _unpack_archive_impl(ctx):

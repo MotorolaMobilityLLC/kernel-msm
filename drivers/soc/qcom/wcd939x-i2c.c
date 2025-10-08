@@ -458,31 +458,6 @@ static bool wcd_usbss_is_in_reset_state(void)
 		}
 	}
 
-	mutex_lock(&wcd_usbss_ctxt_->switch_update_lock);
-	if (!wcd_usbss_ctxt_->is_in_standby) {
-		/* Toggle WCD_USBSS_PMP_MISC1 bit<0>: 0 --> 1 --> 0 */
-		rc = rc | regmap_update_bits(wcd_usbss_ctxt_->regmap, WCD_USBSS_PMP_MISC1,
-				0x1, 0x0);
-		rc = rc | regmap_update_bits(wcd_usbss_ctxt_->regmap, WCD_USBSS_PMP_MISC1,
-				0x1, 0x1);
-		rc = rc | regmap_update_bits(wcd_usbss_ctxt_->regmap, WCD_USBSS_PMP_MISC1,
-				0x1, 0x0);
-
-		/* Check 3: Read WCD_USBSS_PMP_MISC2 */
-		rc = rc | regmap_read(wcd_usbss_ctxt_->regmap, WCD_USBSS_PMP_MISC2, &read_val);
-
-		if (rc != 0) {
-			mutex_unlock(&wcd_usbss_ctxt_->switch_update_lock);
-			goto done;
-		}
-
-		if ((read_val & 0x1) == 0) {
-			dev_err(wcd_usbss_ctxt_->dev, "%s: Surge check #3 failed\n", __func__);
-			ret = true;
-		}
-	}
-	mutex_unlock(&wcd_usbss_ctxt_->switch_update_lock);
-
 done:
 	/* All checks passed, so a negative surge ESD event has not occurred */
 	return ret;
@@ -1636,24 +1611,27 @@ static int wcd_usbss_sdam_handle_events_locked(int req_state)
 	return rc;
 }
 
-
-static irqreturn_t wcd_usbss_sdam_notifier_handler(int irq, void *data)
+static void wcd_usbss_sdam_handle_events_update(struct wcd_usbss_ctxt *priv)
 {
-	struct wcd_usbss_ctxt *priv = data;
 	u8 *buf;
 	size_t len = 0;
 	int rc = 0;
 
+	/* Exit when wcd_usbss_ctxt_ is NULL */
+	if (WARN_ON(wcd_usbss_ctxt_ == NULL))
+		goto exit;
+
+	mutex_lock(&wcd_usbss_ctxt_->switch_update_lock);
 	buf = nvmem_cell_read(priv->nvmem_cell, &len);
 	if (IS_ERR(buf)) {
 		rc = PTR_ERR(buf);
 		dev_err(priv->dev, "nvmem cell read failed, rc:%d\n", rc);
-		return rc;
+		mutex_unlock(&wcd_usbss_ctxt_->switch_update_lock);
+		goto exit;
 	}
 	buf[0] &= 0x7;
 	dev_dbg(priv->dev, "sdam notifier request:%d\n", buf[0]);
 
-	mutex_lock(&wcd_usbss_ctxt_->switch_update_lock);
 	if (buf[0] == priv->wcd_standby_status) {
 		dev_info(priv->dev, "%s: wcd already in %s mode:\n", __func__,
 				status_to_str(priv->wcd_standby_status));
@@ -1692,6 +1670,15 @@ release_runtime:
 unlock_mutex:
 	mutex_unlock(&wcd_usbss_ctxt_->switch_update_lock);
 	kfree(buf);
+exit:
+	return;
+}
+
+static irqreturn_t wcd_usbss_sdam_notifier_handler(int irq, void *data)
+{
+	struct wcd_usbss_ctxt *priv = data;
+
+	wcd_usbss_sdam_handle_events_update(priv);
 	return IRQ_HANDLED;
 }
 
@@ -1844,10 +1831,13 @@ static int wcd_usbss_probe(struct i2c_client *i2c)
 	i2c_set_clientdata(i2c, priv);
 
 	rc = wcd_usbss_sdam_registration(priv);
-	if (rc == 0)
+	if (rc == 0) {
 		priv->standby_enable = true;
-	else
-		dev_info(priv->dev, "wcd standby feature not enabled\n");
+		wcd_usbss_sdam_handle_events_update(priv);
+		dev_dbg(priv->dev, "call the sdam irq callback on probe()\n");
+	} else {
+		dev_dbg(priv->dev, "wcd standby feature not enabled\n");
+	}
 
 	mux_desc.drvdata = priv;
 	mux_desc.fwnode = dev_fwnode(priv->dev);
@@ -1900,6 +1890,7 @@ static void wcd_usbss_remove(struct i2c_client *i2c)
 	wcd_usbss_disable_surge_kthread();
 	typec_mux_unregister(priv->mux);
 	cancel_work_sync(&priv->usbc_analog_work);
+	free_irq(priv->client->irq, priv);
 	pm_relax(priv->dev);
 	mutex_destroy(&priv->notification_lock);
 	mutex_destroy(&priv->io_lock);
@@ -1929,6 +1920,7 @@ static void wcd_usbss_shutdown(struct i2c_client *i2c)
 				__func__, error);
 
 	wcd_usbss_disable_surge_kthread();
+	free_irq(priv->client->irq, priv);
 	if (error >= 0)
 		pm_runtime_put_sync(priv->dev);
 	pm_runtime_dont_use_autosuspend(priv->dev);

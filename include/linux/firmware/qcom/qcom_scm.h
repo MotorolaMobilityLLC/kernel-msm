@@ -286,6 +286,7 @@ int qcom_scm_io_readl(phys_addr_t addr, unsigned int *val);
 int qcom_scm_io_writel(phys_addr_t addr, unsigned int val);
 
 bool qcom_scm_restore_sec_cfg_available(void);
+int qcom_scm_spmi_permission_switch(u8 mode);
 int qcom_scm_restore_sec_cfg(u32 device_id, u32 spare);
 int qcom_scm_iommu_secure_ptbl_size(u32 spare, size_t *size);
 int qcom_scm_iommu_secure_ptbl_init(u64 addr, u32 size, u32 spare);

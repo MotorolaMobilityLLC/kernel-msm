@@ -1125,7 +1125,7 @@ static int crm_send_cmd(struct crm_drv_top *crm, struct crm_drv *drv,
 	spin_lock_irqsave(&drv->lock, flags);
 
 	/* Note: Set BIT(31) for RESP_REQ */
-	if ((vcd_type == BW_VOTE_VCD) && wait)
+	if ((vcd_type != PERF_OL_VCD) && wait)
 		data |= BW_VOTE_RESP_REQ;
 
 	irq_idx = vcd_type == BW_PT_VOTE_VCD ? 0 : resource_idx;

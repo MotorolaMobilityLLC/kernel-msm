@@ -631,6 +631,8 @@ static const struct soc_id soc_id[] = {
 	{ qcom_board_id(SC7180P) },
 	{ qcom_board_id(QCM6490) },
 	{ qcom_board_id(QCS6490) },
+	{ qcom_board_id(QCS5430) },
+	{ qcom_board_id(QCM5430) },
 	{ qcom_board_id(IPQ5000) },
 	{ qcom_board_id(IPQ0509) },
 	{ qcom_board_id(IPQ0518) },
@@ -695,6 +697,12 @@ static const struct soc_id soc_id[] = {
 	{ qcom_board_id(CHORA) },
 	{ qcom_board_id(ART) },
 	{ qcom_board_id(ARTP) },
+	{ qcom_board_id(KHAJE) },
+	{ qcom_board_id(KHAJEP) },
+	{ qcom_board_id(KHAJEQ) },
+	{ qcom_board_id(KHAJEG) },
+	{ qcom_board_id(KHAJEIOT) },
+	{ qcom_board_id(PIKACHU) },
 };
 
 static struct attribute *msm_custom_socinfo_attrs[MAX_SOCINFO_ATTRS];

@@ -390,6 +390,7 @@ canoe_perf_config = {
     "CONFIG_USB_F_GSI": "m",
     "CONFIG_USB_F_QDSS": "m",
     "CONFIG_USB_M31_MSM_EUSB2_PHY": "m",
+    "CONFIG_USB_MSM_EOM": "m",
     "CONFIG_USB_MSM_SSPHY_QMP": "m",
     "CONFIG_USB_QCOM_EMU_PHY": "m",
     "CONFIG_USB_REDRIVER": "m",
@@ -403,4 +404,7 @@ canoe_perf_config = {
     "CONFIG_WFX": "n",
     "CONFIG_WILC1000_SDIO": "n",
     "CONFIG_WILC1000_SPI": "n",
+    "CONFIG_ZRAM_BACKEND_ZSTD": "n",
+    "CONFIG_ZRAM_MULTI_COMP": "n",
+    "CONFIG_ZRAM_WRITEBACK": "n",
 }

@@ -251,6 +251,7 @@
 #define QCOM_ID_IPQ9554			512
 #define QCOM_ID_IPQ9570			513
 #define QCOM_ID_IPQ9574			514
+#define QCOM_ID_KHAJE			518
 #define QCOM_ID_SM8550			519
 #define QCOM_ID_IPQ5016			520
 #define QCOM_ID_IPQ9510			521
@@ -265,8 +266,14 @@
 #define QCOM_ID_QDU1000			545
 #define QCOM_ID_X1E80100		555
 #define QCOM_ID_SM8650			557
+#define QCOM_ID_KHAJEP			561
+#define QCOM_ID_KHAJEQ			562
 #define QCOM_ID_SM4450			568
 #define QCOM_ID_PARROTP			583
+#define QCOM_ID_QCS5430			575
+#define QCOM_ID_QCM5430			576
+#define QCOM_ID_KHAJEG			585
+#define QCOM_ID_KHAJEIOT		586
 #define QCOM_ID_QDU1010			587
 #define QCOM_ID_QRU1032			588
 #define QCOM_ID_QRU1052			589
@@ -307,6 +314,7 @@
 #define QCOM_ID_PARROTPROQ		714
 #define QCOM_ID_ART			707
 #define QCOM_ID_ARTP			708
+#define QCOM_ID_PIKACHU			736
 
 /*
  * The board type and revision information, used by Qualcomm bootloaders and

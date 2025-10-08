@@ -95,6 +95,19 @@ config PHY_QCOM_UFS_V4_WAIPIO
 	  This is required to enable UFS on Waipio chipset.
 	  To compile this driver as a module, choose M here.
 
+config PHY_QCOM_SNPS_EUSB2
+	tristate "Qualcomm SNPS eUSB2 PHY Driver"
+	depends on OF && (ARCH_QCOM || COMPILE_TEST)
+	select GENERIC_PHY
+	help
+	  Enable support for the USB high-speed SNPS eUSB2 phy on Qualcomm
+	  chipsets. The PHY is paired with a Synopsys DWC3 USB controller
+	  on Qualcomm SOCs. It is required for proper USB functionality on
+	  platforms that integrate this PHY, such as certain Snapdragon
+	  SoCs. Enable this option if you are building for a Qualcomm
+	  platform that uses the SNPS eUSB2 PHY, or if you are performing
+	  compile testing for PHY drivers.
+
 endif
 
 config PHY_QCOM_EUSB2_REPEATER

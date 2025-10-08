@@ -1,11 +1,11 @@
 ################################################################################
 ## Inheriting configs from ACK
-. "${ROOT_DIR}"/soc-repo/build.config.common
-. "${ROOT_DIR}"/soc-repo/build.config.aarch64
+. "${ROOT_DIR}/soc-repo/build.config.common"
+. "${ROOT_DIR}/soc-repo/build.config.aarch64"
 
 ################################################################################
 ## Variant setup
-MSM_ARCH=x1p42100
+MSM_ARCH=monaco
 VARIANTS=(consolidate perf)
 [ -z "${VARIANT}" ] && VARIANT=consolidate
 
@@ -29,5 +29,5 @@ KERNEL_VENDOR_CMDLINE+=' bootconfig '
 
 ################################################################################
 ## Inheriting MSM configs
-. "${KERNEL_DIR}"/build.config.msm.common
-. "${KERNEL_DIR}"/build.config.msm.perf
+. "${KERNEL_DIR}/build.config.msm.common"
+. "${KERNEL_DIR}/build.config.msm.perf"

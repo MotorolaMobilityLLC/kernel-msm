@@ -617,6 +617,8 @@ drivers/android/binder.c
 drivers/android/binder_alloc.c
 drivers/android/binder_alloc.h
 drivers/android/binder_internal.h
+drivers/android/binder_netlink.c
+drivers/android/binder_netlink.h
 drivers/android/binder_trace.h
 drivers/android/binderfs.c
 drivers/android/dbitmap.h
@@ -1167,6 +1169,7 @@ drivers/iommu/iommu-traces.c
 drivers/iommu/iommu.c
 drivers/iommu/iova.c
 drivers/iommu/of_iommu.c
+drivers/iommu/pkvm-pviommu.c
 drivers/irqchip/irq-gic-common.c
 drivers/irqchip/irq-gic-common.h
 drivers/irqchip/irq-gic-its-msi-parent.c
@@ -4662,6 +4665,7 @@ include/uapi/drm/nova_drm.h
 include/uapi/linux/acct.h
 include/uapi/linux/aio_abi.h
 include/uapi/linux/android/binder.h
+include/uapi/linux/android/binder_netlink.h
 include/uapi/linux/android/binderfs.h
 include/uapi/linux/arm_sdei.h
 include/uapi/linux/audit.h

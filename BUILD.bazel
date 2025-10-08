@@ -24,7 +24,6 @@ load(
     "define_canoe_tuivm",
 )
 load(":kleaf-scripts/targets/canoe_vms.bzl", "define_canoe_vms")
-load(":kleaf-scripts/targets/lahaina.bzl", "define_lahaina")
 load(
     ":kleaf-scripts/targets/parrot.bzl",
     "define_parrot",
@@ -38,7 +37,6 @@ load(
 )
 load(":kleaf-scripts/targets/sun_vms.bzl", "define_sun_vms")
 load(":kleaf-scripts/targets/vienna.bzl", "define_vienna")
-load(":kleaf-scripts/targets/x1p42100.bzl", "define_x1p42100")
 
 exports_files(["android/abi_gki_aarch64_qcom"])
 
@@ -255,8 +253,8 @@ filegroup(
         "//common:mm/cma.h",
         "//common:mm/internal.h",
         "//common:mm/slab.h",
-        "//common:mm/vma.h",
         "//common:mm/swap.h",
+        "//common:mm/vma.h",
         "//common:sound/usb/card.h",
         "//common:sound/usb/endpoint.h",
         "//common:sound/usb/helper.h",
@@ -295,6 +293,10 @@ label_flag(
 )
 
 define_sun()
+
+#define_autogvm()
+
+#define_autogvmlv()
 
 define_sun_tuivm()
 

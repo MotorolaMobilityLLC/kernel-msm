@@ -48,7 +48,7 @@
 #define RETAIN_MEM		BIT(14)
 #define RETAIN_PERIPH		BIT(13)
 
-#define STATUS_POLL_TIMEOUT_US	1500
+#define STATUS_POLL_TIMEOUT_US	2000
 #define TIMEOUT_US		500
 
 #define domain_to_gdsc(domain) container_of(domain, struct gdsc, pd)
@@ -153,10 +153,8 @@ static int gdsc_toggle_logic(struct gdsc *sc, enum gdsc_status status,
 
 		if (sc->path) {
 			ret = icc_set_bw(sc->path, 0, 1);
-			if (ret < 0) {
-				regulator_disable(sc->rsupply);
-				return ret;
-			}
+			if (ret < 0)
+				goto out_err;
 		}
 	}
 
@@ -209,7 +207,7 @@ out:
 			if (ret < 0)
 				return ret;
 		}
-
+out_err:
 		if (sc->rsupply) {
 			ret = regulator_disable(sc->rsupply);
 			if (ret < 0)

@@ -37,7 +37,7 @@ qcom_iommu_util.ko
 arm_smmu.ko
 crypto-qti-virt.ko
 virtio_blk_qti_crypto.ko
-virtio_blk.ko
+virtio_block.ko
 rename_devices.ko
 qcom-ipcc.ko
 debug_symbol.ko
@@ -48,3 +48,6 @@ pinctrl-spmi-mpp.ko
 qcom_wdt_core.ko
 smem.ko
 deferred-free-helper.ko
+virtio_net.ko
+net_failover.ko
+failover.ko
