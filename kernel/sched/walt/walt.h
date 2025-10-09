@@ -1770,6 +1770,9 @@ extern u64 oscillate_ts_ns;
 #define GIANT_UTIL_THRESH_PCT 700
 extern u64 walt_rotation_stop_hyst_start_ts;
 
+DECLARE_PER_CPU(int, aff_nr_running);
+DECLARE_PER_CPU(int, unaff_nr_running);
+
 enum trace_type {
 	INVALID,
 	WAKEUP_NEW,
@@ -1935,4 +1938,5 @@ static inline void update_instruction_data(enum trace_type type) {}
 #ifdef WALT_UNMET_DEPENDENCY
 DECLARE_STATIC_KEY_FALSE(__sched_proxy_exec);
 #endif
+
 #endif /* _WALT_H */

@@ -895,7 +895,7 @@ static void walt_newidle_balance(struct rq *this_rq,
 	bool help_min_cap = false;
 	int first_idle;
 	int has_misfit = 0;
-	int i;
+	int i, flag = 0, cpu;
 	struct task_struct *pulled_task_struct = NULL;
 
 	if (unlikely(walt_disabled))
@@ -932,6 +932,17 @@ static void walt_newidle_balance(struct rq *this_rq,
 
 	/*Cluster isn't initialized until after WALT is enabled*/
 	order_index = wrq->cluster->id;
+
+	for_each_possible_cpu(cpu) {
+		if (per_cpu(unaff_nr_running, cpu) >= 2 ||
+				(per_cpu(aff_nr_running, cpu) &&
+				 per_cpu(unaff_nr_running, cpu))) {
+			flag = 1;
+			break;
+		}
+	}
+	if (!flag)
+		return;
 
 	rq_unpin_lock(this_rq, rf);
 

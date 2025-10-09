@@ -5246,6 +5246,8 @@ static void android_rvh_flush_task(void *unused, struct task_struct *p)
 	update_instruction_data(FLUSH_TASK);
 }
 
+DEFINE_PER_CPU(int, aff_nr_running);
+DEFINE_PER_CPU(int, unaff_nr_running);
 static void android_rvh_enqueue_task(void *unused, struct rq *rq,
 		struct task_struct *p, int flags)
 {
@@ -5273,6 +5275,11 @@ static void android_rvh_enqueue_task(void *unused, struct rq *rq,
 	 */
 	if (p->se.sched_delayed && !(flags & ENQUEUE_DELAYED))
 		goto out;
+
+	if (cpumask_weight(p->cpus_ptr) == 1)
+		per_cpu(aff_nr_running, cpu_of(rq))++;
+	else
+		per_cpu(unaff_nr_running, cpu_of(rq))++;
 
 	if (flags & ENQUEUE_WAKEUP)
 		per_cpu(wakeup_ctr, cpu_of(rq)) += 1;
@@ -5373,6 +5380,14 @@ static void android_rvh_dequeue_task(void *unused, struct rq *rq,
 	/* Ignoring dequeue as previous delayed dequeue was already accounted */
 	if (p->se.sched_delayed && wts->prev_on_rq == 2)
 		goto out;
+
+	if (cpumask_weight(p->cpus_ptr) == 1) {
+		if (per_cpu(aff_nr_running, cpu_of(rq)) > 0)
+			per_cpu(aff_nr_running, cpu_of(rq))--;
+	} else {
+		if (per_cpu(unaff_nr_running, cpu_of(rq)) > 0)
+			per_cpu(unaff_nr_running, cpu_of(rq))--;
+	}
 
 	/*
 	 * a task can be enqueued before walt is started, and dequeued after.
