@@ -167,10 +167,13 @@ static void walt_lb_check_for_rotation(struct rq *src_rq)
 		if (is_reserved(i))
 			continue;
 
-		if (!rq->misfit_task_load || !walt_fair_task(rq->curr))
+		if (!walt_fair_task(rq->curr))
 			continue;
 
 		wts = (struct walt_task_struct *)android_task_vendor_data(rq->curr);
+		if (!wts->misfit)
+			continue;
+
 		wait = wc - wts->last_enqueued_ts;
 		if (wait > max_wait) {
 			max_wait = wait;
@@ -718,7 +721,7 @@ void walt_lb_tick(struct rq *rq)
 	if (!walt_fair_task(p))
 		return;
 
-	if (!rq->misfit_task_load || storage_balance)
+	if (!wts->misfit || storage_balance)
 		return;
 
 	if (READ_ONCE(p->__state) != TASK_RUNNING || p->nr_cpus_allowed == 1)
