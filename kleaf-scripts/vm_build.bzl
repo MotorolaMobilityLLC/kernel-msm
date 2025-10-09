@@ -44,12 +44,6 @@ def define_make_vm_dtb_img(target, dtb_list, page_size):
         visibility = ["//visibility:private"],
     )
 
-    pkg_install(
-        name = "{}_vm_dist".format(target),
-        srcs = [":{}_vm_dtb_files".format(target)],
-        destdir = "out/msm-kernel-{}/dist".format(target),
-    )
-
 def define_single_vm_build(
         name,
         config_fragment,
@@ -74,6 +68,14 @@ def define_single_vm_build(
             page_size = "4k",
             defconfig = "//soc-repo:arch/arm64/configs/generic_vm_defconfig",
         )
+
+    pkg_files(
+        name = name + "_m_files",
+        srcs = [
+            "{}_modules_install".format(name),
+        ],
+        strip_prefix = strip_prefix.files_only(),
+    )
 
     hermetic_genrule(
         name = "{}_merge_msm_uapi_headers".format(name),
@@ -111,7 +113,7 @@ def define_single_vm_build(
             ":gen-headers_install.sh",
             ":unifdef",
         ],
-        strip_prefix = strip_prefix.from_pkg(),
+        strip_prefix = strip_prefix.files_only(),
         visibility = ["//visibility:private"],
     )
 
@@ -124,22 +126,10 @@ def define_single_vm_build(
     pkg_files(
         name = name + "_vm_dist_files",
         srcs = [
-            ":{}_modules_install".format(name),
-            ":{}_signed_modules".format(name),
-            ":{}_merge_msm_uapi_headers".format(name),
-            ":signing_key",
-            ":verity_key",
-            base_kernel,
             ":{}_dtb_build/.config".format(name),
         ],
-        strip_prefix = strip_prefix.from_pkg(),
+        strip_prefix = strip_prefix.files_only(),
         visibility = ["//visibility:private"],
-    )
-
-    pkg_install(
-        name = "{}_dist".format(name),
-        srcs = [":{}_vm_dist_files".format(name)],
-        destdir = "out/msm-kernel-{}/dist".format(name),
     )
 
     pkg_files(
@@ -149,12 +139,6 @@ def define_single_vm_build(
         ],
         strip_prefix = strip_prefix.from_pkg(),
         visibility = ["//visibility:private"],
-    )
-
-    pkg_install(
-        name = "{}_um_dist".format(name),
-        srcs = [":{}_um_files".format(name)],
-        destdir = "out/msm-kernel-{}/dist".format(name),
     )
 
 def define_vm_build(

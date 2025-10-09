@@ -13,68 +13,41 @@ def define_canoe_vms(vm_image_opts = vm_image_opts()):
     for variant in vm_variants:
         base_tv = "{}_{}".format(base_target, variant)
 
-        dtb_list = get_dtb_list(base_target)
-        compiled_dtbs = ["//soc-repo:canoe-{}_{}_dtb_build/{}".format(vt, variant, t) for vt in vm_types for t in dtb_list]
-
         if variant == "debug-defconfig":
             base_kernel = "kernel_aarch64_qtvm_debug"
         else:
             base_kernel = "kernel_aarch64_qtvm"
 
-        out_dtb_list = [":canoe-{}_{}_vm_dtb_img".format(vt, variant) for vt in vm_types]
-        dist_targets = (
-            ["canoe-{}_{}_vm_dist".format(vt, variant) for vt in vm_types] +
-            ["canoe-{}_{}_dist".format(vt, variant) for vt in vm_types] +
-            [":canoe-{}_{}_modules_install".format(vt, variant) for vt in vm_types] +
-            [":canoe-{}_{}_signed_modules".format(vt, variant) for vt in vm_types] +
-            ["canoe-{}_{}_merge_msm_uapi_headers".format(vt, variant) for vt in vm_types] +
-            [base_kernel] +
-            [":signing_key"] +
-            [":verity_key"] +
-            [":canoe-{}_{}_dtb_build".format(vt, variant) for vt in vm_types]
-        ) + out_dtb_list
+        archive_targets = ["{}_unstripped_modules_tar".format(base_tv)]
 
         pkg_files(
-            name = target_name + variant + "_dist_targets",
-            srcs = dist_targets + compiled_dtbs,
-            strip_prefix = strip_prefix.from_pkg(),
-            visibility = ["//visibility:private"],
+            name = "{}_{}_dtbs".format(base_target, variant),
+            srcs = ["{}_{}_dtb_build".format(base_target, variant)],
+            strip_prefix = strip_prefix.files_only(),
+        )
+
+        pkg_files(
+            name = "{}_{}_um_files".format(target_name, variant),
+            srcs = archive_targets,
+            strip_prefix = strip_prefix.files_only(),
         )
 
         pkg_install(
             name = "{}_{}_dist".format(target_name, variant),
-            srcs = [":{}{}_dist_targets".format(target_name, variant)],
-            destdir = "{}/dist".format(get_out_dir(target_name, variant)),
-        )
-
-        pkg_files(
-            name = target_name + variant + "_host_targets",
             srcs = [
-                ":gen-headers_install.sh",
-                ":unifdef",
+                ":{}_m_files".format(base_tv),
+                base_tv + "_vm_dist_files",
+                "{}_{}_um_files".format(target_name, variant),
+                "{}_files".format(base_kernel),
+                "{}_{}_dtbs".format(base_target, variant),
             ],
-            strip_prefix = strip_prefix.from_pkg(),
-            visibility = ["//visibility:private"],
+            destdir = "{}/dist".format(get_out_dir(target_name, variant)),
         )
 
         pkg_install(
             name = "{}_{}_host_dist".format(target_name, variant),
-            srcs = [":{}{}_host_targets".format(target_name, variant)],
+            srcs = [":{}_{}_vm_host_files".format(base_target, variant)],
             destdir = "{}/host".format(get_out_dir(target_name, variant)),
-        )
-
-        archive_targets = ["canoe-{}_{}_unstripped_modules_tar".format(vt, variant) for vt in vm_types]
-        pkg_files(
-            name = "{}_{}_um_files".format(target_name, variant),
-            srcs = archive_targets,
-            strip_prefix = strip_prefix.from_pkg(),
-            visibility = ["//visibility:private"],
-        )
-
-        pkg_install(
-            name = "{}_{}_um_dist".format(target_name, variant),
-            srcs = [":{}_{}_um_files".format(target_name, variant)],
-            destdir = "{}/dist".format(get_out_dir(target_name, variant)),
         )
 
         define_dtc_dist("{}_{}".format(target_name, variant), target_name, variant)
