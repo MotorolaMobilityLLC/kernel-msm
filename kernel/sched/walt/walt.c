@@ -4866,6 +4866,16 @@ static void walt_irq_work(struct irq_work *irq_work)
 			if (sbt_boost_ns + SBT_BOOST_THRESH_NS < wrq->window_start)
 				sbt_boost_ns = 0;
 		}
+
+		if (!soc_feat(SOC_ENABLE_COLOCATION_PLACEMENT_BOOST_BIT)) {
+			struct walt_related_thread_group *grp = NULL;
+
+			rcu_read_lock();
+			grp = lookup_related_thread_group(DEFAULT_CGROUP_COLOC_ID);
+			if (grp)
+				set_preferred_cluster(grp, wrq->window_start);
+			rcu_read_unlock();
+		}
 	}
 #ifdef TRACEHOOK_INST_CNT
 	per_cpu(walt_irq_work_inst, track_cpu) += read_instruction_cnt() -
@@ -5466,11 +5476,13 @@ static void android_rvh_try_to_wake_up(void *unused, struct task_struct *p)
 	note_task_waking(p, wallclock);
 	rq_unlock_irqrestore(rq, &rf);
 
-	rcu_read_lock();
-	grp = task_related_thread_group(p);
-	if (should_update_preferred_cluster(grp, p, old_load, false, wallclock))
-		set_preferred_cluster(grp, wallclock);
-	rcu_read_unlock();
+	if (soc_feat(SOC_ENABLE_COLOCATION_PLACEMENT_BOOST_BIT)) {
+		rcu_read_lock();
+		grp = task_related_thread_group(p);
+		if (should_update_preferred_cluster(grp, p, old_load, false, wallclock))
+			set_preferred_cluster(grp, wallclock);
+		rcu_read_unlock();
+	}
 	update_instruction_data(TRY_TO_WAKE_UP);
 }
 
@@ -5638,7 +5650,8 @@ static void android_vh_scheduler_tick(void *unused, struct rq *rq)
 	if (unlikely(walt_disabled))
 		goto out;
 
-	if (!task_on_scx(rq->curr)) {
+	if (!task_on_scx(rq->curr)
+		&& (soc_feat(SOC_ENABLE_COLOCATION_PLACEMENT_BOOST_BIT) || is_suh_max())) {
 		old_load = task_load(rq->curr);
 		rcu_read_lock();
 		grp = task_related_thread_group(rq->curr);
