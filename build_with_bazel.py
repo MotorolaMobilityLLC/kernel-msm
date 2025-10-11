@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # SPDX-License-Identifier: GPL-2.0-only
-# Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
+# Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
 
 import argparse
 import errno
@@ -10,6 +10,7 @@ import os
 import re
 import sys
 import subprocess
+import shutil
 
 HOST_TARGETS = ["dtc", "host"]
 PHONY_TARGETS = ["16k"]
@@ -307,7 +308,41 @@ class BazelBuilder:
             "--config=gbl",
             "//bootable/libbootloader:gbl_efi_dist"
         ]
-        subprocess.call(cmdline, cwd=self.workspace)
+        subprocess_result = subprocess.call(cmdline, cwd=self.workspace)
+        if subprocess_result != 0:
+            logging.error("Failed to compile GBL")
+            return
+
+        fatgen_path = os.path.join(self.workspace, 'fatgen.py')
+        fatadd_path = os.path.join(self.workspace, 'fatadd.py')
+        if os.path.exists(fatgen_path) and os.path.exists(fatadd_path):
+            targets = self.get_build_targets()
+            for target in targets:
+                out_dir = target.get_out_dir("dist")
+                efi_dir = os.path.join(out_dir, "EFI/Boot")
+                os.makedirs(efi_dir, exist_ok=True)
+
+                generated_gbl_efi = os.path.join(out_dir, "../../gbl_efi/gbl_aarch64.efi")
+                expected_gbl_efi = os.path.join(efi_dir, "bootaa64.efi")
+                final_gbl_bin = os.path.join(out_dir, "gbl.bin")
+                if not os.path.exists(generated_gbl_efi):
+                    logging.error("GBL EFI file not found at {generated_gbl_efi}")
+                    return
+                shutil.copy2(generated_gbl_efi, expected_gbl_efi)
+
+                fatgen_cmdline = ['python3', 'fatgen.py', '--fat12', '--name={}'.format(final_gbl_bin), '--size=3']
+                fatadd_cmdline = ['python3', 'fatadd.py', '--name={}'.format(final_gbl_bin), '--from={}'.format(efi_dir), '--dir=EFI/Boot']
+                try:
+                    subprocess_result = subprocess.call(fatgen_cmdline, cwd=self.workspace)
+                    if subprocess_result != 0:
+                        logging.error("Failed to create FAT image with fatgen.py")
+                        return
+                    subprocess_result = subprocess.call(fatadd_cmdline, cwd=self.workspace)
+                    if subprocess_result != 0:
+                        logging.error("Failed to add files to FAT image with fatadd.py")
+                        return
+                except Exception as e:
+                    logging.error("Error creating GBL binary: {e}")
 
     def write_opts(self, out_dir):
         with open(os.path.join(out_dir, "build_opts.txt"), "w") as opt_file:
