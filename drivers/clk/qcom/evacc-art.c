@@ -487,18 +487,20 @@ static int eva_cc_art_probe(struct platform_device *pdev)
 	 *	eva_cc_ahb_clk
 	 *	eva_cc_cx_dbgch_xo_clk
 	 *	eva_cc_cx_xo_clk
+	 *	eva_cc_dbgch_xo_clk
+	 *	eva_cc_mvs0c_freerun_clk
 	 *	eva_cc_sleep_clk
 	 *	eva_cc_ts_xo_clk
 	 *	eva_cc_xo_clk
-	 *	eva_cc_mvs0c_freerun_clk
 	 */
 	regmap_update_bits(regmap, 0x809c, BIT(0), BIT(0));
 	regmap_update_bits(regmap, 0x8118, BIT(0), BIT(0));
 	regmap_update_bits(regmap, 0x8114, BIT(0), BIT(0));
+	regmap_update_bits(regmap, 0x80d4, BIT(0), BIT(0));
+	regmap_update_bits(regmap, 0x8060, BIT(0), BIT(0));
 	regmap_update_bits(regmap, 0x80e0, BIT(0), BIT(0));
 	regmap_update_bits(regmap, 0x80d0, BIT(0), BIT(0));
 	regmap_update_bits(regmap, 0x80cc, BIT(0), BIT(0));
-	regmap_update_bits(regmap, 0x8060, BIT(0), BIT(0));
 
 	ret = qcom_cc_really_probe(&pdev->dev, &eva_cc_art_desc, regmap);
 	if (ret) {
