@@ -93,7 +93,10 @@ static void free_client(int id)
 	memblock[id].allotted = 0;
 	memblock[id].guarantee = 0;
 	memblock[id].sequence_id = -1;
+	memblock[id].hyp_mapping = 0;
 	memblock[id].memory_type = MEMORY_CMA;
+
+	dev_dbg(memsh_drv->dev, "memshare_free: freed client: %d\n", memblock[id].client_id);
 }
 
 static void fill_alloc_response(struct mem_alloc_generic_resp_msg_v01 *resp,
@@ -136,8 +139,10 @@ static void initialize_client(void)
 
 static void unshared_hyp_mapping(int index)
 {
-	struct qcom_scm_vmperm dest_vmids[] = {{QCOM_SCM_VMID_HLOS},
-						{PERM_READ|PERM_WRITE|PERM_EXEC}};
+	struct qcom_scm_vmperm dest_vmids[] = {
+		{ .vmid = QCOM_SCM_VMID_HLOS,
+		  .perm = PERM_READ | PERM_WRITE | PERM_EXEC }
+	};
 	struct memshare_hyp_mapping *source;
 	u64 source_vmids = 0;
 	int i, ret;
@@ -494,6 +499,9 @@ static void handle_free_generic_req(struct qmi_handle *handle,
 		free_resp.resp.error = QMI_ERR_NONE_V01;
 	}
 
+	dev_info(memsh_drv->dev,
+		"memshare_free: free_req->client_id: %d, free_resp.resp.result: %d\n",
+		free_req->client_id, free_resp.resp.result);
 	mutex_unlock(&memsh_drv->mem_share);
 
 resp_fill:
