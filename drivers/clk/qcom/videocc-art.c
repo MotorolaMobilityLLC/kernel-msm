@@ -960,6 +960,7 @@ static int video_cc_art_probe(struct platform_device *pdev)
 	 *	video_cc_ahb_clk
 	 *	video_cc_cx_dbgch_xo_clk
 	 *	video_cc_cx_xo_clk
+	 *	video_cc_dbgch_xo_clk
 	 *	video_cc_sleep_clk
 	 *	video_cc_ts_xo_clk
 	 *	video_cc_xo_clk
@@ -967,6 +968,7 @@ static int video_cc_art_probe(struct platform_device *pdev)
 	regmap_update_bits(regmap, 0x8168, BIT(0), BIT(0));
 	regmap_update_bits(regmap, 0x81e4, BIT(0), BIT(0));
 	regmap_update_bits(regmap, 0x81e0, BIT(0), BIT(0));
+	regmap_update_bits(regmap, 0x81a0, BIT(0), BIT(0));
 	regmap_update_bits(regmap, 0x81ac, BIT(0), BIT(0));
 	regmap_update_bits(regmap, 0x819c, BIT(0), BIT(0));
 	regmap_update_bits(regmap, 0x8198, BIT(0), BIT(0));
