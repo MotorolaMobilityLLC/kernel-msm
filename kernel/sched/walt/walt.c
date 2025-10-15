@@ -3010,7 +3010,7 @@ done:
 				!old_lrb_pipeline_task_state &&
 				walt_flag_test(p, WALT_LRB_PIPELINE_BIT)) ||
 				(old_lrb_pipeline_cpu_state && !wrq->lrb_pipeline_start_time))
-			waltgov_run_callback(rq, WALT_CPUFREQ_PIPELINE_BUSY_BIT);
+			waltgov_run_callback(rq, WALT_CPUFREQ_PIPELINE_BUSY_BIT, NULL);
 	}
 
 #ifdef TRACEHOOK_INST_CNT
@@ -4472,10 +4472,10 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 			}
 
 			if (i == num_cpus || force_fmax)
-				waltgov_run_callback(cpu_rq(cpu), wflag);
+				waltgov_run_callback(cpu_rq(cpu), wflag, NULL);
 			else
 				waltgov_run_callback(cpu_rq(cpu), wflag |
-							WALT_CPUFREQ_CONTINUE_BIT);
+							WALT_CPUFREQ_CONTINUE_BIT, NULL);
 			i++;
 
 			if (force_fmax)
@@ -4740,7 +4740,7 @@ static void walt_core_utilization(int cpu)
 
 DEFINE_PER_CPU(u32, wakeup_ctr);
 
-void waltgov_run_callback(struct rq *rq, unsigned int flags)
+void waltgov_run_callback(struct rq *rq, unsigned int flags, struct cpumask *cpus)
 {
 	struct waltgov_callback *cb;
 #ifdef TRACEHOOK_INST_CNT
@@ -4756,7 +4756,7 @@ void waltgov_run_callback(struct rq *rq, unsigned int flags)
 #endif
 	cb = rcu_dereference_sched(*per_cpu_ptr(&waltgov_cb_data, cpu_of(rq)));
 	if (cb)
-		cb->func(cb, walt_sched_clock(), flags);
+		cb->func(cb, walt_sched_clock(), flags, cpus);
 #ifdef TRACEHOOK_INST_CNT
 	per_cpu(governor_inst, track_cpu) += read_instruction_cnt() -
 		per_cpu(governor_entry, track_cpu);
@@ -5320,9 +5320,9 @@ static void android_rvh_enqueue_task(void *unused, struct rq *rq,
 
 
 	if ((flags & ENQUEUE_WAKEUP) && walt_flag_test(p, WALT_TRAILBLAZER_BIT)) {
-		waltgov_run_callback(rq, WALT_CPUFREQ_TRAILBLAZER_BIT);
+		waltgov_run_callback(rq, WALT_CPUFREQ_TRAILBLAZER_BIT, NULL);
 	} else if ((flags & ENQUEUE_WAKEUP) && do_pl_notif(rq)) {
-		waltgov_run_callback(rq, WALT_CPUFREQ_PL_BIT);
+		waltgov_run_callback(rq, WALT_CPUFREQ_PL_BIT, NULL);
 	} else if (walt_feat(WALT_FEAT_UCLAMP_FREQ_BIT)) {
 		unsigned long min, max;
 
@@ -5332,7 +5332,7 @@ static void android_rvh_enqueue_task(void *unused, struct rq *rq,
 		    (wrq->uclamp_limit[UCLAMP_MAX] != max)) {
 			wrq->uclamp_limit[UCLAMP_MIN] = min;
 			wrq->uclamp_limit[UCLAMP_MAX] = max;
-			waltgov_run_callback(rq, WALT_CPUFREQ_UCLAMP_BIT);
+			waltgov_run_callback(rq, WALT_CPUFREQ_UCLAMP_BIT, NULL);
 		}
 	}
 
@@ -5431,7 +5431,7 @@ static void android_rvh_dequeue_task(void *unused, struct rq *rq,
 		    (wrq->uclamp_limit[UCLAMP_MAX] != max)) {
 			wrq->uclamp_limit[UCLAMP_MIN] = min;
 			wrq->uclamp_limit[UCLAMP_MAX] = max;
-			waltgov_run_callback(rq, WALT_CPUFREQ_UCLAMP_BIT);
+			waltgov_run_callback(rq, WALT_CPUFREQ_UCLAMP_BIT, NULL);
 		}
 	}
 	trace_sched_enq_deq_task(p, 0, cpumask_bits(p->cpus_ptr)[0], is_mvp(wts),
@@ -5538,7 +5538,7 @@ static void android_rvh_tick_entry(void *unused, struct rq *rq)
 		walt_update_task_ravg(rq->curr, rq, TASK_UPDATE, wallclock, 0);
 
 	if (is_ed_task_present(rq, wallclock, NULL))
-		waltgov_run_callback(rq, WALT_CPUFREQ_EARLY_DET_BIT);
+		waltgov_run_callback(rq, WALT_CPUFREQ_EARLY_DET_BIT, NULL);
 
 	if (available_idle_cpu(cpu) && is_reserved(cpu) && !rq->active_balance)
 		clear_reserved(cpu);
@@ -5705,7 +5705,7 @@ static void android_vh_scheduler_tick(void *unused, struct rq *rq)
 			for_each_sched_cluster(cluster) {
 				struct rq *rq_iter = cpu_rq(cpumask_first(&cluster->cpus));
 
-				waltgov_run_callback(rq_iter, WALT_CPUFREQ_SMART_FREQ_BIT);
+				waltgov_run_callback(rq_iter, WALT_CPUFREQ_SMART_FREQ_BIT, NULL);
 			}
 		}
 	}

@@ -668,7 +668,8 @@ struct sched_avg_stats {
 };
 
 struct waltgov_callback {
-	void (*func)(struct waltgov_callback *cb, u64 time, unsigned int flags);
+	void (*func)(struct waltgov_callback *cb, u64 time, unsigned int flags,
+			struct cpumask *cpus);
 };
 
 struct waltgov_cpu {
@@ -690,7 +691,7 @@ DECLARE_PER_CPU(struct waltgov_tunables *, cached_tunables);
 
 static inline void waltgov_add_callback(int cpu, struct waltgov_callback *cb,
 			void (*func)(struct waltgov_callback *cb, u64 time,
-			unsigned int flags))
+			unsigned int flags, struct cpumask *cpus))
 {
 	if (WARN_ON(!cb || !func))
 		return;
@@ -707,7 +708,7 @@ static inline void waltgov_remove_callback(int cpu)
 	rcu_assign_pointer(per_cpu(waltgov_cb_data, cpu), NULL);
 }
 
-extern void waltgov_run_callback(struct rq *rq, unsigned int flags);
+extern void waltgov_run_callback(struct rq *rq, unsigned int flags, struct cpumask *cpus);
 
 extern unsigned long cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load,
 		unsigned int *reason);

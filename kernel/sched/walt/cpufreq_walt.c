@@ -618,11 +618,13 @@ out:
 }
 
 static void waltgov_update_freq(struct waltgov_callback *cb, u64 time,
-				unsigned int flags)
+				unsigned int flags, struct cpumask *cpus)
 {
 	struct waltgov_cpu *wg_cpu = container_of(cb, struct waltgov_cpu, cb);
 	struct waltgov_policy *wg_policy = wg_cpu->wg_policy;
 	unsigned int next_f;
+	int i;
+	struct waltgov_cpu *wg_cpu_i;
 
 	if (flags & WALT_CPUFREQ_SMART_FREQ_BIT) {
 		waltgov_update_smart_freq(cb, time, flags);
@@ -632,20 +634,43 @@ static void waltgov_update_freq(struct waltgov_callback *cb, u64 time,
 	if (!wg_policy->tunables->pl && flags & WALT_CPUFREQ_PL_BIT)
 		return;
 
-	wg_cpu->util = cpu_util_freq_walt(wg_cpu->cpu, &wg_cpu->walt_load, &wg_cpu->reasons);
-	wg_cpu->flags = flags;
+	if (cpus) {
+		for_each_cpu(i, cpus) {
+			wg_cpu_i = &per_cpu(waltgov_cpu, i);
+			wg_cpu_i->util = cpu_util_freq_walt(wg_cpu_i->cpu, &wg_cpu_i->walt_load,
+								&wg_cpu_i->reasons);
+			wg_cpu_i->flags = flags;
+		}
+	} else {
+		wg_cpu->util = cpu_util_freq_walt(wg_cpu->cpu, &wg_cpu->walt_load,
+								&wg_cpu->reasons);
+		wg_cpu->flags = flags;
+	}
 	raw_spin_lock(&wg_policy->update_lock);
 
 	waltgov_calc_avg_cap(wg_policy, wg_cpu->walt_load.ws,
 			   wg_policy->policy->cur);
 
-	trace_waltgov_util_update(wg_cpu->cpu, wg_cpu->util, wg_policy->avg_cap,
+	if (cpus) {
+		for_each_cpu(i, cpus) {
+			wg_cpu_i = &per_cpu(waltgov_cpu, i);
+			trace_waltgov_util_update(wg_cpu_i->cpu, wg_cpu_i->util, wg_policy->avg_cap,
+				arch_scale_cpu_capacity(wg_cpu_i->cpu),
+				wg_cpu_i->walt_load.nl,
+				wg_cpu_i->walt_load.pl,
+				wg_cpu_i->walt_load.rtgb_active, flags,
+				wg_policy->tunables->boost,
+				wg_policy->tunables->pl);
+		}
+	} else {
+		trace_waltgov_util_update(wg_cpu->cpu, wg_cpu->util, wg_policy->avg_cap,
 				arch_scale_cpu_capacity(wg_cpu->cpu),
 				wg_cpu->walt_load.nl,
 				wg_cpu->walt_load.pl,
 				wg_cpu->walt_load.rtgb_active, flags,
 				wg_policy->tunables->boost,
 				wg_policy->tunables->pl);
+	}
 
 	if (waltgov_should_update_freq(wg_policy, time) &&
 	    !(flags & WALT_CPUFREQ_CONTINUE_BIT)) {
@@ -896,7 +921,7 @@ static ssize_t boost_store(struct gov_attr_set *attr_set, const char *buf,
 		unsigned long flags;
 
 		raw_spin_lock_irqsave(&rq->__lock, flags);
-		waltgov_run_callback(rq, WALT_CPUFREQ_BOOST_UPDATE_BIT);
+		waltgov_run_callback(rq, WALT_CPUFREQ_BOOST_UPDATE_BIT, NULL);
 		raw_spin_unlock_irqrestore(&rq->__lock, flags);
 	}
 	return count;

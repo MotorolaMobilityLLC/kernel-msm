@@ -510,7 +510,7 @@ static void smart_freq_update_one_cluster(struct walt_sched_cluster *cluster,
 	 * cpufreq smart freq doesn't call get_util for the cpu, hence
 	 * invoking callback without rq lock is safe.
 	 */
-	waltgov_run_callback(rq, WALT_CPUFREQ_SMART_FREQ_BIT);
+	waltgov_run_callback(rq, WALT_CPUFREQ_SMART_FREQ_BIT, NULL);
 }
 
 #define UNCAP_THRES		300000000
