@@ -1495,8 +1495,8 @@ static void migrate_busy_time_addition(struct task_struct *p, int new_cpu, u64 w
 	migrate_top_tasks_addition(p, dest_rq);
 
 	if (wts->enqueue_after_migration == 2) {
-		src_wrq->notif_pending = true;
-		dest_wrq->notif_pending = true;
+		src_wrq->cluster->notif_pending = true;
+		dest_wrq->cluster->notif_pending = true;
 		if (!walt_quiet_state)
 			walt_irq_work_queue(&walt_migration_irq_work);
 	}
@@ -3223,6 +3223,7 @@ static struct walt_sched_cluster *alloc_new_cluster(const struct cpumask *cpus)
 	cluster->cpus			= *cpus;
 	cluster->found_ts		= 0;
 	cluster->sibling_cluster	= -1;
+	cluster->notif_pending	= false;
 
 	return cluster;
 }
@@ -4443,6 +4444,7 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 		if (is_migration && !cpumask_intersects(lock_cpus, &cluster->cpus))
 			continue;
 
+		cluster->notif_pending = false;
 		cpumask_and(&cluster_online_cpus, &cluster->cpus,
 						cpu_online_mask);
 		num_cpus = cpumask_weight(&cluster_online_cpus);
@@ -4454,10 +4456,6 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 			wrq = &per_cpu(walt_rq, cpu_of(rq));
 
 			if (is_migration) {
-				if (wrq->notif_pending) {
-					wrq->notif_pending = false;
-					wflag |= WALT_CPUFREQ_IC_MIGRATION_BIT;
-				}
 				if (is_asym_migration)
 					wflag |= WALT_CPUFREQ_ASYM_FIXUP_BIT;
 				if (is_pipeline_sync_migration)
@@ -4540,23 +4538,15 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 static inline void irq_work_restrict_to_mig_clusters(cpumask_t *lock_cpus)
 {
 	struct walt_sched_cluster *cluster;
-	struct rq *rq;
-	struct walt_rq *wrq;
-	int cpu;
 
 	for_each_sched_cluster(cluster) {
 		bool keep_locked = false;
 
-		for_each_cpu(cpu, &cluster->cpus) {
-			rq = cpu_rq(cpu);
-			wrq = &per_cpu(walt_rq, cpu_of(rq));
-
-			/* remove this cluster if it's not being notified */
-			if (wrq->notif_pending) {
-				keep_locked = true;
-				break;
-			}
+		if (cluster->notif_pending) {
+			keep_locked = true;
+			break;
 		}
+
 		if (!keep_locked)
 			cpumask_andnot(lock_cpus, lock_cpus, &cluster->cpus);
 	}
@@ -5079,7 +5069,6 @@ static void walt_sched_init_rq(struct rq *rq)
 		BUG_ON(!wrq->top_tasks[j]);
 		clear_top_tasks_bitmap(wrq->top_tasks_bitmap[j]);
 	}
-	wrq->notif_pending = false;
 
 	wrq->num_mvp_tasks = 0;
 	INIT_LIST_HEAD(&wrq->mvp_tasks);

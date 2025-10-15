@@ -244,6 +244,7 @@ struct walt_sched_cluster {
 	u64			found_ts;
 	struct smart_freq_cluster_info *smart_freq_info;
 	int8_t			sibling_cluster;
+	bool			notif_pending;
 	u64			cal_freq_begin[2];
 	bool			cal_freq_flag[2];
 };
@@ -277,7 +278,6 @@ struct walt_rq {
 	u8			curr_table;
 	int			prev_top;
 	int			curr_top;
-	bool			notif_pending;
 	bool			high_irqload;
 	u64			last_cc_update;
 	u64			cycles;
