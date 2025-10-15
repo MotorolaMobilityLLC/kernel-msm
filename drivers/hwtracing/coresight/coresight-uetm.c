@@ -24,10 +24,13 @@
 
 #define PARAM_GET_PLATFORM_CONFIG 0x1
 #define PARAM_GET_UETM_CONFIG 0x2
+#define PARAM_GET_UETM_VERSION 0x3
 #define PARAM_SET_UETM_CONFIG 0x1
 #define START_UETM_TRACE 0x1
 #define STOP_UETM_TRACE 0x1
 #define SCMI_UETM_ALGO_STR (0x5545544d) /*UETM ASCII*/
+#define UETM_MINOR_VERSION_MASK 0xff
+#define UETM_MAJOR_VERSION_SHIFT 16
 
 #define UETM_MAX_STATE 4
 #define UETM_MAX_CFG 2
@@ -46,15 +49,36 @@
 static struct scmi_device *sdev;
 static const struct qcom_scmi_vendor_ops *ops;
 static struct scmi_protocol_handle *ph;
-static uint32_t uetm_cnt;
 
 enum uetm_type {
 	CORE_UETM = 2,
 	UNCORE_UETM = 4,
-	QMX_UETM = 5
+	QMX_UETM = 5,
+	CORE_GROUP_UETM = 6,
+	LLC_UETM = 7,
+	AON_UETM = 8,
+	GBL_SOC_UETM = 9,
+	CORE_GROUP_QMX_UETM = 10,
+};
+
+struct __packed uetm_version {
+	uint32_t version;
 };
 
 struct __packed uetm_platform_config {
+	uint32_t uetm_cnt;
+	uint64_t base_addr;
+	uint32_t size;
+};
+
+struct __packed uetm_param {
+	uint8_t type;
+	uint8_t cluster_id;
+	uint8_t core_group_id;
+	uint8_t core_id;
+};
+
+struct __packed uetm_platform_config_v1 {
 	uint32_t uetm_cnt;
 };
 
@@ -64,10 +88,6 @@ struct __packed uetm_config {
 	uint32_t size;
 	uint8_t cluster_id;
 	uint8_t core_id;
-};
-
-struct __packed uetm_idx {
-	uint32_t idx;
 };
 
 struct uetm_reg_config {
@@ -86,30 +106,66 @@ struct uetm_reg_config {
 	u64     reu_hwtrace_cfg;
 	u64     lsu_hwtrace_cfg;
 	u64     mmu_hwtrace_cfg;
+	u64     custom_trace_cfg;
+	u64     gbl_dtest_ctrl;
+	u64     gbl_dtest1_ctrl;
+	u64     gbl_qmx_dtest_ctrl;
 };
+
+struct uetm_instance {
+	uint32_t                traceid;
+	uint32_t                uetm_id;
+	struct coresight_device *csdev;
+	struct uetm_reg_config  config;
+	struct uetm_param       uetm_param;
+	uint8_t                 state_idx;
+	uint8_t                 lane_idx;
+	uint8_t                 lane;
+};
+
 
 struct uetm_drvdata {
 	void __iomem            *base;
-	struct coresight_device	*csdev;
 	spinlock_t              spinlock;
-	enum uetm_type          type;
-	uint8_t                 lane;
 	uint64_t                base_address;
-	uint32_t                uetm_id;
-	u8                      traceid;
 	uint32_t                size;
-	uint8_t                 core_id;
-	uint8_t                 cluster_id;
-	uint8_t                 state_idx;
-	uint8_t                 lane_idx;
-	bool                    uncore_uetm;
-	bool			qmx_uetm;
-	struct uetm_reg_config  *config;
+	uint32_t                uetm_cnt;
+	uint16_t                major_ver;
+	uint16_t                minor_ver;
+	struct uetm_instance    **uetm_instances;
+};
+
+static const char * const str_uetm_type[] = {
+	[CORE_UETM]		= "core_uetm",
+	[UNCORE_UETM]		= "uncore_uetm",
+	[QMX_UETM]		= "qmx_uetm",
+	[CORE_GROUP_UETM]	= "core_group_uetm",
+	[LLC_UETM]		= "llc_uetm",
+	[AON_UETM]		= "aon_uetm",
+	[GBL_SOC_UETM]		= "gbl_soc_uetm",
+	[CORE_GROUP_QMX_UETM]	= "core_group_qmx_uetm",
 };
 
 DEFINE_CORESIGHT_DEVLIST(uetm_devs, "uetm");
 
-static int uetm_scmi_get_uetm_platform_config(void)
+static void uetm_scmi_get_uetm_version(struct uetm_drvdata *drvdata)
+{
+	struct uetm_version rx_value;
+	int ret;
+
+	ret = ops->get_param(ph, &rx_value, SCMI_UETM_ALGO_STR,
+			PARAM_GET_UETM_VERSION, 0,
+			sizeof(struct uetm_version));
+	if (ret) {
+		drvdata->minor_ver = 0;
+		drvdata->major_ver = 0;
+		return;
+	}
+	drvdata->minor_ver = rx_value.version & UETM_MINOR_VERSION_MASK;
+	drvdata->major_ver = rx_value.version >> UETM_MAJOR_VERSION_SHIFT;
+}
+
+static int uetm_scmi_get_uetm_platform_config(struct uetm_drvdata *drvdata)
 {
 	struct uetm_platform_config rx_value;
 	int ret;
@@ -120,17 +176,21 @@ static int uetm_scmi_get_uetm_platform_config(void)
 
 	if (ret)
 		return ret;
-	else
-		return rx_value.uetm_cnt;
+
+	drvdata->uetm_cnt = rx_value.uetm_cnt;
+
+	return 0;
 }
 
 static int uetm_scmi_get_uetm_config(struct uetm_drvdata *drvdata)
 {
 	int ret = 0;
 	uint32_t idx;
+	struct uetm_instance *instance = drvdata->uetm_instances[0];
+	struct uetm_param *uetm_param = &instance->uetm_param;
 	struct uetm_config rx_value;
 
-	for (idx = 0; idx < uetm_cnt; idx++) {
+	for (idx = 0; idx < drvdata->uetm_cnt; idx++) {
 		memcpy(&rx_value, (void *)&idx, sizeof(uint32_t));
 		ret = ops->get_param(ph, &rx_value, SCMI_UETM_ALGO_STR,
 			PARAM_GET_UETM_CONFIG, sizeof(uint32_t),
@@ -139,71 +199,107 @@ static int uetm_scmi_get_uetm_config(struct uetm_drvdata *drvdata)
 		if (ret)
 			continue;
 
-		if (drvdata->uncore_uetm) {
-			if (rx_value.cluster_id == drvdata->cluster_id
+		if (uetm_param->type == UNCORE_UETM) {
+			if (rx_value.cluster_id == uetm_param->cluster_id
 				&& rx_value.type == UNCORE_UETM)
 				break;
-		} else if (drvdata->qmx_uetm) {
-			if (rx_value.cluster_id == drvdata->cluster_id
+		} else if (uetm_param->type == QMX_UETM) {
+			if (rx_value.cluster_id == uetm_param->cluster_id
 				&& rx_value.type == QMX_UETM)
 				break;
 		} else {
-			if (rx_value.cluster_id == drvdata->cluster_id
-				&& rx_value.core_id == drvdata->core_id)
+			if (rx_value.cluster_id == uetm_param->cluster_id
+				&& rx_value.core_id == uetm_param->core_id)
 				break;
 		}
 
 	}
 
-	if (idx == uetm_cnt)
+	if (idx == drvdata->uetm_cnt)
 		return -EINVAL;
 	drvdata->base_address = rx_value.base_address;
 	drvdata->size = rx_value.size;
-	drvdata->type = rx_value.type;
-	drvdata->uetm_id = idx;
 
-	if (drvdata->type == CORE_UETM)
-		drvdata->lane = UETM_CORE_LANE;
-	else if (drvdata->type == UNCORE_UETM)
-		drvdata->lane = UETM_UNCORE_LANE;
-	else if (drvdata->type == QMX_UETM)
-		drvdata->lane = UETM_QMX_LANE;
+	instance->uetm_id = idx;
+
+	if (uetm_param->type == CORE_UETM)
+		instance->lane = UETM_CORE_LANE;
+	else if (uetm_param->type == UNCORE_UETM)
+		instance->lane = UETM_UNCORE_LANE;
+	else if (uetm_param->type == QMX_UETM)
+		instance->lane = UETM_QMX_LANE;
 	else
 		return -EINVAL;
 
 	return 0;
 }
 
+static int uetm_scmi_get_uetm_platform_config_v2(struct uetm_drvdata *drvdata)
+{
+	struct uetm_platform_config rx_value;
+	int ret;
+
+	ret = ops->get_param(ph, &rx_value, SCMI_UETM_ALGO_STR,
+			PARAM_GET_PLATFORM_CONFIG, 0,
+			sizeof(struct uetm_platform_config));
+
+	if (ret)
+		return ret;
+
+	drvdata->uetm_cnt = rx_value.uetm_cnt;
+	drvdata->base_address = rx_value.base_addr;
+	drvdata->size = rx_value.size;
+	return 0;
+}
+
+static int uetm_scmi_get_uetm_config_v2(uint32_t idx, struct uetm_instance *instance)
+{
+	int ret = 0;
+	struct uetm_param rx_value;
+
+	memcpy(&rx_value, (void *)&idx, sizeof(uint32_t));
+	ret = ops->get_param(ph, &rx_value, SCMI_UETM_ALGO_STR,
+		PARAM_GET_UETM_CONFIG, sizeof(uint32_t),
+		sizeof(struct uetm_param));
+
+	if (ret)
+		return ret;
+
+	memcpy(&instance->uetm_param, &rx_value, sizeof(struct uetm_param));
+
+	if (rx_value.type == CORE_UETM)
+		instance->lane = UETM_CORE_LANE;
+	else
+		instance->lane = UETM_UNCORE_LANE;
+
+	instance->uetm_id = idx;
+
+	return 0;
+}
+
+
+
 static int uetm_scmi_set_uetm_config(uint32_t uetm_id)
 {
-	struct uetm_idx uetm_idx;
-
-	uetm_idx.idx = uetm_id;
-	return ops->set_param(ph, &uetm_idx, SCMI_UETM_ALGO_STR,
-			PARAM_SET_UETM_CONFIG, sizeof(struct uetm_idx));
+	return ops->set_param(ph, &uetm_id, SCMI_UETM_ALGO_STR,
+			PARAM_SET_UETM_CONFIG, sizeof(uint32_t));
 }
 
 static int uetm_scmi_start_uetm_trace(uint32_t uetm_id)
 {
-	struct uetm_idx uetm_idx;
-
-	uetm_idx.idx = uetm_id;
 	return ops->start_activity(ph, &uetm_id, SCMI_UETM_ALGO_STR,
 			START_UETM_TRACE, sizeof(uint32_t));
 }
 
 static int uetm_scmi_stop_uetm_trace(uint32_t uetm_id)
 {
-	struct uetm_idx uetm_idx;
-
-	uetm_idx.idx = uetm_id;
 	return ops->stop_activity(ph, &uetm_id, SCMI_UETM_ALGO_STR,
 			STOP_UETM_TRACE, sizeof(uint32_t));
 }
 
 static int uetm_scmi_init(void)
 {
-	int val, ret = 0;
+	int ret = 0;
 
 	sdev = get_qcom_scmi_device();
 
@@ -219,573 +315,249 @@ static int uetm_scmi_init(void)
 		pr_err("Error getting qcom_smci_vendor_protocal\n");
 		return -EFAULT;
 	}
-	val = uetm_scmi_get_uetm_platform_config();
-
-	if (val > 0)
-		uetm_cnt = val;
-	else
-		uetm_cnt = 0;
 
 	return ret;
 }
+
+static inline struct uetm_instance *to_uetm_instance(struct device *dev)
+{
+	return dev_get_drvdata(dev);
+}
+
+static inline struct uetm_drvdata *to_uetm_drvdata(struct device *dev)
+{
+	return dev_get_drvdata(dev->parent);
+}
+
+#ifndef sysfs_emit
+#define sysfs_emit(buf, fmt, ...) scnprintf(buf, PAGE_SIZE, fmt, ##__VA_ARGS__)
+#endif
+
+#define DEFINE_UETM_REG_CONFIG_ATTR_U64_RW(_name, _member)               \
+static ssize_t _name##_show(struct device *dev,                          \
+			    struct device_attribute *attr, char *buf)    \
+{                                                                        \
+	struct uetm_instance *instance = to_uetm_instance(dev);          \
+	struct uetm_reg_config *config = &instance->config;              \
+	u64 v = READ_ONCE(config->_member);                              \
+	return sysfs_emit(buf, "%#llx\n", (unsigned long long)v);        \
+}                                                                        \
+\
+static ssize_t _name##_store(struct device *dev,                         \
+			     struct device_attribute *attr,              \
+			     const char *buf, size_t size)               \
+{                                                                        \
+	struct uetm_drvdata *drvdata = to_uetm_drvdata(dev);             \
+	struct uetm_instance *instance = to_uetm_instance(dev);          \
+	struct uetm_reg_config *config = &instance->config;              \
+	unsigned long val;                                               \
+	if (kstrtoul(buf, 16, &val))                                     \
+		return -EINVAL;                                          \
+	spin_lock(&drvdata->spinlock);                                   \
+	WRITE_ONCE(config->_member, (u64)val);                           \
+	spin_unlock(&drvdata->spinlock);                                 \
+	return size;                                                     \
+}                                                                        \
+static DEVICE_ATTR_RW(_name)
+
+#define DEFINE_UETM_REG_CONFIG_ATTR_LANE_U64_RW(_name, _member)          \
+static ssize_t _name##_show(struct device *dev,                          \
+			    struct device_attribute *attr, char *buf)    \
+{                                                                        \
+	struct uetm_instance *instance = to_uetm_instance(dev);          \
+	struct uetm_reg_config *config = &instance->config;              \
+	int lane = LANE_IDX(instance->lane_idx);                         \
+	u64 v = READ_ONCE(config->_member[lane]);                        \
+	return sysfs_emit(buf, "%#llx\n", (unsigned long long)v);        \
+}                                                                        \
+\
+static ssize_t _name##_store(struct device *dev,                         \
+			     struct device_attribute *attr,              \
+			     const char *buf, size_t size)               \
+{                                                                        \
+	struct uetm_drvdata *drvdata = to_uetm_drvdata(dev);             \
+	struct uetm_instance *instance = to_uetm_instance(dev);          \
+	struct uetm_reg_config *config = &instance->config;              \
+	unsigned long val;                                               \
+	int lane;                                                        \
+	if (kstrtoul(buf, 16, &val))                                     \
+		return -EINVAL;                                          \
+	spin_lock(&drvdata->spinlock);                                   \
+	lane = LANE_IDX(instance->lane_idx);                             \
+	WRITE_ONCE(config->_member[lane], (u64)val);                     \
+	spin_unlock(&drvdata->spinlock);                                 \
+	return size;                                                     \
+}                                                                        \
+static DEVICE_ATTR_RW(_name)
+
+#define DEFINE_UETM_REG_CONFIG_ATTR_STATE_U64_RW(_name, _member)         \
+static ssize_t _name##_show(struct device *dev,                          \
+			    struct device_attribute *attr, char *buf)    \
+{                                                                        \
+	struct uetm_instance *instance = to_uetm_instance(dev);          \
+	struct uetm_reg_config *config = &instance->config;              \
+	int s = instance->state_idx;                                     \
+	u64 v = READ_ONCE(config->_member[s]);                           \
+	return sysfs_emit(buf, "%#llx\n", (unsigned long long)v);        \
+}                                                                        \
+\
+static ssize_t _name##_store(struct device *dev,                         \
+			     struct device_attribute *attr,              \
+			     const char *buf, size_t size)               \
+{                                                                        \
+	struct uetm_drvdata *drvdata = to_uetm_drvdata(dev);             \
+	struct uetm_instance *instance = to_uetm_instance(dev);          \
+	struct uetm_reg_config *config = &instance->config;              \
+	unsigned long val;                                               \
+	int s;                                                           \
+	if (kstrtoul(buf, 16, &val))                                     \
+		return -EINVAL;                                          \
+	spin_lock(&drvdata->spinlock);                                   \
+	s = instance->state_idx;                                         \
+	WRITE_ONCE(config->_member[s], (u64)val);                        \
+	spin_unlock(&drvdata->spinlock);                                 \
+	return size;                                                     \
+}                                                                        \
+static DEVICE_ATTR_RW(_name)
+
+#define DEFINE_UETM_REG_CONFIG_ATTR_STATE_LANE_U64_RW(_name, _member)    \
+static ssize_t _name##_show(struct device *dev,                          \
+			    struct device_attribute *attr, char *buf)    \
+{                                                                        \
+	struct uetm_instance *instance = to_uetm_instance(dev);          \
+	struct uetm_reg_config *config = &instance->config;              \
+	int s = instance->state_idx;                                     \
+	int lane = LANE_IDX(instance->lane_idx);                         \
+	u64 v = READ_ONCE(config->_member[s][lane]);                     \
+	return sysfs_emit(buf, "%#llx\n", (unsigned long long)v);        \
+}                                                                        \
+\
+static ssize_t _name##_store(struct device *dev,                         \
+			     struct device_attribute *attr,              \
+			     const char *buf, size_t size)               \
+{                                                                        \
+	struct uetm_drvdata *drvdata = to_uetm_drvdata(dev);             \
+	struct uetm_instance *instance = to_uetm_instance(dev);          \
+	struct uetm_reg_config *config = &instance->config;              \
+	unsigned long val;                                               \
+	int s, lane;                                                     \
+	if (kstrtoul(buf, 16, &val))                                     \
+		return -EINVAL;                                          \
+	spin_lock(&drvdata->spinlock);                                   \
+	s = instance->state_idx;                                         \
+	lane = LANE_IDX(instance->lane_idx);                             \
+	WRITE_ONCE(config->_member[s][lane], (u64)val);                  \
+	spin_unlock(&drvdata->spinlock);                                 \
+	return size;                                                     \
+}                                                                        \
+static DEVICE_ATTR_RW(_name)
+
+
+DEFINE_UETM_REG_CONFIG_ATTR_LANE_U64_RW(diff_dmask_cfg, diff_dmask_cfg);
+
+
+DEFINE_UETM_REG_CONFIG_ATTR_STATE_LANE_U64_RW(cntr_cfg,   cntr_cfg);
+DEFINE_UETM_REG_CONFIG_ATTR_STATE_LANE_U64_RW(tmatch_cfg, tmatch_cfg);
+DEFINE_UETM_REG_CONFIG_ATTR_STATE_LANE_U64_RW(dmatch_cfg, dmatch_cfg);
+DEFINE_UETM_REG_CONFIG_ATTR_STATE_LANE_U64_RW(tmask_cfg,  tmask_cfg);
+DEFINE_UETM_REG_CONFIG_ATTR_STATE_LANE_U64_RW(dmask_cfg,  dmask_cfg);
+
+DEFINE_UETM_REG_CONFIG_ATTR_STATE_U64_RW(st_cfg, st_cfg);
+
+DEFINE_UETM_REG_CONFIG_ATTR_U64_RW(uetm_cfg,     uetm_cfg);
+DEFINE_UETM_REG_CONFIG_ATTR_U64_RW(atb_cfg,      atb_cfg);
+DEFINE_UETM_REG_CONFIG_ATTR_U64_RW(ocla_cfg,     ocla_cfg);
+DEFINE_UETM_REG_CONFIG_ATTR_U64_RW(ocla_cfg1,    ocla_cfg1);
+DEFINE_UETM_REG_CONFIG_ATTR_U64_RW(ocla_cfg2,    ocla_cfg2);
+DEFINE_UETM_REG_CONFIG_ATTR_U64_RW(reu_cfg,      reu_hwtrace_cfg);
+DEFINE_UETM_REG_CONFIG_ATTR_U64_RW(lsu_cfg,      lsu_hwtrace_cfg);
+DEFINE_UETM_REG_CONFIG_ATTR_U64_RW(mmu_cfg,      mmu_hwtrace_cfg);
+DEFINE_UETM_REG_CONFIG_ATTR_U64_RW(custom_trace, custom_trace_cfg);
+DEFINE_UETM_REG_CONFIG_ATTR_U64_RW(dtest_ctrl, gbl_dtest_ctrl);
+DEFINE_UETM_REG_CONFIG_ATTR_U64_RW(dtest1_ctrl, gbl_dtest1_ctrl);
+DEFINE_UETM_REG_CONFIG_ATTR_U64_RW(qmx_dtest_ctrl, gbl_qmx_dtest_ctrl);
 
 static ssize_t reset_store(struct device *dev,
 			   struct device_attribute *attr,
 			   const char *buf, size_t size)
 {
 	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
+	struct uetm_instance *instance = dev_get_drvdata(dev);
 
 	spin_lock(&drvdata->spinlock);
-	memset(config, 0, sizeof(struct uetm_reg_config));
-	drvdata->lane_idx = 0;
-	drvdata->state_idx = 0;
+	memset(&instance->config, 0, sizeof(struct uetm_reg_config));
+	instance->lane_idx = 0;
+	instance->state_idx = 0;
 	spin_unlock(&drvdata->spinlock);
 
 	return size;
 };
 static DEVICE_ATTR_WO(reset);
 
-static ssize_t diff_dmask_cfg_show(struct device *dev,
-				struct device_attribute *attr, char *buf)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-	int lane_idx;
-
-	lane_idx = LANE_IDX(drvdata->lane_idx);
-	val = config->diff_dmask_cfg[lane_idx];
-
-	return scnprintf(buf, PAGE_SIZE, "%#lx\n", val);
-}
-
-static ssize_t diff_dmask_cfg_store(struct device *dev,
-				 struct device_attribute *attr,
-				 const char *buf, size_t size)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-	int lane_idx;
-
-	if (kstrtoul(buf, 16, &val))
-		return -EINVAL;
-	spin_lock(&drvdata->spinlock);
-	lane_idx = LANE_IDX(drvdata->lane_idx);
-	config->diff_dmask_cfg[lane_idx] = (u64)val;
-	spin_unlock(&drvdata->spinlock);
-
-	return size;
-}
-static DEVICE_ATTR_RW(diff_dmask_cfg);
-
-static ssize_t ocla_cfg1_show(struct device *dev,
-				struct device_attribute *attr, char *buf)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-
-	val = config->ocla_cfg1;
-
-	return scnprintf(buf, PAGE_SIZE, "%#lx\n", val);
-}
-
-static ssize_t ocla_cfg1_store(struct device *dev,
-				 struct device_attribute *attr,
-				 const char *buf, size_t size)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-
-	if (kstrtoul(buf, 16, &val))
-		return -EINVAL;
-
-	spin_lock(&drvdata->spinlock);
-	config->ocla_cfg1 = (u64)val;
-	spin_unlock(&drvdata->spinlock);
-
-	return size;
-}
-static DEVICE_ATTR_RW(ocla_cfg1);
-
-static ssize_t ocla_cfg2_show(struct device *dev,
-			struct device_attribute *attr, char *buf)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-
-	val = config->ocla_cfg2;
-
-	return scnprintf(buf, PAGE_SIZE, "%#lx\n", val);
-}
-
-static ssize_t ocla_cfg2_store(struct device *dev,
-			struct device_attribute *attr,
-			const char *buf, size_t size)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-
-	if (kstrtoul(buf, 16, &val))
-		return -EINVAL;
-	spin_lock(&drvdata->spinlock);
-	config->ocla_cfg2 = (u64)val;
-	spin_unlock(&drvdata->spinlock);
-
-	return size;
-}
-static DEVICE_ATTR_RW(ocla_cfg2);
-
-static ssize_t cntr_cfg_show(struct device *dev,
-			struct device_attribute *attr, char *buf)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-	int lane_idx;
-
-	lane_idx = LANE_IDX(drvdata->lane_idx);
-	val = config->cntr_cfg[drvdata->state_idx][lane_idx];
-
-	return scnprintf(buf, PAGE_SIZE, "%#lx\n", val);
-}
-
-static ssize_t cntr_cfg_store(struct device *dev,
-				 struct device_attribute *attr,
-				 const char *buf, size_t size)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-	int lane_idx;
-
-	if (kstrtoul(buf, 16, &val))
-		return -EINVAL;
-	spin_lock(&drvdata->spinlock);
-	lane_idx = LANE_IDX(drvdata->lane_idx);
-	config->cntr_cfg[drvdata->state_idx][lane_idx] = (u64)val;
-	spin_unlock(&drvdata->spinlock);
-
-	return size;
-}
-static DEVICE_ATTR_RW(cntr_cfg);
-
-static ssize_t st_cfg_show(struct device *dev,
-			struct device_attribute *attr, char *buf)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-
-	val = config->st_cfg[drvdata->state_idx];
-
-	return scnprintf(buf, PAGE_SIZE, "%#lx\n", val);
-}
-
-static ssize_t st_cfg_store(struct device *dev,
-			struct device_attribute *attr,
-			const char *buf, size_t size)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-
-	if (kstrtoul(buf, 16, &val))
-		return -EINVAL;
-
-	spin_lock(&drvdata->spinlock);
-	config->st_cfg[drvdata->state_idx] = (u64)val;
-	spin_unlock(&drvdata->spinlock);
-
-	return size;
-}
-static DEVICE_ATTR_RW(st_cfg);
-
-static ssize_t tmatch_cfg_show(struct device *dev,
-				struct device_attribute *attr, char *buf)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-	int lane_idx;
-
-	lane_idx = LANE_IDX(drvdata->lane_idx);
-	val = config->tmatch_cfg[drvdata->state_idx][lane_idx];
-
-	return scnprintf(buf, PAGE_SIZE, "%#lx\n", val);
-}
-
-static ssize_t tmatch_cfg_store(struct device *dev,
-			struct device_attribute *attr,
-			const char *buf, size_t size)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-	int lane_idx;
-
-	if (kstrtoul(buf, 16, &val))
-		return -EINVAL;
-
-	spin_lock(&drvdata->spinlock);
-	lane_idx = LANE_IDX(drvdata->lane_idx);
-	config->tmatch_cfg[drvdata->state_idx][lane_idx] = (u64)val;
-	spin_unlock(&drvdata->spinlock);
-
-	return size;
-}
-static DEVICE_ATTR_RW(tmatch_cfg);
-
-static ssize_t dmatch_cfg_show(struct device *dev,
-			struct device_attribute *attr, char *buf)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-	int lane_idx;
-
-	lane_idx = LANE_IDX(drvdata->lane_idx);
-	val = config->dmatch_cfg[drvdata->state_idx][lane_idx];
-
-	return scnprintf(buf, PAGE_SIZE, "%#lx\n", val);
-}
-
-static ssize_t dmatch_cfg_store(struct device *dev,
-			struct device_attribute *attr,
-			const char *buf, size_t size)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-	int lane_idx;
-
-	if (kstrtoul(buf, 16, &val))
-		return -EINVAL;
-
-	spin_lock(&drvdata->spinlock);
-	lane_idx = LANE_IDX(drvdata->lane_idx);
-	config->dmatch_cfg[drvdata->state_idx][lane_idx] = (u64)val;
-	spin_unlock(&drvdata->spinlock);
-
-	return size;
-}
-static DEVICE_ATTR_RW(dmatch_cfg);
-
-static ssize_t tmask_cfg_show(struct device *dev,
-			struct device_attribute *attr, char *buf)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-	int lane_idx;
-
-	lane_idx = LANE_IDX(drvdata->lane_idx);
-	val = config->tmask_cfg[drvdata->state_idx][lane_idx];
-
-	return scnprintf(buf, PAGE_SIZE, "%#lx\n", val);
-}
-
-static ssize_t tmask_cfg_store(struct device *dev,
-				 struct device_attribute *attr,
-				 const char *buf, size_t size)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-	int lane_idx;
-
-	if (kstrtoul(buf, 16, &val))
-		return -EINVAL;
-
-	spin_lock(&drvdata->spinlock);
-	lane_idx = LANE_IDX(drvdata->lane_idx);
-	config->tmask_cfg[drvdata->state_idx][lane_idx] = (u64)val;
-	spin_unlock(&drvdata->spinlock);
-
-	return size;
-}
-static DEVICE_ATTR_RW(tmask_cfg);
-
-static ssize_t dmask_cfg_show(struct device *dev,
-			struct device_attribute *attr, char *buf)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-	int lane_idx;
-
-	lane_idx = LANE_IDX(drvdata->lane_idx);
-	val = config->dmask_cfg[drvdata->state_idx][lane_idx];
-
-	return scnprintf(buf, PAGE_SIZE, "%#lx\n", val);
-}
-
-static ssize_t dmask_cfg_store(struct device *dev,
-			struct device_attribute *attr,
-			const char *buf, size_t size)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-	int lane_idx;
-
-	if (kstrtoul(buf, 16, &val))
-		return -EINVAL;
-
-	spin_lock(&drvdata->spinlock);
-	lane_idx = LANE_IDX(drvdata->lane_idx);
-	config->dmask_cfg[drvdata->state_idx][lane_idx] = (u64)val;
-	spin_unlock(&drvdata->spinlock);
-
-	return size;
-}
-static DEVICE_ATTR_RW(dmask_cfg);
-
-static ssize_t uetm_cfg_show(struct device *dev,
-			struct device_attribute *attr, char *buf)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-
-	val = config->uetm_cfg;
-	return scnprintf(buf, PAGE_SIZE, "%#lx\n", val);
-}
-
-static ssize_t uetm_cfg_store(struct device *dev,
-			struct device_attribute *attr,
-			const char *buf, size_t size)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-
-	if (kstrtoul(buf, 16, &val))
-		return -EINVAL;
-
-	spin_lock(&drvdata->spinlock);
-	config->uetm_cfg = (u64)val;
-	spin_unlock(&drvdata->spinlock);
-	return size;
-}
-static DEVICE_ATTR_RW(uetm_cfg);
-
-static ssize_t atb_cfg_show(struct device *dev,
-			struct device_attribute *attr, char *buf)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-
-	val = config->atb_cfg;
-	return scnprintf(buf, PAGE_SIZE, "%#lx\n", val);
-}
-
-static ssize_t atb_cfg_store(struct device *dev,
-			struct device_attribute *attr,
-			const char *buf, size_t size)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-
-	if (kstrtoul(buf, 16, &val))
-		return -EINVAL;
-
-	spin_lock(&drvdata->spinlock);
-	config->atb_cfg = (u64)val;
-	spin_unlock(&drvdata->spinlock);
-
-	return size;
-}
-static DEVICE_ATTR_RW(atb_cfg);
-
-static ssize_t reu_cfg_show(struct device *dev,
-			    struct device_attribute *attr, char *buf)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-
-	val = config->reu_hwtrace_cfg;
-	return scnprintf(buf, PAGE_SIZE, "%#lx\n", val);
-}
-
-static ssize_t reu_cfg_store(struct device *dev,
-			     struct device_attribute *attr,
-			     const char *buf, size_t size)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-
-	if (kstrtoul(buf, 16, &val))
-		return -EINVAL;
-
-	spin_lock(&drvdata->spinlock);
-	config->reu_hwtrace_cfg = (u64)val;
-	spin_unlock(&drvdata->spinlock);
-	return size;
-}
-static DEVICE_ATTR_RW(reu_cfg);
-
-static ssize_t lsu_cfg_show(struct device *dev,
-			    struct device_attribute *attr, char *buf)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-
-	val = config->lsu_hwtrace_cfg;
-	return scnprintf(buf, PAGE_SIZE, "%#lx\n", val);
-}
-
-static ssize_t lsu_cfg_store(struct device *dev,
-			     struct device_attribute *attr,
-			     const char *buf, size_t size)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-
-	if (kstrtoul(buf, 16, &val))
-		return -EINVAL;
-
-	spin_lock(&drvdata->spinlock);
-	config->lsu_hwtrace_cfg = (u64)val;
-	spin_unlock(&drvdata->spinlock);
-	return size;
-}
-static DEVICE_ATTR_RW(lsu_cfg);
-
-static ssize_t mmu_cfg_show(struct device *dev,
-			    struct device_attribute *attr, char *buf)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-
-	val = config->mmu_hwtrace_cfg;
-	return scnprintf(buf, PAGE_SIZE, "%#lx\n", val);
-}
-
-static ssize_t mmu_cfg_store(struct device *dev,
-			     struct device_attribute *attr,
-			     const char *buf, size_t size)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-
-	if (kstrtoul(buf, 16, &val))
-		return -EINVAL;
-
-	spin_lock(&drvdata->spinlock);
-	config->mmu_hwtrace_cfg = (u64)val;
-	spin_unlock(&drvdata->spinlock);
-	return size;
-}
-static DEVICE_ATTR_RW(mmu_cfg);
-
-static ssize_t ocla_cfg_show(struct device *dev,
-				struct device_attribute *attr, char *buf)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-
-	val = config->ocla_cfg;
-	return scnprintf(buf, PAGE_SIZE, "%#lx\n", val);
-}
-
-static ssize_t ocla_cfg_store(struct device *dev,
-			struct device_attribute *attr,
-			const char *buf, size_t size)
-{
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	struct uetm_reg_config *config = drvdata->config;
-	unsigned long val;
-
-	if (kstrtoul(buf, 16, &val))
-		return -EINVAL;
-
-	spin_lock(&drvdata->spinlock);
-	config->ocla_cfg = (u64)val;
-	spin_unlock(&drvdata->spinlock);
-
-	return size;
-}
-static DEVICE_ATTR_RW(ocla_cfg);
-
 static ssize_t lane_show(struct device *dev,
-			struct device_attribute *attr, char *buf)
+			 struct device_attribute *attr, char *buf)
 {
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
+	struct uetm_instance *instance = to_uetm_instance(dev);
 
-	return scnprintf(buf, PAGE_SIZE, "%#hhx\n", drvdata->lane_idx);
+	return sysfs_emit(buf, "%#hhx\n", instance->lane_idx);
 }
 
 static ssize_t lane_store(struct device *dev,
-			struct device_attribute *attr,
-			const char *buf, size_t size)
+			  struct device_attribute *attr,
+			  const char *buf, size_t size)
 {
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
+	struct uetm_drvdata *drvdata = to_uetm_drvdata(dev);
+	struct uetm_instance *instance = to_uetm_instance(dev);
 	unsigned long val;
 
 	if (kstrtoul(buf, 16, &val))
 		return -EINVAL;
-	if (val > drvdata->lane)
+	if (val > instance->lane)
 		return -EINVAL;
 
 	spin_lock(&drvdata->spinlock);
-	drvdata->lane_idx = val;
+	instance->lane_idx = (u8)val;
 	spin_unlock(&drvdata->spinlock);
-
 	return size;
 }
 static DEVICE_ATTR_RW(lane);
 
 static ssize_t state_show(struct device *dev,
-			struct device_attribute *attr, char *buf)
+			  struct device_attribute *attr, char *buf)
 {
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
+	struct uetm_instance *instance = to_uetm_instance(dev);
 
-	return scnprintf(buf, PAGE_SIZE, "%#hhx\n", drvdata->state_idx);
+	return sysfs_emit(buf, "%#hhx\n", instance->state_idx);
 }
 
 static ssize_t state_store(struct device *dev,
-			struct device_attribute *attr,
-			const char *buf, size_t size)
+			   struct device_attribute *attr,
+			   const char *buf, size_t size)
 {
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
+	struct uetm_drvdata *drvdata = to_uetm_drvdata(dev);
+	struct uetm_instance *instance = to_uetm_instance(dev);
 	unsigned long val;
 
 	if (kstrtoul(buf, 16, &val))
 		return -EINVAL;
-	if (val >= 4)
+	if (val >= UETM_MAX_STATE)
 		return -EINVAL;
 
 	spin_lock(&drvdata->spinlock);
-	drvdata->state_idx = val;
+	instance->state_idx = (u8)val;
 	spin_unlock(&drvdata->spinlock);
-
 	return size;
 }
 static DEVICE_ATTR_RW(state);
 
 static ssize_t traceid_show(struct device *dev,
-			struct device_attribute *attr, char *buf)
+			    struct device_attribute *attr, char *buf)
 {
 	unsigned long val;
-	struct uetm_drvdata *drvdata = dev_get_drvdata(dev->parent);
+	struct uetm_instance *instance = to_uetm_instance(dev);
 
-	val = drvdata->traceid;
-	return scnprintf(buf, PAGE_SIZE, "%#lx\n", val);
+	val = instance->traceid;
+	return sysfs_emit(buf, "%#llx\n", (unsigned long long)val);
 }
 static DEVICE_ATTR_RO(traceid);
 
@@ -806,6 +578,10 @@ static struct attribute *uetm_attrs[] = {
 	&dev_attr_reu_cfg.attr,
 	&dev_attr_lsu_cfg.attr,
 	&dev_attr_mmu_cfg.attr,
+	&dev_attr_custom_trace.attr,
+	&dev_attr_dtest_ctrl.attr,
+	&dev_attr_dtest1_ctrl.attr,
+	&dev_attr_qmx_dtest_ctrl.attr,
 	&dev_attr_lane.attr,
 	&dev_attr_state.attr,
 	&dev_attr_traceid.attr,
@@ -821,17 +597,20 @@ const struct attribute_group *uetm_groups[] = {
 	NULL,
 };
 
-static void uetm_store_config(struct uetm_drvdata *drvdata)
+static void uetm_store_config(struct uetm_drvdata *drvdata, struct uetm_instance *instance)
 {
 	int i, j;
 	u64 *base = drvdata->base;
 	int cfg_num;
-	struct uetm_reg_config *config = drvdata->config;
+	struct uetm_reg_config *config = &instance->config;
+	struct uetm_param *uetm_param = &instance->uetm_param;
 
-	if (drvdata->type == UNCORE_UETM) {
+	memset_io(base, 0, drvdata->size);
+
+	if (uetm_param->type == UNCORE_UETM) {
 		cfg_num = UETM_UNCORE_CFG_NUM;
 		*base++ = config->ocla_cfg1;
-	} else if (drvdata->type == CORE_UETM) {
+	} else if (uetm_param->type == CORE_UETM) {
 		cfg_num = UETM_CORE_CFG_NUM;
 		*base++ = config->ocla_cfg;
 	} else {
@@ -865,7 +644,7 @@ static void uetm_store_config(struct uetm_drvdata *drvdata)
 		for (j = 0; j < cfg_num; j++)
 			*base++ = config->cntr_cfg[i][j];
 
-	if (drvdata->type == UNCORE_UETM) {
+	if (uetm_param->type == UNCORE_UETM) {
 		*base++ = config->ocla_cfg2;
 		*base++ = config->ocla_cfg;
 	}
@@ -873,24 +652,43 @@ static void uetm_store_config(struct uetm_drvdata *drvdata)
 	for (j = 0; j < cfg_num; j++)
 		*base++ = config->diff_dmask_cfg[j];
 
-	*base++ = config->reu_hwtrace_cfg;
-	*base++ = config->lsu_hwtrace_cfg;
-	*base++ = config->mmu_hwtrace_cfg;
+	switch (uetm_param->type) {
+	case CORE_UETM:
+		*base++ = config->reu_hwtrace_cfg;
+		*base++ = config->lsu_hwtrace_cfg;
+		*base++ = config->mmu_hwtrace_cfg;
+		*base++ = config->custom_trace_cfg;
+		break;
+	case CORE_GROUP_QMX_UETM:
+		*base++ = config->gbl_dtest_ctrl;
+		*base++ = config->gbl_dtest1_ctrl;
+		*base++ = config->gbl_qmx_dtest_ctrl;
+		break;
+	case LLC_UETM:
+	case AON_UETM:
+		*base++ = config->custom_trace_cfg;
+		break;
+
+	default:
+		break;
+	}
 
 	/* Wait for config to settle */
 	mb();
 }
+
 static int uetm_enable(struct coresight_device *csdev,
 			struct perf_event *event, enum cs_mode mode)
 {
-	struct uetm_drvdata *drvdata = dev_get_drvdata(csdev->dev.parent);
-	struct uetm_reg_config *config = drvdata->config;
+	struct uetm_drvdata *drvdata = to_uetm_drvdata(&csdev->dev);
+	struct uetm_instance *instance = to_uetm_instance(&csdev->dev);
+	struct uetm_reg_config *config = &instance->config;
 	int ret, trace_id;
 
 	if (!coresight_take_mode(csdev, mode)) {
 		dev_err(&csdev->dev,
 		"uetm %d already enabled,Skipping enable\n",
-		drvdata->uetm_id);
+		instance->uetm_id);
 		return -EBUSY;
 	}
 
@@ -899,31 +697,29 @@ static int uetm_enable(struct coresight_device *csdev,
 		coresight_set_mode(csdev, CS_MODE_DISABLED);
 		return trace_id;
 	}
-
-	drvdata->traceid = (u8)trace_id;
-	config->atb_cfg &= ~UETM_ATB_CFG_ATID_MASK;
-	config->atb_cfg |= drvdata->traceid;
-
 	spin_lock(&drvdata->spinlock);
-	uetm_store_config(drvdata);
+	instance->traceid = (u8)trace_id;
+	config->atb_cfg &= ~UETM_ATB_CFG_ATID_MASK;
+	config->atb_cfg |= instance->traceid;
+	uetm_store_config(drvdata, instance);
 	spin_unlock(&drvdata->spinlock);
 
-	coresight_csr_set_etr_atid(csdev, drvdata->traceid, true, NULL);
+	coresight_csr_set_etr_atid(csdev, instance->traceid, true, NULL);
 
-	ret = uetm_scmi_set_uetm_config(drvdata->uetm_id);
+	ret = uetm_scmi_set_uetm_config(instance->uetm_id);
 
 	if (ret)
 		goto release_atid;
 
-	ret = uetm_scmi_start_uetm_trace(drvdata->uetm_id);
+	ret = uetm_scmi_start_uetm_trace(instance->uetm_id);
 	if (ret)
 		goto release_atid;
 
 	return 0;
 
 release_atid:
-	coresight_trace_id_put_system_id(drvdata->traceid);
-	coresight_csr_set_etr_atid(csdev, drvdata->traceid, false, NULL);
+	coresight_trace_id_put_system_id(instance->traceid);
+	coresight_csr_set_etr_atid(csdev, instance->traceid, false, NULL);
 	coresight_set_mode(csdev, CS_MODE_DISABLED);
 	return ret;
 };
@@ -931,13 +727,14 @@ release_atid:
 static void uetm_disable(struct coresight_device *csdev,
 			 struct perf_event *event)
 {
-	struct uetm_drvdata *drvdata = dev_get_drvdata(csdev->dev.parent);
+	struct uetm_instance *instance = to_uetm_instance(&csdev->dev);
 
 	if (coresight_get_mode(csdev) == CS_MODE_SYSFS) {
-		uetm_scmi_stop_uetm_trace(drvdata->uetm_id);
-		coresight_trace_id_put_system_id(drvdata->traceid);
-		coresight_csr_set_etr_atid(csdev, drvdata->traceid, false, NULL);
+		uetm_scmi_stop_uetm_trace(instance->uetm_id);
+		coresight_trace_id_put_system_id(instance->traceid);
+		coresight_csr_set_etr_atid(csdev, instance->traceid, false, NULL);
 		coresight_set_mode(csdev, CS_MODE_DISABLED);
+		instance->traceid = 0;
 	}
 };
 
@@ -950,55 +747,69 @@ static const struct coresight_ops uetm_cs_ops = {
 	.source_ops	= &uetm_source_ops,
 };
 
-static int uetm_probe(struct platform_device *pdev)
+static char *uetm_allocate_coresight_name(struct device *dev, struct uetm_instance *instance)
 {
-	int ret;
-	struct device *dev = &pdev->dev;
-	struct coresight_platform_data *pdata = NULL;
-	struct uetm_drvdata *drvdata;
-	struct uetm_reg_config *config;
+	char *name = NULL;
+	struct uetm_param *uetm_param = &instance->uetm_param;
+	const char *uetm_type = str_uetm_type[uetm_param->type];
+
+	name = devm_kasprintf(dev, GFP_KERNEL, "uetm_%s_%d_%d_%d", uetm_type,
+			      uetm_param->cluster_id, uetm_param->core_id,
+			      uetm_param->core_group_id);
+	return name;
+}
+
+static int uetm_add_coresight_dev(struct device *dev, struct uetm_drvdata *drvdata)
+{
 	uint32_t value;
+	struct coresight_platform_data *pdata = NULL;
+	struct uetm_instance *instance;
 	struct coresight_desc desc = { 0 };
+	struct uetm_param *uetm_param;
+	int ret;
 
-	drvdata = devm_kzalloc(dev, sizeof(*drvdata), GFP_KERNEL);
-	if (!drvdata)
+	instance = devm_kzalloc(dev, sizeof(struct uetm_instance), GFP_KERNEL);
+	if (!instance)
 		return -ENOMEM;
 
-	config = devm_kzalloc(dev, sizeof(*config), GFP_KERNEL);
-	if (!config)
+	uetm_param = &instance->uetm_param;
+
+	drvdata->uetm_instances = devm_kzalloc(dev, sizeof(struct uetm_instance *), GFP_KERNEL);
+	if (!drvdata->uetm_instances)
 		return -ENOMEM;
 
-	drvdata->config = config;
+	drvdata->uetm_instances[0] = instance;
 
-	dev_set_drvdata(dev, drvdata);
-	ret = of_property_read_u32(pdev->dev.of_node, "cluster",
+	ret = of_property_read_u32(dev->of_node, "cluster",
 		&value);
 	if (ret)
 		return ret;
+	uetm_param->cluster_id = (uint8_t)value;
 
-	drvdata->cluster_id = (uint8_t)value;
-	drvdata->uncore_uetm = of_property_read_bool(pdev->dev.of_node,
-			"qcom,uncore_uetm");
-	drvdata->qmx_uetm = of_property_read_bool(pdev->dev.of_node,
-			"qcom,qmx_uetm");
+	if (of_property_read_bool(dev->of_node, "qcom,uncore_uetm"))
+		uetm_param->type = UNCORE_UETM;
+	else if (of_property_read_bool(dev->of_node, "qcom,qmx_uetm"))
+		uetm_param->type = QMX_UETM;
+	else
+		uetm_param->type = CORE_UETM;
 
-	if (!drvdata->uncore_uetm && !drvdata->qmx_uetm) {
-		ret = of_property_read_u32(pdev->dev.of_node, "core",
+	if (uetm_param->type == CORE_UETM) {
+		ret = of_property_read_u32(dev->of_node, "core",
 		&value);
 		if (ret)
 			return ret;
-		drvdata->core_id = (uint8_t)value;
+		uetm_param->core_id = (uint8_t)value;
 	}
+
+	ret = uetm_scmi_get_uetm_platform_config(drvdata);
+	if (ret < 0)
+		return ret;
 
 	ret = uetm_scmi_get_uetm_config(drvdata);
 	if (ret)
 		return ret;
 
-	spin_lock_init(&drvdata->spinlock);
-
 	drvdata->base = devm_ioremap(dev, drvdata->base_address, drvdata->size);
-	if (!drvdata->base)
-		return -ENOMEM;
 
 	pdata = coresight_get_platform_data(dev);
 	desc.name = coresight_alloc_device_name(&uetm_devs, dev);
@@ -1011,19 +822,98 @@ static int uetm_probe(struct platform_device *pdev)
 	desc.groups = uetm_groups;
 	desc.type = CORESIGHT_DEV_TYPE_SOURCE;
 	desc.subtype.source_subtype = CORESIGHT_DEV_SUBTYPE_SOURCE_SOFTWARE;
-	drvdata->csdev = coresight_register(&desc);
-	ret = PTR_ERR_OR_ZERO(drvdata->csdev);
+	instance->csdev = coresight_register(&desc);
+	ret = PTR_ERR_OR_ZERO(instance->csdev);
 	if (ret)
 		return ret;
+	dev_set_drvdata(&instance->csdev->dev, instance);
+	return 0;
+}
+
+static int uetm_add_coresight_dev_v2(struct device *dev, struct uetm_drvdata *drvdata)
+{
+	int ret, idx;
+	struct coresight_platform_data *pdata = NULL;
+	struct coresight_desc desc = { 0 };
+	struct uetm_instance *instance;
+
+	ret = uetm_scmi_get_uetm_platform_config_v2(drvdata);
+
+	if (ret < 0)
+		return ret;
+
+	drvdata->uetm_instances = devm_kzalloc(dev, drvdata->uetm_cnt *
+					       sizeof(struct uetm_instance *), GFP_KERNEL);
+	if (!drvdata->uetm_instances)
+		return -ENOMEM;
+
+	for (idx = 0; idx < drvdata->uetm_cnt; idx++) {
+		instance = devm_kzalloc(dev, sizeof(struct uetm_instance), GFP_KERNEL);
+		if (!instance)
+			return -ENOMEM;
+
+		drvdata->uetm_instances[idx] = instance;
+
+		ret = uetm_scmi_get_uetm_config_v2(idx, drvdata->uetm_instances[idx]);
+		if (ret)
+			continue;
+	}
+
+	drvdata->base = devm_ioremap(dev, drvdata->base_address, drvdata->size);
+	if (!drvdata->base)
+		return -ENOMEM;
+
+	pdata = coresight_get_platform_data(dev);
+
+	for (idx = 0; idx < drvdata->uetm_cnt; idx++) {
+		instance = drvdata->uetm_instances[idx];
+		desc.name = uetm_allocate_coresight_name(dev, instance);
+		if (!desc.name)
+			continue;
+		desc.dev = dev;
+		desc.pdata = pdata;
+		desc.ops = &uetm_cs_ops;
+		desc.groups = uetm_groups;
+		desc.type = CORESIGHT_DEV_TYPE_SOURCE;
+		desc.subtype.source_subtype = CORESIGHT_DEV_SUBTYPE_SOURCE_SOFTWARE;
+		instance->csdev = coresight_register(&desc);
+		ret = PTR_ERR_OR_ZERO(instance->csdev);
+		if (ret)
+			continue;
+		dev_set_drvdata(&instance->csdev->dev, instance);
+	}
 
 	return 0;
+}
+
+static int uetm_probe(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct uetm_drvdata *drvdata;
+
+	drvdata = devm_kzalloc(dev, sizeof(*drvdata), GFP_KERNEL);
+	if (!drvdata)
+		return -ENOMEM;
+
+	dev_set_drvdata(dev, drvdata);
+	spin_lock_init(&drvdata->spinlock);
+
+	uetm_scmi_get_uetm_version(drvdata);
+
+	if (drvdata->major_ver < 3)
+		return uetm_add_coresight_dev(dev, drvdata);
+	else
+		return uetm_add_coresight_dev_v2(dev, drvdata);
+
 }
 
 static void uetm_remove(struct platform_device *pdev)
 {
 	struct uetm_drvdata *drvdata = platform_get_drvdata(pdev);
+	int idx;
 
-	coresight_unregister(drvdata->csdev);
+	for (idx = 0; idx < drvdata->uetm_cnt; idx++)
+		coresight_unregister(drvdata->uetm_instances[idx]->csdev);
 }
 
 static const struct of_device_id uetm_match[] = {
