@@ -599,7 +599,7 @@ extern bool single_cluster_pipeline;
 
 /* WALT cpufreq interface */
 #define WALT_CPUFREQ_ROLLOVER_BIT		BIT(0)
-#define WALT_CPUFREQ_CONTINUE_BIT		BIT(1)
+#define WALT_CPUFREQ_CONTINUE_BIT		BIT(1)   /* unused */
 #define WALT_CPUFREQ_IC_MIGRATION_BIT		BIT(2)
 #define WALT_CPUFREQ_PL_BIT			BIT(3)
 #define WALT_CPUFREQ_EARLY_DET_BIT		BIT(4)

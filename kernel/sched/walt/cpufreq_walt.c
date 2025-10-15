@@ -672,8 +672,7 @@ static void waltgov_update_freq(struct waltgov_callback *cb, u64 time,
 				wg_policy->tunables->pl);
 	}
 
-	if (waltgov_should_update_freq(wg_policy, time) &&
-	    !(flags & WALT_CPUFREQ_CONTINUE_BIT)) {
+	if (waltgov_should_update_freq(wg_policy, time)) {
 		next_f = waltgov_next_freq_shared(wg_cpu, time);
 
 		if (!next_f)
