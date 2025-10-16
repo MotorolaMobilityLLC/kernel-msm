@@ -2836,16 +2836,16 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 		wrq->lrb_pipeline_start_time = 0;
 
 	if (!pipeline_in_progress())
-		return;
+		goto out;
 
 	/*
 	 * Figure out whether pipeline_cpu, cpu_of(rq) are both same or if it
 	 * even matters.
 	 */
 	if (wts->pipeline_cpu == -1)
-		return;
+		goto out;
 
-	if (wallclock < wts->mark_start) {
+	if (wallclock < wts->mark_start_lrpb) {
 		printk_deferred("WALT-BUG CPU%d: %s task %s(%d) mark_start %llu is higher than wallclock %llu\n",
 				raw_smp_processor_id(), __func__, p->comm, p->pid,
 				wts->mark_start, wallclock);
@@ -2864,7 +2864,7 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 	if (wallclock < next_ms_boundary) {
 		if (running)
 			wts->period_contrib_run += wallclock - wts->mark_start;
-		goto out;
+		goto out_trace;
 	}
 
 	/* Exceeding a ms boundary */
@@ -2900,42 +2900,44 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 	 */
 	if (!task_is_runnable(p)) {
 		no_boost_reason = 1;
-		goto out;
+		goto out_trace;
 	}
 
 	if (sched_ravg_window <= SCHED_RAVG_8MS_WINDOW &&
 			((hweight16(wts->busy_bitmap & 0x00FF) < sysctl_sched_lrpb_active_ms[0]) ||
 			!sysctl_sched_lrpb_active_ms[0])) {
 		no_boost_reason = 2;
-		goto out;
+		goto out_trace;
 	}
 
 	if (sched_ravg_window == SCHED_RAVG_12MS_WINDOW &&
 			((hweight16(wts->busy_bitmap & 0x0FFF) < sysctl_sched_lrpb_active_ms[1]) ||
 			 !sysctl_sched_lrpb_active_ms[1])) {
 		no_boost_reason = 3;
-		goto out;
+		goto out_trace;
 	}
 
 	if (sched_ravg_window >= SCHED_RAVG_16MS_WINDOW &&
 			((hweight16(wts->busy_bitmap) < sysctl_sched_lrpb_active_ms[2]) ||
 			 !sysctl_sched_lrpb_active_ms[2])) {
 		no_boost_reason = 4;
-		goto out;
+		goto out_trace;
 	}
 
 	/* cpu already boosted, so don't extend */
 	if (wrq->lrb_pipeline_start_time != 0) {
 		no_boost_reason = 5;
-		goto out;
+		goto out_trace;
 	}
 
 	walt_flag_set(p, WALT_LRB_PIPELINE_BIT, 1);
 	wrq->lrb_pipeline_start_time = wallclock;
 
-out:
+out_trace:
 	trace_sched_update_busy_bitmap(p, rq, wts, wrq, event,
 			wallclock, next_ms_boundary, no_boost_reason);
+out:
+	wts->mark_start_lrpb = wallclock;
 }
 
 /* Reflect task activity on its demand and cpu's busy time statistics */
@@ -5534,8 +5536,15 @@ static void android_rvh_tick_entry(void *unused, struct rq *rq)
 	walt_lockdep_assert_rq(rq, NULL);
 	wallclock = walt_rq_clock(rq);
 
-	if (!task_on_scx(rq->curr))
-		walt_update_task_ravg(rq->curr, rq, TASK_UPDATE, wallclock, 0);
+	if (!task_on_scx(rq->curr)) {
+		struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
+		u64 delta = wallclock - wrq->window_start;
+
+		if (delta >= sched_ravg_window)
+			walt_update_task_ravg(rq->curr, rq, TASK_UPDATE, wallclock, 0);
+		else
+			update_busy_bitmap(rq->curr, rq, TASK_UPDATE, wallclock);
+	}
 
 	if (is_ed_task_present(rq, wallclock, NULL))
 		waltgov_run_callback(rq, WALT_CPUFREQ_EARLY_DET_BIT, NULL);

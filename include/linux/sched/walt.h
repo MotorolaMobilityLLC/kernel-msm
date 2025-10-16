@@ -173,7 +173,7 @@ struct walt_task_struct {
 	int				pipeline_activity_cnt;
 	atomic_t			event_windows;
 	u8				lib_app_state;
-
+	u64				mark_start_lrpb;
 };
 
 #define wts_to_ts(wts) ({ \
