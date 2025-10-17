@@ -842,50 +842,85 @@ static int prime_sync_pct(unsigned long util_prime)
 	return pct;
 }
 
+unsigned long max_util_prime, max_nl_prime, max_pl_prime;
+unsigned long max_util_other, max_nl_other, max_pl_other;
+int mpct_other, mpct_prime;
+
+void prepare_sync(void)
+{
+	int i;
+	unsigned int reason;
+	struct walt_cpu_load wl_other = {0};
+	struct walt_cpu_load wl_prime = {0};
+
+	max_util_prime = 0;
+	max_nl_prime = 0;
+	max_pl_prime = 0;
+	max_util_other = 0;
+	max_nl_other = 0;
+	max_pl_other = 0;
+
+	for_each_cpu(i, &pipeline_sync_cpus) {
+		if (cpumask_test_cpu(i, &cpu_array[0][num_sched_clusters-1])) {
+			max_util_prime = max(max_util_prime,
+					__cpu_util_freq_walt(i, &wl_prime, &reason, false));
+			max_nl_prime = max(max_nl_prime, wl_prime.nl);
+			max_pl_prime = max(max_pl_prime, wl_prime.pl);
+		} else {
+			max_util_other = max(max_util_other,
+					__cpu_util_freq_walt(i, &wl_other, &reason, false));
+			max_nl_other = max(max_nl_other, wl_other.nl);
+			max_pl_other = max(max_pl_other, wl_other.pl);
+		}
+	}
+
+	mpct_other = other_sync_pct(max_util_other);
+	mpct_prime = prime_sync_pct(max_util_prime);
+}
+
 unsigned long
 cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *reason)
 {
 	struct walt_cpu_load wl_other = {0};
-	struct walt_cpu_load wl_prime = {0};
-	unsigned long util = 0, util_other = 0, util_prime = 0;
-	int i, mpct_other, mpct_prime;
+	unsigned long util = 0, util_other = 0;
+	int i;
 	unsigned long max_nl_other = 0, max_pl_other = 0;
 	unsigned long max_nl_prime = 0, max_pl_prime = 0;
 	struct walt_sched_cluster *cluster = cpu_cluster(cpu);
 	unsigned long capacity = cluster_in_smart_lrpb(cluster) ?
 					cluster->pre_smart_freq_capacity : capacity_orig_of(cpu);
 
-	util =  __cpu_util_freq_walt(cpu, walt_load, reason, true);
-
 	if (enable_load_sync(cpu)) {
-		for_each_cpu(i, &pipeline_sync_cpus) {
-			if (cpumask_test_cpu(i, &cpu_array[0][num_sched_clusters-1])) {
-				util_prime = max(util_prime,
-						__cpu_util_freq_walt(i, &wl_prime, reason, false));
-				max_nl_prime = max(max_nl_prime, wl_prime.nl);
-				max_pl_prime = max(max_pl_prime, wl_prime.pl);
-			} else {
-				util_other = max(util_other,
-						__cpu_util_freq_walt(i, &wl_other, reason, false));
-				max_nl_other = max(max_nl_other, wl_other.nl);
-				max_pl_other = max(max_pl_other, wl_other.pl);
-			}
-		}
-
-		mpct_other = other_sync_pct(util_other);
-		mpct_prime = prime_sync_pct(util_prime);
+		struct walt_rq *wrq = &per_cpu(walt_rq, cpu);
 
 		if (cpumask_test_cpu(cpu, &cpu_array[0][num_sched_clusters-1])) {
-			util = PIPELINE_SYNC_VAL(util_prime, util_other, mpct_other);
+			util = PIPELINE_SYNC_VAL(max_util_prime, max_util_other, mpct_other);
 			walt_load->nl = PIPELINE_SYNC_VAL(max_nl_prime, max_nl_other, mpct_other);
 			walt_load->pl = PIPELINE_SYNC_VAL(max_pl_prime, max_pl_other, mpct_other);
-			trace_sched_load_sync_settings(cpu, util_other, util_prime, mpct_other);
+			trace_sched_load_sync_settings(cpu, max_util_other,
+					max_util_prime, mpct_other);
 		} else {
-			util = PIPELINE_SYNC_VAL(util_other, util_prime, mpct_prime);
+			util = PIPELINE_SYNC_VAL(max_util_other, max_util_prime, mpct_prime);
 			walt_load->nl = PIPELINE_SYNC_VAL(max_nl_other, max_nl_prime, mpct_prime);
 			walt_load->pl = PIPELINE_SYNC_VAL(max_pl_other, max_pl_prime, mpct_prime);
-			trace_sched_load_sync_settings(cpu, util_other, util_prime, mpct_prime);
+			trace_sched_load_sync_settings(cpu, max_util_other,
+					max_util_prime, mpct_prime);
 		}
+
+		/*
+		 * Fill the rest of the walt_load structure since
+		 * we arent calling __cpu_util_freq_walt()
+		 */
+		walt_load->ws = walt_load_reported_window;
+		walt_load->rtgb_active = rtgb_active;
+		if (wrq->ed_task)
+			walt_load->ed_active = true;
+		else
+			walt_load->ed_active = false;
+		walt_load->non_boosted_load = wrq->recent_non_boosted_util;
+		walt_load->trailblazer_boost_state = trailblazer_boost_state_ns ? true : false;
+	} else {
+		util =  __cpu_util_freq_walt(cpu, walt_load, reason, true);
 	}
 
 	if (!cpumask_test_cpu(cpu, &asym_cap_sibling_cpus))
@@ -4752,6 +4787,7 @@ DEFINE_PER_CPU(u32, wakeup_ctr);
 void waltgov_run_callback(struct rq *rq, unsigned int flags, struct cpumask *cpus)
 {
 	struct waltgov_callback *cb;
+	int cpu;
 #ifdef TRACEHOOK_INST_CNT
 	int track_cpu = raw_smp_processor_id();
 #endif
@@ -4763,6 +4799,18 @@ void waltgov_run_callback(struct rq *rq, unsigned int flags, struct cpumask *cpu
 	per_cpu(governor_entry, track_cpu) = read_instruction_cnt();
 	per_cpu(governor_count, track_cpu) += 1;
 #endif
+	if (cpus) {
+		for_each_cpu(cpu, cpus) {
+			if (enable_load_sync(cpu)) {
+				prepare_sync();
+				break;
+			}
+		}
+	} else {
+		if (enable_load_sync(cpu_of(rq)))
+			prepare_sync();
+	}
+
 	cb = rcu_dereference_sched(*per_cpu_ptr(&waltgov_cb_data, cpu_of(rq)));
 	if (cb)
 		cb->func(cb, walt_sched_clock(), flags, cpus);
