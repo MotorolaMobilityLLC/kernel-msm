@@ -281,7 +281,16 @@ struct walt_rq {
 	bool			high_irqload;
 	u64			last_cc_update;
 	u64			cycles;
-	u64			util;
+	/* last util reported to gov from this cpu , scaled to 1024*/
+	unsigned long		util;
+	/* last util determined during recent walt_irq_work (rollover,IC migration), 1024 scaled*/
+	unsigned long		recent_util;
+	 /*
+	  * last non boosted util (sans aggr_en) determined during recent
+	  * walt_irq_work (rollover,IC migration), 1024 scaled
+	  */
+	unsigned long		recent_non_boosted_util;
+	unsigned int		recent_util_reason; /* reason for recent_util */
 	/* MVP */
 	struct list_head	mvp_tasks;
 	int                     num_mvp_tasks;

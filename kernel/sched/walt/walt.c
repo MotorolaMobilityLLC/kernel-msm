@@ -695,77 +695,59 @@ static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason,
 {
 	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
 	struct walt_sched_cluster *cluster = wrq->cluster;
-	u64 aggr_grp_load = cluster->aggr_grp_load;
-	u64 load, tt_load = 0, kload = 0;
+	unsigned long util, kutil;
 	struct task_struct *cpu_ksoftirqd = per_cpu(ksoftirqd, cpu_of(rq));
 
-	if (walt_rotation_enabled) {
-		load = sched_ravg_window;
-		*reason = CPUFREQ_REASON_BTR_BIT;
-		goto out_max;
-	}
+	*non_boosted_load = wrq->recent_non_boosted_util;
+	util = wrq->recent_util;
 
+	/*
+	 * util indicates of load based on walt accounting,
+	 * check if other scenarios could boost it further up
+	 */
 	if (walt_trailblazer_tasks(cpu_of(rq)) && sysctl_walt_feat(WALT_FEAT_TRAILBLAZER_BIT)) {
-		load = sched_ravg_window;
+		util = SCHED_CAPACITY_SCALE;
 		*reason = CPUFREQ_REASON_TRAILBLAZER_CPU_BIT;
 		goto out_max;
 	}
 
 	if (should_apply_suh_freq_boost(cluster)) {
 		if (is_suh_max()) {
-			load = sched_ravg_window;
+			util = SCHED_CAPACITY_SCALE;
 			*reason = CPUFREQ_REASON_SUH_BIT;
 			goto out_max;
 		}
 	}
 
-	if (sched_freq_aggr_en) {
-		load = wrq->prev_runnable_sum + aggr_grp_load;
-		*reason = CPUFREQ_REASON_FREQ_AGR_BIT;
-	} else {
-		load = wrq->prev_runnable_sum +
-			mult_frac(wrq->grp_time.prev_runnable_sum, sysctl_topapp_weight_pct, 100);
-	}
-
 	if (cpu_ksoftirqd && READ_ONCE(cpu_ksoftirqd->__state) == TASK_RUNNING) {
-		kload = task_load(cpu_ksoftirqd);
-		if (kload > load) {
-			load = kload;
+		kutil = task_util(cpu_ksoftirqd);
+		if (kutil > util) {
+			util = kutil;
 			*reason = CPUFREQ_REASON_KSOFTIRQD_BIT;
 		}
 	}
 
-	tt_load = top_task_load(rq);
-	if (tt_load > load) {
-		load = tt_load;
-		*reason = CPUFREQ_REASON_TT_LOAD_BIT;
-	}
-
 	if (should_apply_suh_freq_boost(cluster)) {
-		load = div64_u64(load * sysctl_sched_user_hint, (u64)100);
+		util = div64_u64(util * sysctl_sched_user_hint, (u64)100);
 		*reason = CPUFREQ_REASON_SUH_BIT;
 	}
 
-	*non_boosted_load = scale_time_to_util(load);
-	if (sysctl_walt_feat(WALT_FEAT_TOPAPP_BASED_HISPEED))
-		*non_boosted_load = scale_time_to_util(wrq->grp_time.prev_runnable_sum);
-
 	if (wrq->ed_task) {
-		load = mult_frac(load, 100 + sysctl_ed_boost_pct, 100);
+		util = mult_frac(util, 100 + sysctl_ed_boost_pct, 100);
 		*reason = CPUFREQ_REASON_EARLY_DET_BIT;
 	}
 
 	if (wrq->lrb_pipeline_start_time) {
-		load = mult_frac(load, 100 + sysctl_pipeline_busy_boost_pct, 100);
+		util = mult_frac(util, 100 + sysctl_pipeline_busy_boost_pct, 100);
 		*reason = CPUFREQ_REASON_PIPELINE_BUSY_BIT;
 	}
 
 out_max:
 	if (trace)
-		trace_sched_load_to_gov(rq, aggr_grp_load, tt_load, sched_freq_aggr_en,
-				*non_boosted_load, load, 0, walt_rotation_enabled,
-				sysctl_sched_user_hint, wrq, *reason);
-	return load;
+		trace_sched_load_to_gov(rq, cluster->aggr_grp_load, top_task_load(rq),
+				sched_freq_aggr_en, *non_boosted_load, util, 0,
+				walt_rotation_enabled, sysctl_sched_user_hint, wrq, *reason);
+	return util;
 }
 
 static bool rtgb_active;
@@ -773,7 +755,7 @@ static bool rtgb_active;
 static inline unsigned long
 __cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *reason, bool trace)
 {
-	u64 util;
+	unsigned long util;
 	unsigned long non_boosted_load;
 	struct rq *rq = cpu_rq(cpu);
 	struct walt_sched_cluster *cluster = cpu_cluster(cpu);
@@ -781,11 +763,8 @@ __cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *rea
 					cluster->pre_smart_freq_capacity : capacity_orig_of(cpu);
 	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
 
-	util = scale_time_to_util(freq_policy_load(rq, reason, trace, &non_boosted_load));
-	/*
-	 * util is on a scale of 0 to 1024.  this is the utilization
-	 * of the cpu in the last window
-	 */
+	util = freq_policy_load(rq, reason, trace, &non_boosted_load);
+
 	wrq->util = util;
 
 	if (walt_load) {
@@ -4364,6 +4343,43 @@ static void walt_update_irqload(struct rq *rq)
 		wrq->high_irqload = false;
 }
 
+static inline void update_freq_policy_load(struct rq *rq)
+{
+	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
+	struct walt_sched_cluster *cluster = wrq->cluster;
+	u64 aggr_grp_load = cluster->aggr_grp_load;
+	u64 load, tt_load = 0;
+	unsigned int reason;
+
+	if (walt_rotation_enabled) {
+		wrq->recent_util = SCHED_CAPACITY_SCALE;
+		wrq->recent_non_boosted_util = SCHED_CAPACITY_SCALE;
+		reason = CPUFREQ_REASON_BTR_BIT;
+		return;
+	}
+
+	if (sched_freq_aggr_en) {
+		load = wrq->prev_runnable_sum + aggr_grp_load;
+		reason = CPUFREQ_REASON_FREQ_AGR_BIT;
+	} else {
+		load = wrq->prev_runnable_sum +
+			mult_frac(wrq->grp_time.prev_runnable_sum, sysctl_topapp_weight_pct, 100);
+		reason = CPUFREQ_REASON_LOAD;
+	}
+
+	tt_load = top_task_load(rq);
+	if (tt_load > load) {
+		load = tt_load;
+		reason = CPUFREQ_REASON_TT_LOAD_BIT;
+	}
+
+	wrq->recent_util = scale_time_to_util(load);
+
+	wrq->recent_non_boosted_util = wrq->recent_util;
+	if (sysctl_walt_feat(WALT_FEAT_TOPAPP_BASED_HISPEED))
+		wrq->recent_non_boosted_util = scale_time_to_util(wrq->grp_time.prev_runnable_sum);
+}
+
 u64 walt_rotation_stop_hyst_start_ts;
 /**
  * __walt_irq_work_locked() - common function to process work
@@ -4449,10 +4465,6 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 		cluster->notif_pending = false;
 		cpumask_and(&cluster_online_cpus, &cluster->cpus,
 						cpu_online_mask);
-		cpu = cpumask_first(&cluster_online_cpus);
-		/* skip gov update if no cpu is online */
-		if (cpu >= nr_cpu_ids)
-			continue;
 
 		if (is_migration) {
 			wflag |= WALT_CPUFREQ_IC_MIGRATION_BIT;
@@ -4464,7 +4476,13 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 			wflag |= WALT_CPUFREQ_ROLLOVER_BIT;
 		}
 
+		for_each_cpu(cpu, &cluster_online_cpus)
+			update_freq_policy_load(cpu_rq(cpu));
 
+		cpu = cpumask_first(&cluster_online_cpus);
+		/* skip gov update if no cpu is online */
+		if (cpu >= nr_cpu_ids)
+			continue;
 		if (walt_rotation_enabled ||
 			(should_apply_suh_freq_boost(cluster) && is_suh_max())) {
 			/* for force_fmax report only the first cpu */
@@ -5061,6 +5079,9 @@ static void walt_sched_init_rq(struct rq *rq)
 	wrq->curr_top = 0;
 	wrq->last_cc_update = 0;
 	wrq->cycles = 0;
+	wrq->recent_util = 0;
+	wrq->recent_non_boosted_util = 0;
+	wrq->recent_util_reason = 0;
 	for (j = 0; j < NUM_TRACKED_WINDOWS; j++) {
 		memset(&wrq->load_subs[j], 0,
 				sizeof(struct load_subtractions));
