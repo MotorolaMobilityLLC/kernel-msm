@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Copyright (c) 2019-2021, The Linux Foundation. All rights reserved. */
+/* Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries. */
 
 #include <linux/clk-provider.h>
 #include <linux/kernel.h>
@@ -316,8 +317,7 @@ int clk_vdd_proxy_vote(struct device *dev, const struct qcom_cc_desc *desc)
 	for (i = 0; i < desc->num_clk_regulators; i++) {
 		vdd_class = desc->clk_regulators[i];
 
-		ret = clk_vote_vdd_class_level(vdd_class,
-					       vdd_class->num_levels - 1);
+		ret = clk_vote_vdd_class_level(vdd_class, vdd_class->init_level);
 		if (ret)
 			WARN(ret, "%s failed, ret=%d\n", __func__, ret);
 	}
@@ -334,8 +334,7 @@ int clk_vdd_proxy_unvote(struct device *dev, const struct qcom_cc_desc *desc)
 	for (i = 0; i < desc->num_clk_regulators; i++) {
 		vdd_class = desc->clk_regulators[i];
 
-		ret = clk_unvote_vdd_class_level(vdd_class,
-						 vdd_class->num_levels - 1);
+		ret = clk_unvote_vdd_class_level(vdd_class, vdd_class->init_level);
 		if (ret)
 			WARN(ret, "clk_unvote_vdd_level failed ret=%d\n", ret);
 	}
