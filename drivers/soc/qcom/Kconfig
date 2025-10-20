@@ -57,6 +57,12 @@ config MOT_OIS_AF_USE_SAME_IC
 	help
 	  This is enabling OIS and AF use same IC.
 
+config MOT_DRV_OIS_DEINIT
+	default n
+	bool "deinit gyro aux"
+	help
+	  This is deinit gyro aux when camera closed.
+
 config MOT_DONGWOON_OIS_AF_DRIFT
         default n
         bool "enable OIS_AF_DRIFT"
