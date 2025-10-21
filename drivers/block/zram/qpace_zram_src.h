@@ -292,6 +292,9 @@ static void zram_compress_success_handler(struct qpace_event_descriptor *ed, int
 	unsigned int no_reclaim;
 	int ret = 0;
 
+	if (qpace_check_compress_err(ed))
+		panic("Compression failed! err=%d, index=%d\n", ed->completion_code, ed_index);
+
 	if (zmeta->bio->bi_status == BLK_STS_IOERR) {
 		ret = -EINVAL;
 		pr_debug("comp-success-handler, index: %d, bio failed\n", ed_index);
