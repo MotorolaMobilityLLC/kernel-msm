@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # SPDX-License-Identifier: GPL-2.0-only
-# Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
+# Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
 
 import argparse
 import errno
@@ -10,6 +10,7 @@ import os
 import re
 import sys
 import subprocess
+import shutil
 
 HOST_TARGETS = ["dtc", "host"]
 PHONY_TARGETS = ["16k"]
@@ -299,19 +300,49 @@ class BazelBuilder:
             menuconfig_target = [Target(self.workspace, t, v, menuconfig_label, self.out_dir)]
             self.bazel("run", menuconfig_target, bazel_target_opts=["menuconfig"])
 
-    def build_run_gbl(self):
-        """Build the GBL target using the existing Bazel interface"""
-        gbl_target = Target(
-            self.workspace,
-            target="bootloader",
-            variant="gbl",
-            bazel_label="//bootable/libbootloader:gbl_efi_dist"
-        )
-        self.bazel(
+    def build_gbl(self):
+        """Run the exact Bazel GBL command from the BazelBuilder's workspace"""
+        cmdline = [
+            self.bazel_bin,
             "run",
-            [gbl_target],
-            extra_options=["--config=gbl"],
-        )
+            "--config=gbl",
+            "//bootable/libbootloader:gbl_efi_dist"
+        ]
+        subprocess_result = subprocess.call(cmdline, cwd=self.workspace)
+        if subprocess_result != 0:
+            logging.error("Failed to compile GBL")
+            return
+
+        fatgen_path = os.path.join(self.workspace, 'fatgen.py')
+        fatadd_path = os.path.join(self.workspace, 'fatadd.py')
+        if os.path.exists(fatgen_path) and os.path.exists(fatadd_path):
+            targets = self.get_build_targets()
+            for target in targets:
+                out_dir = target.get_out_dir("dist")
+                efi_dir = os.path.join(out_dir, "EFI/Boot")
+                os.makedirs(efi_dir, exist_ok=True)
+
+                generated_gbl_efi = os.path.join(out_dir, "../../gbl_efi/gbl_aarch64.efi")
+                expected_gbl_efi = os.path.join(efi_dir, "bootaa64.efi")
+                final_gbl_bin = os.path.join(out_dir, "gbl.bin")
+                if not os.path.exists(generated_gbl_efi):
+                    logging.error("GBL EFI file not found at {generated_gbl_efi}")
+                    return
+                shutil.copy2(generated_gbl_efi, expected_gbl_efi)
+
+                fatgen_cmdline = ['python3', 'fatgen.py', '--fat12', '--name={}'.format(final_gbl_bin), '--size=3']
+                fatadd_cmdline = ['python3', 'fatadd.py', '--name={}'.format(final_gbl_bin), '--from={}'.format(efi_dir), '--dir=EFI/Boot']
+                try:
+                    subprocess_result = subprocess.call(fatgen_cmdline, cwd=self.workspace)
+                    if subprocess_result != 0:
+                        logging.error("Failed to create FAT image with fatgen.py")
+                        return
+                    subprocess_result = subprocess.call(fatadd_cmdline, cwd=self.workspace)
+                    if subprocess_result != 0:
+                        logging.error("Failed to add files to FAT image with fatadd.py")
+                        return
+                except Exception as e:
+                    logging.error("Error creating GBL binary: {e}")
 
     def write_opts(self, out_dir):
         with open(os.path.join(out_dir, "build_opts.txt"), "w") as opt_file:
@@ -356,6 +387,7 @@ class BazelBuilder:
 
         if not self.dry_run:
             self.run_targets(targets_to_build)
+
 def build_gvm_image(variant):
     VM_BOOTLOADER_SRC = None
     for root, dirs, files in os.walk('.'):
@@ -428,11 +460,6 @@ def main():
         action="store_true",
         help="(DEPRECATED) Compile with common headers instead of msm-kernel"
     )
-    parser.add_argument(
-        "--build_gbl",
-        action="store_true",
-        help="Compile GBL"
-    )
 
     args, user_opts = parser.parse_known_args(sys.argv[1:])
 
@@ -458,10 +485,9 @@ def main():
     try:
         if args.menuconfig:
             builder.run_menuconfig()
-        elif args.build_gbl:
-            builder.build_run_gbl()
         else:
             builder.build()
+            builder.build_gbl()
     except KeyboardInterrupt:
         logging.info("Received keyboard interrupt... exiting")
         del builder
