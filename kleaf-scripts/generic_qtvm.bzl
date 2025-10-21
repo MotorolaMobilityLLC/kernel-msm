@@ -1,6 +1,6 @@
 load("@bazel_skylib//rules:copy_file.bzl", "copy_file")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
-load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files", "strip_prefix")
 load("//build/kernel/kleaf:hermetic_tools.bzl", "hermetic_genrule")
 load(
     "//build/kernel/kleaf:kernel.bzl",
@@ -122,6 +122,7 @@ def define_qc_core_kernel(name, defconfig, defconfig_fragments = None):
                ["{}/vmlinux.symvers".format(name)] +
                ["verity_key"] +
                ["signing_key"],
+        attributes = pkg_attributes(mode = "0755"),
         strip_prefix = strip_prefix.files_only(),
     )
 

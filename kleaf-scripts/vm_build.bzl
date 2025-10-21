@@ -1,5 +1,5 @@
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
-load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files", "strip_prefix")
 load(
     "//build:msm_kernel_extensions.bzl",
     "define_extras",
@@ -114,6 +114,7 @@ def define_single_vm_build(
             ":unifdef",
         ],
         strip_prefix = strip_prefix.files_only(),
+        attributes = pkg_attributes(mode = "0755"),
         visibility = ["//visibility:private"],
     )
 
@@ -127,6 +128,7 @@ def define_single_vm_build(
         name = name + "_vm_dist_files",
         srcs = [
             ":{}_dtb_build/.config".format(name),
+            "{}_merge_msm_uapi_headers".format(name),
         ],
         strip_prefix = strip_prefix.files_only(),
         visibility = ["//visibility:private"],
