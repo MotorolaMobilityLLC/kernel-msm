@@ -1755,17 +1755,10 @@ static int uaudio_qmi_plat_probe(struct platform_device *pdev)
 		return -ENODEV;
 	}
 
-	uaudio_qdev->domain = iommu_domain_alloc(pdev->dev.bus);
+	uaudio_qdev->domain = iommu_get_domain_for_dev(&pdev->dev);
 	if (!uaudio_qdev->domain) {
-		dev_err(&pdev->dev, "failed to allocate iommu domain\n");
+		dev_err(&pdev->dev, "failed to get iommu domain for device\n");
 		return -ENODEV;
-	}
-
-	/* attach to external processor iommu */
-	ret = iommu_attach_device(uaudio_qdev->domain, &pdev->dev);
-	if (ret) {
-		dev_err(&pdev->dev, "failed to attach device ret = %d\n", ret);
-		goto free_domain;
 	}
 
 	/* initialize xfer ring and xfer buf iova list */
@@ -1781,22 +1774,14 @@ static int uaudio_qmi_plat_probe(struct platform_device *pdev)
 
 	ret = snd_usb_register_platform_ops(&offload_ops);
 	if (ret < 0)
-		goto detach_device;
+		return ret;
 
 	return 0;
-
-detach_device:
-	iommu_detach_device(uaudio_qdev->domain, &pdev->dev);
-free_domain:
-	iommu_domain_free(uaudio_qdev->domain);
-	return ret;
 }
 
 static void uaudio_qmi_plat_remove(struct platform_device *pdev)
 {
 	snd_usb_unregister_platform_ops();
-	iommu_detach_device(uaudio_qdev->domain, &pdev->dev);
-	iommu_domain_free(uaudio_qdev->domain);
 	uaudio_qdev->domain = NULL;
 }
 
