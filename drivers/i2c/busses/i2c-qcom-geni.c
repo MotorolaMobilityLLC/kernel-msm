@@ -19,6 +19,7 @@
 #include <linux/spinlock.h>
 #include <linux/units.h>
 #include <linux/sched/clock.h>
+#include <linux/qcom-geni-se-common.h>
 
 #define SE_I2C_TX_TRANS_LEN		0x26c
 #define SE_I2C_RX_TRANS_LEN		0x270
@@ -130,11 +131,11 @@ struct geni_i2c_gpi_multi_desc_xfer {
  * @rx_c: Rx dma channel
  * @gpi_mode: GPI DMA mode of operation
  * @abort_done: true for marking i2c abort transfer
- * @is_shared: shared ee flag for multi-ee usecase
  * @is_tx_multi_desc_xfer: true for i2c multi transfer support
  * @num_msgs: number of i2c messages in a transfer
  * @tx_irq_cnt: flag used for tx irq count in i2c multi transfer
  * @i2c_multi_desc_config: used for multi transfer support
+ * @shared_se: True if SE is shared between multiprocessors.
  */
 struct geni_i2c_dev {
 	struct geni_se se;
@@ -158,12 +159,12 @@ struct geni_i2c_dev {
 	struct dma_chan *rx_c;
 	bool gpi_mode;
 	bool abort_done;
-	bool is_shared;
 	bool is_tx_multi_desc_xfer;
 	u32 num_msgs;
 	u32 cnt;
 	u32 tx_irq_cnt;
 	struct geni_i2c_gpi_multi_desc_xfer i2c_multi_desc_config;
+	bool shared_se;
 };
 
 struct geni_i2c_desc {
@@ -852,6 +853,7 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 	gi2c->num_msgs = num;
 	gi2c->is_tx_multi_desc_xfer = false;
 	gi2c->tx_irq_cnt = 0;
+	peripheral.shared_se = gi2c->shared_se;
 	unsigned long long start_time_xfer = sched_clock();
 
 	dev_dbg(gi2c->se.dev, "%s: num%d\n", __func__, num);
@@ -886,6 +888,9 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 		peripheral.stretch = 0;
 		if (i < num - 1)
 			peripheral.stretch = 1;
+
+		peripheral.first_msg = (i == 0);
+		peripheral.last_msg = (i == num - 1);
 
 		peripheral.addr = msgs[i].addr;
 		if (i > 0 && (!(msgs[i].flags & I2C_M_RD)))
@@ -1140,6 +1145,11 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		gi2c->clk_freq_out = I2C_MAX_STANDARD_MODE_FREQ;
 	}
 
+	if (of_property_read_bool(pdev->dev.of_node, "qcom,shared")) {
+		gi2c->shared_se = true;
+		dev_dbg(&pdev->dev, "I2C is shared between subsystems\n");
+	}
+
 	if (has_acpi_companion(dev))
 		ACPI_COMPANION_SET(&gi2c->adap.dev, ACPI_COMPANION(dev));
 
@@ -1200,16 +1210,16 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_resources;
 
-	if (of_property_read_bool(pdev->dev.of_node, "qcom,shared-se")) {
-		gi2c->is_shared = true;
-		dev_dbg(&pdev->dev, "Multi-EE usecase with shared SE\n");
-	}
-
 	clk_disable_unprepare(gi2c->core_clk);
-	ret = geni_se_resources_off(&gi2c->se);
-	if (ret) {
-		dev_err_probe(dev, ret, "Error turning off resources\n");
-		goto err_dma;
+
+	if (!gi2c->shared_se) {
+		ret = geni_se_resources_off(&gi2c->se);
+		if (ret) {
+			dev_err_probe(dev, ret, "Error turning off resources\n");
+			goto err_dma;
+		}
+	} else {
+		geni_se_clks_off(&gi2c->se);
 	}
 
 	ret = geni_icc_disable(&gi2c->se);
@@ -1234,7 +1244,11 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	return ret;
 
 err_resources:
-	geni_se_resources_off(&gi2c->se);
+	if (!gi2c->shared_se)
+		geni_se_resources_off(&gi2c->se);
+	else
+		geni_se_clks_off(&gi2c->se);
+
 err_clk:
 	clk_disable_unprepare(gi2c->core_clk);
 
@@ -1269,13 +1283,16 @@ static int __maybe_unused geni_i2c_runtime_suspend(struct device *dev)
 	struct geni_i2c_dev *gi2c = dev_get_drvdata(dev);
 
 	disable_irq(gi2c->irq);
-	ret = geni_se_resources_off(&gi2c->se);
-	if (ret) {
-		enable_irq(gi2c->irq);
-		return ret;
 
-	} else {
+	if (!gi2c->shared_se) {
+		ret = geni_se_resources_off(&gi2c->se);
+		if (ret) {
+			enable_irq(gi2c->irq);
+			return ret;
+		}
 		gi2c->suspended = 1;
+	} else {
+		geni_se_clks_off(&gi2c->se);
 	}
 
 	clk_disable_unprepare(gi2c->core_clk);
