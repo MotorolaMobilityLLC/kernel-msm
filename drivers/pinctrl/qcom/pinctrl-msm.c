@@ -98,8 +98,6 @@ struct msm_pinctrl {
 static struct msm_pinctrl *msm_pinctrl_data;
 static bool pinctrl_msm_log_mask;
 
-#define EGPIO_PRESENT			11
-#define EGPIO_ENABLE			12
 #define I2C_PULL			13
 #define MSM_APPS_OWNER			1
 #define MSM_REMOTE_OWNER		0
@@ -385,7 +383,7 @@ static int msm_config_reg(struct msm_pinctrl *pctrl,
 		break;
 	case MSM_PIN_CONFIG_APPS:
 	case MSM_PIN_CONFIG_REMOTE:
-		*bit = EGPIO_ENABLE;
+		*bit = g->egpio_enable;
 		*mask = 1;
 		break;
 	case MSM_PIN_CONFIG_I2C_PULL:
@@ -490,14 +488,14 @@ static int msm_config_group_get(struct pinctrl_dev *pctldev,
 		break;
 	case MSM_PIN_CONFIG_APPS:
 		/* Pin do not support egpio or remote owner */
-		if (!(val & BIT(EGPIO_PRESENT)) || !arg)
+		if (!(val & BIT(g->egpio_present)) || !arg)
 			return -EINVAL;
 
 		arg = 1;
 		break;
 	case MSM_PIN_CONFIG_REMOTE:
 		/* Pin do not support epgio or APPS owner */
-		if (!(val & BIT(EGPIO_PRESENT)) || arg)
+		if (!(val & BIT(g->egpio_present)) || arg)
 			return -EINVAL;
 
 		arg = 1;
@@ -660,7 +658,7 @@ static int msm_config_group_set(struct pinctrl_dev *pctldev,
 
 		raw_spin_lock_irqsave(&pctrl->lock, flags);
 		val = msm_readl_ctl(pctrl, g);
-		if (val & BIT(EGPIO_PRESENT)) {
+		if (val & BIT(g->egpio_present)) {
 			val &= ~(mask << bit);
 			val |= owner_bit << bit;
 			msm_writel_ctl(val, pctrl, g);
