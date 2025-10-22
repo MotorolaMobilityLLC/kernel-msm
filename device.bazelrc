@@ -11,3 +11,4 @@ build --//build/qcom_build_extensions:qtisocrepo=true
 common --//build/kernel/kleaf:user_ddk_unsafe_headers=//soc-repo:unsafe_headers_qcom_group
 # Allocate default 80% heap for bazel
 startup --host_jvm_args=-XX:MaxRAMPercentage=80.0
+common --announce_rc
