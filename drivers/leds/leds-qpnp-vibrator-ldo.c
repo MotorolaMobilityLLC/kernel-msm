@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022, 2024-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #define pr_fmt(fmt)	"%s: " fmt, __func__
@@ -18,6 +18,7 @@
 #include <linux/workqueue.h>
 #include <linux/platform_device.h>
 #include <linux/of.h>
+#include <linux/version.h>
 
 /* Vibrator-LDO register definitions */
 #define QPNP_VIB_LDO_REG_STATUS1	0x08
@@ -199,7 +200,7 @@ unlock:
 static enum hrtimer_restart vib_overdrive_timer(struct hrtimer *timer)
 {
 	struct vib_ldo_chip *chip = container_of(timer, struct vib_ldo_chip,
-					     overdrive_timer);
+						overdrive_timer);
 	schedule_work(&chip->overdrive_work);
 	pr_debug("overdrive timer expired\n");
 	return HRTIMER_NORESTART;
@@ -361,9 +362,8 @@ static int qpnp_vibrator_ldo_probe(struct platform_device *pdev)
 	chip->vib_play_ms = QPNP_VIB_PLAY_MS;
 	mutex_init(&chip->lock);
 	INIT_WORK(&chip->overdrive_work, qpnp_vib_overdrive_work);
-
-	hrtimer_init(&chip->overdrive_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-	chip->overdrive_timer.function = vib_overdrive_timer;
+	hrtimer_setup(&chip->overdrive_timer, vib_overdrive_timer, CLOCK_MONOTONIC,
+						HRTIMER_MODE_REL);
 	dev_set_drvdata(&pdev->dev, chip);
 
 	chip->cdev.name = "vibrator";
