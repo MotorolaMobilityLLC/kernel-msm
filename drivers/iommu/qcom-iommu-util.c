@@ -310,12 +310,12 @@ static struct qcom_iommu_ops *to_qcom_iommu_ops(const struct iommu_domain_ops *o
 	return xa_load(&xa_qcom_iommu_ops, (unsigned long)ops);
 }
 
-int register_qcom_iommu_ops(struct qcom_iommu_ops *ops)
+int register_qcom_iommu_ops(const struct qcom_iommu_ops *ops)
 {
 	void *ret;
 
 	ret = xa_store(&xa_qcom_iommu_ops, (unsigned long)&ops->domain_ops,
-			ops, GFP_KERNEL);
+			(void *) ops, GFP_KERNEL);
 	if (xa_is_err(ret)) {
 		pr_err("Failed to register qcom_iommu_ops\n");
 		return xa_err(ret);
