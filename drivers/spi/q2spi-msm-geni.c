@@ -4239,7 +4239,8 @@ static int q2spi_sleep_config(struct q2spi_geni *q2spi, struct platform_device *
 		dev_err(&pdev->dev, "failed to parse clk gpio\n");
 		return -EINVAL;
 	}
-	ret = devm_gpio_request(q2spi->dev, q2spi->wake_clk_gpio, "Q2SPI_CLK_GPIO");
+	ret = devm_gpio_request_one(q2spi->dev, q2spi->wake_clk_gpio,
+				    GPIOF_OUT_INIT_LOW, "Q2SPI_CLK_GPIO");
 	if (ret) {
 		Q2SPI_ERROR(q2spi, "%s:Err failed to request GPIO-%d\n", __func__,
 			    q2spi->wake_clk_gpio);
@@ -4250,7 +4251,8 @@ static int q2spi_sleep_config(struct q2spi_geni *q2spi, struct platform_device *
 		dev_err(&pdev->dev, "failed to parse mosi gpio\n");
 		return -EINVAL;
 	}
-	ret = devm_gpio_request(q2spi->dev, q2spi->wake_mosi_gpio, "Q2SPI_MOSI_GPIO");
+	ret = devm_gpio_request_one(q2spi->dev, q2spi->wake_mosi_gpio,
+				    GPIOF_OUT_INIT_LOW, "Q2SPI_MOSI_GPIO");
 	if (ret) {
 		Q2SPI_ERROR(q2spi, "%s:Err failed to request GPIO-%d\n", __func__,
 			    q2spi->wake_mosi_gpio);
