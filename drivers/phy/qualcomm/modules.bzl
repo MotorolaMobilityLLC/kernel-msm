@@ -193,3 +193,13 @@ def register_modules(registry):
             "drivers/phy/qualcomm/phy-qcom-ufs",
         ],
     )
+
+    registry.register(
+        name = "drivers/phy/qualcomm/phy-qcom-usb2-emu",
+        out = "phy-qcom-usb2-emu.ko",
+        config = "CONFIG_PHY_QCOM_USB2_EMU",
+        srcs = [
+            # do not sort
+            "drivers/phy/qualcomm/phy-qcom-usb2-emu.c",
+        ],
+    )
