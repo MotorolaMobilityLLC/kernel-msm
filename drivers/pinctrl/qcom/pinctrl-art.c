@@ -593,10 +593,10 @@ DECLARE_MSM_GPIO_PINS(223);
 DECLARE_MSM_GPIO_PINS(224);
 DECLARE_MSM_GPIO_PINS(225);
 
-static const unsigned int sdc2_clk_pins[] = { 218 };
-static const unsigned int sdc2_cmd_pins[] = { 219 };
-static const unsigned int sdc2_data_pins[] = { 220 };
 static const unsigned int ufs_reset_pins[] = { 226 };
+static const unsigned int sdc2_clk_pins[] = { 227 };
+static const unsigned int sdc2_cmd_pins[] = { 228 };
+static const unsigned int sdc2_data_pins[] = { 229 };
 
 enum art_functions {
 	msm_mux_gpio,
@@ -2877,9 +2877,12 @@ static const struct msm_pingroup art_groups[] = {
 			 egpio, 0, -1),
 	[217] = PINGROUP(217, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, egpio, 0,
 			 -1),
-	[218] = SDC_QDSD_PINGROUP(sdc2_clk, 0x1DD000, 14, 6),
-	[219] = SDC_QDSD_PINGROUP(sdc2_cmd, 0x1DD000, 11, 3),
-	[220] = SDC_QDSD_PINGROUP(sdc2_data, 0x1DD000, 9, 0),
+	[218] = PINGROUP(218, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, egpio, 0,
+			 -1),
+	[219] = PINGROUP(219, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, 0,
+			 -1),
+	[220] = PINGROUP(220, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, 0,
+			 -1),
 	[221] = PINGROUP(221, pcie1_clk_req_n, NA, NA, NA, NA, NA, NA, NA, NA,
 			 NA, NA, 0, -1),
 	[222] = PINGROUP(222, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, 0,
@@ -2891,6 +2894,9 @@ static const struct msm_pingroup art_groups[] = {
 	[225] = PINGROUP(225, tsense_pwm7, NA, NA, NA, NA, NA, NA, NA, NA, NA,
 			 NA, 0, -1),
 	[226] = UFS_RESET(ufs_reset, 0x1F1004),
+	[227] = SDC_QDSD_PINGROUP(sdc2_clk, 0x1E6000, 14, 6),
+	[228] = SDC_QDSD_PINGROUP(sdc2_cmd, 0x1E6000, 11, 3),
+	[229] = SDC_QDSD_PINGROUP(sdc2_data, 0x1E6000, 9, 0),
 };
 
 static struct pinctrl_qup art_qup_regs[] = {
