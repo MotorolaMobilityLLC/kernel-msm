@@ -83,4 +83,86 @@ struct gpi_i2c_config {
 	unsigned int dma_flags;
 };
 
+/**
+ * struct gpi_i3c_config - i3c config for peripheral
+ *
+ * @pack_enable: process tx/rx buffers as packed
+ * @cycle_count: clock cycles to be sent
+ * @high_count: high period of clock
+ * @low_count: low period of clock
+ * @clk_div: source clock divider
+ * @addr: i3c bus address
+ * @stretch: stretch the clock at eot
+ * @set_config: set peripheral config
+ * @rx_len: length for buffer
+ * @op: i3c cmd
+ * @muli-msg: is part of multi i3c r-w msgs
+ */
+enum i3c_op {
+	I3C_READ_IBI_HW = 0,
+	I3C_I2C_WRITE,
+	I3C_I2C_READ,
+	I2C_WRITE_READ,
+	I2C_ADDR_ONLY,
+	I3C_INBAND_RESET,
+	I2C_BUS_CLEAR,
+	I2C_STOP_ON_BUS,
+	I3C_HDR_DDR_EXIT,
+	I3C_PRIVATE_WRITE,
+	I3C_PRIVATE_READ,
+	I3C_HDR_DDR_WRITE,
+	I3C_HDR_DDR_READ,
+	I3C_DIRECT_CCC_ADDR_ONLY,
+	I3C_BCAST_CCC_ADDR_ONLY,
+	I3C_READ_IBI,
+	I3C_BCAST_CCC_WRITE,
+	I3C_DIRECT_CCC_WRITE,
+	I3C_DIRECT_CCC_READ,
+};
+
+struct gpi_i3c_config {
+	u8 set_config_tre;
+	u8 set_go_tre;
+	u8 set_dma_tre;
+
+	u8 i2c_t_low_cnt;
+	u8 i2c_t_high_cnt;
+	u8 i2c_t_cycle_cnt;
+	u8 pack_enable;
+	u8 i2c_speed_scale;
+	u8 i3c_t_high_cnt;
+	u8 i3c_t_cycle_cnt;
+	u8 i3c_t_inter_xfer_delay;
+	u8 clk_div;
+	u8 clk_dfs;
+
+	u8 addr_slave;
+	enum i3c_op op;
+	bool mipi_reset_wakeup_en;
+	u8 ccc_hdr;
+	u8 pre_xfer_delay;
+	u8 post_xfer_delay;
+	bool stop_stretch;
+	bool pre_xfer_timestamp;
+	bool post_xfer_timestamp;
+
+	bool i2c_ignore_fail_nack;
+	bool i2c_rx_finish_ack;
+	bool i2c_bypass_addr_phase;
+	bool use_7e;
+	bool i3c_nack_ibi;
+	bool i3c_cont_mode;
+
+	u32 len;
+	unsigned int dma_flags;
+	bool is_write;
+
+	//MHI trailer bits
+	bool chain_bit;
+	bool gsi_bei;
+	bool ieot;
+	bool ieob;
+	bool link_rx;
+};
+
 #endif /* QCOM_GPI_DMA_H */

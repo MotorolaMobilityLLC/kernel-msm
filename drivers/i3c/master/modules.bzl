@@ -27,3 +27,17 @@ def register_modules(registry):
             "arch/arm64/gunyah/gh_arm_drv",
         ],
     )
+
+    registry.register(
+        name = "drivers/i3c/master/i3c-qcom-geni",
+        out = "i3c-qcom-geni.ko",
+        config = "CONFIG_I3C_QCOM_GENI",
+        srcs = [
+            # do not sort
+            "drivers/i3c/master/i3c-qcom-geni.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/dma/qcom/gpi",
+        ],
+    )
