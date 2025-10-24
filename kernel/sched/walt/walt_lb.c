@@ -933,12 +933,22 @@ static void walt_newidle_balance(struct rq *this_rq,
 	/*Cluster isn't initialized until after WALT is enabled*/
 	order_index = wrq->cluster->id;
 
-	for_each_possible_cpu(cpu) {
-		if (per_cpu(unaff_nr_running, cpu) >= 2 ||
-				(per_cpu(aff_nr_running, cpu) &&
-				 per_cpu(unaff_nr_running, cpu))) {
-			flag = 1;
-			break;
+	if (!is_min_possible_cluster_cpu(this_cpu)) {
+		for_each_possible_cpu(cpu) {
+			if (per_cpu(misfit_nr_running, cpu)) {
+				flag = 1;
+				break;
+			}
+		}
+	}
+	if (flag == 0) {
+		for_each_possible_cpu(cpu) {
+			if (per_cpu(unaff_nr_running, cpu) >= 2 ||
+					(per_cpu(aff_nr_running, cpu) &&
+					 per_cpu(unaff_nr_running, cpu))) {
+				flag = 1;
+				break;
+			}
 		}
 	}
 	if (!flag)
