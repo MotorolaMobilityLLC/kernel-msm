@@ -203,3 +203,13 @@ def register_modules(registry):
             "drivers/phy/qualcomm/phy-qcom-usb2-emu.c",
         ],
     )
+
+    registry.register(
+        name = "drivers/phy/qualcomm/phy-qcom-generic",
+        out = "phy-qcom-generic.ko",
+        config = "CONFIG_PHY_QCOM_GENERIC",
+        srcs = [
+            # do not sort
+            "drivers/phy/qualcomm/phy-qcom-generic.c",
+        ],
+    )
