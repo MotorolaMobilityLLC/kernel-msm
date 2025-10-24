@@ -439,6 +439,10 @@ static void fixup_walt_sched_stats_common(struct rq *rq, struct task_struct *p,
 			sched_update_nr_prod(rq->cpu, 0);
 			wrq->walt_stats.nr_big_tasks += wts->misfit - old_misfit;
 			BUG_ON(wrq->walt_stats.nr_big_tasks < 0);
+			if (old_misfit > wts->misfit)
+				per_cpu(misfit_nr_running, cpu_of(rq))--;
+			else if (old_misfit < wts->misfit)
+				per_cpu(misfit_nr_running, cpu_of(rq))++;
 		}
 	}
 }
@@ -5248,6 +5252,7 @@ static void android_rvh_flush_task(void *unused, struct task_struct *p)
 
 DEFINE_PER_CPU(int, aff_nr_running);
 DEFINE_PER_CPU(int, unaff_nr_running);
+DEFINE_PER_CPU(int, misfit_nr_running);
 static void android_rvh_enqueue_task(void *unused, struct rq *rq,
 		struct task_struct *p, int flags)
 {
@@ -5313,6 +5318,8 @@ static void android_rvh_enqueue_task(void *unused, struct rq *rq,
 
 	if (walt_fair_task(p)) {
 		wts->misfit = !task_fits_max(p, rq->cpu);
+		if (wts->misfit)
+			per_cpu(misfit_nr_running, cpu_of(rq))++;
 		if (!double_enqueue)
 			inc_rq_walt_stats(rq, p);
 		walt_cfs_enqueue_task(rq, p);
@@ -5416,6 +5423,8 @@ static void android_rvh_dequeue_task(void *unused, struct rq *rq,
 	sched_update_nr_prod(rq->cpu, -1);
 
 	if (walt_fair_task(p)) {
+		if (wts->misfit)
+			per_cpu(misfit_nr_running, cpu_of(rq))--;
 		if (!double_dequeue)
 			dec_rq_walt_stats(rq, p);
 		walt_cfs_dequeue_task(rq, p);

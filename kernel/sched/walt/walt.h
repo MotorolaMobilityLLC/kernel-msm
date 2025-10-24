@@ -1772,6 +1772,7 @@ extern u64 walt_rotation_stop_hyst_start_ts;
 
 DECLARE_PER_CPU(int, aff_nr_running);
 DECLARE_PER_CPU(int, unaff_nr_running);
+DECLARE_PER_CPU(int, misfit_nr_running);
 
 enum trace_type {
 	INVALID,
