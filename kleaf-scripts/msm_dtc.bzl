@@ -1,14 +1,16 @@
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
-load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
-load("//build/kernel/kleaf:hermetic_tools.bzl", "hermetic_genrule")
+load(
+    "@rules_pkg//pkg:mappings.bzl",
+    "pkg_attributes",
+    "pkg_filegroup",
+    "pkg_files",
+)
 load(":kleaf-scripts/msm_common.bzl", "get_out_dir")
 
 def define_dtc_dist(target, msm_target, variant):
-    """Create distribution targets for device tree compiler and associated tools
+    """Create installable layout for dtc + tools without a tarball."""
 
-    Args:
-      target: name of main Bazel target (e.g. `kalama_gki`)
-    """
+    # Your existing labels
     dtc_bin_targets = [
         "@dtc//:dtc",
         "@dtc//:fdtget",
@@ -27,40 +29,48 @@ def define_dtc_dist(target, msm_target, variant):
         "@dtc//:libfdt/libfdt_env.h",
     ]
 
-    dtc_tar_cmd = "mkdir -p bin lib include\n"
-    for label in dtc_bin_targets:
-        dtc_tar_cmd += "cp $(locations {}) bin/\n".format(label)
-    for label in dtc_lib_targets:
-        dtc_tar_cmd += "cp $(locations {}) lib/\n".format(label)
-    for label in dtc_inc_targets:
-        dtc_tar_cmd += "cp $(locations {}) include/\n".format(label)
-    dtc_tar_cmd += """
-      chmod 755 bin/* lib/*
-      chmod 644 include/*
-      tar -czf "$@" bin lib include
-    """
-
-    hermetic_genrule(
-        name = "{}_dtc_tarball".format(target),
+    native.filegroup(
+        name = "{}_dtc_all_srcs".format(target),
         srcs = dtc_bin_targets + dtc_lib_targets + dtc_inc_targets,
-        outs = ["{}_dtc.tar.gz".format(target)],
-        cmd = dtc_tar_cmd,
-    )
-
-    native.alias(
-        name = "{}_dtc".format(target),
-        actual = ":{}_dtc_tarball".format(target),
+        visibility = ["//visibility:private"],
     )
 
     pkg_files(
-        name = target + "_dtc_files",
-        srcs = [":{}_dtc_tarball".format(target)],
-        strip_prefix = strip_prefix.files_only(),
+        name = "{}_dtc_bin_pkg".format(target),
+        srcs = dtc_bin_targets,
+        prefix = "bin",
+        attributes = pkg_attributes(mode = "0755"),
+        visibility = ["//visibility:private"],
+    )
+
+    pkg_files(
+        name = "{}_dtc_lib_pkg".format(target),
+        srcs = dtc_lib_targets,
+        prefix = "lib",
+        attributes = pkg_attributes(mode = "0755"),
+        visibility = ["//visibility:private"],
+    )
+
+    pkg_files(
+        name = "{}_dtc_include_pkg".format(target),
+        srcs = dtc_inc_targets,
+        prefix = "include",
+        attributes = pkg_attributes(mode = "0644"),
+        visibility = ["//visibility:private"],
+    )
+
+    pkg_filegroup(
+        name = "{}_dtc_tree".format(target),
+        srcs = [
+            ":{}_dtc_bin_pkg".format(target),
+            ":{}_dtc_lib_pkg".format(target),
+            ":{}_dtc_include_pkg".format(target),
+        ],
         visibility = ["//visibility:private"],
     )
 
     pkg_install(
         name = "{}_dtc_dist".format(target),
-        srcs = [":{}_dtc_files".format(target)],
+        srcs = [":{}_dtc_tree".format(target)],
         destdir = "{}/host".format(get_out_dir(msm_target, variant)),
     )

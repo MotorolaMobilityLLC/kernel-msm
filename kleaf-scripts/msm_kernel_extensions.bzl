@@ -38,3 +38,6 @@ def get_dtstree(target):
 
 def get_vendor_ramdisk_binaries(target, flavor = None):
     return None
+
+def get_signed_abl(stem):
+    return []
