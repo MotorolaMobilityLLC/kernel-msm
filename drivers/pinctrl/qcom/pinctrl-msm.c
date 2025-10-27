@@ -143,6 +143,7 @@ MSM_ACCESSOR(io)
 MSM_ACCESSOR(intr_cfg)
 MSM_ACCESSOR(intr_status)
 MSM_ACCESSOR(intr_target)
+MSM_ACCESSOR(sb)
 
 struct msm_gpio_regs {
 	u32 ctl_reg;
@@ -354,6 +355,7 @@ static const struct pinmux_ops msm_pinmux_ops = {
 static int msm_config_reg(struct msm_pinctrl *pctrl,
 			  const struct msm_pingroup *g,
 			  unsigned param,
+			  unsigned int *sb_mask,
 			  unsigned *mask,
 			  unsigned *bit)
 {
@@ -366,6 +368,10 @@ static int msm_config_reg(struct msm_pinctrl *pctrl,
 		*mask = 3;
 		if (g->i2c_pull_bit)
 			*mask |= BIT(g->i2c_pull_bit) >> *bit;
+
+		if (sb_mask && g->sb_i2c_pull)
+			*sb_mask = BIT(g->sb_i2c_pull_bit);
+
 		break;
 	case PIN_CONFIG_DRIVE_OPEN_DRAIN:
 		*bit = g->od_bit;
@@ -403,6 +409,7 @@ static int msm_config_reg(struct msm_pinctrl *pctrl,
 #define MSM_PULL_UP_NO_KEEPER	2
 #define MSM_PULL_UP		3
 #define MSM_I2C_STRONG_PULL_UP	2200
+#define MSM_I2C_STRONG_1K_PULL_UP_B3	1000
 
 static unsigned msm_regval_to_drive(u32 val)
 {
@@ -416,6 +423,8 @@ static int msm_config_group_get(struct pinctrl_dev *pctldev,
 	const struct msm_pingroup *g;
 	struct msm_pinctrl *pctrl = pinctrl_dev_get_drvdata(pctldev);
 	unsigned param = pinconf_to_config_param(*config);
+	unsigned int sb_mask = 0;
+	unsigned int sb_val;
 	unsigned mask;
 	unsigned arg;
 	unsigned bit;
@@ -428,7 +437,7 @@ static int msm_config_group_get(struct pinctrl_dev *pctldev,
 
 	g = &pctrl->soc->groups[group];
 
-	ret = msm_config_reg(pctrl, g, param, &mask, &bit);
+	ret = msm_config_reg(pctrl, g, param, &sb_mask, &mask, &bit);
 	if (ret < 0)
 		return ret;
 
@@ -462,6 +471,13 @@ static int msm_config_group_get(struct pinctrl_dev *pctldev,
 			arg = MSM_I2C_STRONG_PULL_UP;
 		else
 			arg = arg == MSM_PULL_UP;
+
+		if (arg && g->sb_i2c_pull) {
+			sb_val = msm_readl_sb(pctrl, g);
+			if (sb_val & BIT(g->sb_i2c_pull_bit))
+				arg = MSM_I2C_STRONG_1K_PULL_UP_B3;
+		}
+
 		if (!arg)
 			return -EINVAL;
 		break;
@@ -521,6 +537,7 @@ static int msm_config_group_set(struct pinctrl_dev *pctldev,
 	struct msm_pinctrl *pctrl = pinctrl_dev_get_drvdata(pctldev);
 	unsigned long flags;
 	unsigned param;
+	unsigned int sb_mask = 0;
 	unsigned mask;
 	unsigned arg;
 	unsigned bit;
@@ -535,7 +552,7 @@ static int msm_config_group_set(struct pinctrl_dev *pctldev,
 		param = pinconf_to_config_param(configs[i]);
 		arg = pinconf_to_config_argument(configs[i]);
 
-		ret = msm_config_reg(pctrl, g, param, &mask, &bit);
+		ret = msm_config_reg(pctrl, g, param, &sb_mask, &mask, &bit);
 		if (ret < 0)
 			return ret;
 
@@ -558,8 +575,19 @@ static int msm_config_group_set(struct pinctrl_dev *pctldev,
 				arg = MSM_PULL_UP_NO_KEEPER;
 			else if (g->i2c_pull_bit && arg == MSM_I2C_STRONG_PULL_UP)
 				arg = BIT(g->i2c_pull_bit) | MSM_PULL_UP;
-			else
+			else if (arg == MSM_I2C_STRONG_1K_PULL_UP_B3) {
+				if (g->sb_i2c_pull) {
+					raw_spin_lock_irqsave(&pctrl->lock, flags);
+					val = msm_readl_sb(pctrl, g);
+					val &= ~(sb_mask);
+					val |= BIT(g->sb_i2c_pull_bit);
+					msm_writel_sb(val, pctrl, g);
+					raw_spin_unlock_irqrestore(&pctrl->lock, flags);
+				}
 				arg = MSM_PULL_UP;
+			} else {
+				arg = MSM_PULL_UP;
+			}
 			break;
 		case PIN_CONFIG_DRIVE_OPEN_DRAIN:
 			arg = 1;
@@ -643,6 +671,7 @@ static int msm_config_group_set(struct pinctrl_dev *pctldev,
 			continue;
 
 		raw_spin_lock_irqsave(&pctrl->lock, flags);
+
 		val = msm_readl_ctl(pctrl, g);
 		val &= ~(mask << bit);
 		val |= arg << bit;
@@ -652,7 +681,7 @@ static int msm_config_group_set(struct pinctrl_dev *pctldev,
 
 	if (owner_update) {
 		ret = msm_config_reg(pctrl, g,
-					MSM_PIN_CONFIG_APPS, &mask, &bit);
+					MSM_PIN_CONFIG_APPS, NULL, &mask, &bit);
 		if (ret < 0)
 			return ret;
 
