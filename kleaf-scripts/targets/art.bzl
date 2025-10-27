@@ -55,7 +55,7 @@ def define_art():
 
     define_typical_android_build(
         name = "art",
-        consolidate_config = art_perf_config,
+        consolidate_config = art_consolidate_config,
         perf_config = art_perf_config,
         consolidate_build_img_opts = consolidate_build_img_opts,
         perf_build_img_opts = perf_build_img_opts,
