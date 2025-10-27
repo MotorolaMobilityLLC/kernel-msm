@@ -292,6 +292,20 @@ class BazelBuilder:
                 bazel_target_opts=["--destdir", out_dir]
             )
             self.write_opts(out_dir)
+            if out_dir == target.get_out_dir("dist"):
+                self.setup_kbdev_symlinks(out_dir)
+
+    def setup_kbdev_symlinks(self, out_dir):
+        """Setup k*.img sylinks needed for test builds"""
+        images = ["abl.elf", "boot.img", "dtbo.img", "init_boot.img", "super.img", "vendor_boot.img"]
+        for img in images:
+            src_path = os.path.join(out_dir, img)
+            dst_path = os.path.join(out_dir, "k" + img)
+            if os.path.isfile(src_path) and not os.path.isfile(dst_path):
+                try:
+                    os.symlink(src_path, dst_path)
+                except OSError as e:
+                    logging.warning("Failed to create symlink for %s: %s", img, e)
 
     def run_menuconfig(self):
         """Run menuconfig on all target-variant combos class is initialized with"""
