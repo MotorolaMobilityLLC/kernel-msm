@@ -40,6 +40,10 @@ static inline void geni_trace_log(struct device *dev, const char *driver_name,
 	va_list args;
 	char msg[MAX_MSG_LEN];
 
+	/* Skip trace logging if device pointer is NULL */
+	if (!dev)
+		return;
+
 	va_start(args, fmt);
 	vsnprintf(msg, sizeof(msg), fmt, args);
 	va_end(args);

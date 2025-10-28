@@ -152,7 +152,6 @@ static void spi_slv_setup(struct spi_geni_master *mas)
 	writel(SPI_SLAVE_EN, se->base + SE_SPI_SLAVE_EN);
 	writel(GENI_IO_MUX_0_EN, se->base + GENI_OUTPUT_CTRL);
 	writel(START_TRIGGER, se->base + SE_GENI_CFG_SEQ_START);
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "spi slave setup done\n");
 }
 
 static int get_spi_clk_cfg(unsigned int speed_hz,
@@ -163,6 +162,9 @@ static int get_spi_clk_cfg(unsigned int speed_hz,
 	unsigned long sclk_freq;
 	unsigned int actual_hz;
 	int ret;
+
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry speed_hz=%u oversampling=%u\n",
+		    speed_hz, mas->oversampling);
 
 	ret = geni_se_clk_freq_match(&mas->se,
 				speed_hz * mas->oversampling,
@@ -184,6 +186,7 @@ static int get_spi_clk_cfg(unsigned int speed_hz,
 	else
 		mas->cur_sclk_hz = sclk_freq;
 
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Exit ret=%d\n", ret);
 	return ret;
 }
 
@@ -207,6 +210,7 @@ static void handle_se_timeout(struct spi_controller *spi,
 		 * skip CMD Cancel sequnece since spi target
 		 * doesn`t support CMD Cancel sequnece
 		 */
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Skipping cancel for SPI target\n");
 		spin_unlock_irq(&mas->lock);
 		goto reset_if_dma;
 	}
@@ -216,9 +220,12 @@ static void handle_se_timeout(struct spi_controller *spi,
 	spin_unlock_irq(&mas->lock);
 
 	time_left = wait_for_completion_timeout(&mas->cancel_done, HZ);
-	if (time_left)
+	if (time_left) {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Cancel completed time_left:%lu\n", time_left);
 		goto reset_if_dma;
+	}
 
+	SPI_WARN_LOG(LOG_LVL_WARN, mas->dev, "Cancel timeout, trying abort\n");
 	spin_lock_irq(&mas->lock);
 	reinit_completion(&mas->abort_done);
 	geni_se_abort_m_cmd(se);
@@ -233,12 +240,15 @@ static void handle_se_timeout(struct spi_controller *spi,
 		 * access this from an interrupt.
 		 */
 		mas->abort_failed = true;
+	} else {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Abort completed successfully\n");
 	}
 
 reset_if_dma:
 	if (mas->cur_xfer_mode == GENI_SE_DMA) {
 		if (xfer) {
 			if (xfer->tx_buf) {
+				SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Resetting TX DMA\n");
 				spin_lock_irq(&mas->lock);
 				reinit_completion(&mas->tx_reset_done);
 				writel(1, se->base + SE_DMA_TX_FSM_RST);
@@ -249,6 +259,7 @@ reset_if_dma:
 						    "DMA TX RESET failed\n");
 			}
 			if (xfer->rx_buf) {
+				SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Resetting RX DMA\n");
 				spin_lock_irq(&mas->lock);
 				reinit_completion(&mas->rx_reset_done);
 				writel(1, se->base + SE_DMA_RX_FSM_RST);
@@ -276,6 +287,7 @@ static void handle_gpi_timeout(struct spi_controller *spi, struct spi_message *m
 
 	dmaengine_terminate_sync(mas->tx);
 	dmaengine_terminate_sync(mas->rx);
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "DMA channels terminated\n");
 }
 
 static void spi_geni_handle_err(struct spi_controller *spi, struct spi_message *msg)
@@ -301,8 +313,10 @@ static bool spi_geni_is_abort_still_pending(struct spi_geni_master *mas)
 	struct geni_se *se = &mas->se;
 	u32 m_irq, m_irq_en;
 
-	if (!mas->abort_failed)
+	if (!mas->abort_failed) {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "No abort failure, returning false\n");
 		return false;
+	}
 
 	/*
 	 * The only known case where a transfer times out and then a cancel
@@ -314,6 +328,8 @@ static bool spi_geni_is_abort_still_pending(struct spi_geni_master *mas)
 	m_irq = readl(se->base + SE_GENI_M_IRQ_STATUS);
 	m_irq_en = readl(se->base + SE_GENI_M_IRQ_EN);
 	spin_unlock_irq(&mas->lock);
+
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "m_irq=0x%x m_irq_en=0x%x\n", m_irq, m_irq_en);
 
 	if (m_irq & m_irq_en) {
 		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Interrupts pending after abort: %#010x\n",
@@ -337,16 +353,21 @@ static void spi_geni_set_cs(struct spi_device *slv, bool set_flag)
 	struct geni_se *se = &mas->se;
 	unsigned long time_left;
 
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - set_flag=%d cs_flag=%d mode=0x%x\n",
+		    set_flag, mas->cs_flag, slv->mode);
+
 	if (!(slv->mode & SPI_CS_HIGH))
 		set_flag = !set_flag;
 
-	if (set_flag == mas->cs_flag)
+	if (set_flag == mas->cs_flag) {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "CS already in desired state, returning\n");
 		return;
+	}
 
 	pm_runtime_get_sync(mas->dev);
 
 	if (spi_geni_is_abort_still_pending(mas)) {
-		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Can't set chip select\n");
+		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Can't set chip select - abort pending\n");
 		goto exit;
 	}
 
@@ -361,6 +382,8 @@ static void spi_geni_set_cs(struct spi_device *slv, bool set_flag)
 	/* set xfer_mode to FIFO to complete cs_done in isr */
 	mas->cur_xfer_mode = GENI_SE_FIFO;
 	geni_se_select_mode(se, mas->cur_xfer_mode);
+
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "%s CS\n", set_flag ? "Asserting" : "Deasserting");
 
 	reinit_completion(&mas->cs_done);
 	if (set_flag)
@@ -377,6 +400,7 @@ static void spi_geni_set_cs(struct spi_device *slv, bool set_flag)
 
 exit:
 	pm_runtime_put(mas->dev);
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Exit\n");
 }
 
 static void spi_setup_word_len(struct spi_geni_master *mas, u16 mode,
@@ -386,6 +410,9 @@ static void spi_setup_word_len(struct spi_geni_master *mas, u16 mode,
 	bool msb_first = (mode & SPI_LSB_FIRST) ? false : true;
 	struct geni_se *se = &mas->se;
 	u32 word_len;
+
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - mode=0x%x bits_per_word=%u fifo_width=%u\n",
+		    mode, bits_per_word, mas->fifo_width_bits);
 
 	/*
 	 * If bits_per_word isn't a byte aligned value, set the packing to be
@@ -399,6 +426,7 @@ static void spi_setup_word_len(struct spi_geni_master *mas, u16 mode,
 			       true, true);
 	word_len = (bits_per_word - MIN_WORD_LEN) & WORD_LEN_MSK;
 	writel(word_len, se->base + SE_SPI_WORD_LEN);
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "word_len=0x%x written to register\n", word_len);
 }
 
 static int geni_spi_set_clock_and_bw(struct spi_geni_master *mas,
@@ -407,6 +435,9 @@ static int geni_spi_set_clock_and_bw(struct spi_geni_master *mas,
 	u32 clk_sel, m_clk_cfg, idx, div;
 	struct geni_se *se = &mas->se;
 	int ret;
+
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - clk_hz=%lu cur_speed_hz=%lu\n",
+		    clk_hz, mas->cur_speed_hz);
 
 	if (clk_hz == mas->cur_speed_hz)
 		return 0;
@@ -428,15 +459,21 @@ static int geni_spi_set_clock_and_bw(struct spi_geni_master *mas,
 
 	clk_sel = idx & CLK_SEL_MSK;
 	m_clk_cfg = (div << CLK_DIV_SHFT) | SER_CLK_EN;
+
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "clk_sel=0x%x m_clk_cfg=0x%x\n", clk_sel, m_clk_cfg);
+
 	writel(clk_sel, se->base + SE_GENI_CLK_SEL);
 	writel(m_clk_cfg, se->base + GENI_SER_M_CLK_CFG);
 
 	/* Set BW quota for CPU as driver supports FIFO mode only. */
 	se->icc_paths[CPU_TO_GENI].avg_bw = Bps_to_icc(mas->cur_speed_hz);
 	ret = geni_icc_set_bw(se);
-	if (ret)
+	if (ret) {
+		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "geni_icc_set_bw failed: %d\n", ret);
 		return ret;
+	}
 
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Exit - clock and BW set successfully\n");
 	return 0;
 }
 
@@ -448,7 +485,12 @@ static int setup_fifo_params(struct spi_device *spi_slv,
 	u32 loopback_cfg = 0, cpol = 0, cpha = 0, demux_output_inv = 0;
 	u32 demux_sel;
 
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "mode=0x%x last_mode=0x%x max_speed=%u bpw=%u\n",
+		    spi_slv->mode, mas->last_mode, spi_slv->max_speed_hz, spi_slv->bits_per_word);
+
 	if (mas->last_mode != spi_slv->mode) {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Mode changed, reconfiguring FIFO params\n");
+
 		if (spi_slv->mode & SPI_LOOP)
 			loopback_cfg = LOOPBACK_ENABLE;
 
@@ -464,6 +506,10 @@ static int setup_fifo_params(struct spi_device *spi_slv,
 		demux_sel = spi_get_chipselect(spi_slv, 0);
 		mas->cur_bits_per_word = spi_slv->bits_per_word;
 
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev,
+			    "loopback=0x%x cpol=0x%x cpha=0x%x demux_sel=%u demux_inv=0x%x\n",
+			    loopback_cfg, cpol, cpha, demux_sel, demux_output_inv);
+
 		spi_setup_word_len(mas, spi_slv->mode, spi_slv->bits_per_word);
 		writel(loopback_cfg, se->base + SE_SPI_LOOPBACK);
 		writel(demux_sel, se->base + SE_SPI_DEMUX_SEL);
@@ -472,6 +518,7 @@ static int setup_fifo_params(struct spi_device *spi_slv,
 		writel(demux_output_inv, se->base + SE_SPI_DEMUX_OUTPUT_INV);
 
 		mas->last_mode = spi_slv->mode;
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "FIFO params configured\n");
 	}
 
 	return geni_spi_set_clock_and_bw(mas, spi_slv->max_speed_hz);
@@ -481,6 +528,9 @@ static void
 spi_gsi_callback_result(void *cb, const struct dmaengine_result *result)
 {
 	struct spi_controller *spi = cb;
+
+	SPI_DBG_LOG(LOG_LVL_DEBUG, &spi->dev, "Entry - result=%d residue=%u\n",
+		    result->result, result->residue);
 
 	spi->cur_msg->status = -EIO;
 	if (result->result != DMA_TRANS_NOERROR) {
@@ -498,6 +548,7 @@ spi_gsi_callback_result(void *cb, const struct dmaengine_result *result)
 	}
 
 	spi_finalize_current_transfer(spi);
+	SPI_DBG_LOG(LOG_LVL_DEBUG, &spi->dev, "Exit\n");
 }
 
 static int setup_gsi_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas,
@@ -509,21 +560,29 @@ static int setup_gsi_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas
 	struct dma_async_tx_descriptor *tx_desc, *rx_desc;
 	int ret;
 
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - len=%u bpw=%u speed=%u\n",
+		    xfer->len, xfer->bits_per_word, xfer->speed_hz);
+
 	config.peripheral_config = &peripheral;
 	config.peripheral_size = sizeof(peripheral);
 	peripheral.set_config = true;
 
 	if (xfer->bits_per_word != mas->cur_bits_per_word ||
 	    xfer->speed_hz != mas->cur_speed_hz) {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Updating bpw %u->%u speed %lu->%u\n",
+			    mas->cur_bits_per_word, xfer->bits_per_word,
+			    mas->cur_speed_hz, xfer->speed_hz);
 		mas->cur_bits_per_word = xfer->bits_per_word;
 		mas->cur_speed_hz = xfer->speed_hz;
 	}
 
 	if (xfer->tx_buf && xfer->rx_buf) {
 		peripheral.cmd = SPI_DUPLEX;
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Setting up DUPLEX transfer\n");
 	} else if (xfer->tx_buf) {
 		peripheral.cmd = SPI_TX;
 		peripheral.rx_len = 0;
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Setting up TX-only transfer\n");
 	} else if (xfer->rx_buf) {
 		peripheral.cmd = SPI_RX;
 		if (!(mas->cur_bits_per_word % MIN_WORD_LEN)) {
@@ -533,6 +592,8 @@ static int setup_gsi_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas
 
 			peripheral.rx_len = (xfer->len / bytes_per_word);
 		}
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Setting up RX-only transfer, rx_len=%u\n",
+			    peripheral.rx_len);
 	}
 
 	peripheral.loopback_en = !!(spi_slv->mode & SPI_LOOP);
@@ -542,6 +603,10 @@ static int setup_gsi_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas
 	peripheral.pack_en = true;
 	peripheral.word_len = xfer->bits_per_word - MIN_WORD_LEN;
 
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "cmd=%u cs=%u loopback=%d cpol=%d cpha=%d\n",
+		    peripheral.cmd, peripheral.cs, peripheral.loopback_en,
+		    peripheral.clock_pol_high, peripheral.data_pol_high);
+
 	ret = get_spi_clk_cfg(mas->cur_speed_hz, mas,
 			      &peripheral.clk_src, &peripheral.clk_div);
 	if (ret) {
@@ -550,11 +615,14 @@ static int setup_gsi_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas
 	}
 
 	if (!xfer->cs_change) {
-		if (!list_is_last(&xfer->transfer_list, &spi->cur_msg->transfers))
+		if (!list_is_last(&xfer->transfer_list, &spi->cur_msg->transfers)) {
 			peripheral.fragmentation = FRAGMENTATION;
+			SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Setting fragmentation\n");
+		}
 	}
 
 	if (peripheral.cmd & SPI_RX) {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Configuring RX DMA\n");
 		dmaengine_slave_config(mas->rx, &config);
 		rx_desc = dmaengine_prep_slave_sg(mas->rx, xfer->rx_sg.sgl, xfer->rx_sg.nents,
 						  DMA_DEV_TO_MEM, flags);
@@ -579,14 +647,20 @@ static int setup_gsi_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas
 	tx_desc->callback_result = spi_gsi_callback_result;
 	tx_desc->callback_param = spi;
 
-	if (peripheral.cmd & SPI_RX)
+	if (peripheral.cmd & SPI_RX) {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Submitting RX descriptor\n");
 		dmaengine_submit(rx_desc);
+	}
+
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Submitting TX descriptor\n");
 	dmaengine_submit(tx_desc);
 
 	if (peripheral.cmd & SPI_RX)
 		dma_async_issue_pending(mas->rx);
 
 	dma_async_issue_pending(mas->tx);
+
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Exit - DMA transfer initiated\n");
 	return 1;
 }
 
@@ -595,12 +669,16 @@ static u32 get_xfer_len_in_words(struct spi_transfer *xfer,
 {
 	u32 len;
 
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - xfer_len=%u bpw=%u\n",
+		    xfer->len, mas->cur_bits_per_word);
+
 	if (!(mas->cur_bits_per_word % MIN_WORD_LEN))
 		len = xfer->len * BITS_PER_BYTE / mas->cur_bits_per_word;
 	else
 		len = xfer->len / (mas->cur_bits_per_word / BITS_PER_BYTE + 1);
 	len &= TRANS_LEN_MSK;
 
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Exit - len_in_words=%u\n", len);
 	return len;
 }
 
@@ -609,21 +687,31 @@ static bool geni_can_dma(struct spi_controller *ctlr,
 {
 	struct spi_geni_master *mas = spi_controller_get_devdata(slv->controller);
 	u32 len, fifo_size;
+	bool can_dma;
 
-	if (mas->cur_xfer_mode == GENI_GPI_DMA)
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - xfer_mode=%d target=%d xfer_len=%u\n",
+		    mas->cur_xfer_mode, ctlr->target, xfer->len);
+
+	if (mas->cur_xfer_mode == GENI_GPI_DMA) {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "GPI DMA mode - returning true\n");
 		return true;
+	}
 
 	/* Set SE DMA mode for SPI target. */
-	if (ctlr->target)
+	if (ctlr->target) {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "SPI target mode - returning true\n");
 		return true;
+	}
 
 	len = get_xfer_len_in_words(xfer, mas);
 	fifo_size = mas->tx_fifo_depth * mas->fifo_width_bits / mas->cur_bits_per_word;
 
-	if (len > fifo_size)
-		return true;
-	else
-		return false;
+	can_dma = (len > fifo_size);
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "len=%u size=%u depth=%u width=%u bpw=%u can_dma=%d\n",
+		    len, fifo_size, mas->tx_fifo_depth, mas->fifo_width_bits,
+		    mas->cur_bits_per_word, can_dma);
+
+	return can_dma;
 }
 
 static int spi_geni_prepare_message(struct spi_controller *spi,
@@ -632,22 +720,30 @@ static int spi_geni_prepare_message(struct spi_controller *spi,
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
 	int ret;
 
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - xfer_mode=%d\n", mas->cur_xfer_mode);
+
 	switch (mas->cur_xfer_mode) {
 	case GENI_SE_FIFO:
 	case GENI_SE_DMA:
-		if (spi_geni_is_abort_still_pending(mas))
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Preparing SE FIFO/DMA mode\n");
+		if (spi_geni_is_abort_still_pending(mas)) {
+			SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Abort still pending\n");
 			return -EBUSY;
+		}
 		ret = setup_fifo_params(spi_msg->spi, spi);
 		if (ret)
 			SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Couldn't select mode %d\n", ret);
+		else
+			SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "FIFO params setup successful\n");
 		return ret;
 
 	case GENI_GPI_DMA:
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "GPI DMA mode - nothing to do\n");
 		/* nothing to do for GPI DMA */
 		return 0;
 	}
 
-	SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Mode not supported %d", mas->cur_xfer_mode);
+	SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Mode not supported %d\n", mas->cur_xfer_mode);
 	return -EINVAL;
 }
 
@@ -656,14 +752,18 @@ static void spi_geni_release_dma_chan(void *data)
 	struct spi_geni_master *mas = data;
 
 	if (mas->rx) {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Releasing RX DMA channel\n");
 		dma_release_channel(mas->rx);
 		mas->rx = NULL;
 	}
 
 	if (mas->tx) {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Releasing TX DMA channel\n");
 		dma_release_channel(mas->tx);
 		mas->tx = NULL;
 	}
+
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Exit - DMA channels released\n");
 }
 
 static int spi_geni_grab_gpi_chan(struct spi_geni_master *mas)
@@ -674,22 +774,27 @@ static int spi_geni_grab_gpi_chan(struct spi_geni_master *mas)
 	if (IS_ERR(mas->tx)) {
 		ret = dev_err_probe(mas->dev, PTR_ERR(mas->tx),
 				    "Failed to get tx DMA ch\n");
+		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Failed to get TX DMA channel: %d\n", ret);
 		goto err_tx;
 	}
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "TX DMA channel acquired\n");
 
 	mas->rx = dma_request_chan(mas->dev, "rx");
 	if (IS_ERR(mas->rx)) {
 		ret = dev_err_probe(mas->dev, PTR_ERR(mas->rx),
 				    "Failed to get rx DMA ch\n");
+		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Failed to get RX DMA channel: %d\n", ret);
 		goto err_rx;
 	}
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "RX DMA channel acquired\n");
 
 	ret = devm_add_action_or_reset(mas->dev, spi_geni_release_dma_chan, mas);
 	if (ret) {
-		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Unable to add action.\n");
+		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Unable to add action: %d\n", ret);
 		return ret;
 	}
 
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Exit - GPI DMA channels acquired successfully\n");
 	return 0;
 
 err_rx:
@@ -711,10 +816,13 @@ static int spi_geni_init(struct spi_geni_master *mas)
 	pm_runtime_get_sync(mas->dev);
 
 	proto = geni_se_read_proto(se);
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Protocol read: %u\n", proto);
 
 	if (spi->target) {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Configuring for SPI target mode\n");
 		if (proto != GENI_SE_SPI_SLAVE) {
-			SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Invalid proto %d\n", proto);
+			SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Invalid proto %d for spi target\n",
+				    proto);
 			goto out_pm;
 		}
 		spi_slv_setup(mas);
@@ -722,10 +830,13 @@ static int spi_geni_init(struct spi_geni_master *mas)
 		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Invalid proto %d\n", proto);
 		goto out_pm;
 	}
-	mas->tx_fifo_depth = geni_se_get_tx_fifo_depth(se);
 
+	mas->tx_fifo_depth = geni_se_get_tx_fifo_depth(se);
 	/* Width of Tx and Rx FIFO is same */
 	mas->fifo_width_bits = geni_se_get_tx_fifo_width(se);
+
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "FIFO depth=%u width_bits=%u\n",
+		    mas->tx_fifo_depth, mas->fifo_width_bits);
 
 	/*
 	 * Hardware programming guide suggests to configure
@@ -744,6 +855,9 @@ static int spi_geni_init(struct spi_geni_master *mas)
 		mas->oversampling = 1;
 
 	fifo_disable = readl(se->base + GENI_IF_DISABLE_RO) & FIFO_IF_DISABLE;
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "QUP version %u.%u oversampling %u fifo_disable:%u\n",
+		    major, minor, mas->oversampling, fifo_disable);
+
 	switch (fifo_disable) {
 	case 1:
 		ret = spi_geni_grab_gpi_chan(mas);
@@ -753,6 +867,7 @@ static int spi_geni_init(struct spi_geni_master *mas)
 			SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Using GPI DMA mode for SPI\n");
 			break;
 		} else if (ret == -EPROBE_DEFER) {
+			SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "GPI DMA probe deferred\n");
 			goto out_pm;
 		}
 		/*
@@ -764,6 +879,7 @@ static int spi_geni_init(struct spi_geni_master *mas)
 		fallthrough;
 
 	case 0:
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Using FIFO mode for SPI\n");
 		mas->cur_xfer_mode = GENI_SE_FIFO;
 		geni_se_select_mode(se, GENI_SE_FIFO);
 		ret = 0;
@@ -772,6 +888,7 @@ static int spi_geni_init(struct spi_geni_master *mas)
 
 	/* We always control CS manually */
 	if (!spi->target) {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Configuring manual CS control\n");
 		spi_tx_cfg = readl(se->base + SE_SPI_TRANS_CFG);
 		spi_tx_cfg &= ~CS_TOGGLE;
 		writel(spi_tx_cfg, se->base + SE_SPI_TRANS_CFG);
@@ -779,21 +896,34 @@ static int spi_geni_init(struct spi_geni_master *mas)
 
 out_pm:
 	pm_runtime_put(mas->dev);
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Exit ret=%d xfer_mode=%d\n", ret, mas->cur_xfer_mode);
 	return ret;
 }
 
 static unsigned int geni_byte_per_fifo_word(struct spi_geni_master *mas)
 {
+	unsigned int bytes_per_word;
+
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - fifo_width_bits=%u cur_bits_per_word=%u\n",
+		    mas->fifo_width_bits, mas->cur_bits_per_word);
+
 	/*
 	 * Calculate how many bytes we'll put in each FIFO word.  If the
 	 * transfer words don't pack cleanly into a FIFO word we'll just put
 	 * one transfer word in each FIFO word.  If they do pack we'll pack 'em.
 	 */
-	if (mas->fifo_width_bits % mas->cur_bits_per_word)
-		return roundup_pow_of_two(DIV_ROUND_UP(mas->cur_bits_per_word,
-						       BITS_PER_BYTE));
+	if (mas->fifo_width_bits % mas->cur_bits_per_word) {
+		bytes_per_word = roundup_pow_of_two(DIV_ROUND_UP(
+						    mas->cur_bits_per_word, BITS_PER_BYTE));
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "bytes_per_word=%u\n", bytes_per_word);
+	} else {
+		bytes_per_word = mas->fifo_width_bits / BITS_PER_BYTE;
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Words pack cleanly, bytes_per_word=%u\n",
+			    bytes_per_word);
+	}
 
-	return mas->fifo_width_bits / BITS_PER_BYTE;
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Exit - bytes_per_word=%u\n", bytes_per_word);
+	return bytes_per_word;
 }
 
 static bool geni_spi_handle_tx(struct spi_geni_master *mas)
@@ -803,9 +933,13 @@ static bool geni_spi_handle_tx(struct spi_geni_master *mas)
 	const u8 *tx_buf;
 	unsigned int bytes_per_fifo_word = geni_byte_per_fifo_word(mas);
 	unsigned int i = 0;
+	bool more_data;
+
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - tx_rem_bytes=%u\n", mas->tx_rem_bytes);
 
 	/* Stop the watermark IRQ if nothing to send */
 	if (!mas->cur_xfer) {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "No current transfer, stop watermark IRQ\n");
 		writel(0, se->base + SE_GENI_TX_WATERMARK_REG);
 		return false;
 	}
@@ -813,6 +947,9 @@ static bool geni_spi_handle_tx(struct spi_geni_master *mas)
 	max_bytes = (mas->tx_fifo_depth - mas->tx_wm) * bytes_per_fifo_word;
 	if (mas->tx_rem_bytes < max_bytes)
 		max_bytes = mas->tx_rem_bytes;
+
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "bytes=%u depth=%u tx_wm=%u bytes_per_fifo_word=%u\n",
+		    max_bytes, mas->tx_fifo_depth, mas->tx_wm, bytes_per_fifo_word);
 
 	tx_buf = mas->cur_xfer->tx_buf + mas->cur_xfer->len - mas->tx_rem_bytes;
 	while (i < max_bytes) {
@@ -826,12 +963,21 @@ static bool geni_spi_handle_tx(struct spi_geni_master *mas)
 			fifo_byte[j] = tx_buf[i++];
 		iowrite32_rep(se->base + SE_GENI_TX_FIFOn, &fifo_word, 1);
 	}
+
 	mas->tx_rem_bytes -= max_bytes;
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Wrote %u bytes, tx_rem_bytes now=%u\n",
+		    max_bytes, mas->tx_rem_bytes);
+
 	if (!mas->tx_rem_bytes) {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "All TX data sent, disabling watermark IRQ\n");
 		writel(0, se->base + SE_GENI_TX_WATERMARK_REG);
-		return false;
+		more_data = false;
+	} else {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "More TX data pending\n");
+		more_data = true;
 	}
-	return true;
+
+	return more_data;
 }
 
 static void geni_spi_handle_rx(struct spi_geni_master *mas)
@@ -846,22 +992,33 @@ static void geni_spi_handle_rx(struct spi_geni_master *mas)
 
 	rx_fifo_status = readl(se->base + SE_GENI_RX_FIFO_STATUS);
 	rx_bytes = (rx_fifo_status & RX_FIFO_WC_MSK) * bytes_per_fifo_word;
+
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev,
+		    "rx fifo_status=0x%x initial_rx_bytes=%u fifo_word=%u, rx_rem_bytes=%u\n",
+		    rx_fifo_status, rx_bytes, bytes_per_fifo_word, mas->rx_rem_bytes);
+
 	if (rx_fifo_status & RX_LAST) {
 		rx_last_byte_valid = rx_fifo_status & RX_LAST_BYTE_VALID_MSK;
 		rx_last_byte_valid >>= RX_LAST_BYTE_VALID_SHFT;
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "RX_LAST detected, rx_last_byte_valid=%u\n",
+			    rx_last_byte_valid);
 		if (rx_last_byte_valid && rx_last_byte_valid < 4)
 			rx_bytes -= bytes_per_fifo_word - rx_last_byte_valid;
 	}
 
 	/* Clear out the FIFO and bail if nowhere to put it */
 	if (!mas->cur_xfer) {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "No current transfer, clearing FIFO\n");
 		for (i = 0; i < DIV_ROUND_UP(rx_bytes, bytes_per_fifo_word); i++)
 			readl(se->base + SE_GENI_RX_FIFOn);
 		return;
 	}
 
-	if (mas->rx_rem_bytes < rx_bytes)
+	if (mas->rx_rem_bytes < rx_bytes) {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Limit rx_bytes %u based on rx_rem_bytes %u\n",
+			    rx_bytes, mas->rx_rem_bytes);
 		rx_bytes = mas->rx_rem_bytes;
+	}
 
 	rx_buf = mas->cur_xfer->rx_buf + mas->cur_xfer->len - mas->rx_rem_bytes;
 	while (i < rx_bytes) {
@@ -875,7 +1032,10 @@ static void geni_spi_handle_rx(struct spi_geni_master *mas)
 		for (j = 0; j < bytes_to_read; j++)
 			rx_buf[i++] = fifo_byte[j];
 	}
+
 	mas->rx_rem_bytes -= rx_bytes;
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Read %u bytes, rx_rem_bytes now=%u\n",
+		    rx_bytes, mas->rx_rem_bytes);
 }
 
 static int setup_se_xfer(struct spi_transfer *xfer,
@@ -979,6 +1139,8 @@ static int spi_geni_transfer_one(struct spi_controller *spi,
 	if (spi_geni_is_abort_still_pending(mas))
 		return -EBUSY;
 
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "SPI Transfer for len:%d bytes\n", xfer->len);
+
 	/* Terminate and return success for 0 byte length transfer */
 	if (!xfer->len)
 		return 0;
@@ -1008,6 +1170,8 @@ static irqreturn_t geni_spi_isr(int irq, void *data)
 		     M_RX_FIFO_RD_ERR_EN | M_RX_FIFO_WR_ERR_EN |
 		     M_TX_FIFO_RD_ERR_EN | M_TX_FIFO_WR_ERR_EN))
 		SPI_WARN_LOG(LOG_LVL_WARN, mas->dev, "Unexpected IRQ err status %#010x\n", m_irq);
+
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "M_IRQ status 0x%x\n", m_irq);
 
 	spin_lock(&mas->lock);
 
@@ -1054,6 +1218,8 @@ static irqreturn_t geni_spi_isr(int irq, void *data)
 		u32 dma_tx_status = readl_relaxed(se->base + SE_DMA_TX_IRQ_STAT);
 		u32 dma_rx_status = readl_relaxed(se->base + SE_DMA_RX_IRQ_STAT);
 
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "DMA TX status 0x%x, RX status 0x%x\n",
+			    dma_tx_status, dma_rx_status);
 		if (dma_tx_status)
 			writel(dma_tx_status, se->base + SE_DMA_TX_IRQ_CLR);
 		if (dma_rx_status)
@@ -1214,6 +1380,8 @@ static int spi_geni_probe(struct platform_device *pdev)
 	if (ret)
 		SPI_ERR_LOG(LOG_LVL_ERROR, dev,
 			    "Failed to create spi_log_level sysfs entry ret:%d\n", ret);
+
+	SPI_INFO_LOG(LOG_LVL_INFO, dev, "SPI GENI driver probe\n");
 
 	return devm_spi_register_controller(dev, spi);
 }
