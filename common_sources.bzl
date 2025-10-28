@@ -78,6 +78,32 @@ COPY_FILES = [
     # cfg80211.ko files end
     "drivers/mfd/qcom-pm8008.c",
     "drivers/regulator/qcom-pm8008-regulator.c",
+    #zram.ko files begin
+    "drivers/block/zram/zram_drv.c",
+    "drivers/block/zram/zram_drv.h",
+    "drivers/block/zram/zcomp.c",
+    "drivers/block/zram/zcomp.h",
+    "drivers/block/zram/backend_842.c",
+    "drivers/block/zram/backend_842.h",
+    "drivers/block/zram/backend_deflate.c",
+    "drivers/block/zram/backend_deflate.h",
+    "drivers/block/zram/backend_lz4.c",
+    "drivers/block/zram/backend_lz4.h",
+    "drivers/block/zram/backend_lz4hc.c",
+    "drivers/block/zram/backend_lz4hc.h",
+    "drivers/block/zram/backend_lzo.c",
+    "drivers/block/zram/backend_lzo.h",
+    "drivers/block/zram/backend_lzorle.c",
+    "drivers/block/zram/backend_lzorle.h",
+    "drivers/block/zram/backend_zstd.c",
+    "drivers/block/zram/backend_zstd.h",
+    "drivers/block/zram/zram_ioctl.c",
+    "drivers/block/zram/zram_ioctl.h",
+    #zram.ko files end
+    #zsmalloc.ko file begin
+    "mm/zsmalloc.c",
+    "mm/zpdesc.h",
+    #zsmalloc.ko files end
 ]
 
 def define_common_upstream_files():
