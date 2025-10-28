@@ -258,6 +258,9 @@ static void walt_select_task_rq_rt(void *unused, struct task_struct *task, int c
 	if (unlikely(walt_disabled))
 		return;
 
+	if (walt_quiet_state)
+		return;
+
 	/* For anything but wake ups, just return the task_cpu */
 	if (sd_flag != SD_BALANCE_WAKE && sd_flag != SD_BALANCE_FORK) {
 		fastpath = NON_WAKEUP;
@@ -302,16 +305,7 @@ static void walt_select_task_rq_rt(void *unused, struct task_struct *task, int c
 	 * requirement of the task - which is only important on heterogeneous
 	 * systems like big.LITTLE.
 	 */
-	/*
-	 * RT_SOFTIRQ_AWARE_SCHED feature is not available on
-	 * android-mainline. During the most recent LTS merge, the
-	 * changes were not picked up. Since WALT initialization cannot wait
-	 * until next LTS merge, provide this workaround of not using the
-	 * cpu_busy_with_softirqs function until it is present in the downstream
-	 * kernel.
-	 */
-	may_not_preempt = false;
-	//may_not_preempt = cpu_busy_with_softirqs(cpu);
+	may_not_preempt = cpu_busy_with_softirqs(cpu);
 
 	lowest_mask = this_cpu_cpumask_var_ptr(walt_local_cpu_mask);
 
@@ -384,6 +378,9 @@ static void walt_rt_find_lowest_rq(void *unused, struct task_struct *sched_ctx,
 	struct cpumask lowest_mask_reduced = { CPU_BITS_NONE };
 
 	if (unlikely(walt_disabled))
+		return;
+
+	if (walt_quiet_state)
 		return;
 
 	wts = (struct walt_task_struct *)android_task_vendor_data(sched_ctx);

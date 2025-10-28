@@ -20,9 +20,7 @@
 
 #include <trace/hooks/sched.h>
 #include <trace/hooks/cpufreq.h>
-#ifdef UNMET_ACK_DEPENDENCY
 #include <trace/hooks/power.h>
-#endif
 #include <trace/events/power.h>
 #include "walt.h"
 #include "trace.h"
@@ -72,7 +70,15 @@ static u64 walt_load_reported_window;
 
 struct irq_work walt_cpufreq_irq_work;
 struct irq_work walt_migration_irq_work;
-unsigned int walt_rotation_enabled;
+bool walt_rotation_enabled;
+bool plenty_giant_tasks;
+
+/*
+ * These are to track following cgroups:
+ * /dev/cpuctl/apps and /dev/cpuctl/apps/top-app
+ */
+struct cgroup *apps_cgroup;
+struct cgroup *apps_topapp_cgroup;
 
 unsigned int __read_mostly sched_ravg_window = 20000000;
 int min_possible_cluster_id;
@@ -382,6 +388,33 @@ fixup_cumulative_runnable_avg(struct rq *rq,
 	stats->pred_demands_sum_scaled = (u64)pred_demands_sum_scaled;
 }
 
+static inline void
+fixup_nr_giant(struct rq *rq, struct task_struct *p, struct walt_sched_stats *stats,
+		u16 updated_demand_scaled)
+{
+	bool is_prev_giant_task = walt_flag_test(p, WALT_GIANT_BIT);
+	int cap;
+
+	if (num_sched_clusters >= 2)
+		cap = arch_scale_cpu_capacity(cpumask_first(&cpu_array[0][num_sched_clusters - 2]));
+	else
+		cap = arch_scale_cpu_capacity(cpumask_first(&cpu_array[0][num_sched_clusters - 1]));
+
+	if (updated_demand_scaled > ((GIANT_UTIL_THRESH_PCT * cap) >> SCHED_CAPACITY_SHIFT)) {
+		if (!is_prev_giant_task) {
+			walt_flag_set(p, WALT_GIANT_BIT, 1);
+			stats->nr_giant_tasks++;
+		}
+	} else {
+		if (is_prev_giant_task) {
+			walt_flag_set(p, WALT_GIANT_BIT, 0);
+			stats->nr_giant_tasks--;
+			if (stats->nr_giant_tasks < 0)
+				stats->nr_giant_tasks = 0;
+		}
+	}
+}
+
 static void fixup_walt_sched_stats_common(struct rq *rq, struct task_struct *p,
 				   u16 updated_demand_scaled,
 				   u16 updated_pred_demand_scaled)
@@ -395,6 +428,9 @@ static void fixup_walt_sched_stats_common(struct rq *rq, struct task_struct *p,
 
 	fixup_cumulative_runnable_avg(rq, p, &wrq->walt_stats, task_load_delta,
 				      pred_demand_delta);
+
+	if (walt_fair_task(p))
+		fixup_nr_giant(rq, p, &wrq->walt_stats, updated_demand_scaled);
 }
 
 static void rollover_cpu_window(struct rq *rq, bool full_window);
@@ -570,6 +606,13 @@ int walt_trailblazer_tasks(int cpu)
 	struct walt_rq *wrq = &per_cpu(walt_rq, cpu);
 
 	return wrq->walt_stats.nr_trailblazer_tasks;
+}
+
+int walt_giant_tasks(int cpu)
+{
+	struct walt_rq *wrq = &per_cpu(walt_rq, cpu);
+
+	return wrq->walt_stats.nr_giant_tasks;
 }
 
 bool trailblazer_on_prime(void)
@@ -1431,7 +1474,8 @@ static void migrate_busy_time_addition(struct task_struct *p, int new_cpu, u64 w
 	if (wts->enqueue_after_migration == 2) {
 		src_wrq->notif_pending = true;
 		dest_wrq->notif_pending = true;
-		walt_irq_work_queue(&walt_migration_irq_work);
+		if (!walt_quiet_state)
+			walt_irq_work_queue(&walt_migration_irq_work);
 	}
 
 	if (is_ed_enabled() && is_ed_task(p, wallclock))
@@ -1458,6 +1502,9 @@ static void migrate_busy_time_addition(struct task_struct *p, int new_cpu, u64 w
 static inline void bucket_increase(u8 *buckets, u16 *bucket_bitmask, int idx)
 {
 	int i, step;
+
+	if (walt_quiet_state)
+		return;
 
 	for (i = 0; i < NUM_BUSY_BUCKETS; i++) {
 		if (idx != i) {
@@ -1525,6 +1572,9 @@ static u32 get_pred_busy(struct task_struct *p,
 	u16 next_mask = bucket_bitmask >> start;
 	u16 *hist_util = wts->sum_history_util;
 	int i;
+
+	if (walt_quiet_state)
+		return 0;
 
 	/* skip prediction for new tasks due to lack of history */
 	if (unlikely(is_new_task(p)))
@@ -2338,23 +2388,10 @@ static void update_lst(struct walt_task_struct *wts, u64 wallclock,
 		/* target time after which task will come out of LST state */
 		wts->lst_tgt_ns = wallclock +
 			(LST_ACTIVATION_TIMEOUT * MSEC_TO_NSEC * lst_delay_factor);
-		wts->continuous_active = 0;
-	} else {
-		if (wts->lst_tgt_ns && (wts->lst_tgt_ns < wallclock)) {
-			wts->lst = false;
-			wts->lst_tgt_ns = 0;
-		}
-
-		wts->continuous_active++;
-
-		/*
-		 * reduce lst_state_counter for active task if task is active, this in-turn
-		 * influences calculation for LST delay.
-		 */
-		if (wts->continuous_active > 10) {
-			wts->lst_state_counter = max_t(s64, wts->lst_state_counter - 10, 0);
-			wts->continuous_active = 0;
-		}
+	} else if (wts->lst_tgt_ns && (wts->lst_tgt_ns < wallclock)) {
+		wts->lst = false;
+		wts->lst_tgt_ns = 0;
+		wts->lst_state_counter = 0;
 	}
 
 	/* tracking the number of windows where a task has encountered an event. */
@@ -2581,8 +2618,11 @@ static u64 update_task_demand(struct task_struct *p, struct rq *rq,
 	update_history(rq, p, wts->sum, 1, event);
 	if (nr_full_windows) {
 		u64 scaled_window = scale_exec_time(window_size, rq, wts);
+		int exmples = nr_full_windows;
 
-		update_history(rq, p, scaled_window, nr_full_windows, event);
+		if (nr_full_windows > RAVG_HIST_SIZE)
+			exmples = RAVG_HIST_SIZE;
+		update_history(rq, p, scaled_window, exmples, event);
 		runtime += nr_full_windows * scaled_window;
 	}
 
@@ -2691,6 +2731,10 @@ static inline int run_walt_irq_work_rollover(u64 old_window_start, struct rq *rq
 
 	result = atomic64_cmpxchg(&walt_irq_work_lastq_ws, old_window_start,
 				   wrq->window_start);
+
+	if (walt_quiet_state)
+		return 0;
+
 	if (result == old_window_start) {
 		walt_irq_work_queue(&walt_cpufreq_irq_work);
 		trace_walt_window_rollover(wrq->window_start);
@@ -2953,7 +2997,6 @@ static inline void __sched_fork_init(struct task_struct *p)
 	wts->lst		= false;
 	wts->lst_tgt_ns		= 0;
 	wts->lst_state_counter	= 0;
-	wts->continuous_active	= 0;
 	wts->pipeline_activity_cnt = 0;
 	atomic_set(&wts->event_windows, 0);
 	/* valid lib count is from 0 to 126, initialize 'lib_app_state' to 127 */
@@ -3029,6 +3072,7 @@ static void init_new_task_load(struct task_struct *p)
 
 	walt_flag_set(p, WALT_INIT_BIT, 1);
 	walt_flag_set(p, WALT_TRAILBLAZER_BIT, 0);
+	walt_flag_set(p, WALT_GIANT_BIT, 0);
 }
 
 int remove_heavy(struct walt_task_struct *wts);
@@ -3864,16 +3908,80 @@ static int create_default_coloc_group(void)
 	return 0;
 }
 
+#ifdef UNMET_ACK_DEPENDENCY
+static void android_rvh_cpu_cgroup_free(void *unused, struct cgroup_subsys_state *css)
+{
+	struct cgroup *cur_cg = css->cgroup;
+
+	/*
+	 * We are only tracking whether /dev/cpuctl/apps or
+	 * /dev/cpuctl/apps/top-app cgroups are freed
+	 */
+	if (!strcmp(cur_cg->kn->name, "apps") && (cur_cg->level == 1))
+		apps_cgroup = NULL;
+	else if (!strcmp(cur_cg->kn->name, "top-app") && (cur_cg->level == 2))
+		apps_topapp_cgroup = NULL;
+}
+#endif
+
+static __always_inline bool is_top_app_cgroup_descendant(struct cgroup *cgroup)
+{
+	if (apps_topapp_cgroup &&
+			cgroup_is_descendant(cgroup, apps_topapp_cgroup) &&
+			(strcmp(cgroup->kn->name, "normal") == 0))
+		return true;
+
+	if (apps_topapp_cgroup &&
+			cgroup_is_descendant(cgroup, apps_topapp_cgroup) &&
+			(strcmp(cgroup->kn->name, "latency-sensitive") == 0))
+		return true;
+
+	return false;
+}
+
 static void walt_update_tg_pointer(struct cgroup_subsys_state *css)
 {
-	if (!strcmp(css->cgroup->kn->name, "top-app"))
+	struct cgroup *cur_cg = css->cgroup;
+
+	if (!strcmp(cur_cg->kn->name, "apps") && (cur_cg->level == 1)) {
+		apps_cgroup = cur_cg;
+
+	} else if (!strcmp(cur_cg->kn->name, "top-app")) {
+
+		if (cur_cg->level == 1) {
+			/*
+			 * 'top-app' cgroup that is created at the root level is
+			 * considered as top-app group. Example: /dev/cpuctl/top-app
+			 */
+			walt_init_topapp_tg(css_tg(css));
+
+		} else if ((cur_cg->level == 2) && apps_cgroup &&
+				cgroup_is_descendant(cur_cg, apps_cgroup)) {
+			/*
+			 * 'top-app' cgroup that is created in 'apps' cgroup is
+			 * considered as top-app group. Example: /dev/cpuctl/apps/top-app
+			 */
+			apps_topapp_cgroup = cur_cg;
+			walt_init_topapp_tg(css_tg(css));
+
+		} else {
+			/*
+			 * Any other 'top-app' cgroup will not be considered as top-app group
+			 */
+			walt_init_tg(css_tg(css));
+		}
+	} else if (apps_cgroup && is_top_app_cgroup_descendant(cur_cg)) {
 		walt_init_topapp_tg(css_tg(css));
-	else if (!strcmp(css->cgroup->kn->name, "foreground"))
+
+	} else if (!strcmp(cur_cg->kn->name, "foreground")) {
 		walt_init_foreground_tg(css_tg(css));
-	else if (!strcmp(css->cgroup->kn->name, "background"))
+
+	} else if (!strcmp(css->cgroup->kn->name, "background")) {
 		walt_init_background_tg(css_tg(css));
-	else
+
+	} else {
 		walt_init_tg(css_tg(css));
+	}
 }
 
 void walt_kick_cpu(int cpu)
@@ -4183,6 +4291,9 @@ static void walt_update_irqload(struct rq *rq)
 	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
 	u64 last_irq_window = READ_ONCE(wrq->last_irq_window);
 
+	if (walt_quiet_state)
+		return;
+
 	if (wrq->window_start > last_irq_window)
 		nr_windows = div64_u64(wrq->window_start - last_irq_window,
 				       sched_ravg_window);
@@ -4207,6 +4318,7 @@ static void walt_update_irqload(struct rq *rq)
 		wrq->high_irqload = false;
 }
 
+u64 walt_rotation_stop_hyst_start_ts;
 /**
  * __walt_irq_work_locked() - common function to process work
  * @is_migration: if true, performing migration work, else rollover
@@ -4349,15 +4461,20 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 	 * not rolled over properly as mark_start > window_start.
 	 */
 	if (!is_migration) {
+		u64 temp_sched_ravg_window;
 		spin_lock_irqsave(&sched_ravg_window_lock, flags);
+		if (plenty_giant_tasks || walt_rotation_stop_hyst_start_ts)
+			temp_sched_ravg_window = mult_frac(2, NSEC_PER_SEC, HZ);
+		else
+			temp_sched_ravg_window = new_sched_ravg_window;
 		wrq = &per_cpu(walt_rq, cpu_of(this_rq()));
 		if ((sched_ravg_window != new_sched_ravg_window) &&
 		    (wc < wrq->window_start + new_sched_ravg_window)) {
 			sched_ravg_window_change_time = walt_sched_clock();
 			trace_sched_ravg_window_change(sched_ravg_window,
-					new_sched_ravg_window,
+					temp_sched_ravg_window,
 					sched_ravg_window_change_time);
-			sched_ravg_window = new_sched_ravg_window;
+			sched_ravg_window = temp_sched_ravg_window;
 			walt_tunables_fixup();
 		}
 		spin_unlock_irqrestore(&sched_ravg_window_lock, flags);
@@ -4681,28 +4798,61 @@ static void walt_irq_work(struct irq_work *irq_work)
 	}
 }
 
-void walt_rotation_checkpoint(int nr_big)
+#define HIGH_PERF_CAP_HYST_SEC 10 /*10 seconds of suppression */
+void walt_rotation_checkpoint(u64 window_start, int nr_giant)
 {
 	int i;
-	bool prev = walt_rotation_enabled;
+	static u64 high_perf_state_hyst_start_ts;
+	bool prev = plenty_giant_tasks;
+
+	if (walt_quiet_state)
+		return;
 
 	if (!hmp_capable())
 		return;
 
-	if (!sysctl_sched_walt_rotate_big_tasks || sched_boost_type != NO_BOOST) {
+	plenty_giant_tasks = nr_giant >= num_possible_cpus();
+
+	if (!sysctl_sched_walt_rotate_big_tasks || sched_boost_type != NO_BOOST)
 		walt_rotation_enabled = 0;
-		return;
+	else
+		walt_rotation_enabled = plenty_giant_tasks;
+
+	if (plenty_giant_tasks && !prev) {
+		walt_rotation_stop_hyst_start_ts = 0;
+	} else if (!plenty_giant_tasks && prev) {
+		walt_rotation_stop_hyst_start_ts = window_start;
+	} else {
+		if (walt_rotation_stop_hyst_start_ts &&
+				(window_start - walt_rotation_stop_hyst_start_ts >=
+					HIGH_PERF_CAP_HYST_SEC * (u64)NSEC_PER_SEC))
+			walt_rotation_stop_hyst_start_ts = 0;
 	}
 
-	walt_rotation_enabled = nr_big >= num_possible_cpus();
-
-	for (i = 0; i < num_sched_clusters; i++) {
-		if (walt_rotation_enabled && !prev)
-			freq_cap[HIGH_PERF_CAP][i] = high_perf_cluster_freq_cap[i];
-		else if (!walt_rotation_enabled && prev)
+	if (sched_boost_type != NO_BOOST) {
+		for (i = 0; i < num_sched_clusters; i++)
 			freq_cap[HIGH_PERF_CAP][i] = FREQ_QOS_MAX_DEFAULT_VALUE;
+		high_perf_state_hyst_start_ts = 0;
+		goto adjust_smart_freq_capacities;
 	}
 
+	if (plenty_giant_tasks && !prev) {
+		for (i = 0; i < num_sched_clusters; i++)
+			freq_cap[HIGH_PERF_CAP][i] = high_perf_cluster_freq_cap[i];
+		high_perf_state_hyst_start_ts = 0;
+	} else if (!plenty_giant_tasks && prev) {
+		high_perf_state_hyst_start_ts = window_start;
+	} else {
+		if (high_perf_state_hyst_start_ts &&
+				(window_start - high_perf_state_hyst_start_ts
+					>= HIGH_PERF_CAP_HYST_SEC * (u64)NSEC_PER_SEC)) {
+			for (i = 0; i < num_sched_clusters; i++)
+				freq_cap[HIGH_PERF_CAP][i] = FREQ_QOS_MAX_DEFAULT_VALUE;
+			high_perf_state_hyst_start_ts = 0;
+		}
+	}
+
+adjust_smart_freq_capacities:
 	update_smart_freq_capacities();
 }
 
@@ -4799,6 +4949,7 @@ static void walt_sched_init_rq(struct rq *rq)
 	wrq->window_start = 0;
 	wrq->walt_stats.nr_big_tasks = 0;
 	wrq->walt_stats.nr_trailblazer_tasks = 0;
+	wrq->walt_stats.nr_giant_tasks = 0;
 	wrq->walt_flags = 0;
 	wrq->avg_irqload = 0;
 	wrq->prev_irq_time = 0;
@@ -4942,9 +5093,6 @@ static void android_rvh_account_irq(void *unused, struct task_struct *curr, int 
 	struct rq *rq;
 	unsigned long flags;
 	struct walt_rq *wrq;
-
-	if (task_on_scx(curr))
-		return;
 
 	if (unlikely(walt_disabled))
 		return;
@@ -5689,7 +5837,6 @@ cpumask_t walt_get_halted_cpus(void)
 }
 EXPORT_SYMBOL_GPL(walt_get_halted_cpus);
 
-#ifdef UNMET_ACK_DEPENDENCY
 static void android_vh_freq_qos_add_request(void *unused, struct freq_constraints *qos,
 		struct freq_qos_request *req, enum freq_qos_req_type type, int value, int ret)
 {
@@ -5715,6 +5862,19 @@ static void android_vh_freq_qos_remove_request(void *unused, struct freq_qos_req
 
 	trace_freq_qos_request("remove", __builtin_return_address(2), req->type, -1);
 }
+
+#ifdef UNMET_ACK_DEPENDENCY
+static void android_vh_scx_ops_enable_state(void *unused, int state)
+{
+	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(this_rq()));
+
+	if (state == 1) {//SCX_OPS_ENABLED
+		walt_quiet_state = true;
+		core_ctl_check(wrq->window_start, WALT_NR_CPUS);
+	} else if (state == 2) {//SCX_OPS_DISABLING
+		walt_quiet_state = false;
+	}
+}
 #endif
 
 static void register_walt_hooks(void)
@@ -5735,6 +5895,9 @@ static void register_walt_hooks(void)
 	register_trace_android_vh_scheduler_tick(android_vh_scheduler_tick, NULL);
 	register_trace_android_rvh_schedule(android_rvh_schedule, NULL);
 	register_trace_android_rvh_cpu_cgroup_attach(android_rvh_cpu_cgroup_attach, NULL);
+#ifdef UNMET_ACK_DEPENDENCY
+	register_trace_android_vh_cpu_cgroup_css_free(android_rvh_cpu_cgroup_free, NULL);
+#endif
 	register_trace_android_rvh_cpu_cgroup_online(android_rvh_cpu_cgroup_online, NULL);
 	register_trace_android_rvh_sched_fork_init(android_rvh_sched_fork_init, NULL);
 	register_trace_android_rvh_ttwu_cond(android_rvh_ttwu_cond, NULL);
@@ -5744,15 +5907,17 @@ static void register_walt_hooks(void)
 	register_trace_android_rvh_do_sched_yield(walt_do_sched_yield, NULL);
 	register_trace_android_rvh_update_thermal_stats(android_rvh_update_thermal_stats, NULL);
 	register_trace_android_vh_dup_task_struct(android_vh_dup_task_struct, NULL);
-#ifdef UNMET_ACK_DEPENDENCY
 	register_trace_android_vh_freq_qos_add_request(android_vh_freq_qos_add_request, NULL);
 	register_trace_android_vh_freq_qos_update_request(android_vh_freq_qos_update_request, NULL);
 	register_trace_android_vh_freq_qos_remove_request(android_vh_freq_qos_remove_request, NULL);
+#ifdef UNMET_ACK_DEPENDENCY
+	register_trace_android_vh_scx_ops_enable_state(android_vh_scx_ops_enable_state, NULL);
 #endif
 }
 
 atomic64_t walt_irq_work_lastq_ws;
 bool walt_disabled = true;
+bool walt_quiet_state;
 
 static int walt_init_stop_handler(void *data)
 {
