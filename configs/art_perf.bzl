@@ -333,4 +333,9 @@ art_perf_config = {
     "CONFIG_VIRT_DRIVERS": "y",
     "CONFIG_VMGENID": "y",
     "CONFIG_QCOM_VM_DMESG_DUMPER": "m",
+    "CONFIG_ZRAM": "m",
+    "CONFIG_ZRAM_BACKEND_ZSTD": "n",
+    "CONFIG_ZRAM_MULTI_COMP": "n",
+    "CONFIG_ZRAM_WRITEBACK": "n",
+    "CONFIG_ZSMALLOC": "m",
 }
