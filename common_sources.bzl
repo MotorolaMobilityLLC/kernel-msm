@@ -102,6 +102,7 @@ COPY_FILES = [
     #zram.ko files end
     #zsmalloc.ko file begin
     "mm/zsmalloc.c",
+    "include/linux/zsmalloc.h",
     "mm/zpdesc.h",
     #zsmalloc.ko files end
 ]
@@ -133,6 +134,26 @@ def define_common_upstream_files():
         ],
         outs = ["drivers/net/virtio_net_fixed.c"],
         cmd = "patch --follow-symlinks -o $@ -i $(execpath :drivers/net/virtio_net_fix.diff) $(execpath //common:drivers/net/virtio_net.c)",
+    )
+
+    native.genrule(
+        name = "patched-drivers/block/zram/zram_drv.c",
+        srcs = [
+            "//common:drivers/block/zram/zram_drv.c",
+            ":drivers/block/zram/zram_drv.diff",
+        ],
+        outs = ["drivers/block/zram/zram_drv_qti.c"],
+        cmd = "patch --follow-symlinks -o $@ -i $(execpath :drivers/block/zram/zram_drv.diff) $(execpath //common:drivers/block/zram/zram_drv.c)",
+    )
+
+    native.genrule(
+        name = "patched-drivers/block/zram/zram_drv.h",
+        srcs = [
+            "//common:drivers/block/zram/zram_drv.h",
+            ":drivers/block/zram/zram_drv_header.diff",
+        ],
+        outs = ["drivers/block/zram/zram_drv_qti.h"],
+        cmd = "patch --follow-symlinks -o $@ -i $(execpath :drivers/block/zram/zram_drv_header.diff) $(execpath //common:drivers/block/zram/zram_drv.h)",
     )
 
 def _unpack_archive_impl(ctx):

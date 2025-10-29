@@ -1,0 +1,12 @@
+diff --git a/drivers/block/zram/zram_drv.h b/drivers/block/zram/zram_drv.h
+index 6cee93f9c0d0..59b0465d783c 100644
+--- a/drivers/block/zram/zram_drv.h
++++ b/drivers/block/zram/zram_drv.h
+@@ -125,6 +125,7 @@ struct zram {
+ 	 * zram is claimed so open request will be failed
+ 	 */
+ 	bool claim; /* Protected by disk->open_mutex */
++	bool qpace; /* Indicate if zram device is using qpace HW engine */
+ #ifdef CONFIG_ZRAM_WRITEBACK
+ 	struct file *backing_dev;
+ 	spinlock_t wb_limit_lock;
