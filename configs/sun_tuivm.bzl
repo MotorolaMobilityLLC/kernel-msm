@@ -56,6 +56,7 @@ sun_tuivm_config = {
     "CONFIG_QCOM_SI_CORE_WQ": "y",
     "CONFIG_QCOM_TLMM_VM_IRQCHIP": "m",
     "CONFIG_QCOM_TZMEM": "m",
+    "CONFIG_QCOM_TZMEM_MODE_SHMBRIDGE": "y",
     "CONFIG_QCOM_VM_ALIVE_LOG_DUMPER": "y",
     "CONFIG_QCOM_VM_DMESG_DUMPER": "m",
     "CONFIG_QCOM_WDT_CORE": "m",
