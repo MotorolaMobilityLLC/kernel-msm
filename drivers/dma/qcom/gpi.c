@@ -64,6 +64,45 @@
 #define TRE_I2C_GO_ADDR		GENMASK(14, 8)
 #define TRE_I2C_GO_STRETCH	BIT(26)
 
+/* I3C Config0 WD0 */
+#define TRE_I3C_C0_I2C_TLOW		GENMASK(7, 0)
+#define TRE_I3C_C0_I2C_THIGH		GENMASK(15, 8)
+#define TRE_I3C_C0_I2C_TCYCL		GENMASK(23, 16)
+#define TRE_I3C_C0_TX_PACK		BIT(24)
+#define TRE_I3C_C0_RX_PACK		BIT(25)
+#define TRE_I3C_C0_I2C_SPEED_SCALE	GENMASK(28, 27)
+
+/* I3C Config0 WD1 */
+#define TRE_I3C_C0_I3C_THIGH	GENMASK(7, 0)
+#define TRE_I3C_C0_I3C_TCYCL	GENMASK(15, 8)
+#define TRE_I3C_C0_INTER_DELAY	GENMASK(31, 16)
+
+/* I3C Config0 WD2 */
+#define TRE_I3C_C0_CLK_DIV	GENMASK(7, 0)
+#define TRE_I3C_C0_DFS_IDX	GENMASK(19, 16)
+
+/* I3C GO WD0 */
+#define TRE_I3C_GO_CMD          GENMASK(4, 0)
+#define TRE_I3C_GO_SLAVE_ADDR	GENMASK(14, 8)
+#define TRE_I3C_GO_CCC_HDR		GENMASK(23, 16)
+
+#define TRE_I3C_GO_DELAY_BEFORE			BIT(24)
+#define TRE_I3C_GO_TSTAMP_BEFORE		BIT(25)
+#define TRE_I3C_GO_STRETCH				BIT(26)
+#define TRE_I3C_GO_TSTAMP_AFTER			BIT(27)
+#define TRE_I3C_GO_DELAY_AFTER			BIT(28)
+#define TRE_I3C_GO_IGNORE_FAILURE		BIT(29)
+#define TRE_I3C_GO_RX_FINISH_ACK		BIT(30)
+#define TRE_I3C_GO_BYPASS_SLAVE_ADDR	BIT(31)
+
+/* I3C GO WD1 */
+#define TRE_I3C_GO_USE_7E		BIT(0)
+#define TRE_I3C_GO_NACK_IBI		BIT(1)
+#define TRE_I3C_GO_CONT_MODE	BIT(2)
+
+/* I3C GO WD2 */
+#define TRE_I3C_GO_RX_LEN		GENMASK(23, 0)
+
 /* DMA TRE */
 #define TRE_DMA_LEN		GENMASK(23, 0)
 #define TRE_DMA_IMMEDIATE_LEN	GENMASK(3, 0)
@@ -1630,6 +1669,99 @@ gpi_peripheral_config(struct dma_chan *chan, struct dma_slave_config *config)
 	return 0;
 }
 
+static int gpi_create_i3c_tre(struct gchan *chan, struct gpi_desc *desc,
+			      struct scatterlist *sgl, enum dma_transfer_direction direction)
+{
+	struct gpi_i3c_config *i3c = chan->config;
+	struct device *dev = chan->gpii->gpi_dev->dev;
+	unsigned int tre_idx = 0;
+	dma_addr_t address;
+	struct gpi_tre *tre;
+	unsigned int i;
+
+	/* CONFIG TRE */
+	if (i3c->set_config_tre) {
+		tre = &desc->tre[tre_idx];
+		tre_idx++;
+		tre->dword[0] = u32_encode_bits(i3c->i2c_t_low_cnt, TRE_I3C_C0_I2C_TLOW);
+		tre->dword[0] |= u32_encode_bits(i3c->i2c_t_high_cnt, TRE_I3C_C0_I2C_THIGH);
+		tre->dword[0] |= u32_encode_bits(i3c->i2c_t_cycle_cnt, TRE_I3C_C0_I2C_TCYCL);
+		tre->dword[0] |= u32_encode_bits(i3c->pack_enable, TRE_I3C_C0_TX_PACK);
+		tre->dword[0] |= u32_encode_bits(i3c->pack_enable, TRE_I3C_C0_RX_PACK);
+		tre->dword[0] |= u32_encode_bits(i3c->i2c_speed_scale, TRE_I3C_C0_I2C_SPEED_SCALE);
+
+		tre->dword[1] = u32_encode_bits(i3c->i3c_t_high_cnt, TRE_I3C_C0_I3C_THIGH);
+		tre->dword[1] |= u32_encode_bits(i3c->i3c_t_cycle_cnt, TRE_I3C_C0_I3C_TCYCL);
+		tre->dword[1] |= u32_encode_bits(i3c->i3c_t_inter_xfer_delay,
+						TRE_I3C_C0_INTER_DELAY);
+
+		tre->dword[2] = u32_encode_bits(i3c->clk_div, TRE_I3C_C0_CLK_DIV);
+		tre->dword[2] |= u32_encode_bits(i3c->clk_dfs, TRE_I3C_C0_DFS_IDX);
+
+		tre->dword[3] = u32_encode_bits(TRE_TYPE_CONFIG0, TRE_FLAGS_TYPE);
+		tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_CHAIN);
+	}
+
+	/* GO TRE */
+	if (i3c->set_go_tre) {
+		tre = &desc->tre[tre_idx];
+		tre_idx++;
+		tre->dword[0] = u32_encode_bits(i3c->op, TRE_I3C_GO_CMD);
+		tre->dword[0] |= u32_encode_bits(i3c->addr_slave, TRE_I3C_GO_SLAVE_ADDR);
+		tre->dword[0] |= u32_encode_bits(i3c->ccc_hdr, TRE_I3C_GO_CCC_HDR);
+		tre->dword[0] |= u32_encode_bits(i3c->pre_xfer_delay, TRE_I3C_GO_DELAY_BEFORE);
+		tre->dword[0] |= u32_encode_bits(i3c->post_xfer_delay, TRE_I3C_GO_DELAY_AFTER);
+		tre->dword[0] |= u32_encode_bits(i3c->stop_stretch, TRE_I3C_GO_STRETCH);
+		tre->dword[0] |= u32_encode_bits(i3c->pre_xfer_timestamp, TRE_I3C_GO_TSTAMP_BEFORE);
+		tre->dword[0] |= u32_encode_bits(i3c->post_xfer_timestamp, TRE_I3C_GO_TSTAMP_AFTER);
+		tre->dword[0] |= u32_encode_bits(i3c->i2c_ignore_fail_nack,
+						TRE_I3C_GO_IGNORE_FAILURE);
+		tre->dword[0] |= u32_encode_bits(i3c->i2c_rx_finish_ack,
+						TRE_I3C_GO_RX_FINISH_ACK);
+		tre->dword[0] |= u32_encode_bits(i3c->i2c_bypass_addr_phase,
+						TRE_I3C_GO_BYPASS_SLAVE_ADDR);
+
+		tre->dword[1] = u32_encode_bits(i3c->use_7e, TRE_I3C_GO_USE_7E);
+		tre->dword[1] |= u32_encode_bits(i3c->i3c_nack_ibi, TRE_I3C_GO_NACK_IBI);
+		tre->dword[1] |= u32_encode_bits(i3c->i3c_cont_mode, TRE_I3C_GO_CONT_MODE);
+
+		tre->dword[2] = u32_encode_bits(i3c->len, TRE_I3C_GO_RX_LEN);
+
+		tre->dword[3] = u32_encode_bits(TRE_TYPE_GO, TRE_FLAGS_TYPE);
+
+		tre->dword[3] |= u32_encode_bits(i3c->link_rx, TRE_FLAGS_LINK);
+		tre->dword[3] |= u32_encode_bits(i3c->ieob, TRE_FLAGS_IEOB);
+		tre->dword[3] |= u32_encode_bits(i3c->chain_bit, TRE_FLAGS_CHAIN);
+		tre->dword[3] |= u32_encode_bits(i3c->ieot, TRE_FLAGS_IEOT);
+	}
+
+	/* DMA TRE */
+	if (i3c->set_dma_tre) {
+		tre = &desc->tre[tre_idx];
+		tre_idx++;
+		address = sg_dma_address(sgl);
+
+		tre->dword[0] = lower_32_bits(address);
+		tre->dword[1] = upper_32_bits(address);
+		tre->dword[2] = u32_encode_bits(sg_dma_len(sgl), TRE_DMA_LEN);
+		tre->dword[3] = u32_encode_bits(TRE_TYPE_DMA, TRE_FLAGS_TYPE);
+		tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_IEOT);
+
+		/* Ensure CHAIN bit is cleared for last TRE */
+		tre->dword[3] &= ~u32_encode_bits(1, TRE_FLAGS_CHAIN);
+
+		if (!(i3c->dma_flags & DMA_PREP_INTERRUPT))
+			tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_BEI);
+	}
+
+	for (i = 0; i < tre_idx; i++)
+		dev_dbg(dev, "TRE:i3c %d dword[0]:0x%x dword[1]:0%x dword[2]:0x%x dword[3]:0x%x\n",
+			i, desc->tre[i].dword[0], desc->tre[i].dword[1],
+			desc->tre[i].dword[2], desc->tre[i].dword[3]);
+
+	return tre_idx;
+}
+
 static int gpi_create_i2c_tre(struct gchan *chan, struct gpi_desc *desc,
 			      struct scatterlist *sgl, enum dma_transfer_direction direction)
 {
@@ -1851,6 +1983,8 @@ gpi_prep_slave_sg(struct dma_chan *chan, struct scatterlist *sgl,
 		i = gpi_create_spi_tre(gchan, gpi_desc, sgl, direction);
 	} else if (gchan->protocol == QCOM_GPI_I2C) {
 		i = gpi_create_i2c_tre(gchan, gpi_desc, sgl, direction);
+	} else if (gchan->protocol == 4) { //QCOM_GPI_I3C
+		i = gpi_create_i3c_tre(gchan, gpi_desc, sgl, direction);
 	} else {
 		dev_err(dev, "invalid peripheral: %d\n", gchan->protocol);
 		kfree(gpi_desc);
