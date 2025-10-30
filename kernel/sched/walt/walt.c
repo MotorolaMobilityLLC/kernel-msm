@@ -5756,8 +5756,6 @@ static void android_rvh_schedule(void *unused, struct task_struct *prev,
 
 		if (!task_on_scx(next))
 			walt_update_task_ravg(next, rq, PICK_NEXT_TASK, wallclock, 0);
-	} else {
-		walt_update_task_ravg(prev, rq, TASK_UPDATE, wallclock, 0);
 	}
 	update_instruction_data(SCHEDULE);
 }
