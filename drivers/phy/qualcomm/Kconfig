@@ -131,3 +131,26 @@ config PHY_QCOM_QMP_COMBO
 	  with USB3 and DisplayPort controllers on Qualcomm chips. This is
 	  required for the USB controller to communicate with the USB host
 	  in Super-Speed mode.
+
+config PHY_QCOM_USB2_EMU
+	tristate "Qualcomm USB2 Emulation PHY Driver"
+	depends on OF && (ARCH_QCOM || COMPILE_TEST)
+	select GENERIC_PHY
+	help
+	  Enable support for USB2 PHY on Qualcomm emulation platforms.
+	  This driver provides PHY support for RUMI and other emulation
+	  environments where real PHY hardware is not available.
+	  This is required for USB functionality in pre-silicon validation
+	  and software development environments.
+
+config PHY_QCOM_GENERIC
+	tristate "Qualcomm Generic PHY Driver"
+	depends on OF && (ARCH_QCOM || COMPILE_TEST)
+	select GENERIC_PHY
+	help
+	  Enable support for generic PHY on Qualcomm platforms.
+	  This driver provides a generic "NOP" PHY implementation for
+	  autonomous PHYs that require minimal control. It supports
+	  basic power management, clock control, GPIO reset, and
+	  VBUS detection. The driver can be used with USB, PCIe,
+	  SATA, or other PHY consumers that need simple PHY control.

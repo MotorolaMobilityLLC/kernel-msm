@@ -205,4 +205,6 @@ art_perf_config = {
     "CONFIG_USB_F_GSI": "m",
     "CONFIG_USB_F_QDSS": "m",
     "CONFIG_USB_QCOM_EMU_PHY": "m",
+    "CONFIG_PHY_QCOM_GENERIC": "m",
+    "CONFIG_PHY_QCOM_USB2_EMU": "m",
 }
