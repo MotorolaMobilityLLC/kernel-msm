@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include "drivers/firmware/arm_scmi/common.h"
 #include <linux/qcom_scmi_vendor.h>
 
 #define	EXTENDED_MSG_ID			0
-#define	SCMI_MAX_TX_RX_SIZE		128
+#define	SCMI_MAX_TX_RX_SIZE		104
 #define	PROTOCOL_PAYLOAD_SIZE		16
 #define	SET_PARAM			0x10
 #define	GET_PARAM			0x11
