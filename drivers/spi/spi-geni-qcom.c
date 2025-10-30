@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0
 // Copyright (c) 2017-2018, The Linux foundation. All rights reserved.
+// Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
 
 #include <linux/clk.h>
-#include <linux/dmaengine.h>
 #include <linux/dma-mapping.h>
 #include <linux/dma/qcom-gpi-dma.h>
+#include <linux/dmaengine.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/log2.h>
@@ -13,9 +14,14 @@
 #include <linux/pm_opp.h>
 #include <linux/pm_runtime.h>
 #include <linux/property.h>
+#include <linux/qcom-geni-se-common.h>
 #include <linux/soc/qcom/geni-se.h>
 #include <linux/spi/spi.h>
 #include <linux/spinlock.h>
+
+#define CREATE_TRACE_POINTS
+#include <trace/events/qup_spi_trace.h>
+#include <linux/qcom-geni-se-trace.h>
 
 /* SPI SE specific registers and respective register fields */
 #define SE_SPI_CPHA		0x224
@@ -75,6 +81,20 @@
 #define GSI_CPHA		BIT(4)
 #define GSI_CPOL		BIT(5)
 
+#define SPI_LOG(log_fn, level, dev, fmt, ...) \
+	do { \
+		typeof(dev) _dev = (dev); \
+		if ((level) <= log_level) \
+			geni_trace_log(_dev, "spi", fmt, ##__VA_ARGS__); \
+		if ((level) <= LOG_LVL_INFO) \
+			log_fn(_dev, fmt, ##__VA_ARGS__); \
+	} while (0)
+
+#define SPI_ERR_LOG(level, dev, fmt, ...) SPI_LOG(dev_err, level, dev, fmt, ##__VA_ARGS__)
+#define SPI_DBG_LOG(level, dev, fmt, ...) SPI_LOG(dev_dbg, level, dev, fmt, ##__VA_ARGS__)
+#define SPI_INFO_LOG(level, dev, fmt, ...) SPI_LOG(dev_info, level, dev, fmt, ##__VA_ARGS__)
+#define SPI_WARN_LOG(level, dev, fmt, ...) SPI_LOG(dev_warn, level, dev, fmt, ##__VA_ARGS__)
+
 struct spi_geni_master {
 	struct geni_se se;
 	struct device *dev;
@@ -103,6 +123,28 @@ struct spi_geni_master {
 	int cur_xfer_mode;
 };
 
+static int log_level = -1; /* Default: disable geni_trace_log unless set */
+
+static ssize_t spi_log_level_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	return snprintf(buf, PAGE_SIZE, "%d\n", log_level);
+}
+
+static ssize_t spi_log_level_store(struct device *dev,
+				   struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	int val;
+	/* LOG_LVL_ERROR is 0, LOG_LVL_MAX is 5 (for VERBOSE) */
+	if (kstrtoint(buf, 10, &val) != 0 || val < LOG_LVL_ERROR || val >= LOG_LVL_MAX)
+		return -EINVAL;
+
+	log_level = val;
+	return count;
+}
+static DEVICE_ATTR_RW(spi_log_level);
+
 static void spi_slv_setup(struct spi_geni_master *mas)
 {
 	struct geni_se *se = &mas->se;
@@ -110,7 +152,7 @@ static void spi_slv_setup(struct spi_geni_master *mas)
 	writel(SPI_SLAVE_EN, se->base + SE_SPI_SLAVE_EN);
 	writel(GENI_IO_MUX_0_EN, se->base + GENI_OUTPUT_CTRL);
 	writel(START_TRIGGER, se->base + SE_GENI_CFG_SEQ_START);
-	dev_dbg(mas->dev, "spi slave setup done\n");
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "spi slave setup done\n");
 }
 
 static int get_spi_clk_cfg(unsigned int speed_hz,
@@ -126,19 +168,19 @@ static int get_spi_clk_cfg(unsigned int speed_hz,
 				speed_hz * mas->oversampling,
 				clk_idx, &sclk_freq, false);
 	if (ret) {
-		dev_err(mas->dev, "Failed(%d) to find src clk for %dHz\n",
-							ret, speed_hz);
+		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Failed(%d) to find src clk for %dHz\n",
+			    ret, speed_hz);
 		return ret;
 	}
 
 	*clk_div = DIV_ROUND_UP(sclk_freq, mas->oversampling * speed_hz);
 	actual_hz = sclk_freq / (mas->oversampling * *clk_div);
 
-	dev_dbg(mas->dev, "req %u=>%u sclk %lu, idx %d, div %d\n", speed_hz,
-				actual_hz, sclk_freq, *clk_idx, *clk_div);
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "req %u=>%u sclk %lu, idx %d, div %d\n", speed_hz,
+		    actual_hz, sclk_freq, *clk_idx, *clk_div);
 	ret = dev_pm_opp_set_rate(mas->dev, sclk_freq);
 	if (ret)
-		dev_err(mas->dev, "dev_pm_opp_set_rate failed %d\n", ret);
+		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "dev_pm_opp_set_rate failed %d\n", ret);
 	else
 		mas->cur_sclk_hz = sclk_freq;
 
@@ -184,7 +226,7 @@ static void handle_se_timeout(struct spi_controller *spi,
 
 	time_left = wait_for_completion_timeout(&mas->abort_done, HZ);
 	if (!time_left) {
-		dev_err(mas->dev, "Failed to cancel/abort m_cmd\n");
+		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Failed to cancel/abort m_cmd\n");
 
 		/*
 		 * No need for a lock since SPI core has a lock and we never
@@ -203,7 +245,8 @@ reset_if_dma:
 				spin_unlock_irq(&mas->lock);
 				time_left = wait_for_completion_timeout(&mas->tx_reset_done, HZ);
 				if (!time_left)
-					dev_err(mas->dev, "DMA TX RESET failed\n");
+					SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev,
+						    "DMA TX RESET failed\n");
 			}
 			if (xfer->rx_buf) {
 				spin_lock_irq(&mas->lock);
@@ -212,7 +255,8 @@ reset_if_dma:
 				spin_unlock_irq(&mas->lock);
 				time_left = wait_for_completion_timeout(&mas->rx_reset_done, HZ);
 				if (!time_left)
-					dev_err(mas->dev, "DMA RX RESET failed\n");
+					SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev,
+						    "DMA RX RESET failed\n");
 			}
 		} else {
 			/*
@@ -220,7 +264,8 @@ reset_if_dma:
 			 * for lock in this function because isr was holding the lock
 			 * and handling transfer completion at that time.
 			 */
-			dev_warn(mas->dev, "Cancel/Abort on completed SPI transfer\n");
+			SPI_WARN_LOG(LOG_LVL_WARN, mas->dev,
+				     "Cancel/Abort on completed SPI transfer\n");
 		}
 	}
 }
@@ -246,7 +291,8 @@ static void spi_geni_handle_err(struct spi_controller *spi, struct spi_message *
 		handle_gpi_timeout(spi, msg);
 		break;
 	default:
-		dev_err(mas->dev, "Abort on Mode:%d not supported", mas->cur_xfer_mode);
+		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev,
+			    "Abort on Mode:%d not supported", mas->cur_xfer_mode);
 	}
 }
 
@@ -270,8 +316,8 @@ static bool spi_geni_is_abort_still_pending(struct spi_geni_master *mas)
 	spin_unlock_irq(&mas->lock);
 
 	if (m_irq & m_irq_en) {
-		dev_err(mas->dev, "Interrupts pending after abort: %#010x\n",
-			m_irq & m_irq_en);
+		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Interrupts pending after abort: %#010x\n",
+			    m_irq & m_irq_en);
 		return true;
 	}
 
@@ -300,13 +346,13 @@ static void spi_geni_set_cs(struct spi_device *slv, bool set_flag)
 	pm_runtime_get_sync(mas->dev);
 
 	if (spi_geni_is_abort_still_pending(mas)) {
-		dev_err(mas->dev, "Can't set chip select\n");
+		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Can't set chip select\n");
 		goto exit;
 	}
 
 	spin_lock_irq(&mas->lock);
 	if (mas->cur_xfer) {
-		dev_err(mas->dev, "Can't set CS when prev xfer running\n");
+		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Can't set CS when prev xfer running\n");
 		spin_unlock_irq(&mas->lock);
 		goto exit;
 	}
@@ -325,7 +371,7 @@ static void spi_geni_set_cs(struct spi_device *slv, bool set_flag)
 
 	time_left = wait_for_completion_timeout(&mas->cs_done, HZ);
 	if (!time_left) {
-		dev_warn(mas->dev, "Timeout setting chip select\n");
+		SPI_WARN_LOG(LOG_LVL_WARN, mas->dev, "Timeout setting chip select\n");
 		handle_se_timeout(spi, NULL);
 	}
 
@@ -350,7 +396,7 @@ static void spi_setup_word_len(struct spi_geni_master *mas, u16 mode,
 	else
 		pack_words = 1;
 	geni_se_config_packing(&mas->se, bits_per_word, pack_words, msb_first,
-								true, true);
+			       true, true);
 	word_len = (bits_per_word - MIN_WORD_LEN) & WORD_LEN_MSK;
 	writel(word_len, se->base + SE_SPI_WORD_LEN);
 }
@@ -367,7 +413,7 @@ static int geni_spi_set_clock_and_bw(struct spi_geni_master *mas,
 
 	ret = get_spi_clk_cfg(clk_hz, mas, &idx, &div);
 	if (ret) {
-		dev_err(mas->dev, "Err setting clk to %lu: %d\n", clk_hz, ret);
+		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Err setting clk to %lu: %d\n", clk_hz, ret);
 		return ret;
 	}
 
@@ -438,16 +484,17 @@ spi_gsi_callback_result(void *cb, const struct dmaengine_result *result)
 
 	spi->cur_msg->status = -EIO;
 	if (result->result != DMA_TRANS_NOERROR) {
-		dev_err(&spi->dev, "DMA txn failed: %d\n", result->result);
+		SPI_ERR_LOG(LOG_LVL_ERROR, &spi->dev, "DMA txn failed: %d\n", result->result);
 		spi_finalize_current_transfer(spi);
 		return;
 	}
 
 	if (!result->residue) {
 		spi->cur_msg->status = 0;
-		dev_dbg(&spi->dev, "DMA txn completed\n");
+		SPI_DBG_LOG(LOG_LVL_DEBUG, &spi->dev, "DMA txn completed\n");
 	} else {
-		dev_err(&spi->dev, "DMA xfer has pending: %d\n", result->residue);
+		SPI_ERR_LOG(LOG_LVL_ERROR, &spi->dev,
+			    "DMA xfer has pending: %d\n", result->residue);
 	}
 
 	spi_finalize_current_transfer(spi);
@@ -498,7 +545,7 @@ static int setup_gsi_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas
 	ret = get_spi_clk_cfg(mas->cur_speed_hz, mas,
 			      &peripheral.clk_src, &peripheral.clk_div);
 	if (ret) {
-		dev_err(mas->dev, "Err in get_spi_clk_cfg() :%d\n", ret);
+		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Err in get_spi_clk_cfg() :%d\n", ret);
 		return ret;
 	}
 
@@ -512,7 +559,7 @@ static int setup_gsi_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas
 		rx_desc = dmaengine_prep_slave_sg(mas->rx, xfer->rx_sg.sgl, xfer->rx_sg.nents,
 						  DMA_DEV_TO_MEM, flags);
 		if (!rx_desc) {
-			dev_err(mas->dev, "Err setting up rx desc\n");
+			SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Err setting up rx desc\n");
 			return -EIO;
 		}
 	}
@@ -525,7 +572,7 @@ static int setup_gsi_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas
 	tx_desc = dmaengine_prep_slave_sg(mas->tx, xfer->tx_sg.sgl, xfer->tx_sg.nents,
 					  DMA_MEM_TO_DEV, flags);
 	if (!tx_desc) {
-		dev_err(mas->dev, "Err setting up tx desc\n");
+		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Err setting up tx desc\n");
 		return -EIO;
 	}
 
@@ -592,7 +639,7 @@ static int spi_geni_prepare_message(struct spi_controller *spi,
 			return -EBUSY;
 		ret = setup_fifo_params(spi_msg->spi, spi);
 		if (ret)
-			dev_err(mas->dev, "Couldn't select mode %d\n", ret);
+			SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Couldn't select mode %d\n", ret);
 		return ret;
 
 	case GENI_GPI_DMA:
@@ -600,7 +647,7 @@ static int spi_geni_prepare_message(struct spi_controller *spi,
 		return 0;
 	}
 
-	dev_err(mas->dev, "Mode not supported %d", mas->cur_xfer_mode);
+	SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Mode not supported %d", mas->cur_xfer_mode);
 	return -EINVAL;
 }
 
@@ -639,7 +686,7 @@ static int spi_geni_grab_gpi_chan(struct spi_geni_master *mas)
 
 	ret = devm_add_action_or_reset(mas->dev, spi_geni_release_dma_chan, mas);
 	if (ret) {
-		dev_err(mas->dev, "Unable to add action.\n");
+		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Unable to add action.\n");
 		return ret;
 	}
 
@@ -667,12 +714,12 @@ static int spi_geni_init(struct spi_geni_master *mas)
 
 	if (spi->target) {
 		if (proto != GENI_SE_SPI_SLAVE) {
-			dev_err(mas->dev, "Invalid proto %d\n", proto);
+			SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Invalid proto %d\n", proto);
 			goto out_pm;
 		}
 		spi_slv_setup(mas);
 	} else if (proto != GENI_SE_SPI) {
-		dev_err(mas->dev, "Invalid proto %d\n", proto);
+		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Invalid proto %d\n", proto);
 		goto out_pm;
 	}
 	mas->tx_fifo_depth = geni_se_get_tx_fifo_depth(se);
@@ -703,7 +750,7 @@ static int spi_geni_init(struct spi_geni_master *mas)
 		if (!ret) { /* success case */
 			mas->cur_xfer_mode = GENI_GPI_DMA;
 			geni_se_select_mode(se, GENI_GPI_DMA);
-			dev_dbg(mas->dev, "Using GPI DMA mode for SPI\n");
+			SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Using GPI DMA mode for SPI\n");
 			break;
 		} else if (ret == -EPROBE_DEFER) {
 			goto out_pm;
@@ -712,7 +759,8 @@ static int spi_geni_init(struct spi_geni_master *mas)
 		 * in case of failure to get gpi dma channel, we can still do the
 		 * FIFO mode, so fallthrough
 		 */
-		dev_warn(mas->dev, "FIFO mode disabled, but couldn't get DMA, fall back to FIFO mode\n");
+		SPI_WARN_LOG(LOG_LVL_WARN, mas->dev,
+			     "FIFO mode disabled, but couldn't get DMA, fall back to FIFO mode\n");
 		fallthrough;
 
 	case 0:
@@ -892,7 +940,7 @@ static int setup_se_xfer(struct spi_transfer *xfer,
 		mas->cur_xfer_mode = GENI_SE_FIFO;
 	else if (xfer->tx_sg.nents > 1 || xfer->rx_sg.nents > 1) {
 		dev_warn_once(mas->dev, "Doing FIFO, cannot handle tx_nents-%d, rx_nents-%d\n",
-			xfer->tx_sg.nents, xfer->rx_sg.nents);
+			      xfer->tx_sg.nents, xfer->rx_sg.nents);
 		mas->cur_xfer_mode = GENI_SE_FIFO;
 	} else
 		mas->cur_xfer_mode = GENI_SE_DMA;
@@ -908,10 +956,10 @@ static int setup_se_xfer(struct spi_transfer *xfer,
 	if (mas->cur_xfer_mode == GENI_SE_DMA) {
 		if (m_cmd & SPI_RX_ONLY)
 			geni_se_rx_init_dma(se, sg_dma_address(xfer->rx_sg.sgl),
-				sg_dma_len(xfer->rx_sg.sgl));
+					    sg_dma_len(xfer->rx_sg.sgl));
 		if (m_cmd & SPI_TX_ONLY)
 			geni_se_tx_init_dma(se, sg_dma_address(xfer->tx_sg.sgl),
-				sg_dma_len(xfer->tx_sg.sgl));
+					    sg_dma_len(xfer->tx_sg.sgl));
 	} else if (m_cmd & SPI_TX_ONLY) {
 		if (geni_spi_handle_tx(mas))
 			writel(mas->tx_wm, se->base + SE_GENI_TX_WATERMARK_REG);
@@ -959,7 +1007,7 @@ static irqreturn_t geni_spi_isr(int irq, void *data)
 	if (m_irq & (M_CMD_OVERRUN_EN | M_ILLEGAL_CMD_EN | M_CMD_FAILURE_EN |
 		     M_RX_FIFO_RD_ERR_EN | M_RX_FIFO_WR_ERR_EN |
 		     M_TX_FIFO_RD_ERR_EN | M_TX_FIFO_WR_ERR_EN))
-		dev_warn(mas->dev, "Unexpected IRQ err status %#010x\n", m_irq);
+		SPI_WARN_LOG(LOG_LVL_WARN, mas->dev, "Unexpected IRQ err status %#010x\n", m_irq);
 
 	spin_lock(&mas->lock);
 
@@ -989,12 +1037,14 @@ static irqreturn_t geni_spi_isr(int irq, void *data)
 				 */
 				if (mas->tx_rem_bytes) {
 					writel(0, se->base + SE_GENI_TX_WATERMARK_REG);
-					dev_err(mas->dev, "Premature done. tx_rem = %d bpw%d\n",
-						mas->tx_rem_bytes, mas->cur_bits_per_word);
+					SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev,
+						    "Premature done. tx_rem = %d bpw%d\n",
+						    mas->tx_rem_bytes, mas->cur_bits_per_word);
 				}
 				if (mas->rx_rem_bytes)
-					dev_err(mas->dev, "Premature done. rx_rem = %d bpw%d\n",
-						mas->rx_rem_bytes, mas->cur_bits_per_word);
+					SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev,
+						    "Premature done. rx_rem = %d bpw%d\n",
+						    mas->rx_rem_bytes, mas->cur_bits_per_word);
 			} else {
 				complete(&mas->cs_done);
 			}
@@ -1091,7 +1141,7 @@ static int spi_geni_probe(struct platform_device *pdev)
 	/* OPP table is optional */
 	ret = devm_pm_opp_of_add_table(&pdev->dev);
 	if (ret && ret != -ENODEV) {
-		dev_err(&pdev->dev, "invalid OPP table in device tree\n");
+		SPI_ERR_LOG(LOG_LVL_ERROR, &pdev->dev, "invalid OPP table in device tree\n");
 		return ret;
 	}
 
@@ -1159,6 +1209,11 @@ static int spi_geni_probe(struct platform_device *pdev)
 	ret = devm_request_irq(dev, mas->irq, geni_spi_isr, 0, dev_name(dev), spi);
 	if (ret)
 		return ret;
+
+	ret = device_create_file(dev, &dev_attr_spi_log_level);
+	if (ret)
+		SPI_ERR_LOG(LOG_LVL_ERROR, dev,
+			    "Failed to create spi_log_level sysfs entry ret:%d\n", ret);
 
 	return devm_spi_register_controller(dev, spi);
 }

@@ -4,9 +4,9 @@
 
 #include <linux/acpi.h>
 #include <linux/clk.h>
-#include <linux/dmaengine.h>
 #include <linux/dma-mapping.h>
 #include <linux/dma/qcom-gpi-dma.h>
+#include <linux/dmaengine.h>
 #include <linux/err.h>
 #include <linux/i2c.h>
 #include <linux/interrupt.h>
@@ -15,18 +15,22 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+#include <linux/qcom-geni-se-common.h>
+#include <linux/sched/clock.h>
 #include <linux/soc/qcom/geni-se.h>
 #include <linux/spinlock.h>
 #include <linux/units.h>
-#include <linux/sched/clock.h>
-#include <linux/qcom-geni-se-common.h>
+
+#define CREATE_TRACE_POINTS
+#include <trace/events/qup_i2c_trace.h>
+#include <linux/qcom-geni-se-trace.h>
 
 #define SE_I2C_TX_TRANS_LEN		0x26c
 #define SE_I2C_RX_TRANS_LEN		0x270
 #define SE_I2C_SCL_COUNTERS		0x278
 
 #define SE_I2C_ERR  (M_CMD_OVERRUN_EN | M_ILLEGAL_CMD_EN | M_CMD_FAILURE_EN |\
-			M_GP_IRQ_1_EN | M_GP_IRQ_3_EN | M_GP_IRQ_4_EN)
+		     M_GP_IRQ_1_EN | M_GP_IRQ_3_EN | M_GP_IRQ_4_EN)
 #define SE_I2C_ABORT		BIT(1)
 
 /* M_CMD OP codes for I2C */
@@ -71,7 +75,7 @@ enum geni_i2c_err_code {
 };
 
 #define DM_I2C_CB_ERR		((BIT(NACK) | BIT(BUS_PROTO) | BIT(ARB_LOST)) \
-									<< 5)
+				 << 5)
 
 #define I2C_AUTO_SUSPEND_DELAY	250
 #define PACKING_BYTES_PW	4
@@ -83,6 +87,20 @@ enum geni_i2c_err_code {
 #define QCOM_I2C_GPI_MAX_NUM_MSGS		16
 #define QCOM_I2C_GPI_NUM_MSGS_PER_IRQ		8
 #define QCOM_I2C_MIN_NUM_OF_MSGS_MULTI_DESC	2
+
+#define I2C_LOG(log_fn, level, dev, fmt, ...) \
+	do { \
+		typeof(dev) _dev = (dev); \
+		if ((level) <= log_level) \
+			geni_trace_log(_dev, "i2c", fmt, ##__VA_ARGS__); \
+		if ((level) <= LOG_LVL_INFO) \
+			log_fn(_dev, fmt, ##__VA_ARGS__); \
+	} while (0)
+
+#define I2C_ERR_LOG(level, dev, fmt, ...) I2C_LOG(dev_err, level, dev, fmt, ##__VA_ARGS__)
+#define I2C_DBG_LOG(level, dev, fmt, ...) I2C_LOG(dev_dbg, level, dev, fmt, ##__VA_ARGS__)
+#define I2C_INFO_LOG(level, dev, fmt, ...) I2C_LOG(dev_info, level, dev, fmt, ##__VA_ARGS__)
+#define I2C_WARN_LOG(level, dev, fmt, ...) I2C_LOG(dev_warn, level, dev, fmt, ##__VA_ARGS__)
 
 /**
  * struct geni_i2c_gpi_multi_desc_xfer - Used for multi transfer support
@@ -227,6 +245,27 @@ static const struct geni_i2c_clk_fld geni_i2c_clk_map_32mhz[] = {
 	{}
 };
 
+static int log_level = -1; /* Default: disable geni_trace_log unless set */
+
+static ssize_t i2c_log_level_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	return snprintf(buf, PAGE_SIZE, "%d\n", log_level);
+}
+
+static ssize_t i2c_log_level_store(struct device *dev, struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	int val;
+
+	if (kstrtoint(buf, 10, &val) != 0 || val < LOG_LVL_ERROR || val >= LOG_LVL_MAX)
+		return -EINVAL;
+
+	log_level = val;
+	return count;
+}
+static DEVICE_ATTR_RW(i2c_log_level);
+
 static int geni_i2c_clk_map_idx(struct geni_i2c_dev *gi2c)
 {
 	const struct geni_i2c_clk_fld *itr;
@@ -278,10 +317,11 @@ static void geni_i2c_err_misc(struct geni_i2c_dev *gi2c)
 		rx_st = readl_relaxed(gi2c->se.base + SE_GENI_RX_FIFO_STATUS);
 		tx_st = readl_relaxed(gi2c->se.base + SE_GENI_TX_FIFO_STATUS);
 	}
-	dev_dbg(gi2c->se.dev, "DMA:%d tx_stat:0x%x, rx_stat:0x%x, irq-stat:0x%x\n",
-		dma, tx_st, rx_st, m_stat);
-	dev_dbg(gi2c->se.dev, "m_cmd:0x%x, geni_status:0x%x, geni_ios:0x%x\n",
-		m_cmd, geni_s, geni_ios);
+	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev,
+		    "DMA:%d tx_stat:0x%x, rx_stat:0x%x, irq-stat:0x%x\n",
+		    dma, tx_st, rx_st, m_stat);
+	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "m_cmd:0x%x, geni_status:0x%x, geni_ios:0x%x\n",
+		    m_cmd, geni_s, geni_ios);
 }
 
 static void geni_i2c_err(struct geni_i2c_dev *gi2c, int err)
@@ -289,8 +329,8 @@ static void geni_i2c_err(struct geni_i2c_dev *gi2c, int err)
 	if (!gi2c->err)
 		gi2c->err = gi2c_log[err].err;
 	if (gi2c->cur)
-		dev_dbg(gi2c->se.dev, "len:%d, slv-addr:0x%x, RD/WR:%d\n",
-			gi2c->cur->len, gi2c->cur->addr, gi2c->cur->flags);
+		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "len:%d, slv-addr:0x%x, RD/WR:%d\n",
+			    gi2c->cur->len, gi2c->cur->addr, gi2c->cur->flags);
 
 	switch (err) {
 	case GENI_ABORT_DONE:
@@ -298,10 +338,10 @@ static void geni_i2c_err(struct geni_i2c_dev *gi2c, int err)
 		break;
 	case NACK:
 	case GENI_TIMEOUT:
-		dev_dbg(gi2c->se.dev, "%s\n", gi2c_log[err].msg);
+		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "%s\n", gi2c_log[err].msg);
 		break;
 	default:
-		dev_err(gi2c->se.dev, "%s\n", gi2c_log[err].msg);
+		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev, "%s\n", gi2c_log[err].msg);
 		geni_i2c_err_misc(gi2c);
 		break;
 	}
@@ -350,8 +390,8 @@ static irqreturn_t geni_i2c_irq(int irq, void *dev)
 		if (!dma)
 			writel_relaxed(0, base + SE_GENI_TX_WATERMARK_REG);
 	} else if (dma) {
-		dev_dbg(gi2c->se.dev, "i2c dma tx:0x%x, dma rx:0x%x\n",
-			dm_tx_st, dm_rx_st);
+		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "i2c dma tx:0x%x, dma rx:0x%x\n",
+			    dm_tx_st, dm_rx_st);
 	} else if (cur->flags & I2C_M_RD &&
 		   m_stat & (M_RX_FIFO_WATERMARK_EN | M_RX_FIFO_LAST_EN)) {
 		u32 rxcnt = rx_st & RX_FIFO_WC_MSK;
@@ -424,7 +464,7 @@ static void geni_i2c_abort_xfer(struct geni_i2c_dev *gi2c)
 	} while (!gi2c->abort_done && time_left);
 
 	if (!time_left)
-		dev_err(gi2c->se.dev, "Timeout abort_m_cmd\n");
+		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev, "Timeout abort_m_cmd\n");
 }
 
 static void geni_i2c_rx_fsm_rst(struct geni_i2c_dev *gi2c)
@@ -439,7 +479,7 @@ static void geni_i2c_rx_fsm_rst(struct geni_i2c_dev *gi2c)
 	} while (!(val & RX_RESET_DONE) && time_left);
 
 	if (!(val & RX_RESET_DONE))
-		dev_err(gi2c->se.dev, "Timeout resetting RX_FSM\n");
+		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev, "Timeout resetting RX_FSM\n");
 }
 
 static void geni_i2c_tx_fsm_rst(struct geni_i2c_dev *gi2c)
@@ -454,7 +494,7 @@ static void geni_i2c_tx_fsm_rst(struct geni_i2c_dev *gi2c)
 	} while (!(val & TX_RESET_DONE) && time_left);
 
 	if (!(val & TX_RESET_DONE))
-		dev_err(gi2c->se.dev, "Timeout resetting TX_FSM\n");
+		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev, "Timeout resetting TX_FSM\n");
 }
 
 static void geni_i2c_rx_msg_cleanup(struct geni_i2c_dev *gi2c,
@@ -568,10 +608,11 @@ static void i2c_gpi_cb_result(void *cb, const struct dmaengine_result *result)
 	struct geni_i2c_gpi_multi_desc_xfer *tx_multi_xfer;
 
 	if (result->result != DMA_TRANS_NOERROR) {
-		dev_err(gi2c->se.dev, "DMA txn failed:%d\n", result->result);
+		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev, "DMA txn failed:%d\n", result->result);
 		gi2c->err = -EIO;
 	} else if (result->residue) {
-		dev_dbg(gi2c->se.dev, "DMA xfer has pending: %d\n", result->residue);
+		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev,
+			    "DMA xfer has pending: %d\n", result->residue);
 	}
 
 	if (!gi2c->is_tx_multi_desc_xfer) {
@@ -664,7 +705,8 @@ static int geni_i2c_gpi_multi_xfer_timeout_handler(struct geni_i2c_dev *gi2c, st
 	if (num_xfers % QCOM_I2C_GPI_NUM_MSGS_PER_IRQ)
 		max_irq_cnt++;
 
-	dev_dbg(gi2c->se.dev, "%s: very first start:cnt %d\n", __func__, gi2c->cnt);
+	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev,
+		    "%s: very first start:cnt %d\n", __func__, gi2c->cnt);
 	/*
 	 * Wait for the interrupts of the processed transfers in multiple
 	 * of 8 and for the last transfer. If the hardware is fast and
@@ -677,7 +719,7 @@ static int geni_i2c_gpi_multi_xfer_timeout_handler(struct geni_i2c_dev *gi2c, st
 			time_left = wait_for_completion_timeout(transfer_comp,
 								transfer_timeout_msecs);
 			if (!time_left) {
-				dev_err(dev, "%s: Transfer timeout\n", __func__);
+				I2C_ERR_LOG(LOG_LVL_ERROR, dev, "%s: Transfer timeout\n", __func__);
 				return -ETIMEDOUT;
 			}
 		}
@@ -755,7 +797,8 @@ skip_dma:
 
 	ret = dmaengine_slave_config(dma_chan, config);
 	if (ret) {
-		dev_err(gi2c->se.dev, "dma config error: %d for op:%d\n", ret, op);
+		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev,
+			    "dma config error: %d for op:%d\n", ret, op);
 		goto err_config;
 	}
 
@@ -770,7 +813,7 @@ skip_dma:
 	desc = dmaengine_prep_slave_single(dma_chan, addr, msgs[msg_idx].len,
 					   dma_dirn, peripheral->dma_flags);
 	if (!desc) {
-		dev_err(gi2c->se.dev, "prep_slave_sg failed\n");
+		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev, "prep_slave_sg failed\n");
 		ret = -EIO;
 		goto err_config;
 	}
@@ -783,8 +826,8 @@ skip_dma:
 
 	cookie = dmaengine_submit(desc);
 	if (dma_submit_error(cookie)) {
-		dev_err(gi2c->se.dev,
-			"%s: dmaengine_submit failed (%d)\n", __func__, cookie);
+		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev,
+			    "%s: dmaengine_submit failed (%d)\n", __func__, cookie);
 		ret = -EINVAL;
 		goto err_config;
 	}
@@ -799,12 +842,13 @@ skip_dma:
 		    (gi2c_gpi_xfer->msg_idx_cnt >=
 		     QCOM_I2C_GPI_MAX_NUM_MSGS + gi2c_gpi_xfer->freed_msg_cnt)) {
 			ret = geni_i2c_gpi_multi_xfer_timeout_handler(gi2c, gi2c->se.dev,
-								      gi2c_gpi_xfer, gi2c->num_msgs,
-								      XFER_TIMEOUT, &gi2c->done);
+								       gi2c_gpi_xfer,
+								       gi2c->num_msgs,
+								       XFER_TIMEOUT, &gi2c->done);
 			if (ret) {
-				dev_err(gi2c->se.dev,
-					"I2C multi write msg transfer timeout: %d\n",
-					ret);
+				I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev,
+					    "I2C multi write msg transfer timeout: %d\n",
+					    ret);
 				gi2c->err = ret;
 				goto err_config;
 			}
@@ -856,7 +900,7 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 	peripheral.shared_se = gi2c->shared_se;
 	unsigned long long start_time_xfer = sched_clock();
 
-	dev_dbg(gi2c->se.dev, "%s: num%d\n", __func__, num);
+	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "%s: num%d\n", __func__, num);
 	tx_multi_xfer = &gi2c->i2c_multi_desc_config;
 	memset(tx_multi_xfer, 0, sizeof(struct geni_i2c_gpi_multi_desc_xfer));
 
@@ -883,7 +927,7 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 	for (i = 0; i < num; i++) {
 		gi2c->cur = &msgs[i];
 		gi2c->err = 0;
-		dev_dbg(gi2c->se.dev, "msg[%d].len:%d\n", i, gi2c->cur->len);
+		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "msg[%d].len:%d\n", i, gi2c->cur->len);
 
 		peripheral.stretch = 0;
 		if (i < num - 1)
@@ -914,7 +958,8 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 			dma_async_issue_pending(gi2c->tx_c);
 			time_left = wait_for_completion_timeout(&gi2c->done, XFER_TIMEOUT);
 			if (!time_left) {
-				dev_err(gi2c->se.dev, "%s:I2C timeout\n", __func__);
+				I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev,
+					    "%s:I2C timeout\n", __func__);
 				gi2c->err = -ETIMEDOUT;
 			}
 		}
@@ -932,12 +977,13 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 		}
 	}
 
-	dev_dbg(gi2c->se.dev, "%s: end Time took for %d xfers = %llu nsecs freq:%d\n",
-		__func__, num, (sched_clock() - start_time_xfer), gi2c->clk_freq_out);
+	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev,
+		    "%s: end Time took for %d xfers = %llu nsecs freq:%d\n",
+		    __func__, num, (sched_clock() - start_time_xfer), gi2c->clk_freq_out);
 	return num;
 
 err:
-	dev_err(gi2c->se.dev, "GPI transfer failed: %d\n", ret);
+	I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev, "GPI transfer failed: %d\n", ret);
 	dmaengine_terminate_sync(gi2c->rx_c);
 	dmaengine_terminate_sync(gi2c->tx_c);
 	if (gi2c->is_tx_multi_desc_xfer)
@@ -983,7 +1029,7 @@ static int geni_i2c_xfer(struct i2c_adapter *adap,
 	reinit_completion(&gi2c->done);
 	ret = pm_runtime_get_sync(gi2c->se.dev);
 	if (ret < 0) {
-		dev_err(gi2c->se.dev, "error turning SE resources:%d\n", ret);
+		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev, "error turning SE resources:%d\n", ret);
 		pm_runtime_put_noidle(gi2c->se.dev);
 		/* Set device in suspended since resume failed */
 		pm_runtime_set_suspended(gi2c->se.dev);
@@ -1051,7 +1097,7 @@ static int setup_gpi_dma(struct geni_i2c_dev *gi2c)
 		goto err_rx;
 	}
 
-	dev_dbg(gi2c->se.dev, "Grabbed GPI dma channels\n");
+	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "Grabbed GPI dma channels\n");
 	return 0;
 
 err_rx:
@@ -1141,13 +1187,14 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	ret = device_property_read_u32(dev, "clock-frequency",
 				       &gi2c->clk_freq_out);
 	if (ret) {
-		dev_info(dev, "Bus frequency not specified, default to 100kHz.\n");
+		I2C_INFO_LOG(LOG_LVL_INFO, dev,
+			     "Bus frequency not specified, default to 100kHz.\n");
 		gi2c->clk_freq_out = I2C_MAX_STANDARD_MODE_FREQ;
 	}
 
 	if (of_property_read_bool(pdev->dev.of_node, "qcom,shared")) {
 		gi2c->shared_se = true;
-		dev_dbg(&pdev->dev, "I2C is shared between subsystems\n");
+		I2C_DBG_LOG(LOG_LVL_DEBUG, &pdev->dev, "I2C is shared between subsystems\n");
 	}
 
 	if (has_acpi_companion(dev))
@@ -1239,7 +1286,12 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		goto err_dma;
 	}
 
-	dev_dbg(dev, "Geni-I2C adaptor successfully added\n");
+	I2C_DBG_LOG(LOG_LVL_DEBUG, dev, "Geni-I2C adaptor successfully added\n");
+
+	ret = device_create_file(dev, &dev_attr_i2c_log_level);
+	if (ret)
+		I2C_ERR_LOG(LOG_LVL_ERROR, dev,
+			    "Failed to create sysfs entry ret:%d\n", ret);
 
 	return ret;
 
@@ -1264,6 +1316,7 @@ static void geni_i2c_remove(struct platform_device *pdev)
 {
 	struct geni_i2c_dev *gi2c = platform_get_drvdata(pdev);
 
+	device_remove_file(&pdev->dev, &dev_attr_i2c_log_level);
 	i2c_del_adapter(&gi2c->adap);
 	release_gpi_dma(gi2c);
 	pm_runtime_disable(gi2c->se.dev);
