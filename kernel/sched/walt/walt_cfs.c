@@ -72,7 +72,37 @@ bias_to_this_cpu(struct task_struct *p, int cpu, int start_cpu)
 
 	bool start_cap_test = !check_for_higher_capacity(start_cpu, cpu);
 
+	if (soc_feat(SOC_ENABLE_LIMIT_PRIME_USAGE) &&
+			cpumask_test_cpu(cpu, &cpu_array[0][num_sched_clusters-1]) &&
+			!cpumask_test_cpu(start_cpu, &cpu_array[0][num_sched_clusters-1]))
+		return false;
+
 	return base_test && start_cap_test;
+}
+
+/*
+ * Checks if a low priority task can fit on the given cpu
+ */
+inline bool can_fit_low_prio_task(struct task_struct *p, int cpu)
+{
+	/*
+	 * A non top-app low priority (less than 124) task should be
+	 * allowed to fit on medium cpus.
+	 * However, if we want to limit prime cpu usage, i.e.
+	 * SOC_ENABLE_LIMIT_PRIME_USAGE is enabled, then allow any low priority
+	 * task (both top-app and non top-app tasks with prio less than 124) to
+	 * fit on medium cpus
+	 */
+	if (!task_in_related_thread_group(p)) {
+		if (p->prio >= 124 && !is_max_possible_cluster_cpu(cpu))
+			return (num_sched_clusters > 2) ? !is_min_possible_cluster_cpu(cpu) : true;
+	} else {
+		if (soc_feat(SOC_ENABLE_LIMIT_PRIME_USAGE) && p->prio >= 131 &&
+				!is_max_possible_cluster_cpu(cpu))
+			return (num_sched_clusters > 2) ? !is_min_possible_cluster_cpu(cpu) : true;
+	}
+
+	return false;
 }
 
 static inline bool task_demand_fits(struct task_struct *p, int dst_cpu)
@@ -80,12 +110,12 @@ static inline bool task_demand_fits(struct task_struct *p, int dst_cpu)
 	if (is_max_possible_cluster_cpu(dst_cpu))
 		return true;
 
-	if (!task_in_related_thread_group(p) && p->prio >= 124 &&
-			!is_min_possible_cluster_cpu(dst_cpu) &&
-			!is_max_possible_cluster_cpu(dst_cpu)) {
-		/* a non topapp low prio task fits on gold */
+	/*
+	 * A non top-app low priority task fits on medium cpus
+	 */
+	if (can_fit_low_prio_task(p, dst_cpu))
 		return true;
-	}
+
 	return task_fits_capacity(p, dst_cpu);
 }
 
@@ -1156,6 +1186,9 @@ walt_select_task_rq_fair(void *unused, struct task_struct *p, int prev_cpu,
 	if (unlikely(walt_disabled))
 		return;
 
+	if (walt_quiet_state)
+		return;
+
 	sync = (wake_flags & WF_SYNC) && !(current->flags & PF_EXITING);
 	sibling_count_hint = p->wake_q_count;
 	p->wake_q_count = 0;
@@ -1171,6 +1204,9 @@ static void binder_set_priority_hook(void *data,
 			(struct walt_task_struct *)android_task_vendor_data(current);
 
 	if (unlikely(walt_disabled))
+		return;
+
+	if (walt_quiet_state)
 		return;
 
 	if (bndrtrans && bndrtrans->need_reply && current_wts->boost == TASK_BOOST_STRICT_MAX) {
@@ -1207,6 +1243,9 @@ static void binder_restore_priority_hook(void *data,
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(task);
 
 	if (unlikely(walt_disabled))
+		return;
+
+	if (walt_quiet_state)
 		return;
 
 	if (bndrtrans && wts->boost == TASK_BOOST_STRICT_MAX)
@@ -1466,6 +1505,9 @@ static void walt_cfs_check_preempt_wakeup_fair(void *unused, struct rq *rq, stru
 	if (unlikely(walt_disabled))
 		return;
 
+	if (walt_quiet_state)
+		return;
+
 	p_is_mvp = !list_empty(&wts_p->mvp_list) && wts_p->mvp_list.next;
 	curr_is_mvp = !list_empty(&wts_c->mvp_list) && wts_c->mvp_list.next;
 
@@ -1527,6 +1569,9 @@ static void walt_cfs_replace_next_task_fair(void *unused, struct rq *rq, struct 
 	if (unlikely(walt_disabled))
 		return;
 
+	if (walt_quiet_state)
+		return;
+
 	if ((*p) && (*p) != prev && ((*p)->on_cpu == 1 || (*p)->on_rq == 0 ||
 				     (*p)->on_rq == TASK_ON_RQ_MIGRATING ||
 				     task_thread_info(*p)->cpu != cpu_of(rq)))
@@ -1583,6 +1628,9 @@ void inc_rq_walt_stats(struct rq *rq, struct task_struct *p)
 
 	if (walt_flag_test(p, WALT_TRAILBLAZER_BIT))
 		wrq->walt_stats.nr_trailblazer_tasks++;
+
+	if (walt_flag_test(p, WALT_GIANT_BIT))
+		wrq->walt_stats.nr_giant_tasks++;
 }
 
 void dec_rq_walt_stats(struct rq *rq, struct task_struct *p)
@@ -1598,6 +1646,11 @@ void dec_rq_walt_stats(struct rq *rq, struct task_struct *p)
 
 	if (walt_flag_test(p, WALT_TRAILBLAZER_BIT))
 		wrq->walt_stats.nr_trailblazer_tasks--;
+
+	if (walt_flag_test(p, WALT_GIANT_BIT))
+		wrq->walt_stats.nr_giant_tasks--;
+	if (wrq->walt_stats.nr_giant_tasks < 0)
+		wrq->walt_stats.nr_giant_tasks = 0;
 
 	BUG_ON(wrq->walt_stats.nr_big_tasks < 0);
 	BUG_ON(wrq->walt_stats.nr_trailblazer_tasks < 0);

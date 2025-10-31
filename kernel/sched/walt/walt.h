@@ -50,6 +50,7 @@
 
 extern bool walt_disabled;
 extern bool waltgov_disabled;
+extern bool walt_quiet_state;
 
 enum task_event {
 	PUT_PREV_TASK	= 0,
@@ -92,6 +93,7 @@ enum freq_caps {
 #define SOC_ENABLE_PIPELINE_SWAPPING_BIT		BIT(9)
 #define SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT		BIT(10)
 #define SOC_ENABLE_SINGLE_THREAD_PIPELINE_PINNING	BIT(11)
+#define SOC_ENABLE_LIMIT_PRIME_USAGE			BIT(12)
 
 extern int soc_sched_lib_name_capacity;
 
@@ -108,6 +110,7 @@ extern unsigned int trailblazer_floor_freq[MAX_CLUSTERS];
 #define WALT_TRAILBLAZER_BIT		BIT(1)
 #define WALT_IDLE_TASK_BIT		BIT(2)
 #define WALT_LRB_PIPELINE_BIT		BIT(3)
+#define WALT_GIANT_BIT			BIT(4)
 
 #define WALT_LOW_LATENCY_PROCFS_BIT	BIT(0)
 #define WALT_LOW_LATENCY_BINDER_BIT	BIT(1)
@@ -132,6 +135,7 @@ struct walt_cpu_load {
 struct walt_sched_stats {
 	int		nr_big_tasks;
 	int		nr_trailblazer_tasks;
+	int		nr_giant_tasks;
 	u64		cumulative_runnable_avg_scaled;
 	u64		pred_demands_sum_scaled;
 	unsigned int	nr_rtg_high_prio_tasks;
@@ -391,7 +395,8 @@ extern int cpu_l2_sibling[WALT_NR_CPUS];
 extern void sched_update_nr_prod(int cpu, int enq);
 extern unsigned int walt_big_tasks(int cpu);
 extern int walt_trailblazer_tasks(int cpu);
-extern void walt_rotation_checkpoint(int nr_big);
+extern int walt_giant_tasks(int cpu);
+extern void walt_rotation_checkpoint(u64 window_start, int nr_giant);
 extern void walt_fill_ta_data(struct core_ctl_notif_data *data);
 extern int sched_set_group_id(struct task_struct *p, unsigned int group_id);
 extern unsigned int sched_get_group_id(struct task_struct *p);
@@ -420,6 +425,7 @@ extern int register_walt_callback(void);
 extern int input_boost_init(void);
 extern int core_ctl_init(void);
 extern void rebuild_sched_domains(void);
+extern bool can_fit_low_prio_task(struct task_struct *p, int cpu);
 
 extern atomic64_t walt_irq_work_lastq_ws;
 extern unsigned int __read_mostly sched_ravg_window;
@@ -655,6 +661,7 @@ struct sched_avg_stats {
 	int nr_misfit;
 	int nr_max;
 	int nr_scaled;
+	int nr_giant;
 };
 
 struct waltgov_callback {
@@ -701,6 +708,9 @@ static inline void waltgov_run_callback(struct rq *rq, unsigned int flags)
 {
 	struct waltgov_callback *cb;
 
+	if (walt_quiet_state)
+		return;
+
 	cb = rcu_dereference_sched(*per_cpu_ptr(&waltgov_cb_data, cpu_of(rq)));
 	if (cb)
 		cb->func(cb, walt_sched_clock(), flags);
@@ -711,7 +721,7 @@ extern unsigned long cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load
 int waltgov_register(void);
 
 extern void walt_lb_init(void);
-extern unsigned int walt_rotation_enabled;
+extern bool walt_rotation_enabled;
 
 extern bool walt_is_idle_task(struct task_struct *p);
 
@@ -1194,10 +1204,13 @@ static inline bool task_fits_max(struct task_struct *p, int dst_cpu)
 	} else { /* mid cap cpu */
 		if (task_boost > TASK_BOOST_ON_MID)
 			return false;
-		if (!task_in_related_thread_group(p) && p->prio >= 124)
-			/* a non topapp low prio task fits on gold */
-			return true;
 	}
+
+	/*
+	 * A non top-app low priority task fits on medium cpus
+	 */
+	if (can_fit_low_prio_task(p, dst_cpu))
+		return true;
 
 	return task_fits_capacity(p, dst_cpu);
 }
@@ -1719,6 +1732,8 @@ extern unsigned int sysctl_pipeline_non_special_task_util_thres;
 extern unsigned int sysctl_pipeline_pin_thres_low_pct;
 extern unsigned int sysctl_pipeline_pin_thres_high_pct;
 extern unsigned int sysctl_pipeline_rearrange_delay_ms[2];
+extern unsigned int demand_scaling_factor;
+extern unsigned int min_demand_for_activity_cnt;
 DECLARE_PER_CPU(unsigned int, walt_yield_to_sleep);
 extern unsigned int walt_sched_yield_counter;
 extern unsigned int sysctl_force_frequent_yielder;
@@ -1738,4 +1753,11 @@ extern void early_walt_config(void);
 extern unsigned int sysctl_topapp_weight_pct;
 extern u64 trailblazer_boost_state_ns;
 extern u64 oscillate_ts_ns;
+
+/*
+ * Multiply the pct value by 10 so that division by 100 can be converted
+ * to a simple bit shift operation, ie., divide by 1024 or shift right by 10.
+ */
+#define GIANT_UTIL_THRESH_PCT 700
+extern u64 walt_rotation_stop_hyst_start_ts;
 #endif /* _WALT_H */

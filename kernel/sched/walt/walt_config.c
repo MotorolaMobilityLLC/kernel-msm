@@ -20,7 +20,8 @@ int soc_sched_lib_name_capacity;
 unsigned int gold_cluster_id, prime_cluster_id;
 unsigned int soc_cluster_freq_table_size[MAX_CLUSTERS];
 unsigned int soc_cluster_freq_table[MAX_CLUSTERS][MAX_FREQ_TABLE_ENTRIES];
-
+unsigned int demand_scaling_factor;
+unsigned int min_demand_for_activity_cnt;
 void walt_config(void)
 {
 	int i, j, cpu;
@@ -53,8 +54,13 @@ void walt_config(void)
 	sysctl_max_freq_partial_halt = FREQ_QOS_MAX_DEFAULT_VALUE;
 	sysctl_topapp_weight_pct = 100;
 	asym_cap_sibling_cpus = CPU_MASK_NONE;
-	pipeline_sync_cpus = CPU_MASK_NONE;
 	storage_boost_cpus = CPU_MASK_NONE;
+
+	/* pipeline defaults */
+	pipeline_sync_cpus = CPU_MASK_NONE;
+	demand_scaling_factor = 100;
+	min_demand_for_activity_cnt = 50;
+
 	for_each_possible_cpu(cpu) {
 		for (i = 0; i < LEGACY_SMART_FREQ; i++) {
 			if (i)
@@ -119,7 +125,9 @@ void walt_config(void)
 		return;
 
 	if (!strcmp(name, "SUN") || !strcmp(name, "SUNP") || !strcmp(name, "CANOE")
-			|| !strcmp(name, "ALOR_INTERPOSER") || !strcmp(name, "ALOR")) {
+			|| !strcmp(name, "ALOR_INTERPOSER") || !strcmp(name, "ALOR")
+			|| !strcmp(name, "WHALE") || !strcmp(name, "WHALEP")
+			|| !strcmp(name, "CANOEPSG")) {
 		sysctl_sched_suppress_region2		= 1;
 		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_TOPAPP_BIT);
 		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_FG_BIT);
@@ -177,6 +185,16 @@ void walt_config(void)
 				1;
 		}
 		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
+		if (strcmp(name, "ALOR_INTERPOSER") && strcmp(name, "ALOR"))
+			demand_scaling_factor = 70;
+
+		/*
+		 * By default this SOC flag will be disabled. Enable this only
+		 * for Alor platforms
+		 */
+		if (!strcmp(name, "ALOR_INTERPOSER") || !strcmp(name, "ALOR"))
+			soc_feat_set(SOC_ENABLE_LIMIT_PRIME_USAGE);
+
 	} else if (!strcmp(name, "PINEAPPLE")) {
 		soc_feat_set(SOC_ENABLE_SILVER_RT_SPREAD_BIT);
 		soc_feat_set(SOC_ENABLE_BOOST_TO_NEXT_CLUSTER_BIT);
@@ -266,6 +284,9 @@ void early_walt_config(void)
 {
 	const char *name = socinfo_get_id_string();
 
+	if (!name)
+		return;
+
 	memset(soc_cluster_freq_table_size, 0, sizeof(soc_cluster_freq_table_size));
 	memset(soc_cluster_freq_table, 0, sizeof(soc_cluster_freq_table));
 	if (!strcmp(name, "SUN") || !strcmp(name, "SUNP")) {
@@ -305,7 +326,7 @@ void early_walt_config(void)
 		soc_cluster_freq_table[1][13] = 5087;
 		soc_cluster_freq_table[1][14] = 5390;
 		soc_cluster_freq_table[1][15] = 5516;
-	} else if (!strcmp(name, "CANOE")) {
+	} else if (!strcmp(name, "CANOE") || !strcmp(name, "CANOEPSG")) {
 		soc_cluster_freq_table_size[0] = 32;
 		soc_cluster_freq_table_size[1] = 32;
 

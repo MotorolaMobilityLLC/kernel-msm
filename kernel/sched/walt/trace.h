@@ -447,7 +447,7 @@ TRACE_EVENT(sched_load_to_gov,
 
 	TP_PROTO(struct rq *rq, u64 aggr_grp_load, u32 tt_load,
 		int freq_aggr, u64 nbl, u64 load, int policy,
-		int big_task_rotation,
+		bool big_task_rotation,
 		unsigned int user_hint,
 		struct walt_rq *wrq,
 		unsigned int reasons),
@@ -468,7 +468,7 @@ TRACE_EVENT(sched_load_to_gov,
 		__field(u64,	pl)
 		__field(u64,	nbl)
 		__field(u64,	load)
-		__field(int,	big_task_rotation)
+		__field(bool,	big_task_rotation)
 		__field(unsigned int, user_hint)
 		__field(unsigned int, reasons)
 		__field(u64, util)
@@ -659,10 +659,11 @@ TRACE_EVENT(core_ctl_sbt,
  * Tracepoint for sched_get_nr_running_avg
  */
 TRACE_EVENT(sched_get_nr_running_avg,
-	TP_PROTO(int cpu, int nr, int nr_misfit, int nr_max, int nr_scaled,
+	TP_PROTO(int cpu, int nr, int nr_misfit, int nr_max, int nr_scaled, int nr_giant,
 		 bool trailblazer_boost_cpu),
 
-	TP_ARGS(cpu, nr, nr_misfit, nr_max, nr_scaled, trailblazer_boost_cpu),
+	TP_ARGS(cpu, nr, nr_misfit, nr_max, nr_scaled, nr_giant,
+		trailblazer_boost_cpu),
 
 	TP_STRUCT__entry(
 		__field(int, cpu)
@@ -670,6 +671,7 @@ TRACE_EVENT(sched_get_nr_running_avg,
 		__field(int, nr_misfit)
 		__field(int, nr_max)
 		__field(int, nr_scaled)
+		__field(int, nr_giant)
 		__field(bool, trailblazer_boost_cpu)
 	),
 
@@ -679,12 +681,14 @@ TRACE_EVENT(sched_get_nr_running_avg,
 		__entry->nr_misfit	= nr_misfit;
 		__entry->nr_max		= nr_max;
 		__entry->nr_scaled	= nr_scaled;
+		__entry->nr_giant	= nr_giant;
 		__entry->trailblazer_boost_cpu	= trailblazer_boost_cpu;
 	),
 
-	TP_printk("cpu=%d nr=%d nr_misfit=%d nr_max=%d nr_scaled=%d trailblazer_boost_cpu=%d",
+	TP_printk("cpu=%d nr=%d nr_misfit=%d nr_max=%d nr_scaled=%d nr_giant=%d trailblazer_boost_cpu=%d",
 		__entry->cpu, __entry->nr, __entry->nr_misfit, __entry->nr_max,
-		__entry->nr_scaled, __entry->trailblazer_boost_cpu)
+		__entry->nr_scaled, __entry->nr_giant,
+		__entry->trailblazer_boost_cpu)
 );
 
 TRACE_EVENT(sched_busy_hyst_time,
@@ -1237,6 +1241,11 @@ TRACE_EVENT(sched_task_util,
 		__field(bool,		sync_state)
 		__field(int,		pipeline_cpu)
 		__field(int,		yield_cnt)
+		__field(int,		event_win)
+		__field(u32,		activity_cnt)
+		__field(bool,		lst)
+		__field(u64,		gold_demand)
+		__field(u64,		prime_demand)
 	),
 
 	TP_fast_assign(
@@ -1268,9 +1277,19 @@ TRACE_EVENT(sched_task_util,
 		__entry->pipeline_cpu		=
 			((struct walt_task_struct *)android_task_vendor_data(p))->pipeline_cpu;
 		__entry->yield_cnt		= yield_cnt;
+		__entry->event_win		=
+			atomic_read(&((struct walt_task_struct *)
+					android_task_vendor_data(p))->event_windows);
+		__entry->activity_cnt		=
+			((struct walt_task_struct *)
+					android_task_vendor_data(p))->pipeline_activity_cnt;
+		__entry->lst		=
+			((struct walt_task_struct *)android_task_vendor_data(p))->lst;
+		pipeline_demand(((struct walt_task_struct *)android_task_vendor_data(p)),
+				&__entry->gold_demand, &__entry->prime_demand);
 	),
 
-	TP_printk("pid=%d comm=%s util=%lu prev_cpu=%d candidates=%#lx best_energy_cpu=%d sync=%d need_idle=%d fastpath=%d placement_boost=%d latency=%llu stune_boosted=%d is_rtg=%d rtg_skip_min=%d start_cpu=%d unfilter=%u affinity=%lx task_boost=%d low_latency=%d iowaited=%d load_boost=%d sync_state=%d pipeline_cpu=%d yield_cnt=%d",
+	TP_printk("pid=%d comm=%s util=%lu prev_cpu=%d candidates=%#lx best_energy_cpu=%d sync=%d need_idle=%d fastpath=%d placement_boost=%d latency=%llu stune_boosted=%d is_rtg=%d rtg_skip_min=%d start_cpu=%d unfilter=%u affinity=%lx task_boost=%d low_latency=%d iowaited=%d load_boost=%d sync_state=%d pipeline_cpu=%d yield_cnt=%d event_cnt=%d activity_cnt=%u lst=%d pipeline_gold_demand=%llu pipeline_prime_demand=%llu",
 		__entry->pid, __entry->comm, __entry->util, __entry->prev_cpu,
 		__entry->candidates, __entry->best_energy_cpu, __entry->sync,
 		__entry->need_idle, __entry->fastpath, __entry->placement_boost,
@@ -1278,7 +1297,9 @@ TRACE_EVENT(sched_task_util,
 		__entry->is_rtg, __entry->rtg_skip_min, __entry->start_cpu,
 		__entry->unfilter, __entry->cpus_allowed, __entry->task_boost,
 		__entry->low_latency, __entry->iowaited, __entry->load_boost,
-		__entry->sync_state, __entry->pipeline_cpu, __entry->yield_cnt)
+		__entry->sync_state, __entry->pipeline_cpu, __entry->yield_cnt,
+		__entry->event_win, __entry->activity_cnt, __entry->lst, __entry->gold_demand,
+		__entry->prime_demand)
 );
 
 /*
