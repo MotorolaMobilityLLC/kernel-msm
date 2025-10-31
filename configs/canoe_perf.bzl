@@ -85,6 +85,7 @@ canoe_perf_config = {
     "CONFIG_I2C_MSM_GENI": "m",
     "CONFIG_I2C_QCOM_GENI": "m",
     "CONFIG_I3C_MASTER_MSM_GENI": "m",
+    "CONFIG_I3C_QCOM_GENI": "m",
     "CONFIG_INPUT_PM8941_PWRKEY": "m",
     "CONFIG_INPUT_QCOM_HV_HAPTICS": "m",
     "CONFIG_INTERCONNECT_CLK": "m",
