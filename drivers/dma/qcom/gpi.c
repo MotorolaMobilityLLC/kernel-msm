@@ -704,6 +704,157 @@ gpi_update_reg(struct gpii *gpii, u32 offset, u32 mask, u32 val)
 	gpi_write_reg(gpii, addr, tmp);
 }
 
+static void gpi_dump_cntxt_regs(struct gpii *gpii)
+{
+	int chan;
+	u32 reg_val;
+	u32 offset;
+	u32 gpii_id = gpii->gpii_id;
+
+	/* Dump channel context registers: config, ring base, read pointer, write pointer */
+	for (chan = 0; chan < MAX_CHANNELS_PER_GPII; chan++) {
+		offset = GPII_n_CH_k_CNTXT_0_OFFS(gpii_id, chan);
+		reg_val = readl_relaxed(gpii->regs + offset);
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+			    "GPII_%d_CH_%d_CNTXT_0: 0x%x\n", gpii_id, chan, reg_val);
+
+		offset = GPII_n_CH_k_CNTXT_0_OFFS(gpii_id, chan) + CNTXT_2_RING_BASE_LSB;
+		reg_val = readl_relaxed(gpii->regs + offset);
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+			    "GPII_%d_CH_%d_CNTXT_2: 0x%x\n", gpii_id, chan, reg_val);
+
+		offset = GPII_n_CH_k_CNTXT_0_OFFS(gpii_id, chan) + CNTXT_4_RING_RP_LSB;
+		reg_val = readl_relaxed(gpii->regs + offset);
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+			    "GPII_%d_CH_%d_CNTXT_4: 0x%x\n", gpii_id, chan, reg_val);
+
+		offset = GPII_n_CH_k_CNTXT_0_OFFS(gpii_id, chan) + CNTXT_6_RING_WP_LSB;
+		reg_val = readl_relaxed(gpii->regs + offset);
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+			    "GPII_%d_CH_%d_CNTXT_6: 0x%x\n", gpii_id, chan, reg_val);
+	}
+
+	/* Dump event channel context registers: config, ring base, read pointer, write pointer */
+	for (chan = 0; chan < MAX_CHANNELS_PER_GPII; chan++) {
+		offset = GPII_n_EV_CH_k_CNTXT_0_OFFS(gpii_id, chan);
+		reg_val = readl_relaxed(gpii->regs + offset);
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+			    "GPII_%d_EV_%d_CNTXT_0: 0x%x\n", gpii_id, chan, reg_val);
+
+		offset = GPII_n_EV_CH_k_CNTXT_0_OFFS(gpii_id, chan) + CNTXT_2_RING_BASE_LSB;
+		reg_val = readl_relaxed(gpii->regs + offset);
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+			    "GPII_%d_EV_%d_CNTXT_2: 0x%x\n", gpii_id, chan, reg_val);
+
+		offset = GPII_n_EV_CH_k_CNTXT_0_OFFS(gpii_id, chan) + CNTXT_4_RING_RP_LSB;
+		reg_val = readl_relaxed(gpii->regs + offset);
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+			    "GPII_%d_EV_%d_CNTXT_4: 0x%x\n", gpii_id, chan, reg_val);
+
+		offset = GPII_n_EV_CH_k_CNTXT_0_OFFS(gpii_id, chan) + CNTXT_6_RING_WP_LSB;
+		reg_val = readl_relaxed(gpii->regs + offset);
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+			    "GPII_%d_EV_%d_CNTXT_6: 0x%x\n", gpii_id, chan, reg_val);
+	}
+}
+
+static void gpi_dump_debug_reg(struct gpii *gpii)
+{
+	u32 gpii_id = gpii->gpii_id;
+	u32 offset, reg_val;
+	int chan;
+
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "=== GPI Debug Register Dump for GPII %d ===\n", gpii_id);
+
+	/* First dump context registers */
+	gpi_dump_cntxt_regs(gpii);
+
+	/* Dump GPII context registers */
+	offset = GPII_n_CNTXT_TYPE_IRQ_OFFS(gpii_id);
+	reg_val = gpi_read_reg(gpii, gpii->regs + offset);
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "GPI_cntxt Reg:TYPE_IRQ addr:0x%x val:0x%x\n", offset, reg_val);
+
+	offset = GPII_n_CNTXT_TYPE_IRQ_MSK_OFFS(gpii_id);
+	reg_val = gpi_read_reg(gpii, gpii->regs + offset);
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "GPI_cntxt Reg:TYPE_IRQ_MSK addr:0x%x val:0x%x\n", offset, reg_val);
+
+	offset = GPII_n_CNTXT_SRC_GPII_CH_IRQ_OFFS(gpii_id);
+	reg_val = gpi_read_reg(gpii, gpii->regs + offset);
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "GPI_cntxt Reg:CH_IRQ addr:0x%x val:0x%x\n", offset, reg_val);
+
+	offset = GPII_n_CNTXT_SRC_EV_CH_IRQ_OFFS(gpii_id);
+	reg_val = gpi_read_reg(gpii, gpii->regs + offset);
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "GPI_cntxt Reg:EV_IRQ addr:0x%x val:0x%x\n", offset, reg_val);
+
+	offset = GPII_n_CNTXT_SRC_CH_IRQ_MSK_OFFS(gpii_id);
+	reg_val = gpi_read_reg(gpii, gpii->regs + offset);
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "GPI_cntxt Reg:CH_IRQ_MSK addr:0x%x val:0x%x\n", offset, reg_val);
+
+	offset = GPII_n_CNTXT_SRC_EV_CH_IRQ_MSK_OFFS(gpii_id);
+	reg_val = gpi_read_reg(gpii, gpii->regs + offset);
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "GPI_cntxt Reg:EV_IRQ_MSK addr:0x%x val:0x%x\n", offset, reg_val);
+
+	offset = GPII_n_CNTXT_SRC_IEOB_IRQ_MSK_OFFS(gpii_id);
+	reg_val = gpi_read_reg(gpii, gpii->regs + offset);
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "GPI_cntxt Reg:IEOB_IRQ_MSK addr:0x%x val:0x%x\n", offset, reg_val);
+
+	offset = GPII_n_CNTXT_GLOB_IRQ_STTS_OFFS(gpii_id);
+	reg_val = gpi_read_reg(gpii, gpii->regs + offset);
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "GPI_cntxt Reg:GLOB_IRQ addr:0x%x val:0x%x\n", offset, reg_val);
+
+	offset = GPII_n_CNTXT_GLOB_IRQ_EN_OFFS(gpii_id);
+	reg_val = gpi_read_reg(gpii, gpii->regs + offset);
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "GPI_cntxt Reg:GLOB_IRQ_EN addr:0x%x val:0x%x\n", offset, reg_val);
+
+	offset = GPII_n_CNTXT_GPII_IRQ_STTS_OFFS(gpii_id);
+	reg_val = gpi_read_reg(gpii, gpii->regs + offset);
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "GPI_cntxt Reg:GPII_IRQ_STTS addr:0x%x val:0x%x\n", offset, reg_val);
+
+	offset = GPII_n_CNTXT_GPII_IRQ_EN_OFFS(gpii_id);
+	reg_val = gpi_read_reg(gpii, gpii->regs + offset);
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "GPI_cntxt Reg:GPII_IRQ_EN addr:0x%x val:0x%x\n", offset, reg_val);
+
+	offset = GPII_n_CNTXT_SCRATCH_0_OFFS(gpii_id);
+	reg_val = gpi_read_reg(gpii, gpii->regs + offset);
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "EV_SCRATCH_0 addr:0x%x val:0x%x\n", offset, reg_val);
+
+	for (chan = 0; chan < MAX_CHANNELS_PER_GPII; chan++) {
+		offset = GPII_n_CH_k_SCRATCH_0_OFFS(gpii_id, chan);
+		reg_val = gpi_read_reg(gpii, gpii->regs + offset);
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+			    "CH%d_SCRATCH_0 addr:0x%x val:0x%x\n",
+			    chan, offset, reg_val);
+	}
+
+	/* Dump error log register */
+	offset = GPII_n_ERROR_LOG_OFFS(gpii_id);
+	reg_val = gpi_read_reg(gpii, gpii->regs + offset);
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "ERROR_LOG addr:0x%x val:0x%x\n", offset, reg_val);
+}
+
+void gpi_dump_for_geni(struct dma_chan *chan)
+{
+	struct gchan *gchan = to_gchan(chan);
+	struct gpii *gpii = gchan->gpii;
+
+	gpi_dump_debug_reg(gpii);
+}
+EXPORT_SYMBOL_GPL(gpi_dump_for_geni);
+
 static void gpi_disable_interrupts(struct gpii *gpii)
 {
 	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Entry - disabling interrupts for GPII %d\n",
@@ -842,6 +993,7 @@ static int gpi_send_cmd(struct gpii *gpii, struct gchan *gchan,
 	if (!timeout) {
 		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
 			    "cmd: %s completion timeout:%u\n", TO_GPI_CMD_STR(gpi_cmd), chid);
+		gpi_dump_debug_reg(gpii);
 		return -EIO;
 	}
 

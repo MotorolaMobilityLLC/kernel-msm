@@ -12,6 +12,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/dma/qcom-gpi-dma.h>
 #include <linux/err.h>
+#include <linux/msm_gpi.h>
 #include <linux/i3c/master.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
@@ -21,6 +22,7 @@
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+#include <linux/qcom-geni-se-common.h>
 #include <linux/sched/clock.h>
 #include <linux/slab.h>
 #include <linux/soc/qcom/geni-se.h>
@@ -387,6 +389,18 @@ static int geni_i3c_gpi_exec_cmd(struct geni_i3c_dev *gi3c, struct geni_i3c_xfer
 				 dma_addr_t *dma_addr_p, void **buf, unsigned int op,
 				 struct dma_chan *dma_chan, enum dma_transfer_direction dma_dirn);
 
+static void i3c_log_fn(struct device *dev, const char *fmt, ...)
+{
+	struct va_format vaf;
+	va_list args;
+
+	va_start(args, fmt);
+	vaf.fmt = fmt;
+	vaf.va = &args;
+	i3c_trace_log(dev, "%pV", &vaf);
+	va_end(args);
+}
+
 /* SE_DMA_GENERAL_CFG */
 #define DMA_IF_EN_RO			(0xe20)
 #define SE_GSI_EVENT_EN			(0xe18)
@@ -408,84 +422,15 @@ static int geni_i3c_gpi_exec_cmd(struct geni_i3c_dev *gi3c, struct geni_i3c_xfer
 
 static void qcom_geni_i3c_ibi_conf(struct geni_i3c_dev *gi3c);
 
-/**
- * geni_i3c_se_dump_dbg_regs() - Print relevant registers that capture most
- *                      accurately the state of an SE.
- * @se:                 Pointer to the concerned serial engine.
- * @iomem:              Base address of the SE's register space.
- * @ipc:                IPC log context handle.
- *
- * This function is used to print out all the registers that capture the state
- * of an SE to help debug any errors.
- *
- * Return:      None
- */
-void geni_i3c_se_dump_dbg_regs(struct geni_i3c_dev *gi3c, void __iomem *base)
+void geni_i3c_dump_dbg_regs(struct geni_i3c_dev *gi3c, void __iomem *base)
 {
-	u32 m_cmd0 = 0;
-	u32 m_irq_status = 0;
-	u32 s_cmd0 = 0;
-	u32 s_irq_status = 0;
-	u32 geni_status = 0;
-	u32 geni_ios = 0;
-	u32 dma_rx_irq = 0;
-	u32 dma_tx_irq = 0;
-	u32 rx_fifo_status = 0;
-	u32 tx_fifo_status = 0;
-	u32 se_dma_dbg = 0;
-	u32 m_cmd_ctrl = 0;
-	u32 se_dma_rx_len = 0;
-	u32 se_dma_rx_len_in = 0;
-	u32 se_dma_tx_len = 0;
-	u32 se_dma_tx_len_in = 0;
-	u32 geni_m_irq_en = 0;
-	u32 geni_s_irq_en = 0;
-	u32 geni_dma_tx_irq_en = 0;
-	u32 geni_dma_rx_irq_en = 0;
-	u32 geni_dma_tx_ptr_l = 0;
-	u32 geni_dma_tx_ptr_h = 0;
+	geni_common_dump_dbg_regs(base, gi3c->se.dev, i3c_log_fn);
 
-	m_cmd0 = readl_relaxed(base + SE_GENI_M_CMD0);
-	m_irq_status = readl_relaxed(base + SE_GENI_M_IRQ_STATUS);
-	s_cmd0 = readl_relaxed(base + SE_GENI_S_CMD0);
-	s_irq_status = readl_relaxed(base + SE_GENI_S_IRQ_STATUS);
-	geni_status = readl_relaxed(base + SE_GENI_STATUS);
-	geni_ios = readl_relaxed(base + SE_GENI_IOS);
-	dma_tx_irq = readl_relaxed(base + SE_DMA_TX_IRQ_STAT);
-	dma_rx_irq = readl_relaxed(base + SE_DMA_RX_IRQ_STAT);
-	rx_fifo_status = readl_relaxed(base + SE_GENI_RX_FIFO_STATUS);
-	tx_fifo_status = readl_relaxed(base + SE_GENI_TX_FIFO_STATUS);
-	se_dma_dbg = readl_relaxed(base + SE_DMA_DEBUG_REG0);
-	m_cmd_ctrl = readl_relaxed(base + SE_GENI_M_CMD_CTRL_REG);
-	se_dma_rx_len = readl_relaxed(base + SE_DMA_RX_LEN);
-	se_dma_rx_len_in = readl_relaxed(base + SE_DMA_RX_LEN_IN);
-	se_dma_tx_len = readl_relaxed(base + SE_DMA_TX_LEN);
-	se_dma_tx_len_in = readl_relaxed(base + SE_DMA_TX_LEN_IN);
-	geni_m_irq_en = readl_relaxed(base + SE_GENI_M_IRQ_EN);
-	geni_s_irq_en = readl_relaxed(base + SE_GENI_S_IRQ_EN);
-	geni_dma_tx_irq_en = readl_relaxed(base + SE_DMA_TX_IRQ_EN);
-	geni_dma_rx_irq_en = readl_relaxed(base + SE_DMA_RX_IRQ_EN);
-	geni_dma_tx_ptr_l = readl_relaxed(base + SE_DMA_TX_PTR_L);
-	geni_dma_tx_ptr_h = readl_relaxed(base + SE_DMA_TX_PTR_H);
-
-	i3c_trace_log(gi3c->se.dev,
-		      "m_cmd0:0x%x, m_irq_status:0x%x, geni_status:0x%x, geni_ios:0x%x\n",
-		       m_cmd0, m_irq_status, geni_status, geni_ios);
-	i3c_trace_log(gi3c->se.dev,
-		      "dma_rx_irq:0x%x, dma_tx_irq:0x%x, rx_fifo_sts:0x%x, tx_fifo_sts:0x%x\n",
-		       dma_rx_irq, dma_tx_irq, rx_fifo_status, tx_fifo_status);
-	i3c_trace_log(gi3c->se.dev,
-		      "se_dma_dbg:0x%x, m_cmd_ctrl:0x%x, dma_rxlen:0x%x, dma_rxlen_in:0x%x\n",
-		      se_dma_dbg, m_cmd_ctrl, se_dma_rx_len, se_dma_rx_len_in);
-	i3c_trace_log(gi3c->se.dev,
-		      "dma_txlen:0x%x, dma_txlen_in:0x%x s_irq_status:0x%x\n",
-		      se_dma_tx_len, se_dma_tx_len_in, s_irq_status);
-	i3c_trace_log(gi3c->se.dev,
-		      "dma_txirq_en:0x%x, dma_rxirq_en:0x%x geni_m_irq_en:0x%x geni_s_irq_en:0x%x\n",
-		      geni_dma_tx_irq_en, geni_dma_rx_irq_en, geni_m_irq_en, geni_s_irq_en);
+	/* I3C-specific: Read and log additional TX pointer registers */
 	i3c_trace_log(gi3c->se.dev,
 		      "geni_dma_tx_ptr_l:0x%x, geni_dma_tx_ptr_h:0x%x\n",
-		      geni_dma_tx_ptr_l, geni_dma_tx_ptr_h);
+		      readl_relaxed(base + SE_DMA_TX_PTR_L),
+		      readl_relaxed(base + SE_DMA_TX_PTR_H));
 }
 
 static void i3c_gpi_cb_result(void *cb, const struct dmaengine_result *result)
@@ -1083,6 +1028,7 @@ static int geni_i3c_gpi_multi_xfer_timeout_handler(struct geni_i3c_dev *gi3c,
 			if (!time_left) {
 				dev_err(gi3c->se.dev, "Multi Transfer timeout\n");
 				i3c_trace_log(gi3c->se.dev, "Multi Transfer timeout\n");
+				geni_i3c_dump_dbg_regs(gi3c, gi3c->se.base);
 				return -ETIMEDOUT;
 			}
 		}
@@ -1104,8 +1050,10 @@ static void geni_i3c_abort_xfer(struct geni_i3c_dev *gi3c)
 	geni_se_abort_m_cmd(&gi3c->se);
 	spin_unlock_irqrestore(&gi3c->irq_lock, flags);
 	time_remaining = wait_for_completion_timeout(&gi3c->done, XFER_TIMEOUT);
-	if (!time_remaining)
+	if (!time_remaining) {
 		dev_err(gi3c->se.dev, "Timeout abort_m_cmd\n");
+		geni_i3c_dump_dbg_regs(gi3c, gi3c->se.base);
+	}
 }
 
 static int geni_i3c_gpi_exec_xfer(struct geni_i3c_dev *gi3c, struct geni_i3c_xfer_ccc_params *xfers,
@@ -1518,7 +1466,6 @@ static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 			if (!time_left) {
 				i3c_trace_log(gi3c->se.dev, "Timeout: time_left:%d\n", time_left);
 				gi3c->err = -ETIMEDOUT;
-				geni_i3c_se_dump_dbg_regs(gi3c, gi3c->se.base);
 			}
 		}
 
@@ -1543,7 +1490,9 @@ static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 	return 0;
 err:
 	dev_err(gi3c->se.dev, "GPI data transfer failed: %d\n", ret);
+	gpi_dump_for_geni(gi3c->tx_c);
 	i3c_trace_log(gi3c->se.dev, "GPI data transfer failed, ret:%d\n", ret);
+	geni_i3c_dump_dbg_regs(gi3c, gi3c->se.base);
 	dmaengine_terminate_sync(gi3c->rx_c);
 	dmaengine_terminate_sync(gi3c->tx_c);
 	if (gi3c->is_tx_multi_desc_xfer)
@@ -1948,6 +1897,7 @@ static void geni_i3c_perform_daa(struct geni_i3c_dev *gi3c)
 
 			if (gi3c->err) {
 				ret = gi3c->err;
+				geni_i3c_dump_dbg_regs(gi3c, gi3c->se.base);
 				i3c_trace_log(gi3c->se.dev, "DAA write failed: %d\n", ret);
 				goto daa_err;
 			}
@@ -2284,6 +2234,7 @@ static int geni_i3c_gpi_send_prep_cmd(struct geni_i3c_dev *gi3c,
 
 		if (gi3c->err) {
 			ret = gi3c->err;
+			geni_i3c_dump_dbg_regs(gi3c, gi3c->se.base);
 			goto err;
 		}
 
