@@ -7009,7 +7009,24 @@ static void dwc3_msm_usb3_phy_poweroff(struct dwc3_msm *mdwc, bool off)
 	if (off) {
 		phy_power_off(mdwc->usb3_phy);
 		phy_exit(mdwc->usb3_phy);
+		/*
+		 * Increment runtime PM usage count to compensate for the
+		 * phy_power_off() we just did. This prevents usage count underflow
+		 * when DWC3 core calls phy_pm_runtime_put_sync() during bus suspend.
+		 *
+		 * The DWC3 core expects the PHY to be powered on (usage_count = 1)
+		 * when it calls phy_pm_runtime_put_sync(). Since we've dynamically
+		 * powered off the PHY, we need to increment the count to maintain
+		 * the expected state for the DWC3 core's suspend/resume operations.
+		 */
+		pm_runtime_get_noresume(&mdwc->usb3_phy->dev);
 	} else {
+		/*
+		 * Decrement the runtime PM usage count that was incremented
+		 * during power off. This balances the get_noresume() and allows
+		 * the PHY to be properly managed by DWC3 core again.
+		 */
+		pm_runtime_put_noidle(&mdwc->usb3_phy->dev);
 		phy_init(mdwc->usb3_phy);
 		phy_power_on(mdwc->usb3_phy);
 	}
