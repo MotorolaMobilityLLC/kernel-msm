@@ -757,6 +757,16 @@ static struct qcom_icc_node llcc_mc = {
 	.links = { SLAVE_EBI1 },
 };
 
+static struct qcom_icc_node ddr_rt_mc = {
+	.name = "ddr_rt_mc",
+	.id = MASTER_DDR_RT,
+	.channels = 4,
+	.buswidth = 4,
+	.noc_ops = &qcom_qnoc4_ops,
+	.num_links = 1,
+	.links = { SLAVE_DDR_RT },
+};
+
 static struct qcom_icc_qosbox qnm_camnoc_hf_qos = {
 	.regs = icc_qnoc_qos_regs[ICC_QNOC_QOSGEN_TYPE_RPMH],
 	.num_ports = 2,
@@ -1240,6 +1250,16 @@ static struct qcom_icc_node llcc_mc_cam_ife_0 = {
 	.links = { SLAVE_EBI1_CAM_IFE_0 },
 };
 
+static struct qcom_icc_node ddr_rt_mc_cam_ife_0 = {
+	.name = "ddr_rt_mc_cam_ife_0",
+	.id = MASTER_DDR_RT_CAM_IFE_0,
+	.channels = 4,
+	.buswidth = 4,
+	.noc_ops = &qcom_qnoc4_ops,
+	.num_links = 1,
+	.links = { SLAVE_DDR_RT_CAM_IFE_0 },
+};
+
 static struct qcom_icc_node qnm_camnoc_hf_cam_ife_0 = {
 	.name = "qnm_camnoc_hf_cam_ife_0",
 	.id = MASTER_CAMNOC_HF_CAM_IFE_0,
@@ -1320,6 +1340,16 @@ static struct qcom_icc_node llcc_mc_cam_ife_1 = {
 	.links = { SLAVE_EBI1_CAM_IFE_1 },
 };
 
+static struct qcom_icc_node ddr_rt_mc_cam_ife_1 = {
+	.name = "ddr_rt_mc_cam_ife_1",
+	.id = MASTER_DDR_RT_CAM_IFE_1,
+	.channels = 4,
+	.buswidth = 4,
+	.noc_ops = &qcom_qnoc4_ops,
+	.num_links = 1,
+	.links = { SLAVE_DDR_RT_CAM_IFE_1 },
+};
+
 static struct qcom_icc_node qnm_camnoc_hf_cam_ife_1 = {
 	.name = "qnm_camnoc_hf_cam_ife_1",
 	.id = MASTER_CAMNOC_HF_CAM_IFE_1,
@@ -1398,6 +1428,16 @@ static struct qcom_icc_node llcc_mc_cam_ife_2 = {
 	.noc_ops = &qcom_qnoc4_ops,
 	.num_links = 1,
 	.links = { SLAVE_EBI1_CAM_IFE_2 },
+};
+
+static struct qcom_icc_node ddr_rt_mc_cam_ife_2 = {
+	.name = "ddr_rt_mc_cam_ife_2",
+	.id = MASTER_DDR_RT_CAM_IFE_2,
+	.channels = 4,
+	.buswidth = 4,
+	.noc_ops = &qcom_qnoc4_ops,
+	.num_links = 1,
+	.links = { SLAVE_DDR_RT_CAM_IFE_2 },
 };
 
 static struct qcom_icc_node qnm_camnoc_hf_cam_ife_2 = {
@@ -1805,6 +1845,15 @@ static struct qcom_icc_node qns_lpi_aon_noc = {
 static struct qcom_icc_node ebi = {
 	.name = "ebi",
 	.id = SLAVE_EBI1,
+	.channels = 4,
+	.buswidth = 4,
+	.noc_ops = &qcom_qnoc4_ops,
+	.num_links = 0,
+};
+
+static struct qcom_icc_node ddr_rt_slave = {
+	.name = "ddr_rt_slave",
+	.id = SLAVE_DDR_RT,
 	.channels = 4,
 	.buswidth = 4,
 	.noc_ops = &qcom_qnoc4_ops,
@@ -2242,6 +2291,15 @@ static struct qcom_icc_node ebi_cam_ife_0 = {
 	.num_links = 0,
 };
 
+static struct qcom_icc_node ddr_rt_slave_cam_ife_0 = {
+	.name = "ddr_rt_slave_cam_ife_0",
+	.id = SLAVE_DDR_RT_CAM_IFE_0,
+	.channels = 4,
+	.buswidth = 4,
+	.noc_ops = &qcom_qnoc4_ops,
+	.num_links = 0,
+};
+
 static struct qcom_icc_node qns_mem_noc_hf_cam_ife_0 = {
 	.name = "qns_mem_noc_hf_cam_ife_0",
 	.id = SLAVE_MNOC_HF_MEM_NOC_CAM_IFE_0,
@@ -2281,6 +2339,15 @@ static struct qcom_icc_node ebi_cam_ife_1 = {
 	.num_links = 0,
 };
 
+static struct qcom_icc_node ddr_rt_slave_cam_ife_1 = {
+	.name = "ddr_rt_slave_cam_ife_1",
+	.id = SLAVE_DDR_RT_CAM_IFE_1,
+	.channels = 4,
+	.buswidth = 4,
+	.noc_ops = &qcom_qnoc4_ops,
+	.num_links = 0,
+};
+
 static struct qcom_icc_node qns_mem_noc_hf_cam_ife_1 = {
 	.name = "qns_mem_noc_hf_cam_ife_1",
 	.id = SLAVE_MNOC_HF_MEM_NOC_CAM_IFE_1,
@@ -2314,6 +2381,15 @@ static struct qcom_icc_node qns_llcc_cam_ife_2 = {
 static struct qcom_icc_node ebi_cam_ife_2 = {
 	.name = "ebi_cam_ife_2",
 	.id = SLAVE_EBI1_CAM_IFE_2,
+	.channels = 4,
+	.buswidth = 4,
+	.noc_ops = &qcom_qnoc4_ops,
+	.num_links = 0,
+};
+
+static struct qcom_icc_node ddr_rt_slave_cam_ife_2 = {
+	.name = "ddr_rt_slave_cam_ife_2",
+	.id = SLAVE_DDR_RT_CAM_IFE_2,
 	.channels = 4,
 	.buswidth = 4,
 	.noc_ops = &qcom_qnoc4_ops,
@@ -2492,6 +2568,13 @@ static struct qcom_icc_bcm bcm_mc0 = {
 	.nodes = { &ebi },
 };
 
+static struct qcom_icc_bcm bcm_mc5 = {
+	.name = "MC5",
+	.voter_idx = VOTER_IDX_HLOS,
+	.num_nodes = 1,
+	.nodes = { &ddr_rt_slave },
+};
+
 static struct qcom_icc_bcm bcm_mm0 = {
 	.name = "MM0",
 	.voter_idx = VOTER_IDX_HLOS,
@@ -2618,6 +2701,13 @@ static struct qcom_icc_bcm bcm_mc0_cam_ife_0 = {
 	.nodes = { &ebi_cam_ife_0 },
 };
 
+static struct qcom_icc_bcm bcm_mc5_cam_ife_0 = {
+	.name = "MC5",
+	.voter_idx = VOTER_IDX_CAM_IFE_0,
+	.num_nodes = 1,
+	.nodes = { &ddr_rt_slave_cam_ife_0 },
+};
+
 static struct qcom_icc_bcm bcm_mm0_cam_ife_0 = {
 	.name = "MM0",
 	.voter_idx = VOTER_IDX_CAM_IFE_0,
@@ -2666,6 +2756,13 @@ static struct qcom_icc_bcm bcm_mc0_cam_ife_1 = {
 	.nodes = { &ebi_cam_ife_1 },
 };
 
+static struct qcom_icc_bcm bcm_mc5_cam_ife_1 = {
+	.name = "MC5",
+	.voter_idx = VOTER_IDX_CAM_IFE_1,
+	.num_nodes = 1,
+	.nodes = { &ddr_rt_slave_cam_ife_1 },
+};
+
 static struct qcom_icc_bcm bcm_mm0_cam_ife_1 = {
 	.name = "MM0",
 	.voter_idx = VOTER_IDX_CAM_IFE_1,
@@ -2712,6 +2809,13 @@ static struct qcom_icc_bcm bcm_mc0_cam_ife_2 = {
 	.voter_idx = VOTER_IDX_CAM_IFE_2,
 	.num_nodes = 1,
 	.nodes = { &ebi_cam_ife_2 },
+};
+
+static struct qcom_icc_bcm bcm_mc5_cam_ife_2 = {
+	.name = "MC5",
+	.voter_idx = VOTER_IDX_CAM_IFE_2,
+	.num_nodes = 1,
+	.nodes = { &ddr_rt_slave_cam_ife_2 },
 };
 
 static struct qcom_icc_bcm bcm_mm0_cam_ife_2 = {
@@ -3130,12 +3234,16 @@ static struct qcom_icc_desc art_lpass_lpicx_noc = {
 static struct qcom_icc_bcm *mc_virt_bcms[] = {
 	&bcm_acv,
 	&bcm_mc0,
+	&bcm_mc5,
 	&bcm_acv_cam_ife_0,
 	&bcm_mc0_cam_ife_0,
+	&bcm_mc5_cam_ife_0,
 	&bcm_acv_cam_ife_1,
 	&bcm_mc0_cam_ife_1,
+	&bcm_mc5_cam_ife_1,
 	&bcm_acv_cam_ife_2,
 	&bcm_mc0_cam_ife_2,
+	&bcm_mc5_cam_ife_2,
 	&bcm_acv_pcie_crm_hw_0,
 	&bcm_mc0_pcie_crm_hw_0,
 	&bcm_acv_pcie_crm_hw_1,
@@ -3144,13 +3252,21 @@ static struct qcom_icc_bcm *mc_virt_bcms[] = {
 
 static struct qcom_icc_node *mc_virt_nodes[] = {
 	[MASTER_LLCC] = &llcc_mc,
+	[MASTER_DDR_RT] = &ddr_rt_mc,
 	[SLAVE_EBI1] = &ebi,
+	[SLAVE_DDR_RT] = &ddr_rt_slave,
 	[MASTER_LLCC_CAM_IFE_0] = &llcc_mc_cam_ife_0,
+	[MASTER_DDR_RT_CAM_IFE_0] = &ddr_rt_mc_cam_ife_0,
 	[SLAVE_EBI1_CAM_IFE_0] = &ebi_cam_ife_0,
+	[SLAVE_DDR_RT_CAM_IFE_0] = &ddr_rt_slave_cam_ife_0,
 	[MASTER_LLCC_CAM_IFE_1] = &llcc_mc_cam_ife_1,
+	[MASTER_DDR_RT_CAM_IFE_1] = &ddr_rt_mc_cam_ife_1,
 	[SLAVE_EBI1_CAM_IFE_1] = &ebi_cam_ife_1,
+	[SLAVE_DDR_RT_CAM_IFE_1] = &ddr_rt_slave_cam_ife_1,
 	[MASTER_LLCC_CAM_IFE_2] = &llcc_mc_cam_ife_2,
+	[MASTER_DDR_RT_CAM_IFE_2] = &ddr_rt_mc_cam_ife_2,
 	[SLAVE_EBI1_CAM_IFE_2] = &ebi_cam_ife_2,
+	[SLAVE_DDR_RT_CAM_IFE_2] = &ddr_rt_slave_cam_ife_2,
 	[MASTER_LLCC_PCIE_CRM_HW_0] = &llcc_mc_pcie_crm_hw_0,
 	[SLAVE_EBI1_PCIE_CRM_HW_0] = &ebi_pcie_crm_hw_0,
 	[MASTER_LLCC_PCIE_CRM_HW_1] = &llcc_mc_pcie_crm_hw_1,
