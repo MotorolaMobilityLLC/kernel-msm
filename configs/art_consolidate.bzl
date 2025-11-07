@@ -10,6 +10,7 @@ art_consolidate_config = {
     "CONFIG_LKDTM": "m",
     "CONFIG_MHI_BUS_DEBUG": "y",
     "CONFIG_PAGE_OWNER": "y",
+    "CONFIG_QTI_PMIC_GLINK_CLIENT_DEBUG": "y",
     "CONFIG_REGMAP_QTI_DEBUGFS_ALLOW_WRITE": "y",
     "CONFIG_RUNTIME_TESTING_MENU": "y",
     "CONFIG_SCHED_WALT": "m",
