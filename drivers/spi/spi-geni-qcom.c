@@ -95,6 +95,9 @@
 #define SPI_INFO_LOG(level, dev, fmt, ...) SPI_LOG(dev_info, level, dev, fmt, ##__VA_ARGS__)
 #define SPI_WARN_LOG(level, dev, fmt, ...) SPI_LOG(dev_warn, level, dev, fmt, ##__VA_ARGS__)
 
+#define DATA_BYTES_PER_LINE	(32)
+#define SPI_DATA_DUMP_SIZE	(16)
+
 struct spi_geni_master {
 	struct geni_se se;
 	struct device *dev;
@@ -121,6 +124,8 @@ struct spi_geni_master {
 	struct dma_chan *tx;
 	struct dma_chan *rx;
 	int cur_xfer_mode;
+	int max_data_dump_size;
+	spinlock_t data_dump_lock;
 };
 
 static int log_level = -1; /* Default: disable geni_trace_log unless set */
@@ -163,9 +168,6 @@ static int get_spi_clk_cfg(unsigned int speed_hz,
 	unsigned int actual_hz;
 	int ret;
 
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry speed_hz=%u oversampling=%u\n",
-		    speed_hz, mas->oversampling);
-
 	ret = geni_se_clk_freq_match(&mas->se,
 				speed_hz * mas->oversampling,
 				clk_idx, &sclk_freq, false);
@@ -178,15 +180,14 @@ static int get_spi_clk_cfg(unsigned int speed_hz,
 	*clk_div = DIV_ROUND_UP(sclk_freq, mas->oversampling * speed_hz);
 	actual_hz = sclk_freq / (mas->oversampling * *clk_div);
 
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "req %u=>%u sclk %lu, idx %d, div %d\n", speed_hz,
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "actual speed %u sclk %lu, idx %d, div %d\n",
 		    actual_hz, sclk_freq, *clk_idx, *clk_div);
 	ret = dev_pm_opp_set_rate(mas->dev, sclk_freq);
 	if (ret)
-		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "dev_pm_opp_set_rate failed %d\n", ret);
+		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "dev_pm_opp_set_rate failed ret=%d\n", ret);
 	else
 		mas->cur_sclk_hz = sclk_freq;
 
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Exit ret=%d\n", ret);
 	return ret;
 }
 
@@ -313,10 +314,8 @@ static bool spi_geni_is_abort_still_pending(struct spi_geni_master *mas)
 	struct geni_se *se = &mas->se;
 	u32 m_irq, m_irq_en;
 
-	if (!mas->abort_failed) {
-		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "No abort failure, returning false\n");
+	if (!mas->abort_failed)
 		return false;
-	}
 
 	/*
 	 * The only known case where a transfer times out and then a cancel
@@ -329,7 +328,8 @@ static bool spi_geni_is_abort_still_pending(struct spi_geni_master *mas)
 	m_irq_en = readl(se->base + SE_GENI_M_IRQ_EN);
 	spin_unlock_irq(&mas->lock);
 
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "m_irq=0x%x m_irq_en=0x%x\n", m_irq, m_irq_en);
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Abort pending m_irq=0x%x m_irq_en=0x%x\n",
+		    m_irq, m_irq_en);
 
 	if (m_irq & m_irq_en) {
 		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Interrupts pending after abort: %#010x\n",
@@ -400,7 +400,6 @@ static void spi_geni_set_cs(struct spi_device *slv, bool set_flag)
 
 exit:
 	pm_runtime_put(mas->dev);
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Exit\n");
 }
 
 static void spi_setup_word_len(struct spi_geni_master *mas, u16 mode,
@@ -473,7 +472,6 @@ static int geni_spi_set_clock_and_bw(struct spi_geni_master *mas,
 		return ret;
 	}
 
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Exit - clock and BW set successfully\n");
 	return 0;
 }
 
@@ -548,8 +546,85 @@ spi_gsi_callback_result(void *cb, const struct dmaengine_result *result)
 	}
 
 	spi_finalize_current_transfer(spi);
-	SPI_DBG_LOG(LOG_LVL_DEBUG, &spi->dev, "Exit\n");
 }
+
+static void __spi_dump_trace(struct spi_geni_master *mas, char *prefix, char *str,
+			     int total, int offset, int size)
+{
+	char buf[DATA_BYTES_PER_LINE * 5];
+	char data[DATA_BYTES_PER_LINE * 5];
+	int len = min(size, DATA_BYTES_PER_LINE);
+
+	hex_dump_to_buffer(str, len, DATA_BYTES_PER_LINE, 1, buf, sizeof(buf), false);
+	scnprintf(data, sizeof(data), "%s[%d-%d of %d]: %s", prefix, offset + 1,
+		  offset + len, total, buf);
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "%s %s\n", __func__, data);
+}
+
+static void spi_dump_trace(struct spi_geni_master *mas, char *prefix, char *str, int size)
+{
+	int offset = 0, total_bytes = size;
+
+	if (!str) {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "%s : Err str is NULL\n", __func__);
+		return;
+	}
+
+	spin_lock(&mas->data_dump_lock);
+
+	if (mas->max_data_dump_size > 0 && size > mas->max_data_dump_size)
+		size = mas->max_data_dump_size;
+
+	while (size > SPI_DATA_DUMP_SIZE) {
+		__spi_dump_trace(mas, prefix, (char *)str + offset, total_bytes,
+				 offset, SPI_DATA_DUMP_SIZE);
+		offset += SPI_DATA_DUMP_SIZE;
+		size -= SPI_DATA_DUMP_SIZE;
+	}
+	__spi_dump_trace(mas, prefix, (char *)str + offset, total_bytes, offset, size);
+
+	spin_unlock(&mas->data_dump_lock);
+}
+
+static ssize_t spi_max_dump_size_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct platform_device *pdev = container_of(dev, struct
+						platform_device, dev);
+	struct spi_controller *spi = platform_get_drvdata(pdev);
+	struct spi_geni_master *mas;
+
+	mas = spi_controller_get_devdata(spi);
+
+	return scnprintf(buf, sizeof(int), "%d\n", mas->max_data_dump_size);
+}
+
+static ssize_t spi_max_dump_size_store(struct device *dev, struct device_attribute *attr,
+				       const char *buf, size_t size)
+{
+	struct platform_device *pdev = container_of(dev, struct
+						platform_device, dev);
+	struct spi_controller *spi = platform_get_drvdata(pdev);
+	struct spi_geni_master *mas;
+
+	mas = spi_controller_get_devdata(spi);
+
+	spin_lock(&mas->data_dump_lock);
+
+	if (kstrtoint(buf, 0, &mas->max_data_dump_size)) {
+		dev_err(dev, "%s Invalid input\n", __func__);
+		spin_unlock(&mas->data_dump_lock);
+		return -EINVAL;
+	}
+
+	if (mas->max_data_dump_size <= 0)
+		mas->max_data_dump_size = SPI_DATA_DUMP_SIZE;
+
+	spin_unlock(&mas->data_dump_lock);
+
+	return size;
+}
+
+static DEVICE_ATTR_RW(spi_max_dump_size);
 
 static int setup_gsi_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas,
 			  struct spi_device *spi_slv, struct spi_controller *spi)
@@ -669,16 +744,12 @@ static u32 get_xfer_len_in_words(struct spi_transfer *xfer,
 {
 	u32 len;
 
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - xfer_len=%u bpw=%u\n",
-		    xfer->len, mas->cur_bits_per_word);
-
 	if (!(mas->cur_bits_per_word % MIN_WORD_LEN))
 		len = xfer->len * BITS_PER_BYTE / mas->cur_bits_per_word;
 	else
 		len = xfer->len / (mas->cur_bits_per_word / BITS_PER_BYTE + 1);
 	len &= TRANS_LEN_MSK;
 
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Exit - len_in_words=%u\n", len);
 	return len;
 }
 
@@ -689,9 +760,6 @@ static bool geni_can_dma(struct spi_controller *ctlr,
 	u32 len, fifo_size;
 	bool can_dma;
 
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - xfer_mode=%d target=%d xfer_len=%u\n",
-		    mas->cur_xfer_mode, ctlr->target, xfer->len);
-
 	if (mas->cur_xfer_mode == GENI_GPI_DMA) {
 		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "GPI DMA mode - returning true\n");
 		return true;
@@ -699,7 +767,7 @@ static bool geni_can_dma(struct spi_controller *ctlr,
 
 	/* Set SE DMA mode for SPI target. */
 	if (ctlr->target) {
-		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "SPI target mode - returning true\n");
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "SPI Set SE DMA mode for SPI target\n");
 		return true;
 	}
 
@@ -720,8 +788,6 @@ static int spi_geni_prepare_message(struct spi_controller *spi,
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
 	int ret;
 
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - xfer_mode=%d\n", mas->cur_xfer_mode);
-
 	switch (mas->cur_xfer_mode) {
 	case GENI_SE_FIFO:
 	case GENI_SE_DMA:
@@ -733,8 +799,6 @@ static int spi_geni_prepare_message(struct spi_controller *spi,
 		ret = setup_fifo_params(spi_msg->spi, spi);
 		if (ret)
 			SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Couldn't select mode %d\n", ret);
-		else
-			SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "FIFO params setup successful\n");
 		return ret;
 
 	case GENI_GPI_DMA:
@@ -912,17 +976,13 @@ static unsigned int geni_byte_per_fifo_word(struct spi_geni_master *mas)
 	 * transfer words don't pack cleanly into a FIFO word we'll just put
 	 * one transfer word in each FIFO word.  If they do pack we'll pack 'em.
 	 */
-	if (mas->fifo_width_bits % mas->cur_bits_per_word) {
+	if (mas->fifo_width_bits % mas->cur_bits_per_word)
 		bytes_per_word = roundup_pow_of_two(DIV_ROUND_UP(
 						    mas->cur_bits_per_word, BITS_PER_BYTE));
-		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "bytes_per_word=%u\n", bytes_per_word);
-	} else {
+	else
 		bytes_per_word = mas->fifo_width_bits / BITS_PER_BYTE;
-		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Words pack cleanly, bytes_per_word=%u\n",
-			    bytes_per_word);
-	}
 
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Exit - bytes_per_word=%u\n", bytes_per_word);
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "SPI FIFO - bytes_per_word=%u\n", bytes_per_word);
 	return bytes_per_word;
 }
 
@@ -935,7 +995,7 @@ static bool geni_spi_handle_tx(struct spi_geni_master *mas)
 	unsigned int i = 0;
 	bool more_data;
 
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - tx_rem_bytes=%u\n", mas->tx_rem_bytes);
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Handle TX remaining bytes=%u\n", mas->tx_rem_bytes);
 
 	/* Stop the watermark IRQ if nothing to send */
 	if (!mas->cur_xfer) {
@@ -965,15 +1025,13 @@ static bool geni_spi_handle_tx(struct spi_geni_master *mas)
 	}
 
 	mas->tx_rem_bytes -= max_bytes;
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Wrote %u bytes, tx_rem_bytes now=%u\n",
-		    max_bytes, mas->tx_rem_bytes);
 
 	if (!mas->tx_rem_bytes) {
-		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "All TX data sent, disabling watermark IRQ\n");
 		writel(0, se->base + SE_GENI_TX_WATERMARK_REG);
 		more_data = false;
 	} else {
-		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "More TX data pending\n");
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "TX data pending tx_rem_bytes=%u\n",
+			    mas->tx_rem_bytes);
 		more_data = true;
 	}
 
@@ -1145,11 +1203,16 @@ static int spi_geni_transfer_one(struct spi_controller *spi,
 	if (!xfer->len)
 		return 0;
 
+	if (xfer->tx_buf)
+		spi_dump_trace(mas, "SPI Tx", (char *)xfer->tx_buf, xfer->len);
+
 	if (mas->cur_xfer_mode == GENI_SE_FIFO || mas->cur_xfer_mode == GENI_SE_DMA) {
 		ret = setup_se_xfer(xfer, mas, slv->mode, spi);
 		/* SPI framework expects +ve ret code to wait for transfer complete */
 		if (!ret)
 			ret = 1;
+		if (xfer->rx_buf)
+			spi_dump_trace(mas, "SPI Rx", (char *)xfer->rx_buf, xfer->len);
 		return ret;
 	}
 	return setup_gsi_xfer(xfer, mas, slv, spi);
@@ -1202,12 +1265,12 @@ static irqreturn_t geni_spi_isr(int irq, void *data)
 				if (mas->tx_rem_bytes) {
 					writel(0, se->base + SE_GENI_TX_WATERMARK_REG);
 					SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev,
-						    "Premature done. tx_rem = %d bpw%d\n",
+						    "Premature done. tx_rem=%d bpw=%d\n",
 						    mas->tx_rem_bytes, mas->cur_bits_per_word);
 				}
 				if (mas->rx_rem_bytes)
 					SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev,
-						    "Premature done. rx_rem = %d bpw%d\n",
+						    "Premature done. rx_rem=%d bpw=%d\n",
 						    mas->rx_rem_bytes, mas->cur_bits_per_word);
 			} else {
 				complete(&mas->cs_done);
@@ -1332,6 +1395,7 @@ static int spi_geni_probe(struct platform_device *pdev)
 	init_completion(&mas->tx_reset_done);
 	init_completion(&mas->rx_reset_done);
 	spin_lock_init(&mas->lock);
+	spin_lock_init(&mas->data_dump_lock);
 
 	ret = geni_icc_get(&mas->se, NULL);
 	if (ret)
@@ -1357,6 +1421,11 @@ static int spi_geni_probe(struct platform_device *pdev)
 	ret = spi_geni_init(mas);
 	if (ret)
 		return ret;
+
+	if (device_create_file(mas->dev, &dev_attr_spi_max_dump_size))
+		dev_err(&pdev->dev, "Unable to create device file for max_dump_size\n");
+
+	mas->max_data_dump_size = SPI_DATA_DUMP_SIZE;
 
 	/*
 	 * check the mode supported and set_cs for fifo mode only
