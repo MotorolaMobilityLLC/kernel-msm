@@ -134,6 +134,16 @@ static inline void si_core_ffa_driver_unregister(void)
 
 #define align_offset(o) PTR_ALIGN((o), INVOKE_MESSAGE_ALIGN_BYTES)
 
+#if IS_ENABLED(CONFIG_QSEECOM_PROXY)
+enum qseecom_qceos_cmd_status {
+	QSEOS_RESULT_SUCCESS = 0,
+	QSEOS_RESULT_INCOMPLETE,
+	QSEOS_RESULT_BLOCKED_ON_LISTENER,
+	QSEOS_RESULT_CBACK_REQUEST,
+	QSEOS_RESULT_FAILURE  = 0xFFFFFFFF
+};
+#endif
+
 /* Definitions from QTEE as part of the transport protocol. */
 /* 'qtee_smcinvoke_msg_arg', 'struct qtee_object_invoke', and 'struct qtee_callback'. */
 
