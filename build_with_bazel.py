@@ -402,6 +402,38 @@ class BazelBuilder:
         if not self.dry_run:
             self.run_targets(targets_to_build)
 
+        if "abl" not in self.skip_list:
+            fatgen_path = os.path.join(self.workspace, 'fatgen.py')
+            fatadd_path = os.path.join(self.workspace, 'fatadd.py')
+            targets = self.get_build_targets()
+            for target in targets:
+                out_dir = target.get_out_dir("dist")
+                efi_dir = os.path.join(out_dir, "EFI/Boot")
+                os.makedirs(efi_dir, exist_ok=True)
+
+                generated_abl_efi = os.path.join(out_dir, "./{}_{}_abl_unpacked/abl-userdebug/obj/ABL_OUT/Build/DEBUG_CLANG35/AARCH64/LinuxLoader.efi".format(target.target,target.variant))
+                expected_abl_efi = os.path.join(efi_dir, "bootaa64.efi")
+                final_abl_bin = os.path.join(out_dir, "abl.bin")
+                if not os.path.exists(generated_abl_efi):
+                    logging.error("ABL EFI file not found at {generated_abl_efi}")
+                    return
+                shutil.copy2(generated_abl_efi, expected_abl_efi)
+
+                fatgen_cmdline = ['python3', 'fatgen.py', '--fat12', '--name={}'.format(final_abl_bin), '--size=3']
+                fatadd_cmdline = ['python3', 'fatadd.py', '--name={}'.format(final_abl_bin), '--from={}'.format(efi_dir), '--dir=EFI/Boot']
+                try:
+                    subprocess_result = subprocess.call(fatgen_cmdline, cwd=self.workspace)
+                    if subprocess_result != 0:
+                        logging.error("Failed to create FAT image with fatgen.py")
+                        return
+                    subprocess_result = subprocess.call(fatadd_cmdline, cwd=self.workspace)
+                    if subprocess_result != 0:
+                        logging.error("Failed to add files to FAT image with fatadd.py")
+                        return
+                except Exception as e:
+                    logging.error("Error creating ABL binary: {e}")
+
+
 def build_gvm_image(variant):
     VM_BOOTLOADER_SRC = None
     for root, dirs, files in os.walk('.'):
