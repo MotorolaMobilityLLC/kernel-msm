@@ -674,6 +674,29 @@ int qcom_secure_system_heap_restore(void)
 	return 0;
 }
 
+static ssize_t total_pools_kb_show(struct device *dev,
+				   struct device_attribute *attr, char *buf)
+{
+	struct dma_heap *heap = dev_get_drvdata(dev);
+	struct qcom_secure_system_heap *sys_heap = dma_heap_get_drvdata(heap);
+	long total_size = 0;
+	int i;
+
+	for (i = 0; i < NUM_ORDERS; i++)
+		total_size += dynamic_page_pool_total(sys_heap->pool_list[i], true);
+
+	return sysfs_emit(buf, "%ld\n", (total_size << PAGE_SHIFT) / 1024);
+}
+
+static DEVICE_ATTR_RO(total_pools_kb);
+
+static struct attribute *qcom_secure_system_heap_attrs[] = {
+	&dev_attr_total_pools_kb.attr,
+	NULL,
+};
+
+ATTRIBUTE_GROUPS(qcom_secure_system_heap);
+
 static const struct dma_heap_ops system_heap_ops = {
 	.allocate = system_heap_allocate,
 };
@@ -743,6 +766,16 @@ void qcom_secure_system_heap_create(const char *name, const char *secure_system_
 		goto free_pools;
 	}
 
+	/* Set heap as device driver data for sysfs access */
+	dev_set_drvdata(dma_heap_get_dev(heap), heap);
+
+	/* Add sysfs attributes */
+	ret = sysfs_create_groups(&dma_heap_get_dev(heap)->kobj, qcom_secure_system_heap_groups);
+	if (ret) {
+		pr_err("%s: Failed to create sysfs attributes for '%s': %d\n", __func__, name, ret);
+		/* Continue without sysfs attributes - not critical */
+	}
+
 	dma_coerce_mask_and_coherent(dma_heap_get_dev(heap), DMA_BIT_MASK(64));
 
 	list_add(&sys_heap->list, &secure_heaps);
@@ -757,6 +790,18 @@ void qcom_secure_system_heap_create(const char *name, const char *secure_system_
 			pr_err("%s: Failed to create '%s', error is %ld\n", __func__,
 			       secure_system_alias, PTR_ERR(heap));
 			return;
+		}
+
+		/* Set heap as device driver data for sysfs access */
+		dev_set_drvdata(dma_heap_get_dev(heap), heap);
+
+		/* Add sysfs attributes */
+		ret = sysfs_create_groups(&dma_heap_get_dev(heap)->kobj,
+				qcom_secure_system_heap_groups);
+		if (ret) {
+			pr_err("%s: Failed to create sysfs attributes for '%s': %d\n",
+					__func__, secure_system_alias, ret);
+			/* Continue without sysfs attributes - not critical */
 		}
 
 		dma_coerce_mask_and_coherent(dma_heap_get_dev(heap), DMA_BIT_MASK(64));
