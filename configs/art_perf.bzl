@@ -3,8 +3,6 @@ art_perf_config = {
     "CONFIG_ARCH_ART": "y",
     "CONFIG_ARCH_COAST": "y",
     "CONFIG_ARCH_PEBBLE": "y",
-    "CONFIG_ARM_FFA_SMCCC": "y",
-    "CONFIG_ARM_FFA_TRANSPORT": "m",
     "CONFIG_ARM_SMMU": "m",
     "CONFIG_ARM_SMMU_DISABLE_BYPASS_BY_DEFAULT": "y",
     "CONFIG_ARM_SMMU_MMU_500_CPRE_ERRATA": "n",
