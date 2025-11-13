@@ -98,12 +98,12 @@ def define_consolidated_kernel(name, page_size):
     )
 
     # All GKI modules
+    def gki_module_map(mod):
+      return "{}/{}".format(name, mod)
+
     native.filegroup(
         name = name + "_modules",
-        srcs = [
-            "{}/{}".format(name, module)
-            for module in (get_gki_modules_list("arm64") or [])
-        ],
+        srcs = get_gki_modules_list("arm64", gki_module_map),
     )
 
     # The purpose of this target is to allow device kernel build to include reasonable
