@@ -34,7 +34,6 @@ def define_parrot_vms(vm_image_opts = vm_image_opts()):
         pkg_install(
             name = "{}_{}_dist".format(target_name, variant),
             srcs = [
-                ":{}_m_files".format(base_tv),
                 base_tv + "_vm_dist_files",
                 "{}_{}_um_files".format(target_name, variant),
                 "{}_files".format(base_kernel),
