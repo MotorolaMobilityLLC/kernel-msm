@@ -23,72 +23,6 @@
 #include "rsc_mgr.h"
 #include "vm_mgr.h"
 
-/* clang-format off */
-#define RM_RPC_API_VERSION_MASK		GENMASK(3, 0)
-#define RM_RPC_HEADER_WORDS_MASK	GENMASK(7, 4)
-#define RM_RPC_API_VERSION		FIELD_PREP(RM_RPC_API_VERSION_MASK, 1)
-#define RM_RPC_HEADER_WORDS		FIELD_PREP(RM_RPC_HEADER_WORDS_MASK, \
-						(sizeof(struct gunyah_rm_rpc_hdr) / sizeof(u32)))
-#define RM_RPC_API			(RM_RPC_API_VERSION | RM_RPC_HEADER_WORDS)
-
-#define RM_RPC_TYPE_CONTINUATION	0x0
-#define RM_RPC_TYPE_REQUEST		0x1
-#define RM_RPC_TYPE_REPLY		0x2
-#define RM_RPC_TYPE_NOTIF		0x3
-#define RM_RPC_TYPE_MASK		GENMASK(1, 0)
-
-#define GUNYAH_RM_MAX_NUM_FRAGMENTS		62
-#define RM_RPC_FRAGMENTS_MASK		GENMASK(7, 2)
-/* clang-format on */
-
-struct gunyah_rm_log {
-	uint32_t write_idx;
-	uint32_t size;
-
-	char buffer[];
-};
-
-struct gunyah_rm_rpc_hdr {
-	u8 api;
-	u8 type;
-	__le16 seq;
-	__le32 msg_id;
-} __packed;
-
-struct gunyah_rm_rpc_reply_hdr {
-	struct gunyah_rm_rpc_hdr hdr;
-	__le32 err_code; /* GUNYAH_RM_ERROR_* */
-} __packed;
-
-#define GUNYAH_RM_MSGQ_MSG_SIZE 240
-#define GUNYAH_RM_PAYLOAD_SIZE \
-	(GUNYAH_RM_MSGQ_MSG_SIZE - sizeof(struct gunyah_rm_rpc_hdr))
-
-/* RM Error codes */
-enum gunyah_rm_error {
-	/* clang-format off */
-	GUNYAH_RM_ERROR_OK			= 0x0,
-	GUNYAH_RM_ERROR_UNIMPLEMENTED		= 0xFFFFFFFF,
-	GUNYAH_RM_ERROR_NOMEM			= 0x1,
-	GUNYAH_RM_ERROR_NORESOURCE		= 0x2,
-	GUNYAH_RM_ERROR_DENIED			= 0x3,
-	GUNYAH_RM_ERROR_INVALID			= 0x4,
-	GUNYAH_RM_ERROR_BUSY			= 0x5,
-	GUNYAH_RM_ERROR_ARGUMENT_INVALID	= 0x6,
-	GUNYAH_RM_ERROR_HANDLE_INVALID		= 0x7,
-	GUNYAH_RM_ERROR_VALIDATE_FAILED		= 0x8,
-	GUNYAH_RM_ERROR_MAP_FAILED		= 0x9,
-	GUNYAH_RM_ERROR_MEM_INVALID		= 0xA,
-	GUNYAH_RM_ERROR_MEM_INUSE		= 0xB,
-	GUNYAH_RM_ERROR_MEM_RELEASED		= 0xC,
-	GUNYAH_RM_ERROR_VMID_INVALID		= 0xD,
-	GUNYAH_RM_ERROR_LOOKUP_FAILED		= 0xE,
-	GUNYAH_RM_ERROR_IRQ_INVALID		= 0xF,
-	GUNYAH_RM_ERROR_IRQ_INUSE		= 0x10,
-	GUNYAH_RM_ERROR_IRQ_RELEASED		= 0x11,
-	/* clang-format on */
-};
-
 struct gunyah_rm_info {
 	__le64 tx_msgq_cap;
 	__le64 rx_msgq_cap;
@@ -100,71 +34,11 @@ struct gunyah_rm_info {
 	__le32 rx_msgq_max_msg_size;
 };
 
-/**
- * struct gunyah_rm_message - Represents a complete message from resource manager
- * @payload: Combined payload of all the fragments (msg headers stripped off).
- * @size: Size of the payload received so far.
- * @msg_id: Message ID from the header.
- * @type: RM_RPC_TYPE_REPLY or RM_RPC_TYPE_NOTIF.
- * @num_fragments: total number of fragments expected to be received.
- * @fragments_received: fragments received so far.
- * @reply: Fields used for request/reply sequences
- */
-struct gunyah_rm_message {
-	void *payload;
-	size_t size;
-	u32 msg_id;
-	u8 type;
+struct gunyah_rm_log {
+	uint32_t write_idx;
+	uint32_t size;
 
-	u8 num_fragments;
-	u8 fragments_received;
-
-	/**
-	 * @ret: Linux return code, there was an error processing message
-	 * @seq: Sequence ID for the main message.
-	 * @rm_error: For request/reply sequences with standard replies
-	 * @seq_done: Signals caller that the RM reply has been received
-	 */
-	struct {
-		int ret;
-		u16 seq;
-		enum gunyah_rm_error rm_error;
-		struct completion seq_done;
-	} reply;
-};
-
-/**
- * struct gunyah_rm - private data for communicating w/Gunyah resource manager
- * @tx_ghrsc: message queue resource to TX to RM
- * @rx_ghrsc: message queue resource to RX from RM
- * @active_rx_message: ongoing gunyah_rm_message for which we're receiving fragments
- * @call_xarray: xarray to allocate & lookup sequence IDs for Request/Response flows
- * @next_seq: next ID to allocate (for xa_alloc_cyclic)
- * @recv_msg: cached allocation for Rx messages
- * @send_msg: cached allocation for Tx messages. Must hold @send_lock to manipulate.
- * @send_lock: synchronization to allow only one request to be sent at a time
- * @send_ready: completed when we know Tx message queue can take more messages
- * @nh: notifier chain for clients interested in RM notification messages
- * @miscdev: /dev/gunyah
- * @parent_fwnode: Parent IRQ fwnode to translate Gunyah hwirqs to Linux irqs
- */
-struct gunyah_rm {
-	struct gunyah_resource tx_ghrsc;
-	struct gunyah_resource rx_ghrsc;
-	struct gunyah_rm_message *active_rx_message;
-
-	struct xarray call_xarray;
-	u32 next_seq;
-
-	unsigned char recv_msg[GUNYAH_RM_MSGQ_MSG_SIZE];
-	unsigned char send_msg[GUNYAH_RM_MSGQ_MSG_SIZE];
-	struct mutex send_lock;
-	struct completion send_ready;
-	struct blocking_notifier_head nh;
-
-	struct auxiliary_device adev;
-	struct miscdevice miscdev;
-	struct fwnode_handle *parent_fwnode;
+	char buffer[];
 };
 
 /**
