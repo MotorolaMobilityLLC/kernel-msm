@@ -55,6 +55,7 @@ enum {
 	HW_PLATFORM_WDP = 36,
 	HW_PLATFORM_CRD = 40,
 	HW_PLATFORM_WRD = 45,
+	HW_PLATFORM_OMTP = 49,
 	HW_PLATFORM_INVALID
 };
 
@@ -82,6 +83,7 @@ static const char * const hw_platform[] = {
 	[HW_PLATFORM_WDP] = "WDP",
 	[HW_PLATFORM_CRD] = "CRD",
 	[HW_PLATFORM_WRD] = "WRD",
+	[HW_PLATFORM_OMTP] = "OMTP",
 };
 
 enum {
