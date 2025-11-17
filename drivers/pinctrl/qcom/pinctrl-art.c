@@ -2946,8 +2946,24 @@ static const struct msm_pinctrl_soc_data art_tlmm = {
 	.egpio_func = 11,
 };
 
+static const struct msm_pinctrl_soc_data art_vm_tlmm = {
+	.pins = art_pins,
+	.npins = ARRAY_SIZE(art_pins),
+	.functions = art_functions,
+	.nfunctions = ARRAY_SIZE(art_functions),
+	.groups = art_groups,
+	.ngroups = ARRAY_SIZE(art_groups),
+	.ngpios = 227,
+	.qup_regs = art_qup_regs,
+	.nqup_regs = ARRAY_SIZE(art_qup_regs),
+	.wakeirq_map = art_pdc_map,
+	.nwakeirq_map = ARRAY_SIZE(art_pdc_map),
+	.egpio_func = 11,
+};
+
 static const struct of_device_id art_tlmm_of_match[] = {
 	{ .compatible = "qcom,art-tlmm", .data = &art_tlmm},
+	{ .compatible = "qcom,art-vm-tlmm", .data = &art_vm_tlmm },
 	{},
 };
 
