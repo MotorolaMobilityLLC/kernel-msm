@@ -295,6 +295,43 @@ static void ufs_qcom_phy_qmp_v5_dbg_register_save(struct ufs_qcom_phy *phy)
 					"PHY L1 Registers ");
 }
 
+static
+void ufs_qcom_phy_qmp_v5_eom_pam4_eye_sel(struct ufs_qcom_phy *phy, u32 lane, u32 sel)
+{
+	u32 val = PAM4_EYE_SEL_MUX | PAM4_EYE_SEL_UPDT;
+	u32 pam4_eye_sel = 0;
+
+	/*
+	 * Map one-hot eye selector to PAM4_EYE_SEL encoding:
+	 * 2'b10: Upper eye (default)
+	 * 2'b01: Middle eye
+	 * 2'b00: Lower eye
+	 */
+	pam4_eye_sel = ((sel & 0b001) ? 0b01 : 0) | ((sel & 0b100) ? 0b10 : 0);
+
+	val |= FIELD_PREP(PAM4_EYE_SEL_MASK, pam4_eye_sel);
+	writel(val, phy->mmio + UFS_MEM_QSERDES_PAM4_EYE_SEL_CTRL(lane));
+
+	val |= PAM4_EYE_SEL_UPDT_MUX;
+	writel(val, phy->mmio + UFS_MEM_QSERDES_PAM4_EYE_SEL_CTRL(lane));
+
+	val &= ~PAM4_EYE_SEL_UPDT_MUX;
+	writel(val, phy->mmio + UFS_MEM_QSERDES_PAM4_EYE_SEL_CTRL(lane));
+}
+
+static
+void ufs_qcom_phy_qmp_v5_eom_vstep_set(struct ufs_qcom_phy *phy, u32 lane, u32 dir, u32 vstep)
+{
+	u32 phy_dir_val = EOM_CTRL1_VTH_DIR_MUX | EOM_MODE_VTH_NO_DFE_IMPACT;
+	u32 phy_vstep_val = AUXDATA_THRESH_BIN_MUX;
+
+	phy_dir_val |= FIELD_PREP(EOM_CTRL1_VTH_DIR, dir);
+	writel(phy_dir_val, phy->mmio + UFS_MEM_QSERDES_EOM_CTRL1(lane));
+
+	phy_vstep_val |= FIELD_PREP(AUXDATA_THRESH_BIN_MASK, vstep);
+	writel(phy_vstep_val, phy->mmio + UFS_MEM_QSERDES_AUXDATA_TB(lane));
+}
+
 static const struct phy_ops ufs_qcom_phy_qmp_v5_phy_ops = {
 	.init		= ufs_qcom_phy_qmp_v5_init,
 	.exit		= ufs_qcom_phy_qmp_v5_exit,
@@ -313,6 +350,8 @@ static struct ufs_qcom_phy_specific_ops phy_v5_ops = {
 	.power_control		= ufs_qcom_phy_qmp_v5_power_control,
 	.dbg_register_dump	= ufs_qcom_phy_qmp_v5_dbg_register_dump,
 	.dbg_register_save	= ufs_qcom_phy_qmp_v5_dbg_register_save,
+	.eom_pam4_eye_sel	= ufs_qcom_phy_qmp_v5_eom_pam4_eye_sel,
+	.eom_vstep_set		= ufs_qcom_phy_qmp_v5_eom_vstep_set,
 };
 
 static int ufs_qcom_phy_qmp_v5_probe(struct platform_device *pdev)

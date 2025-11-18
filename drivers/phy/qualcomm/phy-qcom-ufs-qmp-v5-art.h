@@ -23,9 +23,25 @@
 
 #define L0_OFF(x)	(L0_BASE + x)
 #define L1_OFF(x)	(L1_BASE + x)
+#define LANE_OFF(n, x)	(L0_OFF(x) + 0x1000 * (n))
 
 #define COM_OFF(x)	(COM_BASE + x)
 #define PHY_OFF(x)	(PHY_BASE + x)
+
+#define PAM4_EYE_SEL_MUX			BIT(4)
+#define PAM4_EYE_SEL_UPDT			BIT(0)
+#define PAM4_EYE_SEL_UPDT_MUX			BIT(1)
+#define PAM4_EYE_SEL_MASK			GENMASK(3, 2)
+
+#define EOM_MODE_VTH_NO_DFE_IMPACT		0x8
+#define EOM_CTRL1_VTH_DIR			BIT(4)
+#define EOM_CTRL1_VTH_DIR_MUX			BIT(5)
+#define AUXDATA_THRESH_BIN_MUX			BIT(7)
+#define AUXDATA_THRESH_BIN_MASK			GENMASK(6, 0)
+
+#define UFS_MEM_QSERDES_PAM4_EYE_SEL_CTRL(n)	LANE_OFF(n, 0x568)
+#define UFS_MEM_QSERDES_EOM_CTRL1(n)		LANE_OFF(n, 0x210)
+#define UFS_MEM_QSERDES_AUXDATA_TB(n)		LANE_OFF(n, 0x1F0)
 
 #define UFS_PHY_SW_RESET			PHY_OFF(0x8)
 #define UFS_PHY_POWER_DOWN_CONTROL		PHY_OFF(0x4)

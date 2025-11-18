@@ -6039,6 +6039,80 @@ static ssize_t ufs_pm_mode_store(struct device *dev,
 
 static DEVICE_ATTR_RW(ufs_pm_mode);
 
+static ssize_t eom_pam4_eye_sel_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	return 0;
+}
+
+static ssize_t eom_pam4_eye_sel_store(struct device *dev,
+				   struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	struct ufs_hba *hba = dev_get_drvdata(dev);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct phy *phy = host->generic_phy;
+	u32 val, lane, sel;
+	int ret;
+
+	if (kstrtou32(buf, 0, &val))
+		return -EINVAL;
+
+	lane = FIELD_GET(UFS_QCOM_EOM_LANE_MASK, val);
+	sel = FIELD_GET(UFS_QCOM_EOM_EYE_SEL_MASK, val);
+
+	pm_runtime_get_sync(hba->dev);
+	ufshcd_hold(hba);
+	ret = ufs_qcom_phy_eom_pam4_eye_sel(phy, lane, sel);
+	if (ret)
+		dev_err(hba->dev, "Failed to select EOM PAM4 eye [lane: %d, sel: 0x%x], ret = %d\n",
+			lane, sel, ret);
+	ufshcd_release(hba);
+	pm_runtime_put_sync(hba->dev);
+
+	return ret ? ret : count;
+}
+
+static DEVICE_ATTR_RW(eom_pam4_eye_sel);
+
+static ssize_t eom_vstep_show(struct device *dev,
+				 struct device_attribute *attr, char *buf)
+{
+	return 0;
+}
+
+static ssize_t eom_vstep_store(struct device *dev,
+				  struct device_attribute *attr,
+				  const char *buf, size_t count)
+{
+	struct ufs_hba *hba = dev_get_drvdata(dev);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct phy *phy = host->generic_phy;
+	u32 val, lane, dir, vstep;
+	int ret;
+
+	if (kstrtou32(buf, 0, &val))
+		return -EINVAL;
+
+	dir = FIELD_GET(UFS_QCOM_EOM_DIR_MASK, val);
+	lane = FIELD_GET(UFS_QCOM_EOM_LANE_MASK, val);
+	vstep = FIELD_GET(UFS_QCOM_EOM_VSTEP_MASK, val);
+
+	pm_runtime_get_sync(hba->dev);
+	ufshcd_hold(hba);
+	ret = ufs_qcom_phy_eom_vstep_set(phy, lane, dir, vstep);
+	if (ret)
+		dev_err(hba->dev,
+			"Failed to set EOM voltage step [lane: %d, dir: %d, vstep: %d], ret = %d\n",
+			lane, dir, vstep, ret);
+	ufshcd_release(hba);
+	pm_runtime_put_sync(hba->dev);
+
+	return ret ? ret : count;
+}
+
+static DEVICE_ATTR_RW(eom_vstep);
+
 static struct attribute *ufs_qcom_sysfs_attrs[] = {
 	&dev_attr_err_state.attr,
 	&dev_attr_power_mode.attr,
@@ -6055,6 +6129,8 @@ static struct attribute *ufs_qcom_sysfs_attrs[] = {
 	&dev_attr_boost_monitor_timer_ms.attr,
 	&dev_attr_cap_hs_gear_limit.attr,
 	&dev_attr_ufs_pm_mode.attr,
+	&dev_attr_eom_pam4_eye_sel.attr,
+	&dev_attr_eom_vstep.attr,
 	NULL
 };
 

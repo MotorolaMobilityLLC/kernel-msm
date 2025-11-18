@@ -169,6 +169,8 @@ struct ufs_qcom_phy_specific_ops {
 	u32 (*get_tx_hs_equalizer)(struct ufs_qcom_phy *phy, u32 gear);
 	void (*dbg_register_dump)(struct ufs_qcom_phy *phy);
 	void (*dbg_register_save)(struct ufs_qcom_phy *phy);
+	void (*eom_pam4_eye_sel)(struct ufs_qcom_phy *phy, u32 lane, u32 sel);
+	void (*eom_vstep_set)(struct ufs_qcom_phy *phy, u32 lane, u32 dir, u32 vstep);
 };
 
 struct ufs_qcom_phy *get_ufs_qcom_phy(struct phy *generic_phy);

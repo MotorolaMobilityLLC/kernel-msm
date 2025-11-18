@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2013-2021, Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include "phy-qcom-ufs-i.h"
@@ -1066,6 +1066,32 @@ void ufs_qcom_phy_dbg_register_save(struct phy *generic_phy)
 
 }
 EXPORT_SYMBOL(ufs_qcom_phy_dbg_register_save);
+
+int ufs_qcom_phy_eom_pam4_eye_sel(struct phy *generic_phy, u32 lane, u32 sel)
+{
+	struct ufs_qcom_phy *ufs_qcom_phy = get_ufs_qcom_phy(generic_phy);
+
+	if (ufs_qcom_phy->phy_spec_ops->eom_pam4_eye_sel) {
+		ufs_qcom_phy->phy_spec_ops->eom_pam4_eye_sel(ufs_qcom_phy, lane, sel);
+		return 0;
+	}
+
+	return -EOPNOTSUPP;
+}
+EXPORT_SYMBOL_GPL(ufs_qcom_phy_eom_pam4_eye_sel);
+
+int ufs_qcom_phy_eom_vstep_set(struct phy *generic_phy, u32 lane, u32 dir, u32 vstep)
+{
+	struct ufs_qcom_phy *ufs_qcom_phy = get_ufs_qcom_phy(generic_phy);
+
+	if (ufs_qcom_phy->phy_spec_ops->eom_vstep_set) {
+		ufs_qcom_phy->phy_spec_ops->eom_vstep_set(ufs_qcom_phy, lane, dir, vstep);
+		return 0;
+	}
+
+	return -EOPNOTSUPP;
+}
+EXPORT_SYMBOL_GPL(ufs_qcom_phy_eom_vstep_set);
 
 MODULE_DESCRIPTION("Universal Flash Storage (UFS) QCOM PHY");
 MODULE_LICENSE("GPL");
