@@ -600,7 +600,7 @@ static const struct geni_i3c_clk_settings geni_i3c_clk_map[] = {
 		.i2c_t_high_cnt = 4,
 		.i2c_t_low_cnt = 9,
 		.i3c_t_high_cnt = 7,
-		.i3c_t_cycle_cnt = 0,
+		.i3c_t_cycle_cnt = 8,
 		.i2c_t_cycle_cnt = 19
 	},
 	{
@@ -614,8 +614,18 @@ static const struct geni_i3c_clk_settings geni_i3c_clk_map[] = {
 		.i2c_t_cycle_cnt = 110
 	},
 	{
+		.clk_freq_out = 5300 * HZ_PER_KHZ,
+		.clk_src_freq = 48000 * HZ_PER_KHZ,
+		.clk_div = 1,
+		.i2c_t_high_cnt = 32,
+		.i2c_t_low_cnt = 38,
+		.i3c_t_high_cnt = 3,
+		.i3c_t_cycle_cnt = 7,
+		.i2c_t_cycle_cnt = 62
+	},
+	{
 		.clk_freq_out = 8300 * HZ_PER_KHZ,
-		.clk_src_freq = 64000 * HZ_PER_KHZ,
+		.clk_src_freq = 66666666,
 		.clk_div = 1,
 		.i2c_t_high_cnt = 36,
 		.i2c_t_low_cnt = 46,
@@ -683,6 +693,8 @@ static void qcom_geni_i3c_conf(struct geni_i3c_dev *gi3c, enum i3c_bus_phase bus
 		dfs_idx = 0;
 
 	gi3c->dfs_idx = dfs_idx;
+	i3c_trace_log(gi3c->se.dev, "geni i3c: dfs_idx:%d req_src:%u avail_src:%ld\n",
+		      dfs_idx, clk_idx->clk_src_freq, freq);
 	if (gi3c->gpi_mode)
 		return;
 
