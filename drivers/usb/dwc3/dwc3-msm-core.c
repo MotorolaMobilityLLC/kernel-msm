@@ -6224,12 +6224,26 @@ static int dwc3_msm_core_init(struct dwc3_msm *mdwc)
 		}
 	}
 
+	ret = phy_init(mdwc->usb2_phy);
+	if (ret) {
+		dev_err(mdwc->dev, "failed to init usb2_phy, ret=%d\n", ret);
+		goto err;
+	}
+
+	if (dwc3_msm_get_max_speed(mdwc) >= USB_SPEED_SUPER) {
+		ret = phy_init(mdwc->usb3_phy);
+		if (ret) {
+			dev_err(mdwc->dev, "failed to init usb3_phy, ret=%d\n", ret);
+			goto err_exit_usb2_phy;
+		}
+	}
+
 	/* Assumes dwc3 is the first DT child of dwc3-msm */
 	dwc3_node = of_get_next_available_child(node, NULL);
 	if (!dwc3_node) {
 		dev_err(mdwc->dev, "failed to find dwc3 child\n");
 		ret = -ENODEV;
-		goto err;
+		goto err_exit_usb3_phy;
 	}
 
 	ret = of_platform_populate(node, NULL, NULL, mdwc->dev);
@@ -6237,7 +6251,7 @@ static int dwc3_msm_core_init(struct dwc3_msm *mdwc)
 		dev_err(mdwc->dev,
 				"failed to add create dwc3 core\n");
 		of_node_put(dwc3_node);
-		goto err;
+		goto err_exit_usb3_phy;
 	}
 
 	mdwc->dwc3 = of_find_device_by_node(dwc3_node);
@@ -6300,6 +6314,10 @@ static int dwc3_msm_core_init(struct dwc3_msm *mdwc)
 	pm_runtime_set_autosuspend_delay(dwc->dev, 0);
 	pm_runtime_allow(dwc->dev);
 
+	if (dwc3_msm_get_max_speed(mdwc) >= USB_SPEED_SUPER)
+		phy_exit(mdwc->usb3_phy);
+	phy_exit(mdwc->usb2_phy);
+
 	return 0;
 
 free_dwc_pm_ops:
@@ -6308,6 +6326,11 @@ free_dwc_pm_ops:
 depopulate:
 	of_platform_depopulate(mdwc->dev);
 
+err_exit_usb3_phy:
+	if (dwc3_msm_get_max_speed(mdwc) >= USB_SPEED_SUPER)
+		phy_exit(mdwc->usb3_phy);
+err_exit_usb2_phy:
+	phy_exit(mdwc->usb2_phy);
 err:
 	return ret;
 }
