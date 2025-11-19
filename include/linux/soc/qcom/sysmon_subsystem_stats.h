@@ -223,4 +223,14 @@ int sysmon_stats_query_hvx_utlization(u32 *hvx_util);
  *        FAILURE (Non-zero) if Query could not be processed, refer error codes.
  */
 int sysmon_stats_query_hmx_utlization(u32 *hmx_util);
+
+/**
+ * sysmon_stats_query_hlx_utlization() - * API to query
+ * CDSP hlx utlization.On success, returns HLX utilization
+ * in the hlx_util parameter.
+ * @arg1: u32 pointer to HLX utilization in percentage.
+ * @return: SUCCESS (0) if Query is successful
+ *        FAILURE (Non-zero) if Query could not be processed, refer error codes.
+ */
+int sysmon_stats_query_hlx_utlization(u32 *hlx_util);
 #endif

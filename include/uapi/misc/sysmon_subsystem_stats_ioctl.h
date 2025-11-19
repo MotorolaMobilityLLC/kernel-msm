@@ -17,5 +17,7 @@
 #define HMX_UTILIZATION_QUERY _IOR('q', 2, u32)
 /** IOCTL to get q6 utilization */
 #define Q6_CDSP_UTILIZATION _IOR('q', 3, u32)
+/** IOCTL to get HLX utilization */
+#define HLX_UTILIZATION_QUERY _IOR('q', 4, u32)
 
 #endif /* __QCOM_SUBSYSTEMSTATS_H__ */
