@@ -2315,7 +2315,9 @@ extern void check_assist(u64 window_start);
 
 #if IS_ENABLED(CONFIG_SCHED_WALT_MIDPOINT)
 extern void midpoint_init(void);
+extern void midpoint_stop(void);
 #else
 static inline void midpoint_init(void) {}
+static inline void midpoint_stop(void) {}
 #endif
 #endif /* _WALT_H */
