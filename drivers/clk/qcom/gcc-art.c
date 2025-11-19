@@ -1901,51 +1901,6 @@ static struct clk_regmap_div gcc_qupv3_wrap1_s2_clk_src = {
 	},
 };
 
-static struct clk_regmap_div gcc_qupv3_wrap2_s0_div_clk_src = {
-	.reg = 0x1e018,
-	.shift = 0,
-	.width = 9,
-	.clkr.hw.init = &(const struct clk_init_data) {
-		.name = "gcc_qupv3_wrap2_s0_div_clk_src",
-		.parent_hws = (const struct clk_hw*[]) {
-			&gcc_qupv3_wrap2_s0_clk_src.clkr.hw,
-		},
-		.num_parents = 1,
-		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_regmap_div_ro_ops,
-	},
-};
-
-static struct clk_regmap_div gcc_qupv3_wrap2_s1_div_clk_src = {
-	.reg = 0x1e15c,
-	.shift = 0,
-	.width = 9,
-	.clkr.hw.init = &(const struct clk_init_data) {
-		.name = "gcc_qupv3_wrap2_s1_div_clk_src",
-		.parent_hws = (const struct clk_hw*[]) {
-			&gcc_qupv3_wrap2_s1_clk_src.clkr.hw,
-		},
-		.num_parents = 1,
-		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_regmap_div_ro_ops,
-	},
-};
-
-static struct clk_regmap_div gcc_qupv3_wrap3_qspi_ref_div_clk_src = {
-	.reg = 0xa877c,
-	.shift = 0,
-	.width = 9,
-	.clkr.hw.init = &(const struct clk_init_data) {
-		.name = "gcc_qupv3_wrap3_qspi_ref_div_clk_src",
-		.parent_hws = (const struct clk_hw*[]) {
-			&gcc_qupv3_wrap3_qspi_ref_clk_src.clkr.hw,
-		},
-		.num_parents = 1,
-		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_regmap_div_ro_ops,
-	},
-};
-
 static struct clk_regmap_div gcc_qupv3_wrap3_s1_clk_src = {
 	.reg = 0xa8154,
 	.shift = 0,
@@ -1953,7 +1908,7 @@ static struct clk_regmap_div gcc_qupv3_wrap3_s1_clk_src = {
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_qupv3_wrap3_s1_clk_src",
 		.parent_hws = (const struct clk_hw*[]) {
-			&gcc_qupv3_wrap3_qspi_ref_div_clk_src.clkr.hw,
+			&gcc_qupv3_wrap3_qspi_ref_clk_src.clkr.hw,
 		},
 		.num_parents = 1,
 		.flags = CLK_SET_RATE_PARENT,
@@ -2998,7 +2953,7 @@ static struct clk_branch gcc_qupv3_wrap2_s0_clk = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_qupv3_wrap2_s0_clk",
 			.parent_hws = (const struct clk_hw*[]) {
-				&gcc_qupv3_wrap2_s0_div_clk_src.clkr.hw,
+				&gcc_qupv3_wrap2_s0_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
 			.flags = CLK_SET_RATE_PARENT,
@@ -3016,7 +2971,7 @@ static struct clk_branch gcc_qupv3_wrap2_s1_clk = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_qupv3_wrap2_s1_clk",
 			.parent_hws = (const struct clk_hw*[]) {
-				&gcc_qupv3_wrap2_s1_div_clk_src.clkr.hw,
+				&gcc_qupv3_wrap2_s1_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
 			.flags = CLK_SET_RATE_PARENT,
@@ -3114,7 +3069,7 @@ static struct clk_branch gcc_qupv3_wrap3_qspi_ref_clk = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_qupv3_wrap3_qspi_ref_clk",
 			.parent_hws = (const struct clk_hw*[]) {
-				&gcc_qupv3_wrap3_qspi_ref_div_clk_src.clkr.hw,
+				&gcc_qupv3_wrap3_qspi_ref_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
 			.flags = CLK_SET_RATE_PARENT,
@@ -4075,10 +4030,8 @@ static struct clk_regmap *gcc_art_clocks[] = {
 	[GCC_QUPV3_WRAP2_CORE_CLK] = &gcc_qupv3_wrap2_core_clk.clkr,
 	[GCC_QUPV3_WRAP2_S0_CLK] = &gcc_qupv3_wrap2_s0_clk.clkr,
 	[GCC_QUPV3_WRAP2_S0_CLK_SRC] = &gcc_qupv3_wrap2_s0_clk_src.clkr,
-	[GCC_QUPV3_WRAP2_S0_DIV_CLK_SRC] = &gcc_qupv3_wrap2_s0_div_clk_src.clkr,
 	[GCC_QUPV3_WRAP2_S1_CLK] = &gcc_qupv3_wrap2_s1_clk.clkr,
 	[GCC_QUPV3_WRAP2_S1_CLK_SRC] = &gcc_qupv3_wrap2_s1_clk_src.clkr,
-	[GCC_QUPV3_WRAP2_S1_DIV_CLK_SRC] = &gcc_qupv3_wrap2_s1_div_clk_src.clkr,
 	[GCC_QUPV3_WRAP2_S2_CLK] = &gcc_qupv3_wrap2_s2_clk.clkr,
 	[GCC_QUPV3_WRAP2_S2_CLK_SRC] = &gcc_qupv3_wrap2_s2_clk_src.clkr,
 	[GCC_QUPV3_WRAP2_S3_CLK] = &gcc_qupv3_wrap2_s3_clk.clkr,
@@ -4089,7 +4042,6 @@ static struct clk_regmap *gcc_art_clocks[] = {
 	[GCC_QUPV3_WRAP3_CORE_CLK] = &gcc_qupv3_wrap3_core_clk.clkr,
 	[GCC_QUPV3_WRAP3_QSPI_REF_CLK] = &gcc_qupv3_wrap3_qspi_ref_clk.clkr,
 	[GCC_QUPV3_WRAP3_QSPI_REF_CLK_SRC] = &gcc_qupv3_wrap3_qspi_ref_clk_src.clkr,
-	[GCC_QUPV3_WRAP3_QSPI_REF_DIV_CLK_SRC] = &gcc_qupv3_wrap3_qspi_ref_div_clk_src.clkr,
 	[GCC_QUPV3_WRAP3_S0_CLK] = &gcc_qupv3_wrap3_s0_clk.clkr,
 	[GCC_QUPV3_WRAP3_S0_CLK_SRC] = &gcc_qupv3_wrap3_s0_clk_src.clkr,
 	[GCC_QUPV3_WRAP3_S1_CLK] = &gcc_qupv3_wrap3_s1_clk.clkr,
