@@ -185,7 +185,7 @@ canoe_perf_config = {
     "CONFIG_QCOM_GDSC_REGULATOR": "m",
     "CONFIG_QCOM_GLINK": "m",
     "CONFIG_QCOM_GLINK_PKT": "m",
-    "CONFIG_QCOM_HUNG_TASK_ENH": "n",
+    "CONFIG_QCOM_HUNG_TASK_ENH": "m",
     "CONFIG_QCOM_GPI_DMA": "m",
     "CONFIG_QCOM_INLINE_CRYPTO_ENGINE": "m",
     "CONFIG_QCOM_IOMMU_DEBUG": "m",
