@@ -5,16 +5,25 @@
  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
-#include <dt-bindings/dma/qcom-gpi.h>
 #include <linux/bitfield.h>
+#include <linux/device.h>
 #include <linux/dma-mapping.h>
+#include <linux/dma/qcom-gpi-dma.h>
 #include <linux/dmaengine.h>
+#include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of_dma.h>
 #include <linux/platform_device.h>
-#include <linux/dma/qcom-gpi-dma.h>
 #include <linux/scatterlist.h>
 #include <linux/slab.h>
+#include <linux/sysfs.h>
+
+#include <dt-bindings/dma/qcom-gpi.h>
+
+#define CREATE_TRACE_POINTS
+#include <trace/events/gpi_qup_trace.h>
+#include <linux/qcom-geni-se-trace.h>
+
 #include "../dmaengine.h"
 #include "../virt-dma.h"
 
@@ -106,6 +115,10 @@
 /* DMA TRE */
 #define TRE_DMA_LEN		GENMASK(23, 0)
 #define TRE_DMA_IMMEDIATE_LEN	GENMASK(3, 0)
+
+/* For Lock and Unlock TRE */
+#define TRE_MINOR_TYPE		GENMASK(19, 16)
+#define TRE_MAJOR_TYPE		GENMASK(23, 20)
 
 /* Register offsets from gpi-top */
 #define GPII_n_CH_k_CNTXT_0_OFFS(n, k)	(0x20000 + (0x4000 * (n)) + (0x80 * (k)))
@@ -278,6 +291,20 @@ enum msm_gpi_tce_code {
 #define EV_FACTOR		(2)
 #define REQ_OF_DMA_ARGS		(5) /* # of arguments required from client */
 #define CHAN_TRES		64
+
+#define GPI_LOG(log_fn, level, _dev, _fmt, ...) \
+	do { \
+		typeof(_dev) __dev = (_dev); \
+		if ((level) <= log_level) \
+			geni_trace_log(__dev, "gpi", _fmt, ##__VA_ARGS__); \
+		if ((level) <= LOG_LVL_INFO) \
+			log_fn(__dev, _fmt, ##__VA_ARGS__); \
+	} while (0)
+
+#define GPI_ERR_LOG(level, dev, fmt, ...) GPI_LOG(dev_err, level, dev, fmt, ##__VA_ARGS__)
+#define GPI_DBG_LOG(level, dev, fmt, ...) GPI_LOG(dev_dbg, level, dev, fmt, ##__VA_ARGS__)
+#define GPI_INFO_LOG(level, dev, fmt, ...) GPI_LOG(dev_info, level, dev, fmt, ##__VA_ARGS__)
+#define GPI_WARN_LOG(level, dev, fmt, ...) GPI_LOG(dev_warn, level, dev, fmt, ##__VA_ARGS__)
 
 struct __packed xfer_compl_event {
 	u64 ptr;
@@ -556,9 +583,10 @@ struct gpii {
 	enum gpi_cmd gpi_cmd;
 	u32 cntxt_type_irq_msk;
 	bool ieob_set;
+	bool unlock_tre_set;
 };
 
-#define MAX_TRE 3
+#define MAX_TRE 5
 
 struct gpi_desc {
 	struct virt_dma_desc vd;
@@ -578,6 +606,27 @@ static void gpi_ring_recycle_ev_element(struct gpi_ring *ring);
 static int gpi_ring_add_element(struct gpi_ring *ring, void **wp);
 static void gpi_process_events(struct gpii *gpii);
 
+static int log_level = -1; /* Default: disable geni_trace_log unless set */
+
+static ssize_t gpi_log_level_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	return snprintf(buf, PAGE_SIZE, "%d\n", log_level);
+}
+
+static ssize_t gpi_log_level_store(struct device *dev,
+				   struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	int val;
+
+	if (kstrtoint(buf, 10, &val) != 0 || val < LOG_LVL_ERROR || val >= LOG_LVL_MAX)
+		return -EINVAL;
+	log_level = val;
+	return count;
+}
+static DEVICE_ATTR_RW(gpi_log_level);
+
 static inline struct gchan *to_gchan(struct dma_chan *dma_chan)
 {
 	return container_of(dma_chan, struct gchan, vc.chan);
@@ -591,21 +640,37 @@ static inline struct gpi_desc *to_gpi_desc(struct virt_dma_desc *vd)
 static inline phys_addr_t to_physical(const struct gpi_ring *const ring,
 				      void *addr)
 {
-	return ring->phys_addr + (addr - ring->base);
+	phys_addr_t phys_addr = ring->phys_addr + (addr - ring->base);
+
+	GPI_DBG_LOG(LOG_LVL_DEBUG, NULL,
+		    "converting virtual addr %p to physical 0x%pa\n", addr, &phys_addr);
+
+	return phys_addr;
 }
 
 static inline void *to_virtual(const struct gpi_ring *const ring, phys_addr_t addr)
 {
-	return ring->base + (addr - ring->phys_addr);
+	void *virt_addr = ring->base + (addr - ring->phys_addr);
+
+	GPI_DBG_LOG(LOG_LVL_DEBUG, NULL, "physical addr 0x%pa to virtual %p\n", &addr, virt_addr);
+
+	return virt_addr;
 }
 
 static inline u32 gpi_read_reg(struct gpii *gpii, void __iomem *addr)
 {
-	return readl_relaxed(addr);
+	u32 val = readl_relaxed(addr);
+
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "read reg: addr=%p, val=0x%x\n", addr, val);
+
+	return val;
 }
 
 static inline void gpi_write_reg(struct gpii *gpii, void __iomem *addr, u32 val)
 {
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "writing reg: addr=%p, val=0x%x\n", addr, val);
+
 	writel_relaxed(val, addr);
 }
 
@@ -614,6 +679,10 @@ static inline void gpi_write_reg_field(struct gpii *gpii, void __iomem *addr,
 				       u32 mask, u32 shift, u32 val)
 {
 	u32 tmp = gpi_read_reg(gpii, addr);
+
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "writing reg field: addr=%p, mask=0x%x, shift=%u, val=0x%x\n",
+		    addr, mask, shift, val);
 
 	tmp &= ~mask;
 	val = tmp | ((val << shift) & mask);
@@ -626,6 +695,9 @@ gpi_update_reg(struct gpii *gpii, u32 offset, u32 mask, u32 val)
 	void __iomem *addr = gpii->regs + offset;
 	u32 tmp = gpi_read_reg(gpii, addr);
 
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "updating reg: offset=0x%x, mask=0x%x, val=0x%x\n", offset, mask, val);
+
 	tmp &= ~mask;
 	tmp |= u32_encode_bits(val, mask);
 
@@ -634,6 +706,9 @@ gpi_update_reg(struct gpii *gpii, u32 offset, u32 mask, u32 val)
 
 static void gpi_disable_interrupts(struct gpii *gpii)
 {
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Entry - disabling interrupts for GPII %d\n",
+		    gpii->gpii_id);
+
 	gpi_update_reg(gpii, GPII_n_CNTXT_TYPE_IRQ_MSK_OFFS(gpii->gpii_id),
 		       GPII_n_CNTXT_TYPE_IRQ_MSK_BMSK, 0);
 	gpi_update_reg(gpii, GPII_n_CNTXT_SRC_IEOB_IRQ_MSK_OFFS(gpii->gpii_id),
@@ -652,6 +727,10 @@ static void gpi_disable_interrupts(struct gpii *gpii)
 	gpii->cntxt_type_irq_msk = 0;
 	devm_free_irq(gpii->gpi_dev->dev, gpii->irq, gpii);
 	gpii->configured_irq = false;
+
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "Interrupts disabled and IRQ freed for GPII %d\n",
+		    gpii->gpii_id);
 }
 
 /* configure and enable interrupts */
@@ -664,13 +743,16 @@ static int gpi_config_interrupts(struct gpii *gpii, enum gpii_irq_settings setti
 			      GPII_n_CNTXT_TYPE_IRQ_MSK_CH_CTRL);
 	int ret;
 
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "Entry - configuring interrupts GPII %d settings:%d mask:%d\n",
+		    gpii->gpii_id, settings, mask);
+
 	if (!gpii->configured_irq) {
 		ret = devm_request_irq(gpii->gpi_dev->dev, gpii->irq,
-				       gpi_handle_irq, IRQF_TRIGGER_HIGH,
-				       "gpi-dma", gpii);
+				       gpi_handle_irq, IRQF_TRIGGER_HIGH, "gpi-dma", gpii);
 		if (ret < 0) {
-			dev_err(gpii->gpi_dev->dev, "error request irq:%d ret:%d\n",
-				gpii->irq, ret);
+			GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+				    "error request irq:%d ret:%d\n", gpii->irq, ret);
 			return ret;
 		}
 	}
@@ -680,6 +762,7 @@ static int gpi_config_interrupts(struct gpii *gpii, enum gpii_irq_settings setti
 		 * GPII only uses one EV ring per gpii so we can globally
 		 * enable/disable IEOB interrupt
 		 */
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Configuring IEOB mask settings\n");
 		if (mask)
 			gpii->cntxt_type_irq_msk |= GPII_n_CNTXT_TYPE_IRQ_MSK_IEOB;
 		else
@@ -687,6 +770,8 @@ static int gpi_config_interrupts(struct gpii *gpii, enum gpii_irq_settings setti
 		gpi_update_reg(gpii, GPII_n_CNTXT_TYPE_IRQ_MSK_OFFS(gpii->gpii_id),
 			       GPII_n_CNTXT_TYPE_IRQ_MSK_BMSK, gpii->cntxt_type_irq_msk);
 	} else {
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+			    "Config default interrupt settings\n");
 		gpi_update_reg(gpii, GPII_n_CNTXT_TYPE_IRQ_MSK_OFFS(gpii->gpii_id),
 			       GPII_n_CNTXT_TYPE_IRQ_MSK_BMSK, enable);
 		gpi_update_reg(gpii, GPII_n_CNTXT_SRC_IEOB_IRQ_MSK_OFFS(gpii->gpii_id),
@@ -715,6 +800,9 @@ static int gpi_config_interrupts(struct gpii *gpii, enum gpii_irq_settings setti
 	}
 
 	gpii->configured_irq = true;
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "Interrupt configuration completed for GPII %d\n",
+		    gpii->gpii_id);
 	return 0;
 }
 
@@ -727,13 +815,18 @@ static int gpi_send_cmd(struct gpii *gpii, struct gchan *gchan,
 	void __iomem *cmd_reg;
 	u32 cmd;
 
-	if (gpi_cmd >= GPI_MAX_CMD)
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Entry - sending command %s\n",
+		    TO_GPI_CMD_STR(gpi_cmd));
+
+	if (gpi_cmd >= GPI_MAX_CMD) {
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev, "Invalid command %d\n", gpi_cmd);
 		return -EINVAL;
+	}
 	if (IS_CHAN_CMD(gpi_cmd))
 		chid = gchan->chid;
 
-	dev_dbg(gpii->gpi_dev->dev,
-		"sending cmd: %s:%u\n", TO_GPI_CMD_STR(gpi_cmd), chid);
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "sending cmd: %s:%u\n", TO_GPI_CMD_STR(gpi_cmd), chid);
 
 	/* send opcode and wait for completion */
 	reinit_completion(&gpii->cmd_completion);
@@ -743,24 +836,35 @@ static int gpi_send_cmd(struct gpii *gpii, struct gchan *gchan,
 	cmd = IS_CHAN_CMD(gpi_cmd) ? GPII_n_CH_CMD(gpi_cmd_info[gpi_cmd].opcode, chid) :
 				     GPII_n_EV_CMD(gpi_cmd_info[gpi_cmd].opcode, 0);
 	gpi_write_reg(gpii, cmd_reg, cmd);
+
 	timeout = wait_for_completion_timeout(&gpii->cmd_completion,
 					      msecs_to_jiffies(CMD_TIMEOUT_MS));
 	if (!timeout) {
-		dev_err(gpii->gpi_dev->dev, "cmd: %s completion timeout:%u\n",
-			TO_GPI_CMD_STR(gpi_cmd), chid);
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+			    "cmd: %s completion timeout:%u\n", TO_GPI_CMD_STR(gpi_cmd), chid);
 		return -EIO;
 	}
 
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Command completed successfully\n");
+
 	/* confirm new ch state is correct , if the cmd is a state change cmd */
-	if (gpi_cmd_info[gpi_cmd].state == STATE_IGNORE)
+	if (gpi_cmd_info[gpi_cmd].state == STATE_IGNORE) {
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "State change ignor for command\n");
 		return 0;
+	}
 
-	if (IS_CHAN_CMD(gpi_cmd) && gchan->ch_state == gpi_cmd_info[gpi_cmd].state)
+	if (IS_CHAN_CMD(gpi_cmd) && gchan->ch_state == gpi_cmd_info[gpi_cmd].state) {
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Channel state verified success\n");
 		return 0;
+	}
 
-	if (!IS_CHAN_CMD(gpi_cmd) && gpii->ev_state == gpi_cmd_info[gpi_cmd].state)
+	if (!IS_CHAN_CMD(gpi_cmd) && gpii->ev_state == gpi_cmd_info[gpi_cmd].state) {
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Event state verified success\n");
 		return 0;
+	}
 
+	GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev, "State verification failed for command %s\n",
+		    TO_GPI_CMD_STR(gpi_cmd));
 	return -EIO;
 }
 
@@ -772,6 +876,9 @@ static inline void gpi_write_ch_db(struct gchan *gchan,
 	phys_addr_t p_wp;
 
 	p_wp = to_physical(ring, wp);
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "Writing channel DB - GPII:%d CH:%d wp:0x%pa\n",
+		    gpii->gpii_id, gchan->chid, &p_wp);
 	gpi_write_reg(gpii, gchan->ch_cntxt_db_reg, p_wp);
 }
 
@@ -782,16 +889,25 @@ static inline void gpi_write_ev_db(struct gpii *gpii,
 	phys_addr_t p_wp;
 
 	p_wp = ring->phys_addr + (wp - ring->base);
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Writing event DB - GPII:%d wp:0x%pa\n",
+		    gpii->gpii_id, &p_wp);
 	gpi_write_reg(gpii, gpii->ev_cntxt_db_reg, p_wp);
 }
 
 /* process transfer completion interrupt */
 static void gpi_process_ieob(struct gpii *gpii)
 {
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "Entry - processing IEOB interrupt for GPII %d\n",
+		    gpii->gpii_id);
+
 	gpi_write_reg(gpii, gpii->ieob_clr_reg, BIT(0));
 
 	gpi_config_interrupts(gpii, MASK_IEOB_SETTINGS, 0);
 	tasklet_hi_schedule(&gpii->ev_task);
+
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "IEOB interrupt processed and tasklet scheduled\n");
 }
 
 /* process channel control interrupt */
@@ -803,6 +919,10 @@ static void gpi_process_ch_ctrl_irq(struct gpii *gpii)
 	struct gchan *gchan;
 	u32 chid, state;
 
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "Entry - processing channel control IRQ 0x%x for GPII %d\n",
+		    ch_irq, gpii_id);
+
 	/* clear the status */
 	offset = GPII_n_CNTXT_SRC_CH_IRQ_CLR_OFFS(gpii_id);
 	gpi_write_reg(gpii, gpii->regs + offset, (u32)ch_irq);
@@ -810,6 +930,9 @@ static void gpi_process_ch_ctrl_irq(struct gpii *gpii)
 	for (chid = 0; chid < MAX_CHANNELS_PER_GPII; chid++) {
 		if (!(BIT(chid) & ch_irq))
 			continue;
+
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+			    "Process channel %d interrupt\n", chid);
 
 		gchan = &gpii->gchan[chid];
 		state = gpi_read_reg(gpii, gchan->ch_cntxt_base_reg +
@@ -825,13 +948,19 @@ static void gpi_process_ch_ctrl_irq(struct gpii *gpii)
 			state = DEFAULT_CH_STATE;
 		gchan->ch_state = state;
 
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+			    "Channel %d state updated to %d\n", chid, state);
+
 		/*
 		 * Triggering complete all if ch_state is not a stop in process.
 		 * Stop in process is a transition state and we will wait for
 		 * stop interrupt before notifying.
 		 */
-		if (gchan->ch_state != CH_STATE_STOP_IN_PROC)
+		if (gchan->ch_state != CH_STATE_STOP_IN_PROC) {
 			complete_all(&gpii->cmd_completion);
+			GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+				    "Command completion signaled for channel %d\n", chid);
+		}
 	}
 }
 
@@ -842,12 +971,18 @@ static void gpi_process_gen_err_irq(struct gpii *gpii)
 	u32 offset = GPII_n_CNTXT_GPII_IRQ_STTS_OFFS(gpii_id);
 	u32 irq_stts = gpi_read_reg(gpii, gpii->regs + offset);
 
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "Entry - processing general error IRQ for GPII %d\n", gpii_id);
+
 	/* clear the status */
-	dev_dbg(gpii->gpi_dev->dev, "irq_stts:0x%x\n", irq_stts);
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "irq_stts:0x%x\n", irq_stts);
 
 	/* Clear the register */
 	offset = GPII_n_CNTXT_GPII_IRQ_CLR_OFFS(gpii_id);
 	gpi_write_reg(gpii, gpii->regs + offset, irq_stts);
+
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "General error IRQ cleared for GPII %d\n", gpii_id);
 }
 
 /* processing gpi level error interrupts */
@@ -857,17 +992,25 @@ static void gpi_process_glob_err_irq(struct gpii *gpii)
 	u32 offset = GPII_n_CNTXT_GLOB_IRQ_STTS_OFFS(gpii_id);
 	u32 irq_stts = gpi_read_reg(gpii, gpii->regs + offset);
 
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "Entry - processing global error IRQ 0x%x for GPII %d\n",
+		    irq_stts, gpii_id);
+
 	offset = GPII_n_CNTXT_GLOB_IRQ_CLR_OFFS(gpii_id);
 	gpi_write_reg(gpii, gpii->regs + offset, irq_stts);
 
 	/* only error interrupt should be set */
 	if (irq_stts & ~GPI_GLOB_IRQ_ERROR_INT_MSK) {
-		dev_err(gpii->gpi_dev->dev, "invalid error status:0x%x\n", irq_stts);
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+			    "invalid error status:0x%x\n", irq_stts);
 		return;
 	}
 
 	offset = GPII_n_ERROR_LOG_OFFS(gpii_id);
 	gpi_write_reg(gpii, gpii->regs + offset, 0);
+
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "Global error IRQ processed and cleared for GPII %d\n", gpii_id);
 }
 
 /* gpii interrupt handler */
@@ -885,8 +1028,9 @@ static irqreturn_t gpi_handle_irq(int irq, void *data)
 	 * while software state is in DISABLE state, bailing out.
 	 */
 	if (!REG_ACCESS_VALID(gpii->pm_state)) {
-		dev_err(gpii->gpi_dev->dev, "receive interrupt while in %s state\n",
-			TO_GPI_PM_STR(gpii->pm_state));
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+			    "receive interrupt while in %s state\n",
+			    TO_GPI_PM_STR(gpii->pm_state));
 		goto exit_irq;
 	}
 
@@ -911,8 +1055,8 @@ static irqreturn_t gpi_handle_irq(int irq, void *data)
 			u32 ev_state;
 			u32 ev_ch_irq;
 
-			dev_dbg(gpii->gpi_dev->dev,
-				"processing EV CTRL interrupt\n");
+			GPI_DBG_LOG(LOG_LVL_INFO, gpii->gpi_dev->dev,
+				    "processing EV CTRL interrupt\n");
 			offset = GPII_n_CNTXT_SRC_EV_CH_IRQ_OFFS(gpii_id);
 			ev_ch_irq = gpi_read_reg(gpii, gpii->regs + offset);
 
@@ -932,21 +1076,23 @@ static irqreturn_t gpi_handle_irq(int irq, void *data)
 				ev_state = DEFAULT_EV_CH_STATE;
 
 			gpii->ev_state = ev_state;
-			dev_dbg(gpii->gpi_dev->dev, "setting EV state to %s\n",
-				TO_GPI_EV_STATE_STR(gpii->ev_state));
+			GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "setting EV state to %s\n",
+				    TO_GPI_EV_STATE_STR(gpii->ev_state));
 			complete_all(&gpii->cmd_completion);
 			type &= ~(GPII_n_CNTXT_TYPE_IRQ_MSK_EV_CTRL);
 		}
 
 		/* channel control irq */
 		if (type & GPII_n_CNTXT_TYPE_IRQ_MSK_CH_CTRL) {
-			dev_dbg(gpii->gpi_dev->dev, "process CH CTRL interrupts\n");
+			GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+				    "process CH CTRL interrupts\n");
 			gpi_process_ch_ctrl_irq(gpii);
 			type &= ~(GPII_n_CNTXT_TYPE_IRQ_MSK_CH_CTRL);
 		}
 
 		if (type) {
-			dev_err(gpii->gpi_dev->dev, "Unhandled interrupt status:0x%x\n", type);
+			GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+				    "Unhandled interrupt status:0x%x\n", type);
 			gpi_process_gen_err_irq(gpii);
 			goto exit_irq;
 		}
@@ -978,8 +1124,9 @@ static void gpi_process_imed_data_event(struct gchan *gchan,
 	 * If channel not active don't process event
 	 */
 	if (gchan->pm_state != ACTIVE_STATE) {
-		dev_err(gpii->gpi_dev->dev, "skipping processing event because ch @ %s state\n",
-			TO_GPI_PM_STR(gchan->pm_state));
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+			    "skipping processing event because ch @ %s state\n",
+			    TO_GPI_PM_STR(gchan->pm_state));
 		return;
 	}
 
@@ -990,17 +1137,18 @@ static void gpi_process_imed_data_event(struct gchan *gchan,
 		struct gpi_tre *gpi_tre;
 
 		spin_unlock_irqrestore(&gchan->vc.lock, flags);
-		dev_dbg(gpii->gpi_dev->dev, "event without a pending descriptor!\n");
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+			    "event without a pending descriptor!\n");
 		gpi_ere = (struct gpi_ere *)imed_event;
-		dev_dbg(gpii->gpi_dev->dev,
-			"Event: %08x %08x %08x %08x\n",
-			gpi_ere->dword[0], gpi_ere->dword[1],
-			gpi_ere->dword[2], gpi_ere->dword[3]);
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+			    "Event: %08x %08x %08x %08x\n",
+			    gpi_ere->dword[0], gpi_ere->dword[1],
+			    gpi_ere->dword[2], gpi_ere->dword[3]);
 		gpi_tre = tre;
-		dev_dbg(gpii->gpi_dev->dev,
-			"Pending TRE: %08x %08x %08x %08x\n",
-			gpi_tre->dword[0], gpi_tre->dword[1],
-			gpi_tre->dword[2], gpi_tre->dword[3]);
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+			    "Pending TRE: %08x %08x %08x %08x\n",
+			    gpi_tre->dword[0], gpi_tre->dword[1],
+			    gpi_tre->dword[2], gpi_tre->dword[3]);
 		return;
 	}
 	gpi_desc = to_gpi_desc(vd);
@@ -1058,8 +1206,9 @@ static void gpi_process_xfer_compl_event(struct gchan *gchan,
 
 	/* only process events on active channel */
 	if (unlikely(gchan->pm_state != ACTIVE_STATE)) {
-		dev_err(gpii->gpi_dev->dev, "skipping processing event because ch @ %s state\n",
-			TO_GPI_PM_STR(gchan->pm_state));
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+			    "skipping processing event because ch @ %s state\n",
+			    TO_GPI_PM_STR(gchan->pm_state));
 		return;
 	}
 
@@ -1069,12 +1218,13 @@ static void gpi_process_xfer_compl_event(struct gchan *gchan,
 		struct gpi_ere *gpi_ere;
 
 		spin_unlock_irqrestore(&gchan->vc.lock, flags);
-		dev_err(gpii->gpi_dev->dev, "Event without a pending descriptor!\n");
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+			    "Event without a pending descriptor!\n");
 		gpi_ere = (struct gpi_ere *)compl_event;
-		dev_err(gpii->gpi_dev->dev,
-			"Event: %08x %08x %08x %08x\n",
-			gpi_ere->dword[0], gpi_ere->dword[1],
-			gpi_ere->dword[2], gpi_ere->dword[3]);
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+			    "Event: %08x %08x %08x %08x\n",
+			    gpi_ere->dword[0], gpi_ere->dword[1],
+			    gpi_ere->dword[2], gpi_ere->dword[3]);
 		return;
 	}
 
@@ -1094,6 +1244,21 @@ static void gpi_process_xfer_compl_event(struct gchan *gchan,
 	smp_wmb();
 
 	chid = compl_event->chid;
+
+	/*
+	 * If unlock tre is present, don't send transfer callback on IEOT,
+	 * wait for unlock IEOB and free the respective channel descriptors.
+	 *
+	 * If unlock is not present, IEOB indicates freeing the descriptor
+	 * and IEOT indicates channel transfer completion.
+	 */
+	if (gpii->unlock_tre_set) {
+		if (compl_event->code == MSM_GPI_TCE_EOT) {
+			gpii->unlock_tre_set = false;
+			return;
+		}
+	}
+
 	if (compl_event->code == MSM_GPI_TCE_EOT && gpii->ieob_set) {
 		if (chid == GPI_RX_CHAN)
 			goto gpi_free_desc;
@@ -1102,14 +1267,14 @@ static void gpi_process_xfer_compl_event(struct gchan *gchan,
 	}
 
 	if (compl_event->code == MSM_GPI_TCE_UNEXP_ERR) {
-		dev_err(gpii->gpi_dev->dev, "Error in Transaction\n");
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev, "Error in Transaction\n");
 		result.result = DMA_TRANS_ABORTED;
 	} else {
-		dev_dbg(gpii->gpi_dev->dev, "Transaction Success\n");
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Transaction Success\n");
 		result.result = DMA_TRANS_NOERROR;
 	}
 	result.residue = gpi_desc->len - compl_event->length;
-	dev_dbg(gpii->gpi_dev->dev, "Residue %d\n", result.residue);
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Residue %d\n", result.residue);
 
 	dma_cookie_complete(&vd->tx);
 	dmaengine_desc_get_callback_invoke(&vd->tx, &result);
@@ -1126,7 +1291,7 @@ gpi_free_desc:
 static void gpi_process_events(struct gpii *gpii)
 {
 	struct gpi_ring *ev_ring = &gpii->ev_ring;
-	phys_addr_t cntxt_rp;
+	phys_addr_t cntxt_rp, local_rp;
 	void *rp;
 	union gpi_event *gpi_event;
 	struct gchan *gchan;
@@ -1134,18 +1299,22 @@ static void gpi_process_events(struct gpii *gpii)
 
 	cntxt_rp = gpi_read_reg(gpii, gpii->ev_ring_rp_lsb_reg);
 	rp = to_virtual(ev_ring, cntxt_rp);
+	local_rp = to_physical(ev_ring, ev_ring->rp);
 
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "cntxt_rp:%pa local_rp:%pa rp:%pa ev_ring->rp:%pa\n",
+		    &cntxt_rp, &local_rp, rp, ev_ring->rp);
 	do {
 		while (rp != ev_ring->rp) {
 			gpi_event = ev_ring->rp;
 			chid = gpi_event->xfer_compl_event.chid;
 			type = gpi_event->xfer_compl_event.type;
 
-			dev_dbg(gpii->gpi_dev->dev,
-				"Event: CHID:%u, type:%x %08x %08x %08x %08x\n",
-				chid, type, gpi_event->gpi_ere.dword[0],
-				gpi_event->gpi_ere.dword[1], gpi_event->gpi_ere.dword[2],
-				gpi_event->gpi_ere.dword[3]);
+			GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+				    "Event: CHID:%u, type:%x %08x %08x %08x %08x\n",
+				    chid, type, gpi_event->gpi_ere.dword[0],
+				    gpi_event->gpi_ere.dword[1], gpi_event->gpi_ere.dword[2],
+				    gpi_event->gpi_ere.dword[3]);
 
 			switch (type) {
 			case XFER_COMPLETE_EV_TYPE:
@@ -1154,7 +1323,8 @@ static void gpi_process_events(struct gpii *gpii)
 							     &gpi_event->xfer_compl_event);
 				break;
 			case STALE_EV_TYPE:
-				dev_dbg(gpii->gpi_dev->dev, "stale event, not processing\n");
+				GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+					    "stale event, not processing\n");
 				break;
 			case IMMEDIATE_DATA_EV_TYPE:
 				gchan = &gpii->gchan[chid];
@@ -1162,11 +1332,12 @@ static void gpi_process_events(struct gpii *gpii)
 							    &gpi_event->immediate_data_event);
 				break;
 			case QUP_NOTIF_EV_TYPE:
-				dev_dbg(gpii->gpi_dev->dev, "QUP_NOTIF_EV_TYPE\n");
+				GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+					    "QUP_NOTIF_EV_TYPE\n");
 				break;
 			default:
-				dev_dbg(gpii->gpi_dev->dev,
-					"not supported event type:0x%x\n", type);
+				GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+					    "not supported event type:0x%x\n", type);
 			}
 			gpi_ring_recycle_ev_element(ev_ring);
 		}
@@ -1186,11 +1357,16 @@ static void gpi_ev_tasklet(unsigned long data)
 {
 	struct gpii *gpii = (struct gpii *)data;
 
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "Entry - processing event tasklet for GPII %d\n",
+		    gpii->gpii_id);
+
 	read_lock(&gpii->pm_lock);
 	if (!REG_ACCESS_VALID(gpii->pm_state)) {
 		read_unlock(&gpii->pm_lock);
-		dev_err(gpii->gpi_dev->dev, "not processing any events, pm_state:%s\n",
-			TO_GPI_PM_STR(gpii->pm_state));
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+			    "not processing any events, pm_state:%s\n",
+			    TO_GPI_PM_STR(gpii->pm_state));
 		return;
 	}
 
@@ -1209,6 +1385,10 @@ static void gpi_mark_stale_events(struct gchan *gchan)
 	struct gpi_ring *ev_ring = &gpii->ev_ring;
 	u32 cntxt_rp, local_rp;
 	void *ev_rp;
+
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "Entry - marking stale events for GPII %d, channel %d\n",
+		    gpii->gpii_id, gchan->chid);
 
 	cntxt_rp = gpi_read_reg(gpii, gpii->ev_ring_rp_lsb_reg);
 
@@ -1236,10 +1416,15 @@ static int gpi_reset_chan(struct gchan *gchan, enum gpi_cmd gpi_cmd)
 	LIST_HEAD(list);
 	int ret;
 
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "Entry - resetting channel GPII %d, CH %d, cmd %s\n",
+		    gpii->gpii_id, gchan->chid, TO_GPI_CMD_STR(gpi_cmd));
+
 	ret = gpi_send_cmd(gpii, gchan, gpi_cmd);
 	if (ret) {
-		dev_err(gpii->gpi_dev->dev, "Error with cmd:%s ret:%d\n",
-			TO_GPI_CMD_STR(gpi_cmd), ret);
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+			    "Error with cmd:%s ret:%d\n",
+			    TO_GPI_CMD_STR(gpi_cmd), ret);
 		return ret;
 	}
 
@@ -1269,10 +1454,14 @@ static int gpi_start_chan(struct gchan *gchan)
 	struct gpii *gpii = gchan->gpii;
 	int ret;
 
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Entry - starting channel GPII %d, CH %d\n",
+		    gpii->gpii_id, gchan->chid);
+
 	ret = gpi_send_cmd(gpii, gchan, GPI_CH_CMD_START);
 	if (ret) {
-		dev_err(gpii->gpi_dev->dev, "Error with cmd:%s ret:%d\n",
-			TO_GPI_CMD_STR(GPI_CH_CMD_START), ret);
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+			    "Error with cmd:%s ret:%d\n",
+			    TO_GPI_CMD_STR(GPI_CH_CMD_START), ret);
 		return ret;
 	}
 
@@ -1289,12 +1478,19 @@ static int gpi_stop_chan(struct gchan *gchan)
 	struct gpii *gpii = gchan->gpii;
 	int ret;
 
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Entry - stopping channel GPII %d, CH %d\n",
+		    gpii->gpii_id, gchan->chid);
+
 	ret = gpi_send_cmd(gpii, gchan, GPI_CH_CMD_STOP);
 	if (ret) {
-		dev_err(gpii->gpi_dev->dev, "Error with cmd:%s ret:%d\n",
-			TO_GPI_CMD_STR(GPI_CH_CMD_STOP), ret);
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+			    "Error with cmd:%s ret:%d\n",
+			    TO_GPI_CMD_STR(GPI_CH_CMD_STOP), ret);
 		return ret;
 	}
+
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Ch stopped successfully GPII %d, CH %d\n",
+		    gpii->gpii_id, gchan->chid);
 
 	return 0;
 }
@@ -1312,8 +1508,9 @@ static int gpi_alloc_chan(struct gchan *chan, bool send_alloc_cmd)
 	if (send_alloc_cmd) {
 		ret = gpi_send_cmd(gpii, chan, GPI_CH_CMD_ALLOCATE);
 		if (ret) {
-			dev_err(gpii->gpi_dev->dev, "Error with cmd:%s ret:%d\n",
-				TO_GPI_CMD_STR(GPI_CH_CMD_ALLOCATE), ret);
+			GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+				    "Error with cmd:%s ret:%d\n",
+				   TO_GPI_CMD_STR(GPI_CH_CMD_ALLOCATE), ret);
 			return ret;
 		}
 	}
@@ -1347,8 +1544,9 @@ static int gpi_alloc_ev_chan(struct gpii *gpii)
 
 	ret = gpi_send_cmd(gpii, NULL, GPI_EV_CMD_ALLOCATE);
 	if (ret) {
-		dev_err(gpii->gpi_dev->dev, "error with cmd:%s ret:%d\n",
-			TO_GPI_CMD_STR(GPI_EV_CMD_ALLOCATE), ret);
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+			    "error with cmd:%s ret:%d\n",
+			    TO_GPI_CMD_STR(GPI_EV_CMD_ALLOCATE), ret);
 		return ret;
 	}
 
@@ -1432,6 +1630,10 @@ static void gpi_ring_recycle_ev_element(struct gpi_ring *ring)
 static void gpi_free_ring(struct gpi_ring *ring,
 			  struct gpii *gpii)
 {
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		"freeing ring: alloc_size=%zu, phys_addr=0x%pa\n",
+		ring->alloc_size, &ring->phys_addr);
+
 	dma_free_coherent(gpii->gpi_dev->dev, ring->alloc_size,
 			  ring->pre_aligned, ring->dma_handle);
 	memset(ring, 0, sizeof(*ring));
@@ -1444,23 +1646,27 @@ static int gpi_alloc_ring(struct gpi_ring *ring, u32 elements,
 	u64 len = elements * el_size;
 	int bit;
 
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "Entry - allocating ring: elements=%u, el_size=%u\n", elements, el_size);
+
 	/* ring len must be power of 2 */
 	bit = find_last_bit((unsigned long *)&len, 32);
 	if (((1 << bit) - 1) & len)
 		bit++;
 	len = 1 << bit;
 	ring->alloc_size = (len + (len - 1));
-	dev_dbg(gpii->gpi_dev->dev,
-		"#el:%u el_size:%u len:%u actual_len:%llu alloc_size:%zu\n",
-		  elements, el_size, (elements * el_size), len,
-		  ring->alloc_size);
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "#el:%u el_size:%u len:%u actual_len:%llu alloc_size:%zu\n",
+		    elements, el_size, (elements * el_size), len,
+		    ring->alloc_size);
 
 	ring->pre_aligned = dma_alloc_coherent(gpii->gpi_dev->dev,
 					       ring->alloc_size,
 					       &ring->dma_handle, GFP_KERNEL);
 	if (!ring->pre_aligned) {
-		dev_err(gpii->gpi_dev->dev, "could not alloc size:%zu mem for ring\n",
-			ring->alloc_size);
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+			    "could not alloc size:%zu mem for ring\n",
+			    ring->alloc_size);
 		return -ENOMEM;
 	}
 
@@ -1478,10 +1684,10 @@ static int gpi_alloc_ring(struct gpi_ring *ring, u32 elements,
 	/* update to other cores */
 	smp_wmb();
 
-	dev_dbg(gpii->gpi_dev->dev,
-		"phy_pre:%pad phy_alig:%pa len:%u el_size:%u elements:%u\n",
-		&ring->dma_handle, &ring->phys_addr, ring->len,
-		ring->el_size, ring->elements);
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "phy_pre:%pad phy_alig:%pa len:%u el_size:%u elements:%u\n",
+		    &ring->dma_handle, &ring->phys_addr, ring->len,
+		    ring->el_size, ring->elements);
 
 	return 0;
 }
@@ -1493,16 +1699,24 @@ static void gpi_queue_xfer(struct gpii *gpii, struct gchan *gchan,
 	struct gpi_tre *ch_tre;
 	int ret;
 
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "queueing transfer for GPII %d, channel %d\n", gpii->gpii_id, gchan->chid);
+
 	/* get next tre location we can copy */
 	ret = gpi_ring_add_element(&gchan->ch_ring, (void **)&ch_tre);
 	if (unlikely(ret)) {
-		dev_err(gpii->gpi_dev->dev, "Error adding ring element to xfer ring\n");
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+			    "Error adding ring element to xfer ring\n");
 		return;
 	}
 
 	/* copy the tre info */
 	memcpy(ch_tre, gpi_tre, sizeof(*ch_tre));
 	*wp = ch_tre;
+
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "TRE queued: %08x %08x %08x %08x\n",
+		    gpi_tre->dword[0], gpi_tre->dword[1], gpi_tre->dword[2], gpi_tre->dword[3]);
 }
 
 /* reset and restart transfer channel */
@@ -1541,14 +1755,16 @@ static int gpi_terminate_all(struct dma_chan *chan)
 
 		ret = gpi_reset_chan(gchan, GPI_CH_CMD_RESET);
 		if (ret) {
-			dev_err(gpii->gpi_dev->dev, "Error resetting channel ret:%d\n", ret);
+			GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+				    "Error resetting channel ret:%d\n", ret);
 			goto terminate_exit;
 		}
 
 		/* reprogram channel CNTXT */
 		ret = gpi_alloc_chan(gchan, false);
 		if (ret) {
-			dev_err(gpii->gpi_dev->dev, "Error alloc_channel ret:%d\n", ret);
+			GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+				    "Error alloc_channel ret:%d\n", ret);
 			goto terminate_exit;
 		}
 	}
@@ -1559,7 +1775,8 @@ static int gpi_terminate_all(struct dma_chan *chan)
 
 		ret = gpi_start_chan(gchan);
 		if (ret) {
-			dev_err(gpii->gpi_dev->dev, "Error Starting Channel ret:%d\n", ret);
+			GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+				    "Error Starting Channel ret:%d\n", ret);
 			goto terminate_exit;
 		}
 	}
@@ -1583,7 +1800,7 @@ static int gpi_pause(struct dma_chan *chan)
 	 * client needs to call pause only once
 	 */
 	if (gpii->pm_state == PAUSE_STATE) {
-		dev_dbg(gpii->gpi_dev->dev, "channel is already paused\n");
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "channel is already paused\n");
 		mutex_unlock(&gpii->ctrl_lock);
 		return 0;
 	}
@@ -1619,7 +1836,7 @@ static int gpi_resume(struct dma_chan *chan)
 
 	mutex_lock(&gpii->ctrl_lock);
 	if (gpii->pm_state == ACTIVE_STATE) {
-		dev_dbg(gpii->gpi_dev->dev, "channel is already active\n");
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "channel is already active\n");
 		mutex_unlock(&gpii->ctrl_lock);
 		return 0;
 	}
@@ -1630,7 +1847,8 @@ static int gpi_resume(struct dma_chan *chan)
 	for (i = 0; i < MAX_CHANNELS_PER_GPII; i++) {
 		ret = gpi_send_cmd(gpii, &gpii->gchan[i], GPI_CH_CMD_START);
 		if (ret) {
-			dev_err(gpii->gpi_dev->dev, "Error starting chan, ret:%d\n", ret);
+			GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+				    "Error starting chan, ret:%d\n", ret);
 			mutex_unlock(&gpii->ctrl_lock);
 			return ret;
 		}
@@ -1648,6 +1866,9 @@ static void gpi_desc_free(struct virt_dma_desc *vd)
 {
 	struct gpi_desc *gpi_desc = to_gpi_desc(vd);
 
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpi_desc->gchan->gpii->gpi_dev->dev,
+		    "freeing descriptor: len=%zu, num_tre=%u\n", gpi_desc->len, gpi_desc->num_tre);
+
 	kfree(gpi_desc);
 	gpi_desc = NULL;
 }
@@ -1657,14 +1878,25 @@ gpi_peripheral_config(struct dma_chan *chan, struct dma_slave_config *config)
 {
 	struct gchan *gchan = to_gchan(chan);
 
-	if (!config->peripheral_config)
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gchan->gpii->gpi_dev->dev,
+		"configuring peripheral: size=%zu\n", config->peripheral_size);
+
+	if (!config->peripheral_config) {
+		GPI_ERR_LOG(LOG_LVL_ERROR, gchan->gpii->gpi_dev->dev, "peripheral config NULL\n");
 		return -EINVAL;
+	}
 
 	gchan->config = krealloc(gchan->config, config->peripheral_size, GFP_NOWAIT);
-	if (!gchan->config)
+	if (!gchan->config) {
+		GPI_ERR_LOG(LOG_LVL_ERROR, gchan->gpii->gpi_dev->dev,
+			    "failed to allocate config memory\n");
 		return -ENOMEM;
+	}
 
 	memcpy(gchan->config, config->peripheral_config, config->peripheral_size);
+
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gchan->gpii->gpi_dev->dev,
+		"peripheral configuration completed\n");
 
 	return 0;
 }
@@ -1755,9 +1987,10 @@ static int gpi_create_i3c_tre(struct gchan *chan, struct gpi_desc *desc,
 	}
 
 	for (i = 0; i < tre_idx; i++)
-		dev_dbg(dev, "TRE:i3c %d dword[0]:0x%x dword[1]:0%x dword[2]:0x%x dword[3]:0x%x\n",
-			i, desc->tre[i].dword[0], desc->tre[i].dword[1],
-			desc->tre[i].dword[2], desc->tre[i].dword[3]);
+		GPI_DBG_LOG(LOG_LVL_DEBUG, dev,
+			    "TRE:i3c %d dword[0]:0x%x dword[1]:0%x dword[2]:0x%x dword[3]:0x%x\n",
+			    i, desc->tre[i].dword[0], desc->tre[i].dword[1],
+			    desc->tre[i].dword[2], desc->tre[i].dword[3]);
 
 	return tre_idx;
 }
@@ -1771,6 +2004,22 @@ static int gpi_create_i2c_tre(struct gchan *chan, struct gpi_desc *desc,
 	dma_addr_t address;
 	struct gpi_tre *tre;
 	unsigned int i;
+
+	GPI_DBG_LOG(LOG_LVL_DEBUG, dev,
+		"creating I2C TRE: direction=%d, sg_len=%u\n", direction, sg_dma_len(sgl));
+
+	/* create lock tre for first tranfser */
+	if (i2c->shared_se && i2c->first_msg) {
+		tre = &desc->tre[tre_idx];
+		tre_idx++;
+
+		tre->dword[0] = 0;
+		tre->dword[1] = 0;
+		tre->dword[2] = 0;
+		tre->dword[3] = u32_encode_bits(1, TRE_FLAGS_CHAIN);
+		tre->dword[3] |= u32_encode_bits(0, TRE_MINOR_TYPE);
+		tre->dword[3] |= u32_encode_bits(3, TRE_MAJOR_TYPE);
+	}
 
 	/* first create config tre if applicable */
 	if (i2c->set_config) {
@@ -1831,11 +2080,29 @@ static int gpi_create_i2c_tre(struct gchan *chan, struct gpi_desc *desc,
 
 		if (!(i2c->dma_flags & DMA_PREP_INTERRUPT))
 			tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_BEI);
+
+		if (i2c->shared_se && i2c->last_msg)
+			tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_CHAIN);
+	}
+
+	/* Unlock tre for last transfer */
+	if (i2c->shared_se && i2c->last_msg && i2c->op != I2C_READ) {
+		tre = &desc->tre[tre_idx];
+		tre_idx++;
+
+		tre->dword[0] = 0;
+		tre->dword[1] = 0;
+		tre->dword[2] = 0;
+		tre->dword[3] = u32_encode_bits(1, TRE_FLAGS_IEOB);
+		tre->dword[3] |= u32_encode_bits(1, TRE_MINOR_TYPE);
+		tre->dword[3] |= u32_encode_bits(3, TRE_MAJOR_TYPE);
+
+		chan->gpii->unlock_tre_set = true;
 	}
 
 	for (i = 0; i < tre_idx; i++)
-		dev_dbg(dev, "TRE:%d %x:%x:%x:%x\n", i, desc->tre[i].dword[0],
-			desc->tre[i].dword[1], desc->tre[i].dword[2], desc->tre[i].dword[3]);
+		GPI_DBG_LOG(LOG_LVL_DEBUG, dev, "TRE:%d %x:%x:%x:%x\n", i, desc->tre[i].dword[0],
+			    desc->tre[i].dword[1], desc->tre[i].dword[2], desc->tre[i].dword[3]);
 
 	return tre_idx;
 }
@@ -1850,6 +2117,9 @@ static int gpi_create_spi_tre(struct gchan *chan, struct gpi_desc *desc,
 	struct gpi_tre *tre;
 	unsigned int i;
 	int len;
+
+	GPI_DBG_LOG(LOG_LVL_DEBUG, dev,
+		"creating SPI TRE: direction=%d, sg_len=%u\n", direction, sg_dma_len(sgl));
 
 	/* first create config tre if applicable */
 	if (direction == DMA_MEM_TO_DEV && spi->set_config) {
@@ -1928,8 +2198,8 @@ static int gpi_create_spi_tre(struct gchan *chan, struct gpi_desc *desc,
 					 TRE_FLAGS_IEOT);
 
 	for (i = 0; i < tre_idx; i++)
-		dev_dbg(dev, "TRE:%d %x:%x:%x:%x\n", i, desc->tre[i].dword[0],
-			desc->tre[i].dword[1], desc->tre[i].dword[2], desc->tre[i].dword[3]);
+		GPI_DBG_LOG(LOG_LVL_DEBUG, dev, "TRE:%d %x:%x:%x:%x\n", i, desc->tre[i].dword[0],
+			    desc->tre[i].dword[1], desc->tre[i].dword[2], desc->tre[i].dword[3]);
 
 	return tre_idx;
 }
@@ -1949,14 +2219,21 @@ gpi_prep_slave_sg(struct dma_chan *chan, struct scatterlist *sgl,
 	u8 set_config;
 	int i;
 
+	GPI_DBG_LOG(LOG_LVL_DEBUG, dev,
+		    "preparing slave sg: sg_len=%u, direction=%d, flags=0x%lx\n",
+		    sg_len, direction, flags);
+	GPI_DBG_LOG(LOG_LVL_DEBUG, dev, "wp:0x%0llx rp:0x%0llx\n",
+		    to_physical(ch_ring, ch_ring->wp), to_physical(ch_ring, ch_ring->rp));
 	gpii->ieob_set = false;
 	if (!is_slave_direction(direction)) {
-		dev_err(gpii->gpi_dev->dev, "invalid dma direction: %d\n", direction);
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+			    "invalid dma direction: %d\n", direction);
 		return NULL;
 	}
 
 	if (sg_len > 1) {
-		dev_err(dev, "Multi sg sent, we support only one atm: %d\n", sg_len);
+		GPI_ERR_LOG(LOG_LVL_ERROR, dev,
+			    "Multi sg sent, we support only one atm: %d\n", sg_len);
 		return NULL;
 	}
 
@@ -1970,7 +2247,8 @@ gpi_prep_slave_sg(struct dma_chan *chan, struct scatterlist *sgl,
 	/* calculate # of elements required & available */
 	nr = gpi_ring_num_elements_avail(ch_ring);
 	if (nr < nr_tre) {
-		dev_err(dev, "not enough space in ring, avail:%u required:%u\n", nr, nr_tre);
+		GPI_ERR_LOG(LOG_LVL_ERROR, dev,
+			    "not enough space in ring, avail:%u required:%u\n", nr, nr_tre);
 		return NULL;
 	}
 
@@ -1986,7 +2264,7 @@ gpi_prep_slave_sg(struct dma_chan *chan, struct scatterlist *sgl,
 	} else if (gchan->protocol == 4) { //QCOM_GPI_I3C
 		i = gpi_create_i3c_tre(gchan, gpi_desc, sgl, direction);
 	} else {
-		dev_err(dev, "invalid peripheral: %d\n", gchan->protocol);
+		GPI_ERR_LOG(LOG_LVL_ERROR, dev, "invalid peripheral: %d\n", gchan->protocol);
 		kfree(gpi_desc);
 		return NULL;
 	}
@@ -2010,6 +2288,10 @@ static void gpi_issue_pending(struct dma_chan *chan)
 	struct gpi_ring *ch_ring = &gchan->ch_ring;
 	void *tre, *wp = NULL;
 	int i;
+
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "issuing pending transfers for GPII %d, channel %d\n",
+		    gpii->gpii_id, gchan->chid);
 
 	read_lock_irqsave(&gpii->pm_lock, pm_lock_flags);
 
@@ -2044,6 +2326,9 @@ static int gpi_ch_init(struct gchan *gchan)
 	u32 elements;
 	int i = 0, ret = 0;
 
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "initializing channel: GPII %d, channel %d\n", gpii->gpii_id, gchan->chid);
+
 	gchan->pm_state = CONFIG_STATE;
 
 	/* check if both channels are configured before continue */
@@ -2053,8 +2338,9 @@ static int gpi_ch_init(struct gchan *gchan)
 
 	/* protocol must be same for both channels */
 	if (gpii->gchan[0].protocol != gpii->gchan[1].protocol) {
-		dev_err(gpii->gpi_dev->dev, "protocol did not match protocol %u != %u\n",
-			gpii->gchan[0].protocol, gpii->gchan[1].protocol);
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+			    "protocol did not match protocol %u != %u\n",
+			    gpii->gchan[0].protocol, gpii->gchan[1].protocol);
 		ret = -EINVAL;
 		goto exit_gpi_init;
 	}
@@ -2072,14 +2358,16 @@ static int gpi_ch_init(struct gchan *gchan)
 	write_unlock_irq(&gpii->pm_lock);
 	ret = gpi_config_interrupts(gpii, DEFAULT_IRQ_SETTINGS, 0);
 	if (ret) {
-		dev_err(gpii->gpi_dev->dev, "error config. interrupts, ret:%d\n", ret);
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+			    "error config. interrupts, ret:%d\n", ret);
 		goto error_config_int;
 	}
 
 	/* allocate event rings */
 	ret = gpi_alloc_ev_chan(gpii);
 	if (ret) {
-		dev_err(gpii->gpi_dev->dev, "error alloc_ev_chan:%d\n", ret);
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+			    "error alloc_ev_chan:%d\n", ret);
 		goto error_alloc_ev_ring;
 	}
 
@@ -2087,7 +2375,8 @@ static int gpi_ch_init(struct gchan *gchan)
 	for (i = 0; i < MAX_CHANNELS_PER_GPII; i++) {
 		ret = gpi_alloc_chan(&gpii->gchan[i], true);
 		if (ret) {
-			dev_err(gpii->gpi_dev->dev, "Error allocating chan:%d\n", ret);
+			GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+				    "Error allocating chan:%d\n", ret);
 			goto error_alloc_chan;
 		}
 	}
@@ -2096,7 +2385,8 @@ static int gpi_ch_init(struct gchan *gchan)
 	for (i = 0; i < MAX_CHANNELS_PER_GPII; i++) {
 		ret = gpi_start_chan(&gpii->gchan[i]);
 		if (ret) {
-			dev_err(gpii->gpi_dev->dev, "Error start chan:%d\n", ret);
+			GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+				    "Error start chan:%d\n", ret);
 			goto error_start_chan;
 		}
 	}
@@ -2127,6 +2417,9 @@ static void gpi_free_chan_resources(struct dma_chan *chan)
 	enum gpi_pm_state cur_state;
 	int ret, i;
 
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "freeing channel resources: GPII %d, channel %d\n", gpii->gpii_id, gchan->chid);
+
 	mutex_lock(&gpii->ctrl_lock);
 
 	cur_state = gchan->pm_state;
@@ -2142,7 +2435,8 @@ static void gpi_free_chan_resources(struct dma_chan *chan)
 
 		ret = gpi_send_cmd(gpii, gchan, GPI_CH_CMD_RESET);
 		if (ret)
-			dev_err(gpii->gpi_dev->dev, "error resetting channel:%d\n", ret);
+			GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+				    "error resetting channel:%d\n", ret);
 
 		gpi_reset_chan(gchan, GPI_CH_CMD_DE_ALLOC);
 	}
@@ -2196,6 +2490,9 @@ static int gpi_alloc_chan_resources(struct dma_chan *chan)
 	struct gpii *gpii = gchan->gpii;
 	int ret;
 
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		"allocating channel resources: GPII %d, channel %d\n", gpii->gpii_id, gchan->chid);
+
 	mutex_lock(&gpii->ctrl_lock);
 
 	/* allocate memory for transfer ring */
@@ -2219,6 +2516,9 @@ static int gpi_find_avail_gpii(struct gpi_dev *gpi_dev, u32 seid)
 {
 	struct gchan *tx_chan, *rx_chan;
 	unsigned int gpii;
+
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpi_dev->dev,
+		"finding available GPII for seid %u\n", seid);
 
 	/* check if same seid is already configured for another chid */
 	for (gpii = 0; gpii < gpi_dev->max_gpii; gpii++) {
@@ -2264,15 +2564,19 @@ static struct dma_chan *gpi_of_dma_xlate(struct of_phandle_args *args,
 	int gpii;
 	struct gchan *gchan;
 
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpi_dev->dev,
+		"DMA xlate: args_count=%d\n", args->args_count);
+
 	if (args->args_count < 3) {
-		dev_err(gpi_dev->dev, "gpii require minimum 2 args, client passed:%d args\n",
-			args->args_count);
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpi_dev->dev,
+			    "gpii require minimum 2 args, client passed:%d args\n",
+			    args->args_count);
 		return NULL;
 	}
 
 	chid = args->args[0];
 	if (chid >= MAX_CHANNELS_PER_GPII) {
-		dev_err(gpi_dev->dev, "gpii channel:%d not valid\n", chid);
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpi_dev->dev, "gpii channel:%d not valid\n", chid);
 		return NULL;
 	}
 
@@ -2281,14 +2585,15 @@ static struct dma_chan *gpi_of_dma_xlate(struct of_phandle_args *args,
 	/* find next available gpii to use */
 	gpii = gpi_find_avail_gpii(gpi_dev, seid);
 	if (gpii < 0) {
-		dev_err(gpi_dev->dev, "no available gpii instances\n");
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpi_dev->dev, "no available gpii instances\n");
 		return NULL;
 	}
 
 	gchan = &gpi_dev->gpiis[gpii].gchan[chid];
 	if (gchan->vc.chan.client_count) {
-		dev_err(gpi_dev->dev, "gpii:%d chid:%d seid:%d already configured\n",
-			gpii, chid, gchan->seid);
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpi_dev->dev,
+			    "gpii:%d chid:%d seid:%d already configured\n",
+			    gpii, chid, gchan->seid);
 		return NULL;
 	}
 
@@ -2305,6 +2610,8 @@ static int gpi_probe(struct platform_device *pdev)
 	u32 ee_offset;
 	int ret;
 
+	GPI_DBG_LOG(LOG_LVL_INFO, &pdev->dev, "GPI DMA driver probe started\n");
+
 	gpi_dev = devm_kzalloc(&pdev->dev, sizeof(*gpi_dev), GFP_KERNEL);
 	if (!gpi_dev)
 		return -ENOMEM;
@@ -2318,14 +2625,14 @@ static int gpi_probe(struct platform_device *pdev)
 	ret = of_property_read_u32(gpi_dev->dev->of_node, "dma-channels",
 				   &gpi_dev->max_gpii);
 	if (ret) {
-		dev_err(gpi_dev->dev, "missing 'max-no-gpii' DT node\n");
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpi_dev->dev, "missing 'max-no-gpii' DT node\n");
 		return ret;
 	}
 
 	ret = of_property_read_u32(gpi_dev->dev->of_node, "dma-channel-mask",
 				   &gpi_dev->gpii_mask);
 	if (ret) {
-		dev_err(gpi_dev->dev, "missing 'gpii-mask' DT node\n");
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpi_dev->dev, "missing 'gpii-mask' DT node\n");
 		return ret;
 	}
 
@@ -2336,7 +2643,8 @@ static int gpi_probe(struct platform_device *pdev)
 
 	ret = dma_set_mask(gpi_dev->dev, DMA_BIT_MASK(64));
 	if (ret) {
-		dev_err(gpi_dev->dev, "Error setting dma_mask to 64, ret:%d\n", ret);
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpi_dev->dev,
+			    "Error setting dma_mask to 64, ret:%d\n", ret);
 		return ret;
 	}
 
@@ -2420,18 +2728,24 @@ static int gpi_probe(struct platform_device *pdev)
 	/* register with dmaengine framework */
 	ret = dma_async_device_register(&gpi_dev->dma_device);
 	if (ret) {
-		dev_err(gpi_dev->dev, "async_device_register failed ret:%d", ret);
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpi_dev->dev,
+			    "async_device_register failed ret:%d", ret);
 		return ret;
 	}
 
 	ret = of_dma_controller_register(gpi_dev->dev->of_node,
 					 gpi_of_dma_xlate, gpi_dev);
 	if (ret) {
-		dev_err(gpi_dev->dev, "of_dma_controller_reg failed ret:%d", ret);
+		geni_trace_log(gpi_dev->dev, "gpi", "of_dma_controller_reg failed ret:%d", ret);
 		return ret;
 	}
 
-	return ret;
+		ret = device_create_file(gpi_dev->dev, &dev_attr_gpi_log_level);
+		if (ret)
+			GPI_ERR_LOG(LOG_LVL_ERROR, gpi_dev->dev,
+				    "Failed to create sysfs entry ret:%d\n", ret);
+
+		return ret;
 }
 
 static const struct of_device_id gpi_of_match[] = {

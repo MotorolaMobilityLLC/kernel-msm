@@ -6,6 +6,7 @@
 
 #ifndef _LINUX_QCOM_GENI_SE_COMMON
 #define _LINUX_QCOM_GENI_SE_COMMON
+
 #include <linux/clk.h>
 #include <linux/dma-direction.h>
 #include <linux/io.h>
@@ -13,6 +14,8 @@
 #include <linux/sched/clock.h>
 #include <linux/ipc_logging.h>
 #include <linux/platform_device.h>
+#include <linux/interconnect.h>
+#include <linux/soc/qcom/geni-se.h>
 
 #ifdef CONFIG_ARM64
 #define GENI_SE_DMA_PTR_L(ptr) ((u32)ptr)
@@ -143,7 +146,23 @@ if (print) { \
 #define IO_MACRO_IO2_SEL	BIT(5)
 #define IO_MACRO_IO0_SEL_BIT	BIT(0)
 
+#define MAX_CLKS		2
+
 static const char * const icc_path_names[] = {"qup-core", "qup-config", "qup-memory"};
+
+/**
+ * struct geni_wrapper - Data structure to represent the QUP Wrapper Core
+ * @dev:		Device pointer of the QUP wrapper core
+ * @base:		Base address of this instance of QUP wrapper core
+ * @clks:		Handle to the primary & optional secondary AHB clocks
+ * @num_clks:		Number of clocks in clks array
+ */
+struct geni_wrapper {
+	struct device *dev;
+	void __iomem *base;
+	struct clk_bulk_data clks[MAX_CLKS];
+	int num_clks;
+};
 
 struct geni_se_ver_info {
 	int hw_major_ver;
@@ -641,5 +660,22 @@ static inline void geni_capture_stop_time(struct geni_se *se, void *ipc,
 				    exec_time, (exec_time / 1000), len);
 	}
 }
-#endif
 
+/**
+ * geni_se_clks_off() - Turn off clocks associated with the serial engine
+ * @se: Pointer to the concerned serial engine.
+ *
+ * This function disables the bulk clocks associated with the wrapper.
+ */
+static inline void geni_se_clks_off(struct geni_se *se)
+{
+	struct geni_wrapper *wrapper = se->wrapper;
+
+	if (!wrapper)
+		return;
+
+	clk_disable_unprepare(se->clk);
+	clk_bulk_disable_unprepare(wrapper->num_clks, wrapper->clks);
+}
+
+#endif
