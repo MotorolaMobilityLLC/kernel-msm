@@ -1,5 +1,15 @@
 # Add unprotected modules corresponding to each platform
 _unprotected_modules_map = {
+    "art_perf": [
+        # keep sorted
+        "drivers/block/zram/zram.ko",
+        "mm/zsmalloc.ko",
+    ],
+    "art_consolidate": [
+        # keep sorted
+        "drivers/block/zram/zram.ko",
+        "mm/zsmalloc.ko",
+    ],
     "sun_consolidate": [
         # keep sorted
         "drivers/block/zram/zram.ko",
