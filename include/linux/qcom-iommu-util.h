@@ -100,7 +100,7 @@ struct qcom_iommu_ops {
 	struct iommu_ops iommu_ops;
 	struct iommu_domain_ops domain_ops;
 };
-int register_qcom_iommu_ops(struct qcom_iommu_ops *ops);
+int register_qcom_iommu_ops(const struct qcom_iommu_ops *ops);
 
 struct device_node *qcom_iommu_group_parse_phandle(struct device *dev);
 int qcom_iommu_get_fast_iova_range(struct device *dev,

@@ -10,9 +10,6 @@ arch/arm64/crypto/ghash-ce-core.S
 arch/arm64/crypto/ghash-ce-glue.c
 arch/arm64/crypto/polyval-ce-core.S
 arch/arm64/crypto/polyval-ce-glue.c
-arch/arm64/crypto/sha512-ce-core.S
-arch/arm64/crypto/sha512-ce-glue.c
-arch/arm64/crypto/sha512-glue.c
 arch/arm64/include/asm/acpi.h
 arch/arm64/include/asm/alternative-macros.h
 arch/arm64/include/asm/alternative.h
@@ -37,6 +34,7 @@ arch/arm64/include/asm/brk-imm.h
 arch/arm64/include/asm/bug.h
 arch/arm64/include/asm/cache.h
 arch/arm64/include/asm/cacheflush.h
+arch/arm64/include/asm/cfi.h
 arch/arm64/include/asm/checksum.h
 arch/arm64/include/asm/clocksource.h
 arch/arm64/include/asm/cmpxchg.h
@@ -97,7 +95,6 @@ arch/arm64/include/asm/kvm_nested.h
 arch/arm64/include/asm/kvm_pgtable.h
 arch/arm64/include/asm/kvm_pkvm.h
 arch/arm64/include/asm/kvm_ptrauth.h
-arch/arm64/include/asm/kvm_ras.h
 arch/arm64/include/asm/kvm_types.h
 arch/arm64/include/asm/linkage.h
 arch/arm64/include/asm/lse.h
@@ -281,6 +278,7 @@ arch/arm64/kernel/psci.c
 arch/arm64/kernel/ptrace.c
 arch/arm64/kernel/return_address.c
 arch/arm64/kernel/rsi.c
+arch/arm64/kernel/sdei.c
 arch/arm64/kernel/setup.c
 arch/arm64/kernel/signal.c
 arch/arm64/kernel/signal32.c
@@ -407,6 +405,7 @@ arch/arm64/kvm/vgic/vgic-v2.c
 arch/arm64/kvm/vgic/vgic-v3-nested.c
 arch/arm64/kvm/vgic/vgic-v3.c
 arch/arm64/kvm/vgic/vgic-v4.c
+arch/arm64/kvm/vgic/vgic-v5.c
 arch/arm64/kvm/vgic/vgic.c
 arch/arm64/kvm/vgic/vgic.h
 arch/arm64/kvm/vmid.c
@@ -416,13 +415,6 @@ arch/arm64/lib/copy_from_user.S
 arch/arm64/lib/copy_page.S
 arch/arm64/lib/copy_template.S
 arch/arm64/lib/copy_to_user.S
-arch/arm64/lib/crc32-core.S
-arch/arm64/lib/crc32.c
-arch/arm64/lib/crypto/chacha-neon-core.S
-arch/arm64/lib/crypto/chacha-neon-glue.c
-arch/arm64/lib/crypto/poly1305-glue.c
-arch/arm64/lib/crypto/sha256-ce.S
-arch/arm64/lib/crypto/sha256.c
 arch/arm64/lib/csum.c
 arch/arm64/lib/delay.c
 arch/arm64/lib/insn.c
@@ -582,7 +574,6 @@ crypto/gcm.c
 crypto/geniv.c
 crypto/ghash-generic.c
 crypto/hash.h
-crypto/hash_info.c
 crypto/hctr2.c
 crypto/hkdf.c
 crypto/hmac.c
@@ -607,10 +598,10 @@ crypto/rsassa-pkcs1.c
 crypto/scatterwalk.c
 crypto/scompress.c
 crypto/seqiv.c
-crypto/sha1_generic.c
+crypto/sha1.c
 crypto/sha256.c
 crypto/sha3_generic.c
-crypto/sha512_generic.c
+crypto/sha512.c
 crypto/shash.c
 crypto/sig.c
 crypto/skcipher.c
@@ -631,6 +622,7 @@ drivers/android/binderfs.c
 drivers/android/dbitmap.h
 drivers/android/debug_kinfo.c
 drivers/android/debug_kinfo.h
+drivers/android/tests/binder_alloc_kunit.c
 drivers/android/vendor_hooks.c
 drivers/base/arch_topology.c
 drivers/base/attribute_container.c
@@ -715,11 +707,14 @@ drivers/block/zram/backend_lzo.c
 drivers/block/zram/backend_lzo.h
 drivers/block/zram/backend_lzorle.c
 drivers/block/zram/backend_lzorle.h
+drivers/block/zram/backend_zstd.c
 drivers/block/zram/backend_zstd.h
 drivers/block/zram/zcomp.c
 drivers/block/zram/zcomp.h
 drivers/block/zram/zram_drv.c
 drivers/block/zram/zram_drv.h
+drivers/block/zram/zram_ioctl.c
+drivers/block/zram/zram_ioctl.h
 drivers/bluetooth/btbcm.c
 drivers/bluetooth/btbcm.h
 drivers/bluetooth/btintel.h
@@ -796,6 +791,7 @@ drivers/clk/kunit_clk_assigned_rates_without.dtso
 drivers/clk/kunit_clk_assigned_rates_without_consumer.dtso
 drivers/clk/kunit_clk_assigned_rates_zero.dtso
 drivers/clk/kunit_clk_assigned_rates_zero_consumer.dtso
+drivers/clk/kunit_clk_hw_get_dev_of_node.dtso
 drivers/clk/kunit_clk_parent_data_test.dtso
 drivers/clocksource/arm_arch_timer.c
 drivers/clocksource/dummy_timer.c
@@ -854,6 +850,7 @@ drivers/dma-buf/dma-fence.c
 drivers/dma-buf/dma-heap.c
 drivers/dma-buf/dma-resv.c
 drivers/dma-buf/sync_file.c
+drivers/dma-buf/udmabuf.c
 drivers/dma/dmaengine.c
 drivers/dma/dmaengine.h
 drivers/dma/of-dma.c
@@ -897,6 +894,7 @@ drivers/firmware/arm_scmi/transports/mailbox.c
 drivers/firmware/arm_scmi/transports/smc.c
 drivers/firmware/arm_scmi/voltage.c
 drivers/firmware/arm_scpi.c
+drivers/firmware/arm_sdei.c
 drivers/firmware/efi/arm-runtime.c
 drivers/firmware/efi/earlycon.c
 drivers/firmware/efi/efi-init.c
@@ -1027,6 +1025,7 @@ drivers/gpu/drm/drm_vma_manager.c
 drivers/gpu/drm/drm_writeback.c
 drivers/gpu/drm/ttm/ttm_backup.c
 drivers/gpu/drm/ttm/ttm_bo.c
+drivers/gpu/drm/ttm/ttm_bo_internal.h
 drivers/gpu/drm/ttm/ttm_bo_util.c
 drivers/gpu/drm/ttm/ttm_bo_vm.c
 drivers/gpu/drm/ttm/ttm_device.c
@@ -1143,6 +1142,7 @@ drivers/input/serio/libps2.c
 drivers/input/serio/serio.c
 drivers/input/serio/serport.c
 drivers/input/tests/input_test.c
+drivers/input/touch-overlay.c
 drivers/input/touchscreen.c
 drivers/input/vivaldi-fmap.c
 drivers/interconnect/bulk.c
@@ -1161,6 +1161,7 @@ drivers/iommu/io-pgtable.c
 drivers/iommu/iommu-pages.c
 drivers/iommu/iommu-pages.h
 drivers/iommu/iommu-priv.h
+drivers/iommu/iommu-sva.c
 drivers/iommu/iommu-sysfs.c
 drivers/iommu/iommu-traces.c
 drivers/iommu/iommu.c
@@ -1168,12 +1169,17 @@ drivers/iommu/iova.c
 drivers/iommu/of_iommu.c
 drivers/irqchip/irq-gic-common.c
 drivers/irqchip/irq-gic-common.h
+drivers/irqchip/irq-gic-its-msi-parent.c
+drivers/irqchip/irq-gic-its-msi-parent.h
 drivers/irqchip/irq-gic-v2m.c
-drivers/irqchip/irq-gic-v3-its-msi-parent.c
 drivers/irqchip/irq-gic-v3-its.c
 drivers/irqchip/irq-gic-v3-mbi.c
 drivers/irqchip/irq-gic-v3.c
 drivers/irqchip/irq-gic-v4.c
+drivers/irqchip/irq-gic-v5-irs.c
+drivers/irqchip/irq-gic-v5-its.c
+drivers/irqchip/irq-gic-v5-iwb.c
+drivers/irqchip/irq-gic-v5.c
 drivers/irqchip/irq-gic.c
 drivers/irqchip/irq-mbigen.c
 drivers/irqchip/irq-msi-lib.c
@@ -1380,7 +1386,6 @@ drivers/net/phy/phy_caps.c
 drivers/net/phy/phy_device.c
 drivers/net/phy/phy_led_triggers.c
 drivers/net/phy/phy_link_topology.c
-drivers/net/phy/phy_package.c
 drivers/net/phy/phylib-internal.h
 drivers/net/phy/phylib.h
 drivers/net/phy/phylink.c
@@ -1562,6 +1567,8 @@ drivers/pci/slot.c
 drivers/pci/syscall.c
 drivers/pci/vc.c
 drivers/pci/vpd.c
+drivers/perf/arm_brbe.c
+drivers/perf/arm_brbe.h
 drivers/perf/arm_pmu.c
 drivers/perf/arm_pmu_platform.c
 drivers/perf/arm_pmuv3.c
@@ -1582,6 +1589,8 @@ drivers/pinctrl/pinmux.h
 drivers/pmdomain/arm/scmi_perf_domain.c
 drivers/pmdomain/core.c
 drivers/pmdomain/governor.c
+drivers/pmdomain/sunxi/sun20i-ppu.c
+drivers/pmdomain/sunxi/sun55i-pck600.c
 drivers/power/reset/hisi-reboot.c
 drivers/power/reset/syscon-reboot.c
 drivers/power/sequencing/core.c
@@ -1642,13 +1651,13 @@ drivers/rtc/class.c
 drivers/rtc/dev.c
 drivers/rtc/interface.c
 drivers/rtc/lib.c
-drivers/rtc/lib_test.c
 drivers/rtc/nvmem.c
 drivers/rtc/proc.c
 drivers/rtc/rtc-core.h
 drivers/rtc/rtc-pl030.c
 drivers/rtc/rtc-pl031.c
 drivers/rtc/sysfs.c
+drivers/rtc/test_rtc_lib.c
 drivers/scsi/hosts.c
 drivers/scsi/scsi.c
 drivers/scsi/scsi_bsg.c
@@ -1931,7 +1940,9 @@ drivers/usb/host/pci-quirks.c
 drivers/usb/host/pci-quirks.h
 drivers/usb/host/xhci-caps.h
 drivers/usb/host/xhci-dbg.c
+drivers/usb/host/xhci-dbgcap.c
 drivers/usb/host/xhci-dbgcap.h
+drivers/usb/host/xhci-dbgtty.c
 drivers/usb/host/xhci-debugfs.c
 drivers/usb/host/xhci-debugfs.h
 drivers/usb/host/xhci-ext-caps.c
@@ -1945,6 +1956,7 @@ drivers/usb/host/xhci-plat.c
 drivers/usb/host/xhci-plat.h
 drivers/usb/host/xhci-port.h
 drivers/usb/host/xhci-ring.c
+drivers/usb/host/xhci-sideband.c
 drivers/usb/host/xhci-trace.c
 drivers/usb/host/xhci-trace.h
 drivers/usb/host/xhci.c
@@ -2204,6 +2216,7 @@ fs/fat/namei_vfat.c
 fs/fat/nfs.c
 fs/fcntl.c
 fs/file.c
+fs/file_attr.c
 fs/file_table.c
 fs/filesystems.c
 fs/fs-writeback.c
@@ -2524,7 +2537,6 @@ include/asm-generic/bitops/sched.h
 include/asm-generic/bitsperlong.h
 include/asm-generic/bug.h
 include/asm-generic/cacheflush.h
-include/asm-generic/cfi.h
 include/asm-generic/checksum.h
 include/asm-generic/codetag.lds.h
 include/asm-generic/compat.h
@@ -2585,6 +2597,7 @@ include/asm-generic/timex.h
 include/asm-generic/tlb.h
 include/asm-generic/topology.h
 include/asm-generic/trace_clock.h
+include/asm-generic/unwind_user.h
 include/asm-generic/user.h
 include/asm-generic/vdso/vsyscall.h
 include/asm-generic/vga.h
@@ -2634,7 +2647,6 @@ include/crypto/internal/poly1305.h
 include/crypto/internal/rng.h
 include/crypto/internal/rsa.h
 include/crypto/internal/scompress.h
-include/crypto/internal/sha2.h
 include/crypto/internal/sig.h
 include/crypto/internal/simd.h
 include/crypto/internal/skcipher.h
@@ -2649,10 +2661,8 @@ include/crypto/public_key.h
 include/crypto/rng.h
 include/crypto/scatterwalk.h
 include/crypto/sha1.h
-include/crypto/sha1_base.h
 include/crypto/sha2.h
 include/crypto/sha3.h
-include/crypto/sha512_base.h
 include/crypto/sig.h
 include/crypto/skcipher.h
 include/crypto/streebog.h
@@ -2839,6 +2849,7 @@ include/linux/blk-cgroup.h
 include/linux/blk-crypto-profile.h
 include/linux/blk-crypto.h
 include/linux/blk-integrity.h
+include/linux/blk-mq-dma.h
 include/linux/blk-mq.h
 include/linux/blk-pm.h
 include/linux/blk_types.h
@@ -2957,6 +2968,7 @@ include/linux/crc16.h
 include/linux/crc32.h
 include/linux/crc32c.h
 include/linux/crc32poly.h
+include/linux/crc64.h
 include/linux/crc8.h
 include/linux/cred.h
 include/linux/crypto.h
@@ -3194,6 +3206,7 @@ include/linux/inotify.h
 include/linux/input.h
 include/linux/input/elan-i2c-ids.h
 include/linux/input/mt.h
+include/linux/input/touch-overlay.h
 include/linux/input/touchscreen.h
 include/linux/input/vivaldi-fmap.h
 include/linux/instruction_pointer.h
@@ -3245,6 +3258,7 @@ include/linux/irqchip/arm-gic-common.h
 include/linux/irqchip/arm-gic-v3-prio.h
 include/linux/irqchip/arm-gic-v3.h
 include/linux/irqchip/arm-gic-v4.h
+include/linux/irqchip/arm-gic-v5.h
 include/linux/irqchip/arm-gic.h
 include/linux/irqchip/arm-vgic-info.h
 include/linux/irqchip/chained_irq.h
@@ -3311,6 +3325,7 @@ include/linux/kprobes.h
 include/linux/kref.h
 include/linux/kref_api.h
 include/linux/ksm.h
+include/linux/kstack_erase.h
 include/linux/kstrtox.h
 include/linux/kthread.h
 include/linux/ktime.h
@@ -3449,7 +3464,6 @@ include/linux/netdevice_xmit.h
 include/linux/netfilter.h
 include/linux/netfilter/nf_conntrack_amanda.h
 include/linux/netfilter/nf_conntrack_common.h
-include/linux/netfilter/nf_conntrack_dccp.h
 include/linux/netfilter/nf_conntrack_ftp.h
 include/linux/netfilter/nf_conntrack_h323.h
 include/linux/netfilter/nf_conntrack_h323_asn1.h
@@ -3553,6 +3567,7 @@ include/linux/pci-ep-cfs.h
 include/linux/pci-epc.h
 include/linux/pci-epf.h
 include/linux/pci-p2pdma.h
+include/linux/pci-tph.h
 include/linux/pci.h
 include/linux/pci_hotplug.h
 include/linux/pci_ids.h
@@ -3570,7 +3585,7 @@ include/linux/perf_event_api.h
 include/linux/perf_regs.h
 include/linux/personality.h
 include/linux/pfn.h
-include/linux/pfn_t.h
+include/linux/pgalloc.h
 include/linux/pgalloc_tag.h
 include/linux/pgtable.h
 include/linux/pgtable_api.h
@@ -3853,7 +3868,6 @@ include/linux/sprintf.h
 include/linux/srcu.h
 include/linux/srcutree.h
 include/linux/stackdepot.h
-include/linux/stackleak.h
 include/linux/stackprotector.h
 include/linux/stacktrace.h
 include/linux/start_kernel.h
@@ -3897,6 +3911,7 @@ include/linux/swiotlb.h
 include/linux/switchtec.h
 include/linux/sync_core.h
 include/linux/sync_file.h
+include/linux/sys_info.h
 include/linux/sys_soc.h
 include/linux/syscall_user_dispatch.h
 include/linux/syscall_user_dispatch_types.h
@@ -3979,6 +3994,10 @@ include/linux/unicode.h
 include/linux/union_find.h
 include/linux/units.h
 include/linux/unroll.h
+include/linux/unwind_deferred.h
+include/linux/unwind_deferred_types.h
+include/linux/unwind_user.h
+include/linux/unwind_user_types.h
 include/linux/uprobes.h
 include/linux/usb.h
 include/linux/usb/android_configfs_uevent.h
@@ -4051,6 +4070,7 @@ include/linux/virtio.h
 include/linux/virtio_anchor.h
 include/linux/virtio_byteorder.h
 include/linux/virtio_config.h
+include/linux/virtio_features.h
 include/linux/virtio_net.h
 include/linux/virtio_pci_admin.h
 include/linux/virtio_pci_legacy.h
@@ -4137,6 +4157,7 @@ include/net/af_ieee802154.h
 include/net/af_unix.h
 include/net/af_vsock.h
 include/net/ah.h
+include/net/aligned_data.h
 include/net/arp.h
 include/net/ax25.h
 include/net/bluetooth/bluetooth.h
@@ -4565,6 +4586,7 @@ include/trace/hooks/cpuidle_psci.h
 include/trace/hooks/debug.h
 include/trace/hooks/dtask.h
 include/trace/hooks/epoch.h
+include/trace/hooks/fault.h
 include/trace/hooks/fpsimd.h
 include/trace/hooks/ftrace_dump.h
 include/trace/hooks/gic.h
@@ -4674,6 +4696,7 @@ include/uapi/linux/cgroupstats.h
 include/uapi/linux/close_range.h
 include/uapi/linux/cn_proc.h
 include/uapi/linux/const.h
+include/uapi/linux/coredump.h
 include/uapi/linux/cramfs_fs.h
 include/uapi/linux/cryptouser.h
 include/uapi/linux/dccp.h
@@ -4937,6 +4960,7 @@ include/uapi/linux/psample.h
 include/uapi/linux/psci.h
 include/uapi/linux/ptp_clock.h
 include/uapi/linux/ptrace.h
+include/uapi/linux/pwm.h
 include/uapi/linux/quota.h
 include/uapi/linux/random.h
 include/uapi/linux/reboot.h
@@ -5023,6 +5047,7 @@ include/uapi/linux/tty.h
 include/uapi/linux/tty_flags.h
 include/uapi/linux/types.h
 include/uapi/linux/ublk_cmd.h
+include/uapi/linux/udmabuf.h
 include/uapi/linux/udp.h
 include/uapi/linux/uhid.h
 include/uapi/linux/uinput.h
@@ -5081,6 +5106,7 @@ include/uapi/linux/wireless.h
 include/uapi/linux/wwan.h
 include/uapi/linux/xattr.h
 include/uapi/linux/xfrm.h
+include/uapi/linux/zram_ioctl.h
 include/uapi/rdma/hfi/hfi1_ioctl.h
 include/uapi/rdma/ib_user_ioctl_verbs.h
 include/uapi/rdma/ib_user_mad.h
@@ -5104,6 +5130,7 @@ include/ufs/ufshcd.h
 include/ufs/ufshci.h
 include/ufs/unipro.h
 include/vdso/align.h
+include/vdso/auxclock.h
 include/vdso/bits.h
 include/vdso/cache.h
 include/vdso/clocksource.h
@@ -5291,6 +5318,7 @@ kernel/bpf/ringbuf.c
 kernel/bpf/rqspinlock.c
 kernel/bpf/rqspinlock.h
 kernel/bpf/stackmap.c
+kernel/bpf/stream.c
 kernel/bpf/syscall.c
 kernel/bpf/sysfs_btf.c
 kernel/bpf/task_iter.c
@@ -5624,12 +5652,24 @@ lib/cmdline.c
 lib/compat_audit.c
 lib/cpu_rmap.c
 lib/cpumask.c
-lib/crc-ccitt.c
-lib/crc16.c
-lib/crc32.c
-lib/crc8.c
+lib/crc/arm64/crc32-core.S
+lib/crc/arm64/crc32.h
+lib/crc/crc-ccitt.c
+lib/crc/crc16.c
+lib/crc/crc32-main.c
+lib/crc/crc8.c
+lib/crc/gen_crc32table.c
 lib/crypto/aes.c
 lib/crypto/arc4.c
+lib/crypto/arm64/chacha-neon-core.S
+lib/crypto/arm64/chacha-neon-glue.c
+lib/crypto/arm64/poly1305-glue.c
+lib/crypto/arm64/sha1-ce-core.S
+lib/crypto/arm64/sha1.h
+lib/crypto/arm64/sha256-ce.S
+lib/crypto/arm64/sha256.h
+lib/crypto/arm64/sha512-ce-core.S
+lib/crypto/arm64/sha512.h
 lib/crypto/blake2s-generic.c
 lib/crypto/blake2s.c
 lib/crypto/chacha.c
@@ -5639,6 +5679,7 @@ lib/crypto/curve25519-hacl64.c
 lib/crypto/curve25519.c
 lib/crypto/des.c
 lib/crypto/gf128mul.c
+lib/crypto/hash_info.c
 lib/crypto/libchacha.c
 lib/crypto/memneq.c
 lib/crypto/mpi/generic_mpih-add1.c
@@ -5668,8 +5709,8 @@ lib/crypto/poly1305-donna64.c
 lib/crypto/poly1305-generic.c
 lib/crypto/poly1305.c
 lib/crypto/sha1.c
-lib/crypto/sha256-generic.c
 lib/crypto/sha256.c
+lib/crypto/sha512.c
 lib/crypto/utils.c
 lib/ctype.c
 lib/debug_locks.c
@@ -5702,7 +5743,6 @@ lib/find_bit.c
 lib/flex_proportions.c
 lib/fonts/font_8x16.c
 lib/fonts/fonts.c
-lib/gen_crc32table.c
 lib/genalloc.c
 lib/generic-radix-tree.c
 lib/glob.c
@@ -5771,6 +5811,7 @@ lib/math/reciprocal_div.c
 lib/memcat_p.c
 lib/memregion.c
 lib/memweight.c
+lib/min_heap.c
 lib/net_utils.c
 lib/nlattr.c
 lib/nmi_backtrace.c
@@ -5803,6 +5844,7 @@ lib/string.c
 lib/string_helpers.c
 lib/strncpy_from_user.c
 lib/strnlen_user.c
+lib/sys_info.c
 lib/syscall.c
 lib/test_fortify/read_overflow-memchr.c
 lib/test_fortify/read_overflow-memchr_inv.c
@@ -6487,7 +6529,6 @@ net/netfilter/nf_conntrack_netbios_ns.c
 net/netfilter/nf_conntrack_netlink.c
 net/netfilter/nf_conntrack_pptp.c
 net/netfilter/nf_conntrack_proto.c
-net/netfilter/nf_conntrack_proto_dccp.c
 net/netfilter/nf_conntrack_proto_generic.c
 net/netfilter/nf_conntrack_proto_gre.c
 net/netfilter/nf_conntrack_proto_icmp.c
@@ -6745,24 +6786,30 @@ rust/helpers/jump_label.c
 rust/helpers/kunit.c
 rust/helpers/mm.c
 rust/helpers/mutex.c
+rust/helpers/of.c
 rust/helpers/page.c
 rust/helpers/pci.c
 rust/helpers/pid_namespace.c
 rust/helpers/platform.c
+rust/helpers/poll.c
+rust/helpers/property.c
 rust/helpers/rbtree.c
 rust/helpers/rcu.c
 rust/helpers/refcount.c
+rust/helpers/regulator.c
 rust/helpers/security.c
 rust/helpers/signal.c
 rust/helpers/slab.c
 rust/helpers/spinlock.c
 rust/helpers/sync.c
 rust/helpers/task.c
+rust/helpers/time.c
 rust/helpers/uaccess.c
 rust/helpers/vmalloc.c
 rust/helpers/wait.c
 rust/helpers/workqueue.c
 rust/helpers/xarray.c
+rust/kernel/acpi.rs
 rust/kernel/alloc.rs
 rust/kernel/alloc/allocator.rs
 rust/kernel/alloc/kbox.rs
@@ -6770,6 +6817,7 @@ rust/kernel/alloc/kvec.rs
 rust/kernel/alloc/kvec/errors.rs
 rust/kernel/alloc/layout.rs
 rust/kernel/auxiliary.rs
+rust/kernel/bits.rs
 rust/kernel/block.rs
 rust/kernel/block/mq.rs
 rust/kernel/block/mq/gen_disk.rs
@@ -6777,6 +6825,7 @@ rust/kernel/block/mq/operations.rs
 rust/kernel/block/mq/raw_writer.rs
 rust/kernel/block/mq/request.rs
 rust/kernel/block/mq/tag_set.rs
+rust/kernel/bug.rs
 rust/kernel/build_assert.rs
 rust/kernel/clk.rs
 rust/kernel/configfs.rs
@@ -6785,6 +6834,7 @@ rust/kernel/cpufreq.rs
 rust/kernel/cpumask.rs
 rust/kernel/cred.rs
 rust/kernel/device.rs
+rust/kernel/device/property.rs
 rust/kernel/device_id.rs
 rust/kernel/devres.rs
 rust/kernel/dma.rs
@@ -6797,11 +6847,16 @@ rust/kernel/drm/ioctl.rs
 rust/kernel/drm/mod.rs
 rust/kernel/error.rs
 rust/kernel/faux.rs
+rust/kernel/fmt.rs
 rust/kernel/fs.rs
 rust/kernel/fs/file.rs
+rust/kernel/generated_arch_reachable_asm.rs.S
 rust/kernel/generated_arch_static_branch_asm.rs.S
+rust/kernel/generated_arch_warn_asm.rs.S
 rust/kernel/init.rs
 rust/kernel/io.rs
+rust/kernel/io/mem.rs
+rust/kernel/io/resource.rs
 rust/kernel/ioctl.rs
 rust/kernel/jump_label.rs
 rust/kernel/kunit.rs
@@ -6824,6 +6879,7 @@ rust/kernel/platform.rs
 rust/kernel/prelude.rs
 rust/kernel/print.rs
 rust/kernel/rbtree.rs
+rust/kernel/regulator.rs
 rust/kernel/revocable.rs
 rust/kernel/security.rs
 rust/kernel/seq_file.rs
@@ -6834,6 +6890,7 @@ rust/kernel/str.rs
 rust/kernel/sync.rs
 rust/kernel/sync/arc.rs
 rust/kernel/sync/arc/std_vendor.rs
+rust/kernel/sync/aref.rs
 rust/kernel/sync/completion.rs
 rust/kernel/sync/condvar.rs
 rust/kernel/sync/lock.rs
@@ -6845,6 +6902,7 @@ rust/kernel/sync/poll.rs
 rust/kernel/sync/rcu.rs
 rust/kernel/task.rs
 rust/kernel/time.rs
+rust/kernel/time/delay.rs
 rust/kernel/time/hrtimer.rs
 rust/kernel/time/hrtimer/arc.rs
 rust/kernel/time/hrtimer/pin.rs

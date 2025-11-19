@@ -54,7 +54,6 @@ MODULE_PARM_DESC(bypass_send_msg,
 
 static unsigned long start_section_nr, end_section_nr;
 static struct kobject *kobj;
-static unsigned int sections_per_block;
 static atomic_t target_migrate_pages = ATOMIC_INIT(0);
 static u32 offline_granule;
 static bool is_rpm_controller;
