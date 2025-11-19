@@ -138,7 +138,7 @@ art_perf_config = {
     "CONFIG_QCOM_PDC": "m",
     "CONFIG_QCOM_PDR_HELPERS": "m",
     "CONFIG_QCOM_PDR_MSG": "m",
-    "CONFIG_QCOM_PD_MAPPER": "n",
+    "CONFIG_QCOM_PD_MAPPER": "m",
     "CONFIG_QCOM_PIL_INFO": "m",
     "CONFIG_QCOM_PMIC_ECID": "m",
     "CONFIG_QCOM_Q6V5_COMMON": "m",
