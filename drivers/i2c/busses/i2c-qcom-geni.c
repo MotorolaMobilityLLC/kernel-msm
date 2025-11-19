@@ -1399,8 +1399,12 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	 * register access.
 	 * Set quota for DDR based on bus speed.
 	 */
-	gi2c->se.icc_paths[GENI_TO_CORE].avg_bw = GENI_DEFAULT_BW;
-	gi2c->se.icc_paths[CPU_TO_GENI].avg_bw = 50000;
+	if (of_property_read_bool(pdev->dev.of_node, "qcom,high-perf"))
+		gi2c->se.icc_paths[GENI_TO_CORE].avg_bw = 200000;
+	else
+		gi2c->se.icc_paths[GENI_TO_CORE].avg_bw = GENI_DEFAULT_BW;
+
+	gi2c->se.icc_paths[CPU_TO_GENI].avg_bw = GENI_DEFAULT_BW;
 	if (!desc || desc->icc_ddr)
 		gi2c->se.icc_paths[GENI_TO_DDR].avg_bw = Bps_to_icc(gi2c->clk_freq_out);
 
