@@ -437,6 +437,46 @@ void qcom_glink_smem_unregister(struct qcom_glink_smem *smem)
 }
 EXPORT_SYMBOL_GPL(qcom_glink_smem_unregister);
 
+static int qcom_glink_smem_probe(struct platform_device *pdev)
+{
+	struct qcom_glink_smem *smem;
+	struct device *dev = &pdev->dev;
+	struct device_node *node = dev->of_node;
+
+	smem = qcom_glink_smem_register(dev, node);
+	if (IS_ERR(smem))
+		return PTR_ERR(smem);
+
+	qcom_glink_smem_start(smem);
+
+	platform_set_drvdata(pdev, smem);
+
+	return 0;
+}
+
+static void qcom_glink_smem_remove(struct platform_device *pdev)
+{
+	struct qcom_glink_smem *smem = platform_get_drvdata(pdev);
+
+	qcom_glink_smem_unregister(smem);
+}
+
+static const struct of_device_id qcom_glink_smem_of_match[] = {
+	{ .compatible = "qcom,glink-smem" },
+	{}
+};
+MODULE_DEVICE_TABLE(of, qcom_glink_smem_of_match);
+
+static struct platform_driver qcom_glink_smem_driver = {
+	.probe = qcom_glink_smem_probe,
+	.remove = qcom_glink_smem_remove,
+	.driver = {
+		.name = "qcom_glink_smem",
+		.of_match_table = of_match_ptr(qcom_glink_smem_of_match),
+	},
+};
+module_platform_driver(qcom_glink_smem_driver);
+
 MODULE_AUTHOR("Bjorn Andersson <bjorn.andersson@linaro.org>");
 MODULE_DESCRIPTION("Qualcomm GLINK SMEM driver");
 MODULE_LICENSE("GPL v2");
