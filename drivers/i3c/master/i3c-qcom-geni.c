@@ -2390,7 +2390,7 @@ static int geni_i3c_master_i2c_xfers(struct i2c_dev_desc *dev, struct i2c_msg *m
 	if (ret)
 		return ret;
 
-	qcom_geni_i3c_conf(gi3c, PUSH_PULL_MODE);
+	qcom_geni_i3c_conf(gi3c, OPEN_DRAIN_MODE);
 
 	ops_xfers.i2c_msgs = msgs;
 	ops_xfers.is_cmd_xfer = I2C_XFER;
