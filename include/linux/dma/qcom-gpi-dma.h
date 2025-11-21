@@ -206,6 +206,8 @@ struct gpi_i3c_config {
 	bool ieot;
 	bool ieob;
 	bool link_rx;
+	bool set_lock_tre;
+	bool set_unlock_tre;
 };
 
 #endif /* QCOM_GPI_DMA_H */
