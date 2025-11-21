@@ -232,7 +232,7 @@ void i3c_trace_log(struct device *dev, const char *fmt, ...)
 
 #define I3C_AUTO_SUSPEND_DELAY	250
 #define PACKING_BYTES_PER_WORD	4
-#define XFER_TIMEOUT		250
+#define XFER_TIMEOUT		msecs_to_jiffies(2500)
 #define DFS_INDEX_MAX		7
 
 #define I3C_ADDR_MASK		I2C_MAX_ADDR
