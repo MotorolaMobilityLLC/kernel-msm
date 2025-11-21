@@ -3,7 +3,7 @@
  * f_qdss.c -- QDSS function Driver
  *
  * Copyright (c) 2012-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/init.h>
@@ -703,7 +703,8 @@ static int qdss_set_alt(struct usb_function *f, unsigned int intf,
 	if (alt != 0)
 		goto fail1;
 
-	if (gadget->speed < USB_SPEED_HIGH) {
+	/* Allow fallback to full or low speed only for qdss sw path*/
+	if (!(qdss_uses_sw_path(qdss)) && (gadget->speed < USB_SPEED_HIGH)) {
 		pr_err("%s: qdss doesn't support USB full or low speed\n",
 								__func__);
 		ret = -EINVAL;
