@@ -184,6 +184,14 @@ static const char * const drv_names_art[][MAX_DRV_NAMES] = {
 	[AOSS_DRV_NAME] = {"APPS", "SP", "AUDIO", "AOP", "DEBUG", "GPU", "DISPLAY", "COMPUTE",
 			"TME", "MODEM", "WLAN RF", "WLAN BB", "CAM", "PCIE", "QECP", "SOCCP", ""},
 };
+static const char * const drv_names_x1e80100[][MAX_DRV_NAMES] = {
+	[CXPC_DRV_NAME] = {"TZ", "L3", "HLOS", "HYP", "SECPROC", "AUDIO", "AOP", "DEBUG",
+			"GPU", "DISPLAY", "COMPUTE_DSP", "TME_HW", "TME_SW", "MDM SW", "MDM HW",
+			"WLAN RF", "WLAN BB", "CAM_IFE0", "CAM_IFE1", "CAM_IFE2", "PCIE",
+			"DDR AUX", "ARC CPRF", ""},
+	[AOSS_DRV_NAME] = {"APPS", "SP", "AUDIO", "AOP", "DEBUG", "GPU", "DISPLAY", "COMPUTE",
+			"TME", "MODEM", "WLAN RF", "WLAN BB", "CAM", "PCIE", ""},
+};
 
 static ssize_t debug_time_ms_show(struct device *dev,
 			struct device_attribute *attr, char *buf)
@@ -416,6 +424,8 @@ static void vx_check_drv(struct vx_platform_data *pd)
 {
 	struct vx_log log;
 	int i, j, ret;
+	const char **drvs;
+	size_t n_drv;
 
 	ret = read_vx_data(pd, &log);
 	if (ret) {
@@ -423,12 +433,18 @@ static void vx_check_drv(struct vx_platform_data *pd)
 		return;
 	}
 
-	for (i = 0; i < pd->n_cxpc_drv; i++) {
+	drvs = vx_get_drvs_info(log.header.mode.type, pd, &n_drv);
+	if (!drvs || !n_drv) {
+		pr_err("failed to obtain drv info\n");
+		return;
+	}
+
+	for (i = 0; i < n_drv; i++) {
 		for (j = 0; j < log.loglines; j++) {
 			if (log.data[j].drv_vx[i] == 0)
 				break;
 			if (j == log.loglines - 1) {
-				pr_warn("DRV: %s has blocked power collapse\n", pd->cxpc_drvs[i]);
+				pr_warn("DRV: %s has blocked power collapse\n", drvs[i]);
 				trigger_dump(pd);
 			}
 		}
@@ -599,6 +615,8 @@ static const struct of_device_id drv_match_table[] = {
 	  .data = drv_names_tuna },
 	{ .compatible = "qcom,sys-pm-art",
 	  .data = drv_names_art },
+	{ .compatible = "qcom,sys-pm-x1e80100",
+	  .data = drv_names_x1e80100 },
 	{ }
 };
 

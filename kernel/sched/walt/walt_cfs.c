@@ -101,7 +101,6 @@ inline bool can_fit_low_prio_task(struct task_struct *p, int cpu)
 				!is_max_possible_cluster_cpu(cpu))
 			return (num_sched_clusters > 2) ? !is_min_possible_cluster_cpu(cpu) : true;
 	}
-
 	return false;
 }
 

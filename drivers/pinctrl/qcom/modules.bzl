@@ -230,6 +230,56 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/pinctrl/qcom/pinctrl-bengal",
+        out = "pinctrl-bengal.ko",
+        config = "CONFIG_PINCTRL_BENGAL",
+        srcs = [
+            # do not sort
+            "drivers/pinctrl/qcom/pinctrl-msm.h",
+            "drivers/pinctrl/qcom/pinctrl-bengal.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/pinctrl/qcom/pinctrl-msm",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/pinctrl/qcom/pinctrl-monaco",
+        out = "pinctrl-monaco.ko",
+        config = "CONFIG_PINCTRL_MONACO",
+        srcs = [
+            # do not sort
+            "drivers/pinctrl/qcom/pinctrl-msm.h",
+            "drivers/pinctrl/qcom/pinctrl-monaco.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/pinctrl/qcom/pinctrl-msm",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/pinctrl/qcom/pinctrl-malabar",
+        out = "pinctrl-malabar.ko",
+        config = "CONFIG_PINCTRL_MALABAR",
+        srcs = [
+            # do not sort
+            "drivers/pinctrl/qcom/pinctrl-malabar.c",
+            "drivers/pinctrl/qcom/pinctrl-msm.h",
+        ],
+        deps = [
+            # do not sort
+            "drivers/pinctrl/qcom/pinctrl-msm",
+            "drivers/firmware/qcom/qcom-scm",
+            "drivers/virt/gunyah/gh_rm_drv",
+            "drivers/virt/gunyah/gh_msgq",
+            "drivers/virt/gunyah/gh_dbl",
+            "arch/arm64/gunyah/gh_arm_drv",
+        ],
+    )
+
+    registry.register(
         name = "drivers/pinctrl/qcom/pinctrl-direwolf",
         out = "pinctrl-direwolf.ko",
         config = "CONFIG_PINCTRL_DIREWOLF",
@@ -317,6 +367,46 @@ def register_modules(registry):
             # do not sort
             "drivers/pinctrl/qcom/pinctrl-msm.h",
             "drivers/pinctrl/qcom/pinctrl-sa8797p.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/pinctrl/qcom/pinctrl-msm",
+            "drivers/firmware/qcom/qcom-scm",
+            "drivers/virt/gunyah/gh_rm_drv",
+            "drivers/virt/gunyah/gh_msgq",
+            "drivers/virt/gunyah/gh_dbl",
+            "arch/arm64/gunyah/gh_arm_drv",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/pinctrl/qcom/pinctrl-pikachu",
+        out = "pinctrl-pikachu.ko",
+        config = "CONFIG_PINCTRL_PIKACHU",
+        srcs = [
+            # do not sort
+            "drivers/pinctrl/qcom/pinctrl-pikachu.c",
+            "drivers/pinctrl/qcom/pinctrl-msm.h",
+        ],
+        deps = [
+            # do not sort
+            "drivers/pinctrl/qcom/pinctrl-msm",
+            "drivers/firmware/qcom/qcom-scm",
+            "drivers/virt/gunyah/gh_rm_drv",
+            "drivers/virt/gunyah/gh_msgq",
+            "drivers/virt/gunyah/gh_dbl",
+            "arch/arm64/gunyah/gh_arm_drv",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/pinctrl/qcom/pinctrl-colibri",
+        out = "pinctrl-colibri.ko",
+        config = "CONFIG_PINCTRL_COLIBRI",
+        srcs = [
+            # do not sort
+            "drivers/pinctrl/qcom/pinctrl-msm.h",
+            "drivers/pinctrl/qcom/pinctrl-colibri.c",
         ],
         deps = [
             # do not sort

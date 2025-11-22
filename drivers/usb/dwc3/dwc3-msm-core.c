@@ -574,6 +574,7 @@ struct dwc3_msm {
 	bool			use_pwr_event_for_wakeup;
 	bool			host_poweroff_in_pm_suspend;
 	bool			disable_host_ssphy_powerdown;
+	bool                        is_ssphy_powerdown;
 	/* tracks if USB3 PHY is powered off */
 	bool			usb3_phy_off;
 	bool			enable_host_slow_suspend;
@@ -7018,8 +7019,8 @@ static int dwc3_msm_host_ss_powerdown(struct dwc3_msm *mdwc)
 {
 	u32 reg;
 
-	if (mdwc->disable_host_ssphy_powerdown || mdwc->dp_state != DP_NONE ||
-	    dwc3_msm_get_max_speed(mdwc) < USB_SPEED_SUPER)
+	if (mdwc->disable_host_ssphy_powerdown ||
+		mdwc->dp_state != DP_NONE || dwc3_msm_get_max_speed(mdwc) < USB_SPEED_SUPER)
 		return 0;
 
 	reg = dwc3_msm_read_reg(mdwc->base, EXTRA_INP_REG);
@@ -7045,6 +7046,9 @@ static int dwc3_msm_host_ss_powerdown(struct dwc3_msm *mdwc)
 	 * flags.
 	 */
 	dwc3_msm_clear_usbphy_flags(mdwc->ss_phy, PHY_SS_DYNAMIC_POWERDOWN);
+
+	/* Power down USB3 generic phy */
+	dwc3_msm_usb3_phy_poweroff(mdwc, true);
 
 	return 0;
 }

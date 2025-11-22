@@ -156,6 +156,9 @@ struct export_desc_super *habmem_add_export(
 	exp->domid_local = vchan->pchan->vmid_local;
 	exp->domid_remote = vchan->pchan->vmid_remote;
 
+	if ((HABMM_EXP_MEM_TYPE_LOOPBACK & flags) != 0)
+		exp_super->is_loopback = true;
+
 	/*
 	 * In new protocol, exp_desc will not be sent to remote during hab export.
 	 * Below pointers are required for local usage and will be removed before sending.
@@ -358,11 +361,17 @@ int hab_mem_export(struct uhab_context *ctx,
 	int page_count;
 	int compressed = 0;
 
-	if (!ctx || !param || !param->sizebytes
-		|| ((param->sizebytes % PAGE_SIZE) != 0)
-		|| (!param->buffer && !(HABMM_EXPIMP_FLAGS_FD & param->flags))
-		)
+	if (!ctx || !param || !param->sizebytes ||
+	    ((param->sizebytes % PAGE_SIZE) != 0) ||
+	    (!param->buffer && !(HABMM_EXPIMP_FLAGS_FD & param->flags))) {
+		if (!ctx || !param)
+			pr_err("invalid parameter! ctx is %pK, param is %pK\n", ctx, param);
+		else
+			pr_err("invalid parameter! vcid 0x%x, exp_sz %u, buff 0x%llx, flag %u\n",
+				param->vcid, param->sizebytes, param->buffer, param->flags);
+
 		return -EINVAL;
+	}
 
 	param->exportid = 0;
 	vchan = hab_get_vchan_fromvcid(param->vcid, ctx, 0);
