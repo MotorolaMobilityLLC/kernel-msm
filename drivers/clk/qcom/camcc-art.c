@@ -3188,7 +3188,7 @@ static struct gdsc cam_cc_titan_top_cx_gdsc = {
 	},
 	.pwrsts = PWRSTS_OFF_ON,
 	.flags = POLL_CFG_GDSCR | RETAIN_FF_ENABLE,
-	.supply = "vdd_cx",
+	.supply = "vdd_mm",
 	.path_name = "cam-to-ddr",
 };
 
