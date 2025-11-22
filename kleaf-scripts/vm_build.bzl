@@ -125,15 +125,33 @@ def define_single_vm_build(
     )
 
     pkg_files(
-        name = name + "_vm_dist_files",
+        name = name + "_signed_modules_files",
         srcs = [
-            ":{}_dtb_build/.config".format(name),
-            "{}_merge_msm_uapi_headers".format(name),
+            ":{}_signed_modules".format(name),
         ],
         strip_prefix = strip_prefix.files_only(),
         visibility = ["//visibility:private"],
     )
 
+    pkg_files(
+        name = name + "_vm_dist_files",
+        srcs = [
+            ":{}_dtb_build/.config".format(name),
+            ":{}_merge_msm_uapi_headers".format(name),
+            ":{}_signed_modules_files".format(name),
+            ":signing_key",
+            ":verity_key",
+        ],
+        strip_prefix = strip_prefix.files_only(),
+        visibility = ["//visibility:private"],
+    )
+
+    # Restore standalone dist rule
+    pkg_install(
+        name = "{}_dist".format(name),
+        srcs = [":{}_vm_dist_files".format(name)],
+        destdir = "out/msm-kernel-{}/dist".format(name),
+    )
     pkg_files(
         name = name + "_um_files",
         srcs = [
