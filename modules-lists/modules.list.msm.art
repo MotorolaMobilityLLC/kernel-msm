@@ -109,3 +109,16 @@ deferred-free-helper.ko
 wcd_usbss_i2c.ko
 arm_ffa.ko
 arm_ffa_transport.ko
+gh_ctrl.ko
+gh_guest_pops.ko
+gh_irq_lend.ko
+gh_panic_notifier.ko
+gunyah_hypercall.ko
+gunyah_ioeventfd.ko
+gunyah_irqfd.ko
+gunyah.ko
+gunyah_platform_hooks.ko
+gunyah_qcom.ko
+gunyah_qtvm.ko
+gunyah_rsc_mgr.ko
+gunyah_vcpu.ko
