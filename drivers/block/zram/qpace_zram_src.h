@@ -186,6 +186,9 @@ static inline int _zram_req_queue(struct qpace_control *qpace_ctl,
 
 	pos = qpace_ctl->qpace_queue_op(qpace_ctl->ring, zmeta->page, tmp_output_page, comp_param);
 
+	/* if get_ring failed because of suspend */
+	if (pos < 0)
+		return pos;
 	qpace_ctl->output_queue->request_arr[pos].zmeta = zmeta;
 
 	qpace_ctl->queue_size++;
@@ -242,7 +245,11 @@ static int comp_request_submit(struct qpace_request_meta *zmeta)
 	mutex_lock(&comp_control.queue_lock);
 	ret = _zram_req_queue(&comp_control, zmeta);
 
-	if (ret) {
+	/*
+	 * suspend errors are not placed on overflow_list
+	 * which will be handled by upper layer function
+	 */
+	if (ret == -ENOMEM) {
 		mutex_lock(&comp_control.queue_overflow_list_lock);
 		_zram_req_queue_overflow_list_insert(&comp_control, zmeta);
 		mutex_unlock(&comp_control.queue_overflow_list_lock);
@@ -272,6 +279,7 @@ static int enqueue_from_overflow_list(struct qpace_control *qpace_ctl)
 			if (qpace_ctl->queue_size == DESCRIPTORS_PER_RING - 1)
 				break;
 
+			/* wait lock hold, no need to check return value */
 			_zram_req_queue(qpace_ctl, zmeta);
 			qpace_ctl->overflow_list_count--;
 			list_del(&zmeta->list_node);
@@ -396,6 +404,8 @@ static int zram_qpace(void *unused)
 		 *  from the overflow list, by preventing new
 		 *  submissions going to the now-empty compression queue
 		 *  until we fully empty the overflow list.
+		 *
+		 *  As get_qpace() called, it is holding wakelock.
 		 */
 		mutex_lock(&comp_control.queue_lock);
 		put_ring(COMPRESS_RING, n_entries_consumed);
