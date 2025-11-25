@@ -6,5 +6,6 @@ def register_modules(registry):
         srcs = [
             # do not sort
             "mm/zsmalloc.c",
+            "mm/zpdesc.h",
         ],
     )
