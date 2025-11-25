@@ -99,6 +99,7 @@ void i3c_trace_log(struct device *dev, const char *fmt, ...)
 #define IBI_RCVD_IBI_TS_LSB_ENTRY(n, k)	(0x1828 + (0x1000 * (n)) + (0x80 * (k)))
 #define IBI_RCVD_IBI_TS_MSB_ENTRY(n, k)	(0x182C + (0x1000 * (n)) + (0x80 * (k)))
 
+#define HOTJOIN_TIMEOUT_MS	2000
 /* SE_GENI_M_CLK_CFG field shifts */
 #define	CLK_DIV_VALUE_MASK		GENMASK(23, 4)
 #define SER_CLK_EN			BIT(0)
@@ -336,6 +337,7 @@ struct geni_i3c_dev {
 	int err;
 	struct i3c_master_controller ctrlr;
 	struct completion done;
+	struct completion wait_for_hj_done;
 	/* Protects per device CCC command or transfer from get_mutex_lock()/unlock() wrapper */
 	struct mutex lock;
 	/* Per device protection between process and IRQ context */
@@ -784,12 +786,11 @@ static void geni_i3c_hotjoin(struct work_struct *work)
 
 	pm_stay_awake(gi3c->se.dev);
 	i3c_trace_log(gi3c->se.dev, "Hotjoin requested\n");
+	complete(&gi3c->wait_for_hj_done);
 	ret = i3c_master_do_daa(&gi3c->ctrlr);
-		if (ret) {
-			dev_err(gi3c->se.dev, "hotjoin:daa failed %d\n", ret);
-			i3c_trace_log(gi3c->se.dev, "Hotjoin DAA failed: %d\n", ret);
-		}
-
+	if (ret)
+		i3c_trace_log(gi3c->se.dev, "Hotjoin DAA failed: %d\n", ret);
+	i3c_trace_log(gi3c->se.dev, "Hotjoin request end\n");
 	pm_relax(gi3c->se.dev);
 }
 
@@ -3044,7 +3045,12 @@ static int geni_i3c_probe(struct platform_device *pdev)
 	gi3c->se.dev = &pdev->dev;
 	gi3c->se.wrapper = dev_get_drvdata(pdev->dev.parent);
 
+	pdev->dev.of_node->data = devm_kzalloc(gi3c->se.dev, sizeof(u32), GFP_KERNEL);
+	if (!pdev->dev.of_node->data)
+		return -ENOMEM;
+
 	init_completion(&gi3c->done);
+	init_completion(&gi3c->wait_for_hj_done);
 	mutex_init(&gi3c->lock);
 	spin_lock_init(&gi3c->irq_lock);
 	platform_set_drvdata(pdev, gi3c);
@@ -3194,6 +3200,24 @@ static int geni_i3c_runtime_suspend(struct device *dev)
 	return 0;
 }
 
+static int geni_i3c_wait_for_hotjoin(struct geni_i3c_dev *gi3c)
+{
+	unsigned long time_remaining;
+
+	i3c_trace_log(gi3c->se.dev, "hotjoin start\n");
+	reinit_completion(&gi3c->wait_for_hj_done);
+	time_remaining = wait_for_completion_timeout(&gi3c->wait_for_hj_done,
+						     msecs_to_jiffies(HOTJOIN_TIMEOUT_MS));
+	if (!time_remaining) {
+		dev_err(gi3c->se.dev, "hotjoin didn't received\n");
+		return -ETIMEDOUT;
+	}
+
+	i3c_trace_log(gi3c->se.dev, "hotjoin end\n");
+
+	return 0;
+}
+
 static int geni_i3c_runtime_resume(struct device *dev)
 {
 	int ret;
@@ -3212,6 +3236,9 @@ static int geni_i3c_runtime_resume(struct device *dev)
 	} else {
 		enable_irq(gi3c->irq);
 	}
+
+	if (*(u32 *)dev->of_node->data)
+		geni_i3c_wait_for_hotjoin(gi3c);
 
 	return 0;
 }
