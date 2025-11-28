@@ -26,9 +26,18 @@
 #include <trace/events/qup_i2c_trace.h>
 #include <linux/qcom-geni-se-trace.h>
 
+#define SE_GENI_CFG_REG68		0x210
+#define SE_I2C_HS_TLOW_REG		0x268
 #define SE_I2C_TX_TRANS_LEN		0x26c
 #define SE_I2C_RX_TRANS_LEN		0x270
 #define SE_I2C_SCL_COUNTERS		0x278
+#define SE_I2C_HS_TCYCLE_REG		0x27c
+
+/* I2C High-Speed mode definitions */
+#define I2C_HS_MODE_FREQ		3400000
+#define I2C_HS_SRC_CLK_FREQ		(100 * HZ_PER_MHZ)
+#define I2C_HS_TCYCLE_CNT		28
+#define I2C_HS_TLOW_CNT			38
 
 #define SE_I2C_ERR  (M_CMD_OVERRUN_EN | M_ILLEGAL_CMD_EN | M_CMD_FAILURE_EN |\
 		     M_GP_IRQ_1_EN | M_GP_IRQ_3_EN | M_GP_IRQ_4_EN)
@@ -41,6 +50,10 @@
 #define I2C_ADDR_ONLY		0x4
 #define I2C_BUS_CLEAR		0x6
 #define I2C_STOP_ON_BUS		0x7
+#define I2C_HS_WRITE		0xa
+#define I2C_HS_READ		0xb
+#define I2C_HS_WRITE_READ	0xc
+
 /* M_CMD params for I2C */
 #define PRE_CMD_DELAY		BIT(0)
 #define TIMESTAMP_BEFORE	BIT(1)
@@ -156,6 +169,9 @@ struct geni_i2c_gpi_multi_desc_xfer {
  * @i2c_multi_desc_config: used for multi transfer support
  * @shared_se: True if SE is shared between multiprocessors.
  * @is_le_vm: True if SE is used from VM(Virtual machine)
+ * @is_hs_mode: True if the controller is configured for HS (High-Speed) mode
+ * @config1_sent: flag to be used for CONFIG1 programming has been sent
+ * @dfs_index: Dynamic frequency scaling index for selecting core clock rates.
  */
 struct geni_i2c_dev {
 	struct geni_se se;
@@ -187,6 +203,9 @@ struct geni_i2c_dev {
 	bool shared_se;
 	bool is_le_vm;
 	bool pm_ctrl_client;
+	bool is_hs_mode;
+	bool config1_sent;
+	u32 dfs_index;
 };
 
 struct geni_i2c_desc {
@@ -217,9 +236,9 @@ static const struct geni_i2c_err_log gi2c_log[] = {
 struct geni_i2c_clk_fld {
 	u32	clk_freq_out;
 	u8	clk_div;
-	u8	t_high_cnt;
-	u8	t_low_cnt;
-	u8	t_cycle_cnt;
+	u16	t_high_cnt;
+	u16	t_low_cnt;
+	u16	t_cycle_cnt;
 };
 
 /*
@@ -249,6 +268,14 @@ static const struct geni_i2c_clk_fld geni_i2c_clk_map_32mhz[] = {
 	{}
 };
 
+/* source_clock = 100 MHz */
+static const struct geni_i2c_clk_fld geni_i2c_clk_map_100mhz[] = {
+	{ I2C_MAX_STANDARD_MODE_FREQ, 1, 449, 548, 998 },
+	{ I2C_MAX_FAST_MODE_FREQ, 1, 76, 167, 248 },
+	{ I2C_MAX_FAST_MODE_PLUS_FREQ, 1, 23, 59, 98 },
+	{}
+};
+
 static int log_level = -1; /* Default: disable geni_trace_log unless set */
 
 static int setup_gpi_dma(struct geni_i2c_dev *gi2c);
@@ -275,11 +302,26 @@ static DEVICE_ATTR_RW(i2c_log_level);
 static int geni_i2c_clk_map_idx(struct geni_i2c_dev *gi2c)
 {
 	const struct geni_i2c_clk_fld *itr;
+	unsigned long src_clk_freq;
 
-	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "Entry - mapping clock frequency %u Hz\n",
-		    gi2c->clk_freq_out);
+	/* Check if HS mode is requested */
+	if (gi2c->clk_freq_out == I2C_HS_MODE_FREQ) {
+		gi2c->is_hs_mode = true;
+		/* For HS mode, source clock should be 100 MHz */
+		itr = geni_i2c_clk_map_100mhz;
+		/* For HS mode, start with 1MHz for master code */
+		gi2c->clk_fld = &itr[2];
+		I2C_INFO_LOG(LOG_LVL_INFO, gi2c->se.dev, "I2C High-Speed mode enabled (3.4 MHz)\n");
+		return 0;
+	}
 
-	if (clk_get_rate(gi2c->se.clk) == 32 * HZ_PER_MHZ)
+	gi2c->is_hs_mode = false;
+
+	src_clk_freq = clk_get_rate(gi2c->se.clk);
+
+	if (src_clk_freq == 100 * HZ_PER_MHZ)
+		itr = geni_i2c_clk_map_100mhz;
+	else if (src_clk_freq == 32 * HZ_PER_MHZ)
 		itr = geni_i2c_clk_map_32mhz;
 	else
 		itr = geni_i2c_clk_map_19p2mhz;
@@ -306,7 +348,12 @@ static void qcom_geni_i2c_conf(struct geni_i2c_dev *gi2c)
 	const struct geni_i2c_clk_fld *itr = gi2c->clk_fld;
 	u32 val;
 
-	writel_relaxed(0, gi2c->se.base + SE_GENI_CLK_SEL);
+	if (gi2c->is_hs_mode) {
+		writel_relaxed(I2C_HS_TCYCLE_CNT, gi2c->se.base + SE_I2C_HS_TCYCLE_REG);
+		writel_relaxed(I2C_HS_TLOW_CNT, gi2c->se.base + SE_I2C_HS_TLOW_REG);
+	}
+
+	writel_relaxed(gi2c->dfs_index, gi2c->se.base + SE_GENI_CLK_SEL);
 
 	val = (itr->clk_div << CLK_DIV_SHFT) | SER_CLK_EN;
 	writel_relaxed(val, gi2c->se.base + GENI_SER_M_CLK_CFG);
@@ -317,8 +364,9 @@ static void qcom_geni_i2c_conf(struct geni_i2c_dev *gi2c)
 	writel_relaxed(val, gi2c->se.base + SE_I2C_SCL_COUNTERS);
 
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev,
-		    "I2C configuration complete - clk_cfg=0x%lx scl_counters=0x%x\n",
-		    (itr->clk_div << CLK_DIV_SHFT) | SER_CLK_EN, val);
+		    "I2C config: clk_sel=%d, clk_div=%d, t_high=%d, t_low=%d, t_cycle=%d\n",
+		    gi2c->dfs_index, itr->clk_div, itr->t_high_cnt, itr->t_low_cnt,
+		    itr->t_cycle_cnt);
 }
 
 static void i2c_log_fn(struct device *dev, const char *fmt, ...)
@@ -597,7 +645,11 @@ static int geni_i2c_rx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 	}
 
 	writel_relaxed(len, se->base + SE_I2C_RX_TRANS_LEN);
-	geni_se_setup_m_cmd(se, I2C_READ, m_param);
+
+	if (gi2c->is_hs_mode)
+		geni_se_setup_m_cmd(se, I2C_HS_READ, m_param);
+	else
+		geni_se_setup_m_cmd(se, I2C_READ, m_param);
 
 	if (dma_buf && geni_se_rx_dma_prep(se, dma_buf, len, &rx_dma)) {
 		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "DMA prep failed, falling back to FIFO\n");
@@ -647,7 +699,11 @@ static int geni_i2c_tx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 	}
 
 	writel_relaxed(len, se->base + SE_I2C_TX_TRANS_LEN);
-	geni_se_setup_m_cmd(se, I2C_WRITE, m_param);
+
+	if (gi2c->is_hs_mode)
+		geni_se_setup_m_cmd(se, I2C_HS_WRITE, m_param);
+	else
+		geni_se_setup_m_cmd(se, I2C_WRITE, m_param);
 
 	if (dma_buf && geni_se_tx_dma_prep(se, dma_buf, len, &tx_dma)) {
 		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "DMA prep failed, falling back to FIFO\n");
@@ -915,6 +971,9 @@ skip_dma:
 	peripheral->rx_len = msgs[msg_idx].len;
 	peripheral->op = op;
 
+	if (gi2c->is_hs_mode)
+		I2C_ERR_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "I2C_GPI HS mode transfer\n");
+
 	ret = dmaengine_slave_config(dma_chan, config);
 	if (ret) {
 		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev, "dma config err:%d for op:%d\n", ret, op);
@@ -1027,12 +1086,20 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 	gi2c->num_msgs = num;
 	gi2c->is_tx_multi_desc_xfer = false;
 	gi2c->tx_irq_cnt = 0;
+	gi2c->config1_sent = false;
 	peripheral.shared_se = gi2c->shared_se;
 	peripheral.is_le_vm = gi2c->is_le_vm;
 	unsigned long long start_time_xfer = sched_clock();
 
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "GPI config - cycle=%d high=%d low=%d div=%d\n",
 		    itr->t_cycle_cnt, itr->t_high_cnt, itr->t_low_cnt, itr->clk_div);
+
+	/* Initialize config1 TRE settings for HS mode */
+	if (gi2c->is_hs_mode) {
+		peripheral.config1.tcycle_cnt = I2C_HS_TCYCLE_CNT;
+		peripheral.config1.tlow_cnt = I2C_HS_TLOW_CNT;
+	}
+
 	tx_multi_xfer = &gi2c->i2c_multi_desc_config;
 	memset(tx_multi_xfer, 0, sizeof(struct geni_i2c_gpi_multi_desc_xfer));
 
@@ -1078,8 +1145,18 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 		if (i > 0 && (!(msgs[i].flags & I2C_M_RD)))
 			peripheral.multi_msg = false;
 
-		ret =  geni_i2c_gpi(gi2c, msgs, &config,
-				    &tx_addr, &tx_buf, I2C_WRITE, gi2c->tx_c);
+		/* Set config1 TRE only for HS mode */
+		if (gi2c->is_hs_mode && !gi2c->config1_sent) {
+			peripheral.set_config1 = 1;
+			gi2c->config1_sent = true;
+			I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev,
+				    "CONFIG1 TRE set for HS mode transfer\n");
+		} else {
+			peripheral.set_config1 = 0;
+		}
+
+		ret =  geni_i2c_gpi(gi2c, msgs, &config, &tx_addr, &tx_buf,
+				    gi2c->is_hs_mode ? I2C_HS_WRITE : I2C_WRITE, gi2c->tx_c);
 		if (ret) {
 			I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev,
 				    "GPI write setup failed for msg %d\n", i);
@@ -1087,8 +1164,8 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 		}
 
 		if (msgs[i].flags & I2C_M_RD) {
-			ret =  geni_i2c_gpi(gi2c, msgs, &config,
-					    &rx_addr, &rx_buf, I2C_READ, gi2c->rx_c);
+			ret =  geni_i2c_gpi(gi2c, msgs, &config, &rx_addr, &rx_buf,
+					    gi2c->is_hs_mode ? I2C_HS_READ : I2C_READ, gi2c->rx_c);
 			if (ret) {
 				I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev,
 					    "GPI read setup failed for msg %d\n", i);
@@ -1511,6 +1588,31 @@ static int geni_i2c_probe(struct platform_device *pdev)
 
 	if (has_acpi_companion(dev))
 		ACPI_COMPANION_SET(&gi2c->adap.dev, ACPI_COMPANION(dev));
+
+	/*
+	 * For I2C High-Speed mode, configure 100 MHz source clock
+	 * This is required for proper HS mode operation
+	 */
+	if (gi2c->clk_freq_out == I2C_HS_MODE_FREQ && !gi2c->is_le_vm) {
+		unsigned long freq_out;
+
+		ret = geni_se_clk_freq_match(&gi2c->se, I2C_HS_SRC_CLK_FREQ,
+					     &gi2c->dfs_index, &freq_out, false);
+		if (ret) {
+			I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to get DFS index for HS mode: %d\n",
+				    ret);
+			return ret;
+		}
+
+		ret = clk_set_rate(gi2c->se.clk, freq_out);
+		if (ret) {
+			I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to set HS mode clock rate: %d\n",
+				    ret);
+			return ret;
+		}
+
+		I2C_DBG_LOG(LOG_LVL_DEBUG, dev, "HS mode source clock configured to 100 MHz\n");
+	}
 
 	ret = geni_i2c_clk_map_idx(gi2c);
 	if (ret)
