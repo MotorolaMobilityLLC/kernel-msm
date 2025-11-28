@@ -1,6 +1,7 @@
 art_perf_config = {
     # keep sorted
     "CONFIG_ARCH_ART": "y",
+    "CONFIG_ARCH_COAST": "y",
     "CONFIG_ARCH_PEBBLE": "y",
     "CONFIG_ARM_FFA_SMCCC": "y",
     "CONFIG_ARM_FFA_TRANSPORT": "m",
