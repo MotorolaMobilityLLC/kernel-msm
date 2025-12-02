@@ -94,7 +94,7 @@ static int gunyah_cma_mmap(struct file *file, struct vm_area_struct *vma)
 	}
 
 	for (i = 0; i < nr_pages; i++)
-		pages[i] = nth_page(cma->page, i);
+		pages[i] = cma->page + i;
 
 	ret =  vm_map_pages_zero(vma, pages, nr_pages);
 	if (ret)

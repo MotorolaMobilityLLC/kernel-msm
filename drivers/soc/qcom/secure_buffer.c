@@ -2,7 +2,7 @@
 /*
  * Copyright (C) 2011 Google, Inc
  * Copyright (c) 2011-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/highmem.h>
@@ -464,7 +464,7 @@ static inline void set_each_page_of_sg(struct sg_table *table, u64 flag)
 		if (sg->length % PAGE_SIZE)
 			npages++;
 		while (npages--)
-			set_page_private(nth_page(sg_page(sg), npages), flag);
+			set_page_private(sg_page(sg) + npages, flag);
 	}
 }
 

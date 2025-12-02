@@ -7,7 +7,7 @@
  *	Marek Szyprowski <m.szyprowski@samsung.com>
  *	Michal Nazarewicz <mina86@mina86.com>
  * Copyright (C) 2012, 2014-2015 ARM Ltd.
- * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 
@@ -251,7 +251,7 @@ void *qcom_dma_common_contiguous_remap(struct page *page, size_t size,
 	if (!pages)
 		return NULL;
 	for (i = 0; i < count; i++)
-		pages[i] = nth_page(page, i);
+		pages[i] = page + i;
 	vaddr = vmap(pages, count, VM_DMA_COHERENT, prot);
 	kfree(pages);
 
