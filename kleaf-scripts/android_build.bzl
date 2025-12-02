@@ -176,7 +176,7 @@ def define_single_android_build(
         name = "{}_avb_sign_boot_image".format(stem),
         artifacts = "{}_gki_artifacts".format(base_kernel),
         avbtool = "//prebuilts/kernel-build-tools:avbtool",
-        key = "//tools/mkbootimg:gki/testdata/testkey_rsa4096.pem",
+        key = "@avb_test//:data/testkey_rsa4096.pem",
         props = [
             "com.android.build.boot.os_version:13",
             "com.android.build.boot.security_patch:2023-05-05",
