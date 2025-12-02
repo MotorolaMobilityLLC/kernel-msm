@@ -1207,7 +1207,8 @@ static void binder_set_priority_hook(void *data,
 		return;
 
 	get_entry_instr(BINDER_SET_PRIORITY_HOOK);
-	if (bndrtrans && bndrtrans->need_reply && current_wts->boost == TASK_BOOST_STRICT_MAX) {
+	if (bndrtrans && !bndrtrans->is_reply && !bndrtrans->is_async &&
+	    current_wts->boost == TASK_BOOST_STRICT_MAX) {
 		bndrtrans->android_vendor_data1  = wts->boost;
 		wts->boost = TASK_BOOST_STRICT_MAX;
 	}
