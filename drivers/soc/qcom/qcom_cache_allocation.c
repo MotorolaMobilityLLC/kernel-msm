@@ -947,6 +947,23 @@ static struct freq_mon_config alor_cpu_gpu_freq_cfg[] = {
 	},
 };
 
+static struct freq_mon_config art_cpu_gpu_freq_cfg[] = {
+	[0] = {
+		.cluster_id = 0,
+		.cpu_boost_thresh = 1500000,
+		.cpu_restore_thresh = 1000000,
+		.cpu_instant_thresh = { 115200, 1996800 },
+		.gpu_instant_thresh = 443,
+	},
+	[1] = {
+		.cluster_id = 6,
+		.cpu_boost_thresh = 1500000,
+		.cpu_restore_thresh = 1400000,
+		.cpu_instant_thresh = { 1689600, 3072000 },
+		.gpu_instant_thresh = 607,
+	},
+};
+
 static int canoe_bw_mon_ratio_thresh[] = { 10, 50, 150, 1000};
 static struct client_ratio_gear canoe_bw_gear[] = {
 		{GEAR_BYPASS, GEAR_LVL_11},
@@ -979,6 +996,22 @@ static struct bw_ratio_config alor_bw_ratio_cfg = {
 	.bw_gear_size = ARRAY_SIZE(alor_bw_gear),
 };
 
+static int art_bw_mon_ratio_thresh[] = { 10, 50, 150, 1000};
+static struct client_ratio_gear art_bw_gear[] = {
+		{GEAR_BYPASS, GEAR_LVL_11},
+		{GEAR_LVL_5, GEAR_LVL_11},
+		{GEAR_LVL_10, GEAR_LVL_11},
+		{GEAR_LVL_10, GEAR_LVL_6},
+		{GEAR_LVL_10, GEAR_BYPASS},
+};
+
+static struct bw_ratio_config art_bw_ratio_cfg = {
+	.bw_mon_ratio_thresh = art_bw_mon_ratio_thresh,
+	.bw_mon_ratio_thresh_size = ARRAY_SIZE(art_bw_mon_ratio_thresh),
+	.bw_gear = art_bw_gear,
+	.bw_gear_size = ARRAY_SIZE(art_bw_gear),
+};
+
 struct soc_config canoe_config = {
 	.freq_cfg = canoe_cpu_gpu_freq_cfg,
 	.bw_ratio_cfg = &canoe_bw_ratio_cfg,
@@ -989,9 +1022,15 @@ struct soc_config alor_config = {
 	.bw_ratio_cfg = &alor_bw_ratio_cfg,
 };
 
+struct soc_config art_config = {
+	.freq_cfg = art_cpu_gpu_freq_cfg,
+	.bw_ratio_cfg = &art_bw_ratio_cfg,
+};
+
 static const struct of_device_id cache_allocation_table[] = {
 	{ .compatible = "qcom,cache-allocation-canoe", .data = &canoe_config },
 	{ .compatible = "qcom,cache-allocation-alor", .data = &alor_config },
+	{ .compatible = "qcom,cache-allocation-art", .data = &art_config },
 	{ },
 };
 MODULE_DEVICE_TABLE(of, cache_allocation_table);
