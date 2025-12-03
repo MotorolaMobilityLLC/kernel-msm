@@ -2573,6 +2573,12 @@ static u32 ufs_qcom_get_ufs_hci_version(struct ufs_hba *hba)
 	return ufshci_version(2, 0);
 }
 
+/* smmu has a 36-bit dma address range limitation */
+static int ufs_qcom_set_dma_mask(struct ufs_hba *hba)
+{
+	return dma_set_mask_and_coherent(hba->dev, DMA_BIT_MASK(36));
+}
+
 static int ufs_qcom_icc_init(struct ufs_qcom_host *host)
 {
 	struct device *dev = host->hba->dev;
@@ -5568,6 +5574,7 @@ static const struct ufs_hba_variant_ops ufs_hba_qcom_vops = {
 	.init                   = ufs_qcom_init,
 	.exit                   = ufs_qcom_exit,
 	.get_ufs_hci_version	= ufs_qcom_get_ufs_hci_version,
+	.set_dma_mask		= ufs_qcom_set_dma_mask,
 	.clk_scale_notify	= ufs_qcom_clk_scale_notify,
 	.event_notify           = ufs_qcom_event_notify,
 	.setup_clocks           = ufs_qcom_setup_clocks,
