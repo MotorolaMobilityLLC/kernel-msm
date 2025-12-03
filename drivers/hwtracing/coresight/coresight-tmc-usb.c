@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2021, 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * Description: CoreSight TMC USB driver
  */
@@ -265,13 +265,15 @@ static void usb_read_work_fn(struct work_struct *work)
 			req_sg_num = (req_size - 1) / PAGE_SIZE + 1;
 			usb_req = kzalloc(sizeof(*usb_req), GFP_KERNEL);
 			if (!usb_req)
-				return;
+				continue;
 			usb_req->sg = kcalloc(req_sg_num,
 				sizeof(*(usb_req->sg)), GFP_KERNEL);
 			if (!usb_req->sg) {
 				kfree(usb_req);
 				usb_req = NULL;
-				return;
+				dev_err(&tmcdrvdata->csdev->dev,
+					"memory allocation failed, req_size = %zu\n", req_size);
+				continue;
 			}
 
 			for (i = 0; i < req_sg_num; i++) {
