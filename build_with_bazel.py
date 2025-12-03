@@ -411,8 +411,17 @@ class BazelBuilder:
             fatgen_path = os.path.join(self.workspace, 'fatgen.py')
             fatadd_path = os.path.join(self.workspace, 'fatadd.py')
             targets = self.get_build_targets()
+
             for target in targets:
-                out_dir = target.get_out_dir("dist")
+                if any(
+                    re.match(r"//{}:.*{}.*_dist".format(self.kernel_dir, t), target.bazel_label)
+                    for t in PHONY_TARGETS  # ["16k"]
+                ):
+                    out_dir = target.get_out_dir() + "16k"
+                    out_dir = os.path.join(out_dir, "dist")
+                else:
+                    out_dir = target.get_out_dir("dist")
+
                 efi_dir = os.path.join(out_dir, "EFI/Boot")
                 os.makedirs(efi_dir, exist_ok=True)
 
