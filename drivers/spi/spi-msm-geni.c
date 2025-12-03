@@ -762,7 +762,8 @@ static int spi_geni_get_chip_select_num(struct spi_device *spi_slv, u8 *cs_num)
 	int j;
 
 	for (j = 0; j < SPI_NUM_CHIPSELECT; j++) {
-		if (spi_slv->chip_select[j] != 0xFF && spi_slv->chip_select[j] < SPI_CS_CNT_MAX) {
+		if (spi_slv->chip_select[j] != 0xFF &&
+		    spi_slv->chip_select[j] < SPI_DEVICE_CS_CNT_MAX) {
 		/* Geni SE doesn't support mutliple CS by same client, hence use only one CS */
 			*cs_num = spi_slv->chip_select[j];
 			return 0;
