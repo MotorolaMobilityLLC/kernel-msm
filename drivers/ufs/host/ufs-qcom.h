@@ -236,6 +236,11 @@ enum ufs_qcom_phy_init_type {
 #define UFS_QCOM_DBG_PRINT_REGS_EN	BIT(0)
 #define MASK_CLK_NS_REG			GENMASK(23, 10)
 
+#define ADAPT_L0L1L2L3_LENGTH_MAX		0x8C
+
+#define PA_PEERRXHSG6ADAPTREFRESHL0L1L2L3	0x15DE
+#define PA_PEERRXHSG6ADAPTINITIALL0L1L2L3	0x15E0
+
 /* QUniPro Vendor specific attributes */
 #define PA_VS_CONFIG_REG1	0x9000
 #define BIT_TX_EOB_COND         BIT(23)
