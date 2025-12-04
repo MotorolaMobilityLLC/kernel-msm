@@ -2606,19 +2606,19 @@ static void ufs_qcom_override_pa_tx_hsg1_sync_len(struct ufs_hba *hba)
  *
  * ADAPT_length_L0_L1_L2_L3 formula from M-PHY spec:
  * if (ADAPT_range_L0_L1_L2_L3 == COARSE) {
- *	ADAPT_length_L0_L1_L2_L3 = [0, 12]
- *	TADAPT_L0_L1_L2_L3 = 215 × 2 ^ ADAPT_length_L0_L1_L2_L3
+ *   ADAPT_length_L0_L1_L2_L3 = [0, 12]
+ *   ADAPT_L0_L1_L2_L3 = 215 x 2^ADAPT_length_L0_L1_L2_L3
  * } else if (ADAPT_range_L0_L1_L2_L3 == FINE) {
- *	ADAPT_length_L0_L1_L2_L3 = [0, 127]
- *	TADAPT_L0_L1_L2_L3 = 215 * (ADAPT_length_L0_L1_L2_L3 + 1)
+ *   ADAPT_length_L0_L1_L2_L3 = [0, 127]
+ *   TADAPT_L0_L1_L2_L3 = 215 x (ADAPT_length_L0_L1_L2_L3 + 1)
  * }
  *
  * To double the adaptation duration TADAPT_L0_L1_L2_L3:
  * 1. If adapt range is COARSE (1'b1), new adapt = old adapt + 1.
  * 2. If adapt range is FINE (1'b0):
- *	a) If old adapt length is < 64, (new adapt + 1) = 2 * (old adapt + 1).
- *	b) If old adapt length is >= 64, set new adapt to 0x88 using COARSE
- *	   range, because new adapt get from equation in a) shall exceed 127.
+ *   a) If old adapt length is < 64, (new adapt + 1) = 2 * (old adapt + 1).
+ *   b) If old adapt length is >= 64, set new adapt to 0x88 using COARSE
+ *      range, because new adapt get from equation in a) shall exceed 127.
  *
  * Examples:
  * ADAPT_range_L0_L1_L2_L3 | ADAPT_length_L0_L1_L2_L3 | TADAPT_L0_L1_L2_L3 (PAM-4 UI)
@@ -2635,26 +2635,29 @@ static void ufs_qcom_override_pa_tx_hsg1_sync_len(struct ufs_hba *hba)
  *
  * Return: new adapt.
  */
-static inline u32 ufs_qcom_double_t_adapt_l0l1l2l3(u32 old_adapt)
+static u32 ufs_qcom_double_t_adapt_l0l1l2l3(u32 old_adapt)
 {
-	u32 adapt_length = old_adapt & 0x7F;
+	u32 adapt_length = old_adapt & ADAPT_LENGTH_MASK;
 	u32 new_adapt;
 
-	/* Adapt range == COARSE */
-	if (old_adapt & 0x80) {
-		new_adapt = (adapt_length + 1) | 0x80;
+	if (IS_ADAPT_RANGE_COARSE(old_adapt)) {
+		new_adapt = (adapt_length + 1) | ADAPT_RANGE_BIT;
 	} else {
 		if (adapt_length < 64)
 			new_adapt = (adapt_length << 1) + 1;
 		else
+			/*
+			 * 0x88 is the very coarse Adapt value which is two
+			 * times of the largest fine Adapt value (0x7F)
+			 */
 			new_adapt = 0x88;
 	}
 
 	return new_adapt;
 }
 
-static inline void ufs_qcom_limit_max_gear(struct ufs_hba *hba,
-					   enum ufs_hs_gear_tag gear)
+static void ufs_qcom_limit_max_gear(struct ufs_hba *hba,
+				    enum ufs_hs_gear_tag gear)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	struct ufs_pa_layer_attr *pwr_info = &hba->max_pwr_info.info;
@@ -2665,7 +2668,7 @@ static inline void ufs_qcom_limit_max_gear(struct ufs_hba *hba,
 	pwr_info->gear_tx = gear;
 	pwr_info->gear_rx = gear;
 
-	dev_warn(hba->dev, "Limited max gear of both sides to HS-G%d\n", gear);
+	dev_warn(hba->dev, "Limited max gear of host and device to HS-G%d\n", gear);
 }
 
 static void ufs_qcom_fixup_tx_adapt_l0l1l2l3(struct ufs_hba *hba)
@@ -2673,7 +2676,7 @@ static void ufs_qcom_fixup_tx_adapt_l0l1l2l3(struct ufs_hba *hba)
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	struct ufs_pa_layer_attr *pwr_info = &hba->max_pwr_info.info;
 	struct ufs_qcom_dev_params *host_pwr_cap = &host->host_pwr_cap;
-	u32 adapt_l0l1l2l3, new_adapt, actual_adapt;
+	u32 old_adapt, new_adapt, actual_adapt;
 	bool limit_speed = false;
 	int err;
 
@@ -2682,27 +2685,27 @@ static void ufs_qcom_fixup_tx_adapt_l0l1l2l3(struct ufs_hba *hba)
 	    pwr_info->gear_tx <= UFS_HS_G5)
 		return;
 
-	err = ufshcd_dme_get(hba, UIC_ARG_MIB(PA_PEERRXHSG6ADAPTINITIALL0L1L2L3), &adapt_l0l1l2l3);
+	err = ufshcd_dme_get(hba, UIC_ARG_MIB(PA_PEERRXHSG6ADAPTINITIALL0L1L2L3), &old_adapt);
 	if (err)
 		goto out;
 
-	if (adapt_l0l1l2l3 > ADAPT_L0L1L2L3_LENGTH_MAX) {
-		dev_err(hba->dev, "PA_PeerRxHsG6AdaptInitialL0L1L2L3 value (0x%x) exceeds max.\n",
-			adapt_l0l1l2l3);
-		err = -EINVAL;
+	if (old_adapt > ADAPT_L0L1L2L3_LENGTH_MAX) {
+		dev_err(hba->dev, "PA_PeerRxHsG6AdaptInitialL0L1L2L3 value (0x%x) exceeds MAX\n",
+			old_adapt);
+		err = -ERANGE;
 		goto out;
 	}
 
-	new_adapt = ufs_qcom_double_t_adapt_l0l1l2l3(adapt_l0l1l2l3);
-	dev_dbg(hba->dev, "Original PA_PeerRxHsG6AdaptInitialL0L1L2L3 value = 0x%x, new value = 0x%x\n",
-		adapt_l0l1l2l3, new_adapt);
+	new_adapt = ufs_qcom_double_t_adapt_l0l1l2l3(old_adapt);
+	dev_dbg(hba->dev, "Original PA_PeerRxHsG6AdaptInitialL0L1L2L3 = 0x%x, new value = 0x%x\n",
+		old_adapt, new_adapt);
 
 	/*
 	 * 0x8C is the max possible value allowed by UniPro v3.0 spec, some HWs
 	 * can accept 0x8D but some cannot.
 	 */
 	if (new_adapt <= ADAPT_L0L1L2L3_LENGTH_MAX ||
-	    (new_adapt == 0x8D && host->hw_ver.minor == 0x1)) {
+	    (new_adapt == ADAPT_L0L1L2L3_LENGTH_MAX + 1 && host->hw_ver.minor == 0x1)) {
 		err = ufshcd_dme_set(hba, UIC_ARG_MIB(PA_PEERRXHSG6ADAPTINITIALL0L1L2L3),
 				     new_adapt);
 		if (err)
@@ -2715,36 +2718,36 @@ static void ufs_qcom_fixup_tx_adapt_l0l1l2l3(struct ufs_hba *hba)
 
 		if (actual_adapt != new_adapt) {
 			limit_speed = true;
-			dev_info(hba->dev, "Failed to update host PA_PeerRxHsG6AdaptInitialL0L1L2L3 to new value 0x%x, actual value = 0x%x\n",
-				 new_adapt, actual_adapt);
+			dev_warn(hba->dev, "PA_PeerRxHsG6AdaptInitialL0L1L2L3 0x%x, expect 0x%x\n",
+				 actual_adapt, new_adapt);
 		}
 	} else {
 		limit_speed = true;
-		dev_info(hba->dev, "New PA_PeerRxHsG6AdaptInitialL0L1L2L3 value (0x%x) is too large!\n",
+		dev_warn(hba->dev, "New PA_PeerRxHsG6AdaptInitialL0L1L2L3 (0x%x) is too large!\n",
 			 new_adapt);
 	}
 
-	err = ufshcd_dme_get(hba, UIC_ARG_MIB(PA_PEERRXHSG6ADAPTREFRESHL0L1L2L3), &adapt_l0l1l2l3);
+	err = ufshcd_dme_get(hba, UIC_ARG_MIB(PA_PEERRXHSG6ADAPTREFRESHL0L1L2L3), &old_adapt);
 	if (err)
 		goto out;
 
-	if (adapt_l0l1l2l3 > ADAPT_L0L1L2L3_LENGTH_MAX) {
-		dev_err(hba->dev, "PA_PeerRxHsG6AdaptRefreshL0L1L2L3 value (0x%x) exceeds max.\n",
-			adapt_l0l1l2l3);
-		err = -EINVAL;
+	if (old_adapt > ADAPT_L0L1L2L3_LENGTH_MAX) {
+		dev_err(hba->dev, "PA_PeerRxHsG6AdaptRefreshL0L1L2L3 value (0x%x) exceeds MAX\n",
+			old_adapt);
+		err = -ERANGE;
 		goto out;
 	}
 
-	new_adapt = ufs_qcom_double_t_adapt_l0l1l2l3(adapt_l0l1l2l3);
-	dev_dbg(hba->dev, "Original PA_PeerRxHsG6AdaptRefreshL0L1L2L3 value = 0x%x, new value = 0x%x\n",
-		adapt_l0l1l2l3, new_adapt);
+	new_adapt = ufs_qcom_double_t_adapt_l0l1l2l3(old_adapt);
+	dev_dbg(hba->dev, "Original PA_PeerRxHsG6AdaptRefreshL0L1L2L3 = 0x%x, new value = 0x%x\n",
+		old_adapt, new_adapt);
 
 	/*
 	 * 0x8C is the max possible value allowed by UniPro v3.0 spec, some HWs
 	 * can accept 0x8D but some cannot.
 	 */
 	if (new_adapt <= ADAPT_L0L1L2L3_LENGTH_MAX ||
-	    (new_adapt == 0x8D && host->hw_ver.minor == 0x1)) {
+	    (new_adapt == ADAPT_L0L1L2L3_LENGTH_MAX + 1 && host->hw_ver.minor == 0x1)) {
 		err = ufshcd_dme_set(hba, UIC_ARG_MIB(PA_PEERRXHSG6ADAPTREFRESHL0L1L2L3),
 				     new_adapt);
 		if (err)
@@ -2757,12 +2760,12 @@ static void ufs_qcom_fixup_tx_adapt_l0l1l2l3(struct ufs_hba *hba)
 
 		if (actual_adapt != new_adapt) {
 			limit_speed = true;
-			dev_info(hba->dev, "Failed to update host PA_PeerRxHsG6AdaptRefreshL0L1L2L3 to new value 0x%x, actual value = 0x%x\n",
+			dev_warn(hba->dev, "PA_PeerRxHsG6AdaptRefreshL0L1L2L3 0x%x, expect 0x%x\n",
 				 new_adapt, actual_adapt);
 		}
 	} else {
 		limit_speed = true;
-		dev_info(hba->dev, "New PA_PeerRxHsG6AdaptRefreshL0L1L2L3 value (0x%x) is too large!\n",
+		dev_warn(hba->dev, "New PA_PeerRxHsG6AdaptRefreshL0L1L2L3 (0x%x) is too large!\n",
 			 new_adapt);
 	}
 
