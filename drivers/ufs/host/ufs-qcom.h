@@ -722,6 +722,7 @@ struct ufs_qcom_host {
 	u32 max_boost_thres;
 	u32 debug_spare_cfg_copy;
 	bool disable_ber_mon;
+	u32 saved_tx_eq_g1_setting;
 #define TXEQ_SETTINGS_TUPLE_SZ		3
 	u32 *txeq_settings_g6;
 	bool recover_ah8_post_pmc;
