@@ -61,7 +61,7 @@ art_tuivm_config = {
     "CONFIG_QCOM_VM_DMESG_DUMPER": "m",
     "CONFIG_QCOM_WDT_CORE": "m",
     "CONFIG_QMSGQ": "m",
-    "CONFIG_QMSGQ_GUNYAH": "n",
+    "CONFIG_QMSGQ_GUNYAH": "m",
     "CONFIG_QRTR": "m",
     "CONFIG_QRTR_GENPOOL": "m",
     "CONFIG_QRTR_GUNYAH": "m",
