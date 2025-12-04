@@ -22,7 +22,6 @@ debug-regulator.ko
 debugcc-art.ko
 dispcc-art.ko
 evacc-art.ko
-gcc-alor.ko
 gcc-art.ko
 gdsc-regulator.ko
 gpucc-art.ko
@@ -59,7 +58,6 @@ minidump.ko
 qcom_logbuf_vendor_hooks.ko
 qcom_logbuf_boot_log.ko
 pinctrl-msm.ko
-pinctrl-alor.ko
 pinctrl-art.ko
 qcom_tsens.ko
 qcom-ipcc.ko
@@ -71,7 +69,6 @@ qrtr.ko
 msm_qmp.ko
 qnoc-qos.ko
 qnoc-art.ko
-qnoc-alor.ko
 qcom_iommu_debug.ko
 qcom_ipc_logging.ko
 iommu-logger.ko
