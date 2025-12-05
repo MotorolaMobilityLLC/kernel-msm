@@ -1,10 +1,11 @@
+load("//build:msm_kernel_extensions.bzl", "define_bootsys_image")
 load("//build/kernel/kleaf:kernel.bzl", "kernel_module_group")
 load(":configs/sun_consolidate.bzl", "sun_consolidate_config")
 load(":configs/sun_perf.bzl", "sun_perf_config")
 load(":configs/sun_tuivm.bzl", "sun_tuivm_config")
 load(":configs/sun_tuivm_debug.bzl", "sun_tuivm_debug_config")
 load(":kleaf-scripts/android_build.bzl", "define_typical_abl", "define_typical_android_build")
-load(":kleaf-scripts/image_opts.bzl", "boot_image_opts")
+load(":kleaf-scripts/image_opts.bzl", "boot_image_opts", "vm_image_opts")
 load(":kleaf-scripts/vm_build.bzl", "define_typical_vm_build")
 load(":target_variants.bzl", "la_variants")
 
@@ -79,6 +80,11 @@ def define_sun_tuivm():
         },
     )
 
+    # Additionally generate and install tuivm-only vm-bootsys.img
+    _vm_opts = vm_image_opts()
+    for _v in ["debug-defconfig", "defconfig"]:
+        define_bootsys_image("sun-tuivm", _v, _vm_opts.vm_size_ext4, "tuivm")
+
 def define_sun_oemvm():
     define_typical_vm_build(
         name = "sun-oemvm",
@@ -87,3 +93,8 @@ def define_sun_oemvm():
         dtb_target = "sun-oemvm",
         # Do not set config_path because it conflicts with sun-tuivm
     )
+
+    # Additionally generate and install oemvm-only vm-bootsys.img
+    _vm_opts = vm_image_opts()
+    for _v in ["debug-defconfig", "defconfig"]:
+        define_bootsys_image("sun-oemvm", _v, _vm_opts.vm_size_ext4, "oemvm")

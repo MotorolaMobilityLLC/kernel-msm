@@ -17,6 +17,27 @@ load(":kleaf-scripts/dtbs.bzl", "define_qcom_dtbs")
 load(":kleaf-scripts/image_opts.bzl", "vm_image_opts")
 load(":qcom_modules.bzl", "registry")
 
+def _extract_tar_impl(ctx):
+    out_dir = ctx.actions.declare_directory(ctx.attr.name + "_dir")
+
+    # tar should be available in the environment
+    # Use --strip-components=1 to strip the top-level directory (vm-images/) from the tarball
+    # so we can control the destination directory name via pkg_files renames.
+    ctx.actions.run_shell(
+        inputs = ctx.files.srcs,
+        outputs = [out_dir],
+        command = "mkdir -p {0} && tar -xf {1} -C {0} --strip-components=1".format(out_dir.path, ctx.files.srcs[0].path),
+        mnemonic = "ExtractTar",
+    )
+    return [DefaultInfo(files = depset([out_dir]))]
+
+extract_tar = rule(
+    implementation = _extract_tar_impl,
+    attrs = {
+        "srcs": attr.label_list(allow_files = True),
+    },
+)
+
 def define_make_vm_dtb_img(target, dtb_list, page_size):
     compiled_dtbs = ["//soc-repo:{}_dtb_build/{}".format(target, t) for t in dtb_list]
     dtb_cmd = "compiled_dtb_list=\"{}\"\n".format(" ".join(["$(location {})".format(d) for d in compiled_dtbs]))
@@ -93,6 +114,7 @@ def define_single_vm_build(
             ":{}_signed_modules_files".format(name),
         ],
         strip_prefix = strip_prefix.files_only(),
+        visibility = ["//visibility:private"],
     )
 
     hermetic_genrule(
@@ -151,36 +173,16 @@ def define_single_vm_build(
         visibility = ["//visibility:private"],
     )
 
-    # Collect DTBO outputs from the dtb_build for this VM target and expose them for dist.
-    # Only do this when a valid dtb_target is provided (e.g. art-tuivm, art-oemvm).
-    # We only include DTBOs (overlays) here to avoid conflicts and large DTB sets.
-    if dtb_target:
-        dtbo_names = get_dtbo_list(dtb_target)
-        dtbo_files = ["//soc-repo:{}_dtb_build/{}".format(name, f) for f in dtbo_names]
-    else:
-        dtbo_files = []
-
-    if dtbo_files:
-        pkg_files(
-            name = name + "_dtbo_files",
-            srcs = dtbo_files,
-            strip_prefix = strip_prefix.files_only(),
-            visibility = ["//visibility:private"],
-        )
-
-    vm_srcs = [
-        ":{}_m_files".format(name),
-        ":{}_dtb_build/.config".format(name),
-        ":{}_merge_msm_uapi_headers".format(name),
-        ":signing_key",
-        ":verity_key",
-    ]
-    if dtbo_files:
-        vm_srcs.append(":" + name + "_dtbo_files")
-
     pkg_files(
         name = name + "_vm_dist_files",
-        srcs = vm_srcs,
+        srcs = [
+            ":{}_m_files".format(name),
+            ":{}_dtb_build/.config".format(name),
+            ":{}_vm_dtb_files".format(name),
+            ":{}_merge_msm_uapi_headers".format(name),
+            ":signing_key",
+            ":verity_key",
+        ],
         strip_prefix = strip_prefix.files_only(),
         visibility = ["//visibility:private"],
     )
@@ -188,7 +190,11 @@ def define_single_vm_build(
     # Restore standalone dist rule
     pkg_install(
         name = "{}_dist".format(name),
-        srcs = [":{}_vm_dist_files".format(name)],
+        srcs = [
+            ":{}_vm_dist_files".format(name),
+            "{}_files".format(base_kernel),
+            "{}_dist_extra_files".format(base_kernel),
+        ],
         destdir = "out/msm-kernel-{}/dist".format(name),
     )
     pkg_files(
@@ -228,6 +234,9 @@ def define_vm_build(
 
         define_extras(name + "_" + variant, kbuild_config = k_config, flavor = "vm")
 
+        # Automatically install vm-images directory for single VM target (extract <target_variant>_vm_images.tar.gz into dist)
+        define_vm_images_extraction(target_variant = name + "_" + variant, install = True)
+
 def define_typical_vm_build(
         name,
         config,
@@ -265,3 +274,60 @@ def define_typical_vm_build(
         },
         **kwargs
     )
+
+def define_vm_images_extraction(target_name = None, variant = None, target_variant = None, install = False):
+    if target_variant:
+        extract_tar(
+            name = "{}_vm_images_extracted".format(target_variant),
+            srcs = [":{}_vm_images".format(target_variant)],
+        )
+
+        files_name = "{}_vm_images_dir_files".format(target_variant)
+        pkg_files(
+            name = files_name,
+            srcs = [":{}_vm_images_extracted".format(target_variant)],
+            renames = {
+                ":{}_vm_images_extracted".format(target_variant): "vm-images",
+            },
+            visibility = ["//visibility:private"],
+        )
+
+        if install:
+            pkg_install(
+                name = "{}_vm_images_dir_dist".format(target_variant),
+                srcs = [":{}".format(files_name)],
+                destdir = "out/msm-kernel-{}/dist".format(target_variant),
+            )
+        return ":{}".format(files_name)
+
+    if target_name and variant:
+        native.genrule(
+            name = "{}_{}_vm_images_tarball".format(target_name, variant),
+            srcs = [":{}_{}_combo".format(target_name, variant)],
+            outs = ["{}_{}_vm_images.tar.gz".format(target_name, variant)],
+            cmd = """
+                for f in $(locations :{0}_{1}_combo); do
+                    if [[ "$$f" == *".tar.gz" ]]; then
+                        cp $$f $@
+                        break
+                    fi
+                done
+            """.format(target_name, variant),
+        )
+
+        extract_tar(
+            name = "{}_{}_vm_images_extracted".format(target_name, variant),
+            srcs = [":{}_{}_vm_images_tarball".format(target_name, variant)],
+        )
+
+        pkg_files(
+            name = "{}_{}_vm_images_files".format(target_name, variant),
+            srcs = [":{}_{}_vm_images_extracted".format(target_name, variant)],
+            renames = {
+                ":{}_{}_vm_images_extracted".format(target_name, variant): "vm-images",
+            },
+            visibility = ["//visibility:private"],
+        )
+        return ":{}_{}_vm_images_files".format(target_name, variant)
+
+    fail("define_vm_images_extraction requires either (target_name, variant) or target_variant")
