@@ -69,10 +69,28 @@ def define_single_vm_build(
             defconfig = "//soc-repo:arch/arm64/configs/generic_vm_defconfig",
         )
 
+    hermetic_genrule(
+        name = name + "_modules_metadata_files_group",
+        srcs = ["{}_modules_install".format(name)],
+        outs = [
+            "{}/modules.dep".format(name),
+        ],
+        cmd = """
+          modules_dep_file=$$(echo '$(locations :{modules_install_target})' | \
+                            tr ' ' '\n' | \
+                            grep 'modules.dep$$')
+          cp "$$modules_dep_file" $(location {name}/modules.dep)
+        """.format(
+            modules_install_target = "{}_modules_install".format(name),
+            name = name,
+        ),
+    )
+
     pkg_files(
         name = name + "_m_files",
         srcs = [
-            "{}_modules_install".format(name),
+            ":{}_modules_metadata_files_group".format(name),
+            ":{}_signed_modules_files".format(name),
         ],
         strip_prefix = strip_prefix.files_only(),
     )
@@ -136,9 +154,9 @@ def define_single_vm_build(
     pkg_files(
         name = name + "_vm_dist_files",
         srcs = [
+            ":{}_m_files".format(name),
             ":{}_dtb_build/.config".format(name),
             ":{}_merge_msm_uapi_headers".format(name),
-            ":{}_signed_modules_files".format(name),
             ":signing_key",
             ":verity_key",
         ],
