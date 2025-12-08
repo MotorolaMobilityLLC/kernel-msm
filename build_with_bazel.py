@@ -441,7 +441,7 @@ class BazelBuilder:
 
                 if not os.path.exists(abl_userdebug_path) and not os.path.exists(abl_user_path):
                     logging.error("ABL EFI file not found in either userdebug or user paths")
-                    return
+                    continue
                 # Prefer userdebug, fall back to user path
                 generated_abl_efi = abl_userdebug_path if os.path.exists(abl_userdebug_path) else abl_user_path
 
