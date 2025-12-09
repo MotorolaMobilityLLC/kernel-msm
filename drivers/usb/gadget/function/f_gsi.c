@@ -1929,7 +1929,7 @@ static int gsi_function_ctrl_port_init(struct f_gsi *gsi)
 	if (!ctrl_dev_create)
 		return 0;
 
-	minor = ida_simple_get(&gsi_ida, 0, MAX_CDEV_INSTANCES, GFP_KERNEL);
+	minor = ida_alloc_max(&gsi_ida, MAX_CDEV_INSTANCES - 1, GFP_KERNEL);
 	if (minor < 0) {
 		pr_err("%s: No more minor numbers left! rc:%d\n", __func__,
 				minor);
@@ -1958,7 +1958,7 @@ static int gsi_function_ctrl_port_init(struct f_gsi *gsi)
 err_create_dev:
 	cdev_del(&gsi->c_port.cdev);
 err_cdev_add:
-	ida_simple_remove(&gsi_ida, minor);
+	ida_free(&gsi_ida, minor);
 	return ret;
 }
 
@@ -3946,7 +3946,7 @@ static void gsi_inst_clean(struct gsi_opts *opts)
 		device_destroy(gsi_class, cdev->dev);
 		cdev_del(cdev);
 		cdev->dev = 0;
-		ida_simple_remove(&gsi_ida, minor);
+		ida_free(&gsi_ida, minor);
 	}
 
 	kfree(opts->gsi);

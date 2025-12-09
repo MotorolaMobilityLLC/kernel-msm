@@ -3,7 +3,7 @@
  * Copyright (c) 2011, 2013-2021, The Linux Foundation. All rights reserved.
  * Linux Foundation chooses to take subject only to the GPLv2 license terms,
  * and distributes only under these terms.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * This code also borrows from drivers/usb/gadget/u_serial.c, which is
  * Copyright (C) 2000 - 2003 Al Borchers (alborchers@steinerpoint.com)
@@ -859,7 +859,7 @@ static void cser_free_inst(struct usb_function_instance *fi)
 	if (opts->port) {
 		cdev_device_del(&opts->port->fcdev_cdev, &opts->port->dev);
 		mutex_lock(&chardev_ida_lock);
-		ida_simple_remove(&chardev_ida, opts->port->minor);
+		ida_free(&chardev_ida, opts->port->minor);
 		mutex_unlock(&chardev_ida_lock);
 		usb_cser_debugfs_exit(opts->port);
 		put_device(&opts->port->dev);
@@ -1707,9 +1707,9 @@ static struct f_cdev *f_cdev_alloc(char *func_name, int portno)
 		}
 	}
 
-	ret = ida_simple_get(&chardev_ida, 0, 0, GFP_KERNEL);
+	ret = ida_alloc_max(&chardev_ida, 0, GFP_KERNEL);
 	if (ret >= NUM_INSTANCE) {
-		ida_simple_remove(&chardev_ida, ret);
+		ida_free(&chardev_ida, ret);
 		mutex_unlock(&chardev_ida_lock);
 		ret = -ENODEV;
 		goto err_get_ida;
