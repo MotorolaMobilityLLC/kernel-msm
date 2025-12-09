@@ -108,6 +108,8 @@ static int counter_info_file_show(struct seq_file *s, void *unused)
 
 	seq_puts(s, "'ent' stands for Entry counter\n");
 	seq_puts(s, "'tnr' stands for Tenure counter\n");
+	seq_puts(s, "'enttmr' stands for Entry Time counter\n");
+	seq_puts(s, "'exttmr' stands for Exit Time counter\n");
 	seq_puts(s, "_0 for soc centric counters\n");
 	seq_puts(s, "_1 for cluster centric counters\n");
 	seq_puts(s, "_2 for core centriC counter\n");
