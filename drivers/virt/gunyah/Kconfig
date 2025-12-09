@@ -256,5 +256,15 @@ config GH_RM_HEAP_MANAGER
 	  a memory protected region.
 	  Say Y/M here if unsure and you want to support Gunyah VMs.
 
+config GH_SSR_NOTIFICATION
+	tristate "Gunyah SSR notification driver"
+	depends on GUNYAH
+	depends on REMOTEPROC
+	help
+	  Enable Subsystem notification support to VMs based on the events
+	  received at source remote proc. This driver relies on subsystem
+	  status notifications from remoteproc clients and Gunyah Doorbell
+	  machanism to deliver the notifications.
+	  If unsure, say n
 endif
 
