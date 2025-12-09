@@ -2915,6 +2915,7 @@ static struct qcom_icc_bcm bcm_ip0_pcie_crm_hw_1 = {
 	.name = "IP0",
 	.voter_idx = VOTER_IDX_PCIE_CRM_HW_1,
 	.crm_node = 4,
+	.vote_scale = 1,
 	.num_nodes = 1,
 	.nodes = { &ipa_core_slave_pcie_crm_hw_1 },
 };
