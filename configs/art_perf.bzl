@@ -230,6 +230,7 @@ art_perf_config = {
     "CONFIG_QTI_DYNAMIC_HW_THERMAL_TRIP": "n",
     "CONFIG_QTI_GLINK_ADC": "m",
     "CONFIG_QTI_IOMMU_SUPPORT": "m",
+    "CONFIG_QTI_PAGE_COMPRESSION_ENGINE": "m",
     "CONFIG_QTI_PMIC_GLINK": "m",
     "CONFIG_QTI_PMIC_GLINK_DEBUG": "m",
     "CONFIG_QTI_DYNPF_SCMI": "n",
@@ -333,4 +334,9 @@ art_perf_config = {
     "CONFIG_VIRT_DRIVERS": "y",
     "CONFIG_VMGENID": "y",
     "CONFIG_QCOM_VM_DMESG_DUMPER": "m",
+    "CONFIG_ZRAM": "m",
+    "CONFIG_ZRAM_BACKEND_ZSTD": "n",
+    "CONFIG_ZRAM_MULTI_COMP": "n",
+    "CONFIG_ZRAM_WRITEBACK": "n",
+    "CONFIG_ZSMALLOC": "m",
 }

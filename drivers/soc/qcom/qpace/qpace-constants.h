@@ -1,9 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #define NUM_TRS_ERS_URG_CMD_REGS 8
+
+/* Qpace HW versions */
+#define HW_V1 0x1000000
+#define HW_V2 0x2000000
 
 /* Context values used to select SMMU CB */
 #define DEFAULT_SMMU_CONTEXT 0
