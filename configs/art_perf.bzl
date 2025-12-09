@@ -67,6 +67,7 @@ art_perf_config = {
     "CONFIG_IPC_LOG_MINIDUMP_BUFFERS": "16",
     "CONFIG_LEDS_QCOM_FLASH": "m",
     "CONFIG_LEDS_QCOM_LPG": "m",
+    "CONFIG_LEDS_TRIGGER_PATTERN": "m",
     "CONFIG_MFD_I2C_PMIC": "m",
     "CONFIG_MFD_SPMI_PMIC": "m",
     "CONFIG_MFD_WCD934X": "n",
