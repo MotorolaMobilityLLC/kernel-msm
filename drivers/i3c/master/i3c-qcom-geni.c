@@ -367,6 +367,7 @@ struct geni_i3c_dev {
 	void *tx_buf;
 	void *rx_buf;
 	bool is_tx_multi_desc_xfer;
+	bool is_hj_in_progress;
 	u32 num_msgs;
 	u32 tx_irq_cnt;
 	struct geni_i3c_gpi_multi_desc_xfer i3c_multi_desc_config;
@@ -741,14 +742,15 @@ static void geni_i3c_hotjoin(struct work_struct *work)
 	int ret;
 	struct geni_i3c_dev *gi3c = container_of(work, struct geni_i3c_dev, hj_wd);
 
+	gi3c->is_hj_in_progress = true;
 	pm_stay_awake(gi3c->se.dev);
 	i3c_trace_log(gi3c->se.dev, "Hotjoin requested\n");
-	complete(&gi3c->wait_for_hj_done);
 	ret = i3c_master_do_daa(&gi3c->ctrlr);
 	if (ret)
 		i3c_trace_log(gi3c->se.dev, "Hotjoin DAA failed: %d\n", ret);
 	i3c_trace_log(gi3c->se.dev, "Hotjoin request end\n");
 	pm_relax(gi3c->se.dev);
+	gi3c->is_hj_in_progress = false;
 }
 
 static void geni_i3c_handle_received_ibi(struct geni_i3c_dev *gi3c)
@@ -1729,7 +1731,7 @@ static void geni_i3c_perform_daa(struct geni_i3c_dev *gi3c)
 			gi3c->cur_len = len;
 
 			peripheral.is_write = false;
-			peripheral.ieob = 1;
+			peripheral.ieob = 0;
 			peripheral.ieot = 0;
 			peripheral.link_rx = 1;
 			peripheral.len = DAA_PID_LEN;
@@ -1754,8 +1756,8 @@ static void geni_i3c_perform_daa(struct geni_i3c_dev *gi3c)
 			peripheral.set_go_tre = 0;
 			peripheral.set_config_tre = 0;
 			peripheral.set_dma_tre = 1;
-			peripheral.ieob = 1;
-			peripheral.ieot = 0;
+			peripheral.ieob = 0;
+			peripheral.ieot = 1;
 			peripheral.link_rx = 0;
 			peripheral.is_write = 0;
 
@@ -2281,6 +2283,12 @@ static int geni_i3c_master_send_ccc_cmd(struct i3c_master_controller *m, struct 
 
 	if (!(cmd->id & I3C_CCC_DIRECT) && cmd->ndests != 1)
 		return -EINVAL;
+
+	if (gi3c->is_hj_in_progress) {
+		gi3c->is_hj_in_progress = false;
+		complete(&gi3c->wait_for_hj_done);
+		i3c_trace_log(gi3c->se.dev, "Send completion for hotjoin wait\n");
+	}
 
 	tx_multi_xfer = &gi3c->i3c_multi_desc_config;
 	memset(tx_multi_xfer, 0, sizeof(*tx_multi_xfer));
@@ -3167,7 +3175,7 @@ static int geni_i3c_wait_for_hotjoin(struct geni_i3c_dev *gi3c)
 {
 	unsigned long time_remaining;
 
-	i3c_trace_log(gi3c->se.dev, "hotjoin start\n");
+	i3c_trace_log(gi3c->se.dev, "wait for hotjoin start\n");
 	reinit_completion(&gi3c->wait_for_hj_done);
 	time_remaining = wait_for_completion_timeout(&gi3c->wait_for_hj_done,
 						     msecs_to_jiffies(HOTJOIN_TIMEOUT_MS));
@@ -3176,7 +3184,7 @@ static int geni_i3c_wait_for_hotjoin(struct geni_i3c_dev *gi3c)
 		return -ETIMEDOUT;
 	}
 
-	i3c_trace_log(gi3c->se.dev, "hotjoin end\n");
+	i3c_trace_log(gi3c->se.dev, "wait for hotjoin end\n");
 
 	return 0;
 }
@@ -3200,6 +3208,7 @@ static int geni_i3c_runtime_resume(struct device *dev)
 		enable_irq(gi3c->irq);
 	}
 
+	/* client will set this flag to wait for hot-join */
 	if (*(u32 *)dev->of_node->data)
 		geni_i3c_wait_for_hotjoin(gi3c);
 
