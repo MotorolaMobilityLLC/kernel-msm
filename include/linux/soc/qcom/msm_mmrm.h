@@ -1,13 +1,31 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef __MSM_MMRM_H__
 #define __MSM_MMRM_H__
 
 #include <linux/types.h>
+
+/*
+ * 3-part MMRM interface version: major.minor.patch
+ * Encoding:
+ *   bits 31:16 - major
+ *   bits 15:8  - minor
+ *   bits 7:0   - patch
+ */
+#define MMRM_VERSION(a, b, c)        (((a) << 16) + ((b) << 8) + (c))
+
+#define MMRM_VERSION_MAJOR           1
+#define MMRM_VERSION_MINOR           2
+#define MMRM_VERSION_PATCH           0
+
+#define MMRM_VERSION_CODE \
+	MMRM_VERSION(MMRM_VERSION_MAJOR, \
+		     MMRM_VERSION_MINOR, \
+		     MMRM_VERSION_PATCH)
 
 #define MMRM_CLK_CLIENT_NAME_SIZE  128
 
@@ -273,6 +291,40 @@ int mmrm_client_set_value_in_range(struct mmrm_client *client,
 int mmrm_client_get_value(struct mmrm_client *client,
 	struct mmrm_client_res_value *val);
 
+#if (MMRM_VERSION(1, 2, 0) <= MMRM_VERSION_CODE)
+
+/**
+ * mmrm_client_start - notify MMRM that a client is about to start
+ * @client_domain: client domain (camera, cvp, video)
+ * @client: MMRM client handle returned after client registration;
+ *          can be NULL if a valid client handle is not available
+ *          at the time this API is called
+ *
+ * This API is an intimation to MMRM that the client is going to start
+ * so that MMRM can perform any required resource preparation.
+ *
+ * Returns 0 on success or negative errno.
+ */
+int mmrm_client_start(enum mmrm_client_domain client_domain,
+		      struct mmrm_client *client);
+
+/**
+ * mmrm_client_stop - notify MMRM that a client is about to stop
+ * @client_domain: client domain (camera, cvp, video)
+ * @client: MMRM client handle returned after client registration;
+ *          can be NULL if a valid client handle is not available
+ *          at the time this API is called
+ *
+ * This API is an intimation to MMRM that the client is going to stop
+ * so that MMRM can perform any required resource release.
+ *
+ * Returns 0 on success or negative errno.
+ */
+int mmrm_client_stop(enum mmrm_client_domain client_domain,
+		     struct mmrm_client *client);
+
+#endif /* MMRM_VERSION_CODE >= 1.2.0 */
+
 #else
 static inline bool mmrm_client_check_scaling_supported(
 	enum mmrm_client_type client_type, u32 client_domain)
@@ -310,6 +362,23 @@ static inline int mmrm_client_get_value(struct mmrm_client *client,
 	return 0;
 }
 
-#endif
 
-#endif
+#if (MMRM_VERSION(1, 2, 0) <= MMRM_VERSION_CODE)
+
+static inline int mmrm_client_start(enum mmrm_client_domain client_domain,
+				    struct mmrm_client *client)
+{
+	return 0;
+}
+
+static inline int mmrm_client_stop(enum mmrm_client_domain client_domain,
+				   struct mmrm_client *client)
+{
+	return 0;
+}
+
+#endif /* MMRM_VERSION_CODE >= 1.2.0 */
+
+#endif /* IS_ENABLED(CONFIG_MSM_MMRM) */
+
+#endif /* __MSM_MMRM_H__ */
