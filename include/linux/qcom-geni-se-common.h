@@ -678,4 +678,105 @@ static inline void geni_se_clks_off(struct geni_se *se)
 	clk_bulk_disable_unprepare(wrapper->num_clks, wrapper->clks);
 }
 
+/**
+ * typedef geni_log_fn - Logging function callback type
+ *
+ * This typedef defines the signature for logging functions used by
+ * geni_common_dump_dbg_regs(). Each driver can provide its own
+ * logging implementation.
+ */
+typedef void (*geni_log_fn)(struct device *dev, const char *fmt, ...);
+
+/**
+ * geni_common_dump_dbg_regs() - Print relevant registers that capture the
+ *                                state of a Serial Engine
+ * @base:      Base address of the SE's register space
+ * @dev:       Device pointer for logging
+ * @log_fn:    Logging function callback
+ *
+ * This function reads and logs all the registers that capture the state
+ * of a Serial Engine to help debug errors. It's a common implementation
+ * used by I2C, I3C, and SPI GENI drivers.
+ *
+ * Return: None
+ */
+static inline void geni_common_dump_dbg_regs(void __iomem *base,
+					     struct device *dev,
+					     geni_log_fn log_fn)
+{
+	u32 m_cmd0, m_irq_status, s_cmd0, s_irq_status;
+	u32 geni_status, geni_ios, dma_rx_irq, dma_tx_irq;
+	u32 rx_fifo_status, tx_fifo_status, se_dma_dbg, m_cmd_ctrl;
+	u32 se_dma_rx_len, se_dma_rx_len_in, se_dma_tx_len, se_dma_tx_len_in;
+	u32 geni_m_irq_en, geni_s_irq_en, geni_dma_tx_irq_en, geni_dma_rx_irq_en;
+	u32 geni_general_cfg, geni_output_ctrl, geni_clk_ctrl_ro;
+	u32 fifo_if_disable_ro, geni_fw_multilock_msa_ro, geni_clk_sel;
+	u32 m_irq_en, se_dma_tx_attr, se_dma_tx_irq_stat;
+	u32 se_dma_rx_attr, se_dma_rx_irq_stat, se_gsi_event_en;
+	u32 se_irq_en, dma_if_en_ro, dma_general_cfg, dma_debug_reg0;
+
+	if (!base || !dev || !log_fn)
+		return;
+
+	m_cmd0 = readl_relaxed(base + SE_GENI_M_CMD0);
+	m_irq_status = readl_relaxed(base + SE_GENI_M_IRQ_STATUS);
+	s_cmd0 = readl_relaxed(base + SE_GENI_S_CMD0);
+	s_irq_status = readl_relaxed(base + SE_GENI_S_IRQ_STATUS);
+	geni_status = readl_relaxed(base + SE_GENI_STATUS);
+	geni_ios = readl_relaxed(base + SE_GENI_IOS);
+	dma_tx_irq = readl_relaxed(base + SE_DMA_TX_IRQ_STAT);
+	dma_rx_irq = readl_relaxed(base + SE_DMA_RX_IRQ_STAT);
+	rx_fifo_status = readl_relaxed(base + SE_GENI_RX_FIFO_STATUS);
+	tx_fifo_status = readl_relaxed(base + SE_GENI_TX_FIFO_STATUS);
+	se_dma_dbg = readl_relaxed(base + SE_DMA_DEBUG_REG0);
+	m_cmd_ctrl = readl_relaxed(base + SE_GENI_M_CMD_CTRL_REG);
+	se_dma_rx_len = readl_relaxed(base + SE_DMA_RX_LEN);
+	se_dma_rx_len_in = readl_relaxed(base + SE_DMA_RX_LEN_IN);
+	se_dma_tx_len = readl_relaxed(base + SE_DMA_TX_LEN);
+	se_dma_tx_len_in = readl_relaxed(base + SE_DMA_TX_LEN_IN);
+	geni_m_irq_en = readl_relaxed(base + SE_GENI_M_IRQ_EN);
+	geni_s_irq_en = readl_relaxed(base + SE_GENI_S_IRQ_EN);
+	geni_dma_tx_irq_en = readl_relaxed(base + SE_DMA_TX_IRQ_EN);
+	geni_dma_rx_irq_en = readl_relaxed(base + SE_DMA_RX_IRQ_EN);
+	geni_general_cfg = readl_relaxed(base + GENI_GENERAL_CFG);
+	geni_output_ctrl = readl_relaxed(base + GENI_OUTPUT_CTRL);
+	geni_clk_ctrl_ro = readl_relaxed(base + GENI_CLK_CTRL_RO);
+	fifo_if_disable_ro = readl_relaxed(base + GENI_IF_DISABLE_RO);
+	geni_fw_multilock_msa_ro = readl_relaxed(base + GENI_FW_MULTILOCK_MSA_RO);
+	geni_clk_sel = readl_relaxed(base + SE_GENI_CLK_SEL);
+	m_irq_en = readl_relaxed(base + SE_GENI_M_IRQ_EN);
+	se_dma_tx_attr = readl_relaxed(base + SE_DMA_TX_ATTR);
+	se_dma_tx_irq_stat = readl_relaxed(base + SE_DMA_TX_IRQ_STAT);
+	se_dma_rx_attr = readl_relaxed(base + SE_DMA_RX_ATTR);
+	se_dma_rx_irq_stat = readl_relaxed(base + SE_DMA_RX_IRQ_STAT);
+	se_gsi_event_en = readl_relaxed(base + SE_GSI_EVENT_EN);
+	se_irq_en = readl_relaxed(base + SE_IRQ_EN);
+	dma_if_en_ro = readl_relaxed(base + DMA_IF_EN_RO);
+	dma_general_cfg = readl_relaxed(base + DMA_GENERAL_CFG);
+	dma_debug_reg0 = readl_relaxed(base + SE_DMA_DEBUG_REG0);
+
+	log_fn(dev, "%s: m_cmd0:0x%x, m_irq_status:0x%x, geni_status:0x%x, geni_ios:0x%x\n",
+	       __func__, m_cmd0, m_irq_status, geni_status, geni_ios);
+	log_fn(dev, "dma_rx_irq:0x%x, dma_tx_irq:0x%x, rx_fifo_sts:0x%x, tx_fifo_sts:0x%x\n",
+	       dma_rx_irq, dma_tx_irq, rx_fifo_status, tx_fifo_status);
+	log_fn(dev, "se_dma_dbg:0x%x, m_cmd_ctrl:0x%x, dma_rxlen:0x%x, dma_rxlen_in:0x%x\n",
+	       se_dma_dbg, m_cmd_ctrl, se_dma_rx_len, se_dma_rx_len_in);
+	log_fn(dev, "dma_txlen:0x%x, dma_txlen_in:0x%x s_irq_status:0x%x\n",
+	       se_dma_tx_len, se_dma_tx_len_in, s_irq_status);
+	log_fn(dev, "dma_txirq_en:0x%x, dma_rxirq_en:0x%x geni_m_irq_en:0x%x geni_s_irq_en:0x%x\n",
+	       geni_dma_tx_irq_en, geni_dma_rx_irq_en, geni_m_irq_en, geni_s_irq_en);
+	log_fn(dev, "geni_dma_tx_irq_en:0x%x, geni_dma_rx_irq_en:0x%x, geni_general_cfg:0x%x\n",
+	       geni_dma_tx_irq_en, geni_dma_rx_irq_en, geni_general_cfg);
+	log_fn(dev, "geni_clk_ctrl_ro:0x%x, m_irq_en:0x%x, geni_clk_sel:0x%x\n",
+	       geni_clk_ctrl_ro, m_irq_en, geni_clk_sel);
+	log_fn(dev, "fifo_if_disable_ro:0x%x, se_dma_tx_attr:0x%x, se_dma_rx_attr:0x%x\n",
+	       fifo_if_disable_ro, se_dma_tx_attr, se_dma_rx_attr);
+	log_fn(dev, "geni_fw_multilock_msa_ro:0x%x, se_irq_en:0x%x, dma_if_en_ro:0x%x\n",
+	       geni_fw_multilock_msa_ro, se_irq_en, dma_if_en_ro);
+	log_fn(dev, "se_dma_tx_irq_stat:0x%x, se_dma_rx_irq_stat:0x%x, se_gsi_event_en:0x%x\n",
+	       se_dma_tx_irq_stat, se_dma_rx_irq_stat, se_gsi_event_en);
+	log_fn(dev, "geni_output_ctrl:0x%x, dma_general_cfg:0x%x, dma_debug_reg0:0x%x\n",
+	       geni_output_ctrl, dma_general_cfg, dma_debug_reg0);
+}
+
 #endif

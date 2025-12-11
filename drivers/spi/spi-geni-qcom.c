@@ -7,6 +7,7 @@
 #include <linux/dma/qcom-gpi-dma.h>
 #include <linux/dmaengine.h>
 #include <linux/interrupt.h>
+#include <linux/msm_gpi.h>
 #include <linux/io.h>
 #include <linux/log2.h>
 #include <linux/module.h>
@@ -150,6 +151,24 @@ static ssize_t spi_log_level_store(struct device *dev,
 }
 static DEVICE_ATTR_RW(spi_log_level);
 
+static void spi_log_fn(struct device *dev, const char *fmt, ...)
+{
+	struct va_format vaf;
+	va_list args;
+
+	va_start(args, fmt);
+	vaf.fmt = fmt;
+	vaf.va = &args;
+	SPI_DBG_LOG(LOG_LVL_DEBUG, dev, "%pV", &vaf);
+	va_end(args);
+}
+
+static void geni_spi_dump_dbg_regs(struct geni_se *se, void __iomem *base,
+				   struct device *dev)
+{
+	geni_common_dump_dbg_regs(base, dev, spi_log_fn);
+}
+
 static void spi_slv_setup(struct spi_geni_master *mas)
 {
 	struct geni_se *se = &mas->se;
@@ -235,6 +254,7 @@ static void handle_se_timeout(struct spi_controller *spi,
 	time_left = wait_for_completion_timeout(&mas->abort_done, HZ);
 	if (!time_left) {
 		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Failed to cancel/abort m_cmd\n");
+		geni_spi_dump_dbg_regs(se, se->base, mas->dev);
 
 		/*
 		 * No need for a lock since SPI core has a lock and we never
@@ -255,9 +275,11 @@ reset_if_dma:
 				writel(1, se->base + SE_DMA_TX_FSM_RST);
 				spin_unlock_irq(&mas->lock);
 				time_left = wait_for_completion_timeout(&mas->tx_reset_done, HZ);
-				if (!time_left)
+				if (!time_left) {
 					SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev,
 						    "DMA TX RESET failed\n");
+					geni_spi_dump_dbg_regs(se, se->base, mas->dev);
+				}
 			}
 			if (xfer->rx_buf) {
 				SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Resetting RX DMA\n");
@@ -266,9 +288,11 @@ reset_if_dma:
 				writel(1, se->base + SE_DMA_RX_FSM_RST);
 				spin_unlock_irq(&mas->lock);
 				time_left = wait_for_completion_timeout(&mas->rx_reset_done, HZ);
-				if (!time_left)
+				if (!time_left) {
 					SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev,
 						    "DMA RX RESET failed\n");
+					geni_spi_dump_dbg_regs(se, se->base, mas->dev);
+				}
 			}
 		} else {
 			/*
@@ -286,6 +310,7 @@ static void handle_gpi_timeout(struct spi_controller *spi, struct spi_message *m
 {
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
 
+	gpi_dump_for_geni(mas->tx);
 	dmaengine_terminate_sync(mas->tx);
 	dmaengine_terminate_sync(mas->rx);
 	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "DMA channels terminated\n");
@@ -395,6 +420,7 @@ static void spi_geni_set_cs(struct spi_device *slv, bool set_flag)
 	time_left = wait_for_completion_timeout(&mas->cs_done, HZ);
 	if (!time_left) {
 		SPI_WARN_LOG(LOG_LVL_WARN, mas->dev, "Timeout setting chip select\n");
+		geni_spi_dump_dbg_regs(se, se->base, mas->dev);
 		handle_se_timeout(spi, NULL);
 	}
 
