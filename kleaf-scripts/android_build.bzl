@@ -158,6 +158,8 @@ def define_single_android_build(
         build_dtbo = True,
         build_vendor_dlkm = True,
         dedup_dlkm_modules = True,  # removes system_dlkm modules from vendor_dlkm
+        build_system_dlkm = True,
+        system_dlkm_modules_list = "//common:gki_system_dlkm_modules_arm64",
         modules_list = "modules-lists/modules.list.msm.{}".format(name),
         vendor_dlkm_modules_list = ":{}_vendor_dlkm_modules_list_generated".format(stem),
         system_dlkm_modules_blocklist = "modules-lists/modules.systemdlkm_blocklist.msm.{}".format(name),
@@ -257,7 +259,6 @@ def define_single_android_build(
         "{}_avb_sign_boot_image".format(stem),
         "{}_merge_msm_uapi_headers".format(stem),
         "{}_tar_kernel_headers".format(stem),
-        "{}_images".format(base_kernel),
         "{}_images".format(stem),
     ] + [
         ":{}/{}".format(stem, module)
