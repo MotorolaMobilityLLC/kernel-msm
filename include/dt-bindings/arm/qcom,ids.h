@@ -315,6 +315,7 @@
 #define QCOM_ID_ART			707
 #define QCOM_ID_ARTP			708
 #define QCOM_ID_PIKACHU			736
+#define QCOM_ID_COAST			761
 
 /*
  * The board type and revision information, used by Qualcomm bootloaders and
