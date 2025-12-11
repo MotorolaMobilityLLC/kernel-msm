@@ -407,27 +407,23 @@ retry:
 		int target_cpu_cluster = -1;
 		int this_complex_idle = 0;
 		int best_complex_idle = 0;
-		int cluster_id;
+		int this_cluster_id = cpu_cluster(
+				cpumask_first(&cpu_array[order_index][cluster]))->id;
 
 		target_max_spare_cap = 0;
 		min_exit_latency = INT_MAX;
 		best_idle_cuml_util = ULONG_MAX;
 
-		if (search_sibling_cluster) {
-			if (!(search_sibling_cluster & BIT(cluster)))
+		if (search_sibling_cluster)
+			if (!(search_sibling_cluster & BIT(this_cluster_id)))
 				continue;
-			cluster_id = cluster;
-			cpumask_and(&visit_cpus, p->cpus_ptr, &sched_cluster[cluster]->cpus);
-		} else {
-			cpumask_and(&visit_cpus, p->cpus_ptr, &cpu_array[order_index][cluster]);
-			cluster_id = cpu_cluster(
-					cpumask_first(&cpu_array[order_index][cluster]))->id;
-		}
 
-		if (visited_clusters[cluster_id])
+		if (visited_clusters[this_cluster_id])
 			continue;
 
-		visited_clusters[cluster_id] = true;
+		visited_clusters[this_cluster_id] = true;
+
+		cpumask_and(&visit_cpus, p->cpus_ptr, &cpu_array[order_index][cluster]);
 
 		for_each_cpu(i, &visit_cpus) {
 			unsigned long capacity_orig = capacity_orig_of(i);
