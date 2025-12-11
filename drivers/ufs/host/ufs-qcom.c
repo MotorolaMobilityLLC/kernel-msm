@@ -580,10 +580,9 @@ static int ufs_qcom_get_pwr_dev_param(struct ufs_qcom_dev_params *qcom_param,
 	else
 		agreed_pwr->gear_rx = agreed_pwr->gear_tx = min_qcom_gear;
 
-	if (host->cap_hs_gear_limit && is_qcom_max_hs) {
-		dev_info(host->hba->dev, "Gear limit active: setting to UFS_HS_G1\n");
-		agreed_pwr->gear_rx = agreed_pwr->gear_tx = min_qcom_gear = UFS_HS_G1;
-	}
+	if (host->cap_hs_gear_limit && is_qcom_max_hs)
+		agreed_pwr->gear_rx = agreed_pwr->gear_tx = min_t(u32,
+						agreed_pwr->gear_rx, host->cap_hs_gear_limit);
 
 	agreed_pwr->hs_rate = qcom_param->hs_rate;
 	return 0;
@@ -6022,7 +6021,7 @@ static ssize_t cap_hs_gear_limit_show(struct device *dev,
 	struct ufs_hba *hba = dev_get_drvdata(dev);
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 
-	return scnprintf(buf, PAGE_SIZE, "%d\n", !!host->cap_hs_gear_limit);
+	return scnprintf(buf, PAGE_SIZE, "%u\n", host->cap_hs_gear_limit);
 }
 
 static ssize_t cap_hs_gear_limit_store(struct device *dev,
@@ -6030,15 +6029,15 @@ static ssize_t cap_hs_gear_limit_store(struct device *dev,
 {
 	struct ufs_hba *hba = dev_get_drvdata(dev);
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
-	bool value;
+	u32 value;
 
 	if (!capable(CAP_SYS_ADMIN))
 		return -EACCES;
 
-	if (kstrtobool(buf, &value))
+	if (kstrtou32(buf, 0, &value))
 		return -EINVAL;
 
-	host->cap_hs_gear_limit = !!value;
+	host->cap_hs_gear_limit = value;
 	return count;
 }
 

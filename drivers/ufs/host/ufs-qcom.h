@@ -597,7 +597,7 @@ struct ufs_qcom_host {
 	bool irq_affinity_support;
 	bool esi_enabled;
 	bool enforce_high_irq_cpus;
-	bool cap_hs_gear_limit;
+	u32 cap_hs_gear_limit;
 
 	bool bypass_pbl_rst_wa;
 	atomic_t cqhp_update_pending;
