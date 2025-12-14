@@ -56,4 +56,15 @@ config SCHED_WALT_NR_CPUS
 	  This feature allows the configuration of the number of CPUs
 	  in the system that need to be managed by WALT.
 
+config SCHED_WALT_BOOT_FREQ_SUPPRESSOR
+	tristate "sched walt boot frequency suppressor"
+	default n
+	help
+	  This feature introduces a boot frequency suppressor module
+	  that adds a CPU frequency QoS request during boot to limit
+	  the maximum CPU frequency.
+
+	  The CPU frequency is capped based on the configured boot_freq
+	  parameter, and the QoS request remains active for the duration
+	  specified by qos_timeout_ms.
 endmenu
