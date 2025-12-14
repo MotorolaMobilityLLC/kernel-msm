@@ -312,6 +312,7 @@ art_perf_config = {
     "CONFIG_RPMSG_QCOM_GLINK_SMEM": "m",
     "CONFIG_RTC_DRV_PM8XXX": "m",
     "CONFIG_SCHED_WALT": "m",
+    "CONFIG_SCHED_WALT_BOOT_FREQ_SUPPRESSOR": "m",
     "CONFIG_SCSI_UFS_QCOM": "m",
     "CONFIG_SHOW_SUSPEND_EPOCH": "m",
     "CONFIG_SLIMBUS": "m",
