@@ -1389,7 +1389,7 @@ static void qcom_geni_serial_set_termios(struct uart_port *uport,
 	int ret = 0;
 
 	/* baud rate */
-	baud = uart_get_baud_rate(uport, termios, old, 300, 4000000);
+	baud = uart_get_baud_rate(uport, termios, old, 300, 8000000);
 
 	ret = port->dev_data->geni_serial_set_rate(uport, baud);
 	if (ret) {
