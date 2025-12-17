@@ -159,6 +159,7 @@ def define_single_android_build(
         build_vendor_dlkm = True,
         dedup_dlkm_modules = True,  # removes system_dlkm modules from vendor_dlkm
         build_system_dlkm = True,
+        build_system_dlkm_flatten = True,
         system_dlkm_modules_list = "//common:gki_system_dlkm_modules_arm64",
         modules_list = "modules-lists/modules.list.msm.{}".format(name),
         vendor_dlkm_modules_list = ":{}_vendor_dlkm_modules_list_generated".format(stem),
