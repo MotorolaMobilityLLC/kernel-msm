@@ -1367,31 +1367,6 @@ static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 	tx_multi_xfer = &gi3c->i3c_multi_desc_config;
 	memset(tx_multi_xfer, 0, sizeof(*tx_multi_xfer));
 
-	/*
-	 * If number of write messages are two and higher then
-	 * configure hardware for multi descriptor transfers with BEI.
-	 */
-	if (num_xfers >= QCOM_I3C_MIN_NUM_OF_MSGS_MULTI_DESC) {
-		gi3c->is_tx_multi_desc_xfer = true;
-		for (i = 0; i < num_xfers; i++) {
-			if (ops_xfers->is_cmd_xfer == I3C_XFER)
-				is_write = !ops_xfers->priv_xfers[i].rnw;
-			else if (ops_xfers->is_cmd_xfer == I2C_XFER)
-				is_write = !(ops_xfers->i2c_msgs[i].flags & I2C_M_RD);
-
-			if (!is_write) {
-				/*
-				 * Multi descriptor transfer with BEI
-				 * support is enabled for write transfers.
-				 * TODO: Add BEI optimization support for
-				 * read transfers later.
-				 */
-				gi3c->is_tx_multi_desc_xfer = false;
-				break;
-			}
-		}
-	}
-
 	gi3c->num_msgs = num_xfers;
 	i3c_trace_log(gi3c->se.dev, "Preparing for xfer, num_xfers:%d\n", num_xfers);
 
