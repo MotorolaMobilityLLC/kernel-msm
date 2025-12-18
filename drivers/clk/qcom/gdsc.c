@@ -511,7 +511,7 @@ static int gdsc_init(struct gdsc *sc)
 		 */
 		if (sc->flags & RETAIN_FF_ENABLE)
 			gdsc_retain_ff_on(sc);
-	} else if (sc->flags & ALWAYS_ON) {
+	} else if (sc->flags & ALWAYS_ON || sc->flags & DEFAULT_ENABLE) {
 		/* If ALWAYS_ON GDSCs are not ON, turn them ON */
 		gdsc_enable(&sc->pd);
 		on = true;
