@@ -741,8 +741,116 @@ void smart_freq_init(const char *name)
 	/* initialize smart_freq with default values, if socinfo is not available */
 	if (!name)
 		goto done;
+	if (!strcmp(name, "ART") || !strcmp(name, "ARTP")) {
+		for_each_sched_cluster(cluster) {
+			if (cluster->id == 0) {
+				/* Legacy */
+				cluster->smart_freq_info->legacy_reason_config[0].freq_allowed =
+					2400000;
+				cluster->smart_freq_info->legacy_reason_config[2].hyst_ns =
+					1000000000;
+				cluster->smart_freq_info->legacy_reason_config[3].hyst_ns =
+					1000000000;
+				cluster->smart_freq_info->legacy_reason_config[4].hyst_ns =
+					300000000;
+				cluster->smart_freq_info->smart_freq_participation_mask |=
+					BIT(BOOST_SMART_FREQ) |
+					BIT(SUSTAINED_HIGH_UTIL_SMART_FREQ) |
+					BIT(BIG_TASKCNT_SMART_FREQ) |
+					BIT(TRAILBLAZER_SMART_FREQ) |
+					BIT(SBT_SMART_FREQ) |
+					BIT(PIPELINE_60FPS_OR_LESSER_SMART_FREQ) |
+					BIT(PIPELINE_90FPS_SMART_FREQ) |
+					BIT(PIPELINE_120FPS_OR_GREATER_SMART_FREQ) |
+					BIT(THERMAL_ROTATION_SMART_FREQ);
 
-	if (!strcmp(name, "SUN") || !strcmp(name, "SUNP") || !strcmp(name, "CANOE")
+				/* IPC */
+				sysctl_ipc_levels_cluster0[0] = 120;
+				sysctl_ipc_levels_cluster0[1] = 180;
+				sysctl_ipc_levels_cluster0[2] = 220;
+				sysctl_ipc_levels_cluster0[3] = 260;
+				sysctl_ipc_levels_cluster0[4] = 300;
+				for (i = 0; i < SMART_FMAX_IPC_MAX; i++)
+					cluster->smart_freq_info->ipc_reason_config[i].ipc =
+						sysctl_ipc_levels_cluster0[i];
+
+				cluster->smart_freq_info->smart_freq_ipc_participation_mask =
+					BIT(IPC_A) | BIT(IPC_B) | BIT(IPC_C) | BIT(IPC_D) |
+					BIT(IPC_E);
+				cluster->smart_freq_info->min_cycles = 5806080;
+			} else if (cluster->id == 1) {
+				/* Legacy */
+				cluster->smart_freq_info->legacy_reason_config[0].freq_allowed =
+					3000000;
+				cluster->smart_freq_info->legacy_reason_config[2].hyst_ns =
+					1000000000;
+				cluster->smart_freq_info->legacy_reason_config[3].hyst_ns =
+					1000000000;
+				cluster->smart_freq_info->legacy_reason_config[4].hyst_ns =
+					300000000;
+				cluster->smart_freq_info->smart_freq_participation_mask |=
+					BIT(BOOST_SMART_FREQ) |
+					BIT(SUSTAINED_HIGH_UTIL_SMART_FREQ) |
+					BIT(BIG_TASKCNT_SMART_FREQ) |
+					BIT(TRAILBLAZER_SMART_FREQ) |
+					BIT(SBT_SMART_FREQ) |
+					BIT(PIPELINE_60FPS_OR_LESSER_SMART_FREQ) |
+					BIT(PIPELINE_90FPS_SMART_FREQ) |
+					BIT(PIPELINE_120FPS_OR_GREATER_SMART_FREQ) |
+					BIT(THERMAL_ROTATION_SMART_FREQ);
+
+				/* IPC */
+				sysctl_ipc_levels_cluster1[0] = 120;
+				sysctl_ipc_levels_cluster1[1] = 180;
+				sysctl_ipc_levels_cluster1[2] = 220;
+				sysctl_ipc_levels_cluster1[3] = 260;
+				sysctl_ipc_levels_cluster1[4] = 300;
+				for (i = 0; i < SMART_FMAX_IPC_MAX; i++)
+					cluster->smart_freq_info->ipc_reason_config[i].ipc =
+						sysctl_ipc_levels_cluster1[i];
+
+				cluster->smart_freq_info->smart_freq_ipc_participation_mask =
+					BIT(IPC_A) | BIT(IPC_B) | BIT(IPC_C) | BIT(IPC_D) |
+					BIT(IPC_E);
+				cluster->smart_freq_info->min_cycles = 5806080;
+			} else if (cluster->id == 2) {
+				/* Legacy */
+				cluster->smart_freq_info->legacy_reason_config[0].freq_allowed =
+					3513600;
+				cluster->smart_freq_info->legacy_reason_config[2].hyst_ns =
+					1000000000;
+				cluster->smart_freq_info->legacy_reason_config[3].hyst_ns =
+					1000000000;
+				cluster->smart_freq_info->legacy_reason_config[4].hyst_ns =
+					300000000;
+				cluster->smart_freq_info->smart_freq_participation_mask |=
+					BIT(BOOST_SMART_FREQ) |
+					BIT(SUSTAINED_HIGH_UTIL_SMART_FREQ) |
+					BIT(BIG_TASKCNT_SMART_FREQ) |
+					BIT(TRAILBLAZER_SMART_FREQ) |
+					BIT(SBT_SMART_FREQ) |
+					BIT(PIPELINE_60FPS_OR_LESSER_SMART_FREQ) |
+					BIT(PIPELINE_90FPS_SMART_FREQ) |
+					BIT(PIPELINE_120FPS_OR_GREATER_SMART_FREQ) |
+					BIT(THERMAL_ROTATION_SMART_FREQ);
+
+				/* IPC */
+				sysctl_ipc_levels_cluster2[0] = 220;
+				sysctl_ipc_levels_cluster2[1] = 260;
+				sysctl_ipc_levels_cluster2[2] = 280;
+				sysctl_ipc_levels_cluster2[3] = 320;
+				sysctl_ipc_levels_cluster2[4] = 400;
+				for (i = 0; i < SMART_FMAX_IPC_MAX; i++)
+					cluster->smart_freq_info->ipc_reason_config[i].ipc =
+						sysctl_ipc_levels_cluster2[i];
+
+				cluster->smart_freq_info->smart_freq_ipc_participation_mask =
+					BIT(IPC_A) | BIT(IPC_B) | BIT(IPC_C) | BIT(IPC_D) |
+					BIT(IPC_E);
+				cluster->smart_freq_info->min_cycles = 7004160;
+			}
+		}
+	} else if (!strcmp(name, "SUN") || !strcmp(name, "SUNP") || !strcmp(name, "CANOE")
 			|| !strcmp(name, "ALOR_INTERPOSER") || !strcmp(name, "WHALE")
 			|| !strcmp(name, "WHALEP") || !strcmp(name, "CANOEPSG")
 			|| !strcmp(name, "ALOR") || !strcmp(name, "CANOEP")) {

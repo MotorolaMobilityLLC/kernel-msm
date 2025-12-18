@@ -124,7 +124,40 @@ void walt_config(void)
 	if (!name)
 		return;
 
-	if (!strcmp(name, "SUN") || !strcmp(name, "SUNP") || !strcmp(name, "CANOE")
+	if (!strcmp(name, "ART") || !strcmp(name, "ARTP")) {
+		sysctl_sched_suppress_region2		= 1;
+		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_TOPAPP_BIT);
+		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_FG_BIT);
+		soc_feat_unset(SOC_ENABLE_UCLAMP_BOOSTED_BIT);
+		soc_feat_unset(SOC_ENABLE_PER_TASK_BOOST_ON_MID_BIT);
+		trailblazer_floor_freq[0] = 2500000;
+		trailblazer_floor_freq[1] = 2500000;
+		sysctl_walt_features |= WALT_FEAT_TRAILBLAZER_BIT;
+		sysctl_walt_features |= WALT_FEAT_SYNC_FREQ_CAP_BIT;
+		sysctl_walt_features |= WALT_FEAT_TOPAPP_BASED_HISPEED;
+		soc_feat_set(SOC_ENABLE_FT_BOOST_TO_ALL);
+
+		cpumask_copy(&pipeline_sync_cpus, cpu_possible_mask);
+		cpumask_copy(&storage_boost_cpus, cpu_possible_mask);
+		soc_sched_lib_name_capacity = 2;
+		soc_feat_unset(SOC_ENABLE_PIPELINE_SWAPPING_BIT);
+		pipeline_swap_util_th = 50;
+
+		/* CPU0 needs an 9mS bias for all legacy smart freq reasons */
+		for (i = 1; i < LEGACY_SMART_FREQ; i++)
+			smart_freq_legacy_reason_hyst_ms[i][0] = 9;
+		for_each_cpu(cpu, &cpu_array[0][num_sched_clusters - 1]) {
+			for (i = 1; i < LEGACY_SMART_FREQ; i++)
+				smart_freq_legacy_reason_hyst_ms[i][cpu] = 2;
+		}
+		for_each_possible_cpu(cpu) {
+			smart_freq_legacy_reason_hyst_ms[PIPELINE_60FPS_OR_LESSER_SMART_FREQ][cpu] =
+				1;
+		}
+		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
+		demand_scaling_factor = 70;
+
+	} else if (!strcmp(name, "SUN") || !strcmp(name, "SUNP") || !strcmp(name, "CANOE")
 			|| !strcmp(name, "ALOR_INTERPOSER") || !strcmp(name, "ALOR")
 			|| !strcmp(name, "WHALE") || !strcmp(name, "WHALEP")
 			|| !strcmp(name, "CANOEPSG") || !strcmp(name, "CANOEP")) {
