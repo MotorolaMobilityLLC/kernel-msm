@@ -100,6 +100,21 @@
 #define SPI_DATA_DUMP_SIZE	(16)
 #define SPI_XFER_TIMEOUT_MS	(250)
 
+#define SPI_SUPPORTED_MODES	(SPI_CPOL | SPI_CPHA | SPI_LOOP | SPI_CS_HIGH)
+#define QSPI_SUPPORTED_MODES	(SPI_CPOL | SPI_CPHA | SPI_CS_HIGH | \
+				 SPI_TX_DUAL | SPI_RX_DUAL | SPI_TX_QUAD | SPI_RX_QUAD)
+
+#define QSPI_SINGLE_LANE	0x1
+#define QSPI_DUAL_LANE		0x2
+#define QSPI_QUAD_LANE		0x4
+
+#define QSPI_SINGLE_SDR         0x0
+#define QSPI_SINGLE_DDR         (BIT(10) | BIT(11))
+#define QSPI_DUAL_SDR           BIT(10)
+#define QSPI_DUAL_DDR           (BIT(9) | BIT(10))
+#define QSPI_QUAD_SDR           BIT(9)
+#define QSPI_QUAD_DDR           BIT(8)
+
 struct spi_geni_master {
 	struct geni_se se;
 	struct device *dev;
@@ -131,6 +146,8 @@ struct spi_geni_master {
 	spinlock_t data_dump_lock;
 	bool is_le_vm;
 	bool levm_gpi_ready;
+	u32 proto;
+	u8 dummy_len;
 };
 
 static int log_level = -1; /* Default: disable geni_trace_log unless set */
@@ -662,6 +679,91 @@ static ssize_t spi_max_dump_size_store(struct device *dev, struct device_attribu
 
 static DEVICE_ATTR_RW(spi_max_dump_size);
 
+/**
+ * qspi_mode_to_string() - Convert QSPI mode to string
+ * @mode: QSPI mode value
+ *
+ * Return: String representation of QSPI mode
+ */
+static const char *qspi_mode_to_string(u32 mode)
+{
+	switch (mode) {
+	case QSPI_SINGLE_SDR:
+		return "SINGLE_SDR";
+
+	case QSPI_SINGLE_DDR:
+		return "SINGLE_DDR";
+
+	case QSPI_DUAL_SDR:
+		return "DUAL_SDR";
+
+	case QSPI_DUAL_DDR:
+		return "DUAL_DDR";
+
+	case QSPI_QUAD_SDR:
+		return "QUAD_SDR";
+
+	case QSPI_QUAD_DDR:
+		return "QUAD_DDR";
+
+	default:
+		return "UNKNOWN";
+	}
+}
+
+/**
+ * qspi_xfer_prepare() - Prepare QSPI transfer
+ * @xfer: Pointer to spi_transfer
+ * @spi: Pointer to spi_controller
+ * @peripheral: Pointer to gpi_spi_config
+ *
+ * Return: 0 on success, or a negative error code upon failure.
+ */
+static int qspi_xfer_prepare(struct spi_transfer *xfer, struct spi_controller *spi,
+			     struct gpi_spi_config *peripheral)
+{
+	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
+	unsigned int buswidth = QSPI_SINGLE_LANE; /* Default to single lane */
+
+	if (xfer->tx_buf && xfer->rx_buf) {
+		buswidth = xfer->rx_nbits;
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "tx_nbits=%u rx_nbits=%u\n",
+			    xfer->tx_nbits, xfer->rx_nbits);
+	} else if (xfer->tx_buf) {
+		/* TX-only operation */
+		buswidth = xfer->tx_nbits;
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "tx_nbits=%u\n", xfer->tx_nbits);
+	} else {
+		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Invalid QSPI operation\n");
+		return -EINVAL;
+	}
+
+	switch (buswidth) {
+	case QSPI_SINGLE_LANE:
+		peripheral->qspi_mode = QSPI_SINGLE_SDR;
+		break;
+
+	case QSPI_DUAL_LANE:
+		peripheral->qspi_mode = QSPI_DUAL_SDR;
+		break;
+
+	case QSPI_QUAD_LANE:
+		peripheral->qspi_mode = QSPI_QUAD_SDR;
+		break;
+
+	default:
+		SPI_INFO_LOG(LOG_LVL_INFO, mas->dev,
+			     "Unexpected bus width: %u, defaulting to single lane\n", buswidth);
+		peripheral->qspi_mode = QSPI_SINGLE_SDR;
+		break;
+	}
+
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "QSPI mode: %s, buswidth=%u\n",
+		    qspi_mode_to_string(peripheral->qspi_mode), buswidth);
+
+	return 0;
+}
+
 static int setup_gsi_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas,
 			  struct spi_device *spi_slv, struct spi_controller *spi)
 {
@@ -713,10 +815,20 @@ static int setup_gsi_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas
 	peripheral.cs = spi_get_chipselect(spi_slv, 0);
 	peripheral.pack_en = true;
 	peripheral.word_len = xfer->bits_per_word - MIN_WORD_LEN;
+	peripheral.dummy_cycles = mas->dummy_len;
 
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "cmd=%u cs=%u loopback=%d cpol=%d cpha=%d\n",
+	if (mas->proto == GENI_SE_QSPI) {
+		ret = qspi_xfer_prepare(xfer, spi, &peripheral);
+		if (ret)
+			return ret;
+	}
+
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev,
+		    "cmd=%u cs=%u loopback=%d cpol=%d cpha=%d dummy_len=%u\n",
 		    peripheral.cmd, peripheral.cs, peripheral.loopback_en,
-		    peripheral.clock_pol_high, peripheral.data_pol_high);
+		    peripheral.clock_pol_high, peripheral.data_pol_high,
+		    peripheral.dummy_cycles);
+
 	if (mas->is_le_vm) {
 		/* For LE VM, use existing clock configuration */
 		struct geni_se *se = &mas->se;
@@ -950,27 +1062,44 @@ static int spi_geni_init(struct spi_geni_master *mas)
 {
 	struct spi_controller *spi = dev_get_drvdata(mas->dev);
 	struct geni_se *se = &mas->se;
-	unsigned int proto, major = 0, minor = 0, ver;
+	unsigned int major = 0, minor = 0, ver, dt_proto_type;
+	const void *match_data;
 	u32 spi_tx_cfg, fifo_disable;
 	int ret = -ENXIO;
 
 	if (!mas->is_le_vm)
 		pm_runtime_get_sync(mas->dev);
 
-	proto = geni_se_read_proto(se);
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Protocol read: %u\n", proto);
+	mas->proto = geni_se_read_proto(se);
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Protocol read: %u\n", mas->proto);
 
 	if (spi->target) {
-		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Configuring for SPI target mode\n");
-		if (proto != GENI_SE_SPI_SLAVE) {
-			SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Invalid proto %d for spi target\n",
-				    proto);
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev,
+			    "Configuring for SPI target mode\n");
+
+		if (mas->proto != GENI_SE_SPI_SLAVE) {
+			SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev,
+				    "Invalid proto %u for SPI target\n", mas->proto);
 			goto out_pm;
 		}
+
 		spi_slv_setup(mas);
-	} else if (proto != GENI_SE_SPI) {
-		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Invalid proto %d\n", proto);
-		goto out_pm;
+	} else {
+		match_data = device_get_match_data(mas->dev);
+		if (!match_data) {
+			SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev,
+				    "No compatible DT match found\n");
+			goto out_pm;
+		}
+
+		dt_proto_type = (unsigned int)(uintptr_t)match_data;
+
+		if (mas->proto != dt_proto_type) {
+			SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev,
+				    "Protocol mismatch: DT expects %u, HW reports %u\n",
+				    dt_proto_type, mas->proto);
+			goto out_pm;
+		}
 	}
 
 	if (!mas->is_le_vm) {
@@ -1029,6 +1158,12 @@ static int spi_geni_init(struct spi_geni_master *mas)
 		fallthrough;
 
 	case 0:
+		if (mas->proto == GENI_SE_QSPI) {
+			SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev,
+				    "QSPI is not supported in FIFO-mode transfers\n");
+			return -EPROTONOSUPPORT;
+		}
+
 		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Using FIFO mode for SPI\n");
 		mas->cur_xfer_mode = GENI_SE_FIFO;
 		geni_se_select_mode(se, GENI_SE_FIFO);
@@ -1330,14 +1465,23 @@ static int spi_geni_transfer_one(struct spi_controller *spi,
 static int spi_geni_transfer_one_message(struct spi_controller *spi, struct spi_message *msg)
 {
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
-	struct spi_transfer *xfer;
+	struct spi_transfer *xfer, *next_xfer;
 	int ret = 0;
 	unsigned long time_left;
 
 	list_for_each_entry(xfer, &msg->transfers, transfer_list) {
+		mas->dummy_len = 0;
+
 		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev,
 			    "Transfer: len=%u speed=%u bpw=%u cs_change=%d\n",
 			    xfer->len, xfer->speed_hz, xfer->bits_per_word, xfer->cs_change);
+
+		/* Check whether the next transfer specifies dummy cycles */
+		if (!list_is_last(&xfer->transfer_list, &msg->transfers)) {
+			next_xfer = list_next_entry(xfer, transfer_list);
+			if (next_xfer->dummy_data)
+				mas->dummy_len = next_xfer->len;
+		}
 
 		reinit_completion(&mas->xfer_done);
 		ret = spi_geni_transfer_one(spi, msg->spi, xfer);
@@ -1553,7 +1697,6 @@ static int spi_geni_probe(struct platform_device *pdev)
 
 	spi->bus_num = -1;
 	spi->dev.of_node = dev->of_node;
-	spi->mode_bits = SPI_CPOL | SPI_CPHA | SPI_LOOP | SPI_CS_HIGH;
 	spi->bits_per_word_mask = SPI_BPW_RANGE_MASK(4, 32);
 	spi->num_chipselect = 4;
 	spi->max_speed_hz = 50000000;
@@ -1611,6 +1754,11 @@ static int spi_geni_probe(struct platform_device *pdev)
 		SPI_DBG_LOG(LOG_LVL_DEBUG, dev,
 			    "LEVM mode: skipping hardware initialization, forcing GPI DMA\n");
 	}
+
+	if (mas->proto == GENI_SE_QSPI)
+		spi->mode_bits = QSPI_SUPPORTED_MODES;
+	else
+		spi->mode_bits = SPI_SUPPORTED_MODES;
 
 	if (device_create_file(mas->dev, &dev_attr_spi_max_dump_size))
 		dev_err(&pdev->dev, "Unable to create device file for max_dump_size\n");
@@ -1731,7 +1879,8 @@ static const struct dev_pm_ops spi_geni_pm_ops = {
 };
 
 static const struct of_device_id spi_geni_dt_match[] = {
-	{ .compatible = "qcom,geni-spi" },
+	{ .compatible = "qcom,geni-spi", .data = (void *)GENI_SE_SPI },
+	{ .compatible = "qcom,geni-qspi", .data = (void *)GENI_SE_QSPI },
 	{}
 };
 MODULE_DEVICE_TABLE(of, spi_geni_dt_match);
