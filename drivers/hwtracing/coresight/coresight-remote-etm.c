@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/kernel.h>
@@ -37,39 +37,13 @@ struct remote_etm_drvdata {
 	bool				enable;
 	u8				*traceids;
 	u32				num_trcid;
+	u32				inst_id;
 	bool				static_atid;
 };
 
-/*
- * Remote ETM could be connected to a QMI device, which can send commmand
- * to subsystem via QMI. This is represented by the Output port of the remote
- * ETM connected to the input port of the QMI.
- *
- * Returns	: coresight_device ptr for the QMI device if a QMI is found.
- *		: NULL otherwise.
- */
-static struct coresight_device *
-remote_etm_get_qmi_device(struct remote_etm_drvdata *drvdata)
-{
-	int i;
-	struct coresight_device *tmp, *etm = drvdata->csdev;
-
-	if (!IS_ENABLED(CONFIG_CORESIGHT_QMI))
-		return NULL;
-
-	for (i = 0; i < etm->pdata->nr_outconns; i++) {
-		tmp = etm->pdata->out_conns[i]->dest_dev;
-		if (tmp && coresight_is_qmi_device(tmp))
-			return tmp;
-	}
-
-	return NULL;
-}
-
 static int qmi_assign_remote_etm_atid(struct remote_etm_drvdata *drvdata)
 {
-	struct coresight_device *qmi = remote_etm_get_qmi_device(drvdata);
-	struct  coresight_atid_assign_req_msg_v01 *atid_data;
+	struct  coresight_atid_assign_req_msg_v01 atid_data = {};
 	const char *trace_name = dev_name(drvdata->dev);
 	int i, ret;
 
@@ -78,37 +52,13 @@ static int qmi_assign_remote_etm_atid(struct remote_etm_drvdata *drvdata)
 	if (ret)
 		return -EINVAL;
 
-	atid_data = kzalloc(sizeof(*atid_data), GFP_KERNEL);
-	if (!atid_data)
-		return -ENOMEM;
-
-	strscpy(atid_data->name, trace_name, CORESIGHT_QMI_TRACE_NAME_MAX_LEN);
+	strscpy(atid_data.name, trace_name, CORESIGHT_QMI_TRACE_NAME_MAX_LEN);
 
 	for (i = 0; i < drvdata->num_trcid; i++)
-		atid_data->atids[i] = drvdata->traceids[i];
-	atid_data->num_atids = drvdata->num_trcid;
+		atid_data.atids[i] = drvdata->traceids[i];
+	atid_data.num_atids = drvdata->num_trcid;
 
-	if (qmi)
-		return coresight_qmi_assign_atid(qmi, atid_data);
-	return 0;
-}
-
-static int qmi_enable_remote_etm(struct remote_etm_drvdata *drvdata)
-{
-	struct coresight_device *qmi = remote_etm_get_qmi_device(drvdata);
-
-	if (qmi)
-		return coresight_qmi_remote_etm_enable(qmi);
-	return 0;
-}
-
-static int qmi_disable_remote_etm(struct remote_etm_drvdata *drvdata)
-{
-	struct coresight_device *qmi = remote_etm_get_qmi_device(drvdata);
-
-	if (qmi)
-		coresight_qmi_remote_etm_disable(qmi);
-	return 0;
+	return coresight_qmi_assign_atid(drvdata->inst_id, &atid_data);
 }
 
 static int remote_etm_enable(struct coresight_device *csdev,
@@ -150,7 +100,7 @@ static int remote_etm_enable(struct coresight_device *csdev,
 	for (i = 0; i < drvdata->num_trcid; i++)
 		coresight_csr_set_etr_atid(csdev, drvdata->traceids[i], true, NULL);
 
-	ret = qmi_enable_remote_etm(drvdata);
+	ret = coresight_qmi_remote_etm_enable(drvdata->inst_id);
 	if (ret) {
 		dev_err(drvdata->dev, "Enable remote etm fail\n");
 		goto error;
@@ -183,7 +133,7 @@ static void remote_etm_disable(struct coresight_device *csdev,
 	mutex_lock(&drvdata->mutex);
 
 	if (coresight_get_mode(csdev) == CS_MODE_SYSFS) {
-		qmi_disable_remote_etm(drvdata);
+		coresight_qmi_remote_etm_disable(drvdata->inst_id);
 
 		for (i = 0; i < drvdata->num_trcid; i++)
 			coresight_csr_set_etr_atid(csdev, drvdata->traceids[i], false, NULL);
@@ -305,6 +255,11 @@ static int remote_etm_probe(struct platform_device *pdev)
 
 	drvdata->dev = &pdev->dev;
 	platform_set_drvdata(pdev, drvdata);
+
+	ret = of_property_read_u32(dev->of_node, "qcom,qmi-id",
+			&drvdata->inst_id);
+	if (ret)
+		return ret;
 
 	mutex_init(&drvdata->mutex);
 

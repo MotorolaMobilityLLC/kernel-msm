@@ -1,39 +1,220 @@
-// SPDX-License-Identifier: GPL-2.0-only
+// SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
-
-#include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/init.h>
-#include <linux/types.h>
 #include <linux/device.h>
 #include <linux/platform_device.h>
-#include <linux/pm_runtime.h>
-#include <linux/io.h>
-#include <linux/err.h>
-#include <linux/sysfs.h>
-#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/coresight.h>
-#include "coresight-qmi.h"
-#include "coresight-priv.h"
 
-DEFINE_CORESIGHT_DEVLIST(qmi_devs, "qmi");
+#include "coresight-qmi.h"
+
+static LIST_HEAD(qmi_data);
+
+/*
+ * Element info to descrbe the coresight_set_etm_req_msg_v01 struct
+ * which is used to encode the request.
+ */
+static struct qmi_elem_info coresight_set_etm_req_msg_v01_ei[] = {
+	{
+		.data_type = QMI_UNSIGNED_4_BYTE,
+		.elem_len  = 1,
+		.elem_size = sizeof(enum coresight_etm_state_enum_type_v01),
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0x01,
+		.offset    = offsetof(struct coresight_set_etm_req_msg_v01,
+								state),
+		.ei_array  = NULL,
+	},
+	{
+		.data_type = QMI_EOTI,
+		.elem_len  = 0,
+		.elem_size = 0,
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0,
+		.offset    = 0,
+		.ei_array  = NULL,
+	},
+};
+
+/*
+ * Element info to describe the coresight_set_etm_resp_msg_v01 struct
+ * which is used to decode the response.
+ */
+static struct qmi_elem_info coresight_set_etm_resp_msg_v01_ei[] = {
+	{
+		.data_type = QMI_STRUCT,
+		.elem_len  = 1,
+		.elem_size = sizeof(struct qmi_response_type_v01),
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0x02,
+		.offset    = offsetof(struct coresight_set_etm_resp_msg_v01,
+								resp),
+		.ei_array  = qmi_response_type_v01_ei,
+	},
+	{
+		.data_type = QMI_EOTI,
+		.elem_len  = 0,
+		.elem_size = 0,
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0,
+		.offset    = 0,
+		.ei_array  = NULL,
+	},
+};
+
+static struct qmi_elem_info coresight_etr_assign_req_msg_v01_ei[] = {
+	{
+		.data_type = QMI_UNSIGNED_4_BYTE,
+		.elem_len  = 1,
+		.elem_size = 4,
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0x01,
+		.offset    = offsetof(struct coresight_etr_assign_req_msg_v01,
+				      etr_id),
+		.ei_array  = NULL,
+	},
+	{
+		.data_type = QMI_UNSIGNED_4_BYTE,
+		.elem_len  = 1,
+		.elem_size = 4,
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0x02,
+		.offset    = offsetof(struct coresight_etr_assign_req_msg_v01,
+				      subsys_id),
+		.ei_array  = NULL,
+	},
+	{
+		.data_type = QMI_UNSIGNED_8_BYTE,
+		.elem_len  = 1,
+		.elem_size = 8,
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0x03,
+		.offset    = offsetof(struct coresight_etr_assign_req_msg_v01,
+				      buffer_base),
+		.ei_array  = NULL,
+	},
+	{
+		.data_type = QMI_UNSIGNED_8_BYTE,
+		.elem_len  = 1,
+		.elem_size = 8,
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0x04,
+		.offset    = offsetof(struct coresight_etr_assign_req_msg_v01,
+				      buffer_size),
+		.ei_array  = NULL,
+	},
+	{
+		.data_type = QMI_EOTI,
+		.elem_len  = 0,
+		.elem_size = 0,
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0,
+		.offset    = 0,
+		.ei_array  = NULL,
+	},
+};
+
+static struct qmi_elem_info coresight_etr_assign_resp_msg_v01_ei[] = {
+	{
+		.data_type = QMI_STRUCT,
+		.elem_len  = 1,
+		.elem_size = sizeof(struct qmi_response_type_v01),
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0x02,
+		.offset    = offsetof(struct coresight_etr_assign_resp_msg_v01,
+				      resp),
+		.ei_array  = qmi_response_type_v01_ei,
+	},
+	{
+		.data_type = QMI_EOTI,
+		.elem_len  = 0,
+		.elem_size = 0,
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0,
+		.offset    = 0,
+		.ei_array  = NULL,
+	},
+};
+
+static struct qmi_elem_info coresight_atid_assign_req_msg_v01_ei[] = {
+	{
+		.data_type = QMI_STRING,
+		.elem_len  = CORESIGHT_QMI_TRACE_NAME_MAX_LEN,
+		.elem_size = sizeof(char),
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0x01,
+		.offset    = offsetof(struct coresight_atid_assign_req_msg_v01,
+				      name),
+		.ei_array  = NULL,
+	},
+	{
+		.data_type = QMI_UNSIGNED_1_BYTE,
+		.elem_len  = 8,
+		.elem_size = sizeof(u8),
+		.array_type  = STATIC_ARRAY,
+		.tlv_type  = 0x02,
+		.offset    = offsetof(struct coresight_atid_assign_req_msg_v01,
+				      atids),
+		.ei_array  = NULL,
+	},
+	{
+		.data_type = QMI_UNSIGNED_1_BYTE,
+		.elem_len  = 1,
+		.elem_size = sizeof(u8),
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0x03,
+		.offset    = offsetof(struct coresight_atid_assign_req_msg_v01,
+				      num_atids),
+		.ei_array  = NULL,
+	},
+	{
+		.data_type = QMI_EOTI,
+		.elem_len  = 0,
+		.elem_size = 0,
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0,
+		.offset    = 0,
+		.ei_array  = NULL,
+	},
+};
+
+static struct qmi_elem_info coresight_atid_assign_resp_msg_v01_ei[] = {
+	{
+		.data_type = QMI_STRUCT,
+		.elem_len  = 1,
+		.elem_size = sizeof(struct qmi_response_type_v01),
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0x02,
+		.offset    = offsetof(struct coresight_atid_assign_resp_msg_v01,
+				      resp),
+		.ei_array  = qmi_response_type_v01_ei,
+	},
+	{
+		.data_type = QMI_EOTI,
+		.elem_len  = 0,
+		.elem_size = 0,
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0,
+		.offset    = 0,
+		.ei_array  = NULL,
+	},
+};
 
 static int service_coresight_qmi_new_server(struct qmi_handle *qmi,
 		struct qmi_service *svc)
 {
-	struct qmi_drvdata *drvdata = container_of(qmi,
-					struct qmi_drvdata, handle);
+	struct qmi_data *data = container_of(qmi,
+					struct qmi_data, handle);
 
-	drvdata->s_addr.sq_family = AF_QIPCRTR;
-	drvdata->s_addr.sq_node = svc->node;
-	drvdata->s_addr.sq_port = svc->port;
-	drvdata->service_connected = true;
-	dev_info(drvdata->dev,
-		"Connection established between QMI handle and %d service\n",
-		drvdata->inst_id);
+	data->s_addr.sq_family = AF_QIPCRTR;
+	data->s_addr.sq_node = svc->node;
+	data->s_addr.sq_port = svc->port;
+	data->service_connected = true;
+	pr_info("Connection established between QMI handle and %d service\n",
+		data->connection.qmi_id);
 
 	return 0;
 }
@@ -41,12 +222,11 @@ static int service_coresight_qmi_new_server(struct qmi_handle *qmi,
 static void service_coresight_qmi_del_server(struct qmi_handle *qmi,
 		struct qmi_service *svc)
 {
-	struct qmi_drvdata *drvdata = container_of(qmi,
-					struct qmi_drvdata, handle);
-	drvdata->service_connected = false;
-	dev_info(drvdata->dev,
-		"Connection disconnected between QMI handle and %d service\n",
-		drvdata->inst_id);
+	struct qmi_data *data = container_of(qmi,
+					struct qmi_data, handle);
+	data->service_connected = false;
+	pr_info("Connection disconnected between QMI handle and %d service\n",
+		data->connection.qmi_id);
 }
 
 static struct qmi_ops server_ops = {
@@ -54,357 +234,243 @@ static struct qmi_ops server_ops = {
 	.del_server = service_coresight_qmi_del_server,
 };
 
-int coresight_qmi_remote_etm_enable(struct coresight_device *csdev)
-{
-	struct qmi_drvdata *drvdata =
-		dev_get_drvdata(csdev->dev.parent);
-	struct coresight_set_etm_req_msg_v01 req;
-	struct coresight_set_etm_resp_msg_v01 resp = { { 0, 0 } };
-	struct qmi_txn txn;
-	int ret;
-
-	mutex_lock(&drvdata->mutex);
-
-	if (!drvdata->service_connected) {
-		dev_err(drvdata->dev, "QMI service not connected!\n");
-		ret = -EINVAL;
-		goto err;
-	}
-	/*
-	 * The QMI handle may be NULL in the following scenarios:
-	 * 1. QMI service is not present
-	 * 2. QMI service is present but attempt to enable remote ETM is earlier
-	 *    than service is ready to handle request
-	 * 3. Connection between QMI client and QMI service failed
-	 *
-	 * Enable CoreSight without processing further QMI commands which
-	 * provides the option to enable remote ETM by other means.
-	 */
-	req.state = CORESIGHT_ETM_STATE_ENABLED_V01;
-
-	ret = qmi_txn_init(&drvdata->handle, &txn,
-			coresight_set_etm_resp_msg_v01_ei,
-			&resp);
-
-	if (ret < 0) {
-		dev_err(drvdata->dev, "QMI tx init failed , ret:%d\n",
-				ret);
-		goto err;
-	}
-
-	ret = qmi_send_request(&drvdata->handle, &drvdata->s_addr,
-			&txn, CORESIGHT_QMI_SET_ETM_REQ_V01,
-			CORESIGHT_QMI_SET_ETM_REQ_MAX_LEN,
-			coresight_set_etm_req_msg_v01_ei,
-			&req);
-	if (ret < 0) {
-		dev_err(drvdata->dev, "QMI send ACK failed, ret:%d\n",
-				ret);
-		qmi_txn_cancel(&txn);
-		goto err;
-	}
-
-	ret = qmi_txn_wait(&txn, msecs_to_jiffies(TIMEOUT_MS));
-	if (ret < 0) {
-		dev_err(drvdata->dev, "QMI qmi txn wait failed, ret:%d\n",
-				ret);
-		goto err;
-	}
-
-	/* Check the response */
-	if (resp.resp.result != QMI_RESULT_SUCCESS_V01)
-		dev_err(drvdata->dev, "QMI request failed 0x%x\n",
-				resp.resp.error);
-
-	mutex_unlock(&drvdata->mutex);
-
-	dev_info(drvdata->dev, "Remote ETM tracing enabled for instance %d\n",
-				drvdata->inst_id);
-	return 0;
-err:
-	mutex_unlock(&drvdata->mutex);
-	return ret;
-}
-EXPORT_SYMBOL_GPL(coresight_qmi_remote_etm_enable);
-
-void coresight_qmi_remote_etm_disable(struct coresight_device *csdev)
-{
-	struct qmi_drvdata *drvdata =
-		 dev_get_drvdata(csdev->dev.parent);
-	struct coresight_set_etm_req_msg_v01 req;
-	struct coresight_set_etm_resp_msg_v01 resp = { { 0, 0 } };
-	struct qmi_txn txn;
-	int ret;
-
-	mutex_lock(&drvdata->mutex);
-	if (!drvdata->service_connected) {
-		dev_err(drvdata->dev, "QMI service not connected!\n");
-		goto err;
-	}
-
-	req.state = CORESIGHT_ETM_STATE_DISABLED_V01;
-
-	ret = qmi_txn_init(&drvdata->handle, &txn,
-			coresight_set_etm_resp_msg_v01_ei,
-			&resp);
-
-	if (ret < 0) {
-		dev_err(drvdata->dev, "QMI tx init failed , ret:%d\n",
-				ret);
-		goto err;
-	}
-
-	ret = qmi_send_request(&drvdata->handle, &drvdata->s_addr,
-			&txn, CORESIGHT_QMI_SET_ETM_REQ_V01,
-			CORESIGHT_QMI_SET_ETM_REQ_MAX_LEN,
-			coresight_set_etm_req_msg_v01_ei,
-			&req);
-	if (ret < 0) {
-		dev_err(drvdata->dev, "QMI send req failed, ret:%d\n",
-				 ret);
-		qmi_txn_cancel(&txn);
-		goto err;
-	}
-
-	ret = qmi_txn_wait(&txn, msecs_to_jiffies(TIMEOUT_MS));
-	if (ret < 0) {
-		dev_err(drvdata->dev, "QMI qmi txn wait failed, ret:%d\n",
-				ret);
-		goto err;
-	}
-
-	/* Check the response */
-	if (resp.resp.result != QMI_RESULT_SUCCESS_V01) {
-		dev_err(drvdata->dev, "QMI request failed 0x%x\n",
-				resp.resp.error);
-		goto err;
-	}
-
-	dev_info(drvdata->dev, "Remote ETM tracing disabled for instance %d\n",
-				drvdata->inst_id);
-err:
-	mutex_unlock(&drvdata->mutex);
-}
-EXPORT_SYMBOL_GPL(coresight_qmi_remote_etm_disable);
-
-/*
- * remote_etm_etr_assign - reassign the ownership of an ETR instance to specified
- * subsystem.
- */
-int coresight_qmi_etr_assign(struct coresight_device *csdev,
-		struct coresight_etr_assign_req_msg_v01 *req)
-{
-	struct qmi_drvdata *drvdata = dev_get_drvdata(csdev->dev.parent);
-	struct coresight_etr_assign_resp_msg_v01 resp = { { 0, 0 } };
-	struct qmi_txn txn;
-	int ret = 0;
-
-	if (!drvdata)
-		return -EINVAL;
-
-	mutex_lock(&drvdata->mutex);
-	if (!drvdata->service_connected) {
-		dev_err(drvdata->dev, "QMI service not connected!\n");
-		ret = -EINVAL;
-		goto err;
-	}
-	/*
-	 * @subsys_id: id of the subsystem which ownership of etr be assigned.
-	 * @etr_id: ETR instance ID.
-	 * @buffer_base: Base address of the DDR buffer to be used by this ETR.
-	 * @buffer_size: Size in bytes of the DDR buffer to be used by this ETR.
-	 */
-
-	ret = qmi_txn_init(&drvdata->handle, &txn,
-			coresight_etr_assign_resp_msg_v01_ei,
-			&resp);
-
-	if (ret < 0) {
-		dev_err(drvdata->dev, "QMI tx init failed , ret:%d\n",
-				ret);
-		goto err;
-	}
-
-	ret = qmi_send_request(&drvdata->handle, &drvdata->s_addr,
-			&txn, CORESIGHT_QMI_ETR_ASSIGN_REQ_V01,
-			CORESIGHT_QMI_ETR_ASSIGN_REQ_MAX_LEN,
-			coresight_etr_assign_req_msg_v01_ei,
-			req);
-	if (ret < 0) {
-		dev_err(drvdata->dev, "QMI send req failed, ret:%d\n",
-				 ret);
-		qmi_txn_cancel(&txn);
-		goto err;
-	}
-
-	ret = qmi_txn_wait(&txn, msecs_to_jiffies(TIMEOUT_MS));
-	if (ret < 0) {
-		dev_err(drvdata->dev, "QMI qmi txn wait failed, ret:%d\n",
-				ret);
-		goto err;
-	}
-
-	/* Check the response */
-	if (resp.resp.result != QMI_RESULT_SUCCESS_V01) {
-		dev_err(drvdata->dev, "QMI request failed 0x%x\n",
-				resp.resp.error);
-		goto err;
-	}
-
-	dev_info(drvdata->dev, "Assign etr success\n");
-	ret = 0;
-err:
-	mutex_unlock(&drvdata->mutex);
-	return ret;
-}
-EXPORT_SYMBOL_GPL(coresight_qmi_etr_assign);
-
-int coresight_qmi_assign_atid(struct coresight_device *csdev,
-		struct coresight_atid_assign_req_msg_v01 *req)
-{
-	struct qmi_drvdata *drvdata =
-		dev_get_drvdata(csdev->dev.parent);
-	struct coresight_atid_assign_resp_msg_v01 resp = { { 0, 0 } };
-	struct qmi_txn txn;
-	int ret;
-
-	mutex_lock(&drvdata->mutex);
-
-	if (!drvdata->service_connected) {
-		dev_err(drvdata->dev, "QMI service not connected!\n");
-		ret = -EINVAL;
-		goto err;
-	}
-
-	/*
-	 * The QMI handle may be NULL in the following scenarios:
-	 * 1. QMI service is not present
-	 * 2. QMI service is present but attempt to enable remote ETM is earlier
-	 *    than service is ready to handle request
-	 * 3. Connection between QMI client and QMI service failed
-	 */
-
-	ret = qmi_txn_init(&drvdata->handle, &txn,
-			coresight_atid_assign_resp_msg_v01_ei,
-			&resp);
-
-	if (ret < 0) {
-		dev_err(drvdata->dev, "QMI tx init failed , ret:%d\n",
-				ret);
-		goto err;
-	}
-
-	ret = qmi_send_request(&drvdata->handle, &drvdata->s_addr,
-			&txn, CORESIGHT_QMI_ATID_ASSIGN_V01,
-			CORESIGHT_QMI_ATID_ASSIGN_REQ_MAX_LEN,
-			coresight_atid_assign_req_msg_v01_ei,
-			req);
-	if (ret < 0) {
-		dev_err(drvdata->dev, "QMI send ACK failed, ret:%d\n",
-				ret);
-		qmi_txn_cancel(&txn);
-		goto err;
-	}
-
-	ret = qmi_txn_wait(&txn, msecs_to_jiffies(TIMEOUT_MS));
-	if (ret < 0) {
-		dev_err(drvdata->dev, "QMI qmi txn wait failed, ret:%d\n",
-				ret);
-		goto err;
-	}
-
-	/* Check the response */
-	if (resp.resp.result != QMI_RESULT_SUCCESS_V01)
-		dev_err(drvdata->dev, "QMI request failed 0x%x\n",
-				resp.resp.error);
-
-	mutex_unlock(&drvdata->mutex);
-
-	dev_info(drvdata->dev, "ATID assign for instance %d\n",
-				drvdata->inst_id);
-	return 0;
-err:
-	mutex_unlock(&drvdata->mutex);
-	return ret;
-}
-EXPORT_SYMBOL_GPL(coresight_qmi_assign_atid);
-
-static const struct coresight_ops_helper qmi_helper_ops = {
-	.enable = NULL,
-	.disable = NULL,
-};
-
-static const struct coresight_ops qmi_ops = {
-	.helper_ops = &qmi_helper_ops,
-};
-
-
 static int coresight_qmi_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
-	struct coresight_platform_data *pdata;
-	struct qmi_drvdata *drvdata;
-	struct coresight_desc desc = {0 };
+	struct device_node *node = pdev->dev.of_node;
+	struct device_node *child_node;
 	int ret;
 
-	desc.name = coresight_alloc_device_name(&qmi_devs, dev);
-	if (!desc.name)
-		return -ENOMEM;
-	pdata = coresight_get_platform_data(dev);
-	if (IS_ERR(pdata))
-		return PTR_ERR(pdata);
-	pdev->dev.platform_data = pdata;
+	/**
+	 * Get the instance id and service id of the QMI service connection
+	 * from DT node. Creates QMI handle and register new lookup for each
+	 * QMI connection.
+	 */
+	for_each_available_child_of_node(node, child_node) {
+		struct qmi_data *data;
 
-	drvdata = devm_kzalloc(dev, sizeof(*drvdata), GFP_KERNEL);
-	if (!drvdata)
-		return -ENOMEM;
+		data = devm_kzalloc(dev, sizeof(*data), GFP_KERNEL);
+		if (!data) {
+			of_node_put(child_node);
+			return -ENOMEM;
+		}
 
-	drvdata->dev = &pdev->dev;
-	platform_set_drvdata(pdev, drvdata);
+		ret = of_property_read_u32(child_node, "qmi-id", &data->connection.qmi_id);
+		if (ret) {
+			of_node_put(child_node);
+			return ret;
+		}
 
-	ret = of_property_read_u32(pdev->dev.of_node, "qcom,inst-id",
-			&drvdata->inst_id);
-	if (ret)
-		return ret;
+		ret = of_property_read_u32(child_node, "service-id", &data->connection.service_id);
+		if (ret) {
+			of_node_put(child_node);
+			return ret;
+		}
 
-	mutex_init(&drvdata->mutex);
+		ret = qmi_handle_init(&data->handle,
+				CORESIGHT_QMI_MAX_MSG_LEN,
+				&server_ops, NULL);
+		if (ret < 0) {
+			dev_err(dev, "qmi client init failed ret:%d\n", ret);
+			of_node_put(child_node);
+			return ret;
+		}
 
-	ret = qmi_handle_init(&drvdata->handle,
-			CORESIGHT_QMI_SET_ETM_REQ_MAX_LEN,
-			&server_ops, NULL);
-	if (ret < 0) {
-		dev_err(dev, "qmi client init failed ret:%d\n", ret);
-		return ret;
+		qmi_add_lookup(&data->handle,
+				data->connection.service_id,
+				CORESIGHT_QMI_VERSION,
+				data->connection.qmi_id);
+
+		list_add(&data->node, &qmi_data);
 	}
-
-	qmi_add_lookup(&drvdata->handle,
-			CORESIGHT_QMI_SVC_ID,
-			CORESIGHT_QMI_VERSION,
-			drvdata->inst_id);
-
-	desc.type = CORESIGHT_DEV_TYPE_HELPER;
-	desc.pdata = pdev->dev.platform_data;
-	desc.dev = &pdev->dev;
-	desc.ops = &qmi_ops;
-	drvdata->csdev = coresight_register(&desc);
-	if (IS_ERR(drvdata->csdev)) {
-		ret = PTR_ERR(drvdata->csdev);
-		goto err;
-	}
-	dev_info(dev, "qmi initialized\n");
 
 	return 0;
-err:
-	qmi_handle_release(&drvdata->handle);
-	return ret;
 }
+
+/**
+ * coresight_get_qmi_data() - Get the qmi data struct from qmi_data
+ * @id:	instance id to get the qmi data
+ *
+ * Return: qmi data struct on success, NULL on failure.
+ */
+static struct qmi_data *coresight_get_qmi_data(int id)
+{
+	struct qmi_data *data;
+
+	list_for_each_entry(data, &qmi_data, node) {
+		if (data->connection.qmi_id == id)
+			return data;
+	}
+
+	return NULL;
+}
+
+/**
+ * coresight_send_qmi_request() - Send a QMI message to remote subsystem
+ * @instance_id:	QMI Instance id of the remote subsystem
+ * @msg_id:	message id of the request
+ * @resp_ei:	description of how to decode a matching response
+ * @req_ei:	description of how to encode a matching request
+ * @resp:	pointer to the object to decode the response info
+ * @req:	pointer to the object to encode the request info
+ * @len:	max length of the QMI message
+ *
+ * Return: 0 on success, negative errno on failure.
+ */
+static int coresight_send_qmi_request(int instance_id, int msg_id, struct qmi_elem_info *resp_ei,
+			struct qmi_elem_info *req_ei, void *resp, void *req, int len)
+{
+	struct qmi_txn txn;
+	int ret;
+	struct qmi_data *data;
+
+	data = coresight_get_qmi_data(instance_id);
+	if (!data) {
+		pr_err("No QMI data for QMI service!\n");
+		return -EINVAL;
+	}
+
+	if (!data->service_connected) {
+		pr_err("QMI service not connected!\n");
+		return -EINVAL;
+	}
+
+	ret = qmi_txn_init(&data->handle, &txn,
+			resp_ei,
+			resp);
+
+	if (ret < 0) {
+		pr_err("QMI tx init failed , ret:%d\n", ret);
+		return ret;
+	}
+
+	ret = qmi_send_request(&data->handle, &data->s_addr,
+			&txn, msg_id,
+			len,
+			req_ei,
+			req);
+
+	if (ret < 0) {
+		pr_err("QMI send ACK failed, ret:%d\n", ret);
+		qmi_txn_cancel(&txn);
+		return ret;
+	}
+
+	ret = qmi_txn_wait(&txn, msecs_to_jiffies(TIMEOUT_MS));
+	if (ret < 0) {
+		pr_err("QMI qmi txn wait failed, ret:%d\n", ret);
+		return ret;
+	}
+
+	return 0;
+}
+
+int coresight_qmi_remote_etm_enable(u32 qmi_id)
+{
+	struct coresight_set_etm_req_msg_v01 req = {};
+	struct coresight_set_etm_resp_msg_v01 resp = { { 0, 0 } };
+	int ret = 0;
+
+	req.state = CORESIGHT_ETM_STATE_ENABLED_V01;
+
+	ret = coresight_send_qmi_request(qmi_id, CORESIGHT_QMI_SET_ETM_REQ_V01,
+			coresight_set_etm_resp_msg_v01_ei,
+			coresight_set_etm_req_msg_v01_ei,
+			&resp, &req, CORESIGHT_QMI_SET_ETM_REQ_MAX_LEN);
+
+	if (ret) {
+		pr_err("%s: Failed to send QMI request (ret=%d)\n", __func__, ret);
+		return ret;
+	}
+
+	if (resp.resp.result != QMI_RESULT_SUCCESS_V01) {
+		pr_err("%s: QMI response error (code=0x%x)\n", __func__, resp.resp.error);
+		return -EINVAL;
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(coresight_qmi_remote_etm_enable);
+
+void coresight_qmi_remote_etm_disable(u32 qmi_id)
+{
+	struct coresight_set_etm_req_msg_v01 req = {};
+	struct coresight_set_etm_resp_msg_v01 resp = { { 0, 0 } };
+	int ret = 0;
+
+	req.state = CORESIGHT_ETM_STATE_DISABLED_V01;
+
+	ret = coresight_send_qmi_request(qmi_id, CORESIGHT_QMI_SET_ETM_REQ_V01,
+			coresight_set_etm_resp_msg_v01_ei,
+			coresight_set_etm_req_msg_v01_ei,
+			&resp, &req, CORESIGHT_QMI_SET_ETM_REQ_MAX_LEN);
+
+	if (ret)
+		pr_err("%s: Failed to send QMI request (ret=%d)\n", __func__, ret);
+
+	if (resp.resp.result != QMI_RESULT_SUCCESS_V01)
+		pr_err("%s: QMI response error (code=0x%x)\n", __func__, resp.resp.error);
+
+}
+EXPORT_SYMBOL_GPL(coresight_qmi_remote_etm_disable);
+
+int coresight_qmi_etr_assign(u32 qmi_id, struct coresight_etr_assign_req_msg_v01 *req)
+{
+	struct coresight_etr_assign_resp_msg_v01 resp = { { 0, 0 } };
+	int ret = 0;
+
+	ret = coresight_send_qmi_request(qmi_id, CORESIGHT_QMI_ETR_ASSIGN_REQ_V01,
+			coresight_etr_assign_resp_msg_v01_ei,
+			coresight_etr_assign_req_msg_v01_ei,
+			&resp, req, CORESIGHT_QMI_ETR_ASSIGN_REQ_MAX_LEN);
+
+	if (ret) {
+		pr_err("%s: Failed to send QMI request (ret=%d)\n", __func__, ret);
+		return ret;
+	}
+
+	if (resp.resp.result != QMI_RESULT_SUCCESS_V01) {
+		pr_err("%s: QMI response error (code=0x%x)\n", __func__, resp.resp.error);
+		return -EINVAL;
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(coresight_qmi_etr_assign);
+
+int coresight_qmi_assign_atid(u32 qmi_id,
+		struct coresight_atid_assign_req_msg_v01 *req)
+{
+	struct coresight_atid_assign_resp_msg_v01 resp = { { 0, 0 } };
+	int ret = 0;
+
+	ret = coresight_send_qmi_request(qmi_id, CORESIGHT_QMI_ATID_ASSIGN_V01,
+			coresight_atid_assign_resp_msg_v01_ei,
+			coresight_atid_assign_req_msg_v01_ei,
+			&resp, req, CORESIGHT_QMI_ATID_ASSIGN_REQ_MAX_LEN);
+
+	if (ret) {
+		pr_err("%s: Failed to send QMI request (ret=%d)\n", __func__, ret);
+		return ret;
+	}
+
+	if (resp.resp.result != QMI_RESULT_SUCCESS_V01) {
+		pr_err("%s: QMI response error (code=0x%x)\n", __func__, resp.resp.error);
+		return -EINVAL;
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(coresight_qmi_assign_atid);
 
 static void coresight_qmi_remove(struct platform_device *pdev)
 {
-	struct qmi_drvdata *drvdata = platform_get_drvdata(pdev);
+	struct qmi_data *data;
 
-	qmi_handle_release(&drvdata->handle);
-	coresight_unregister(drvdata->csdev);
+	list_for_each_entry(data, &qmi_data, node) {
+		qmi_handle_release(&data->handle);
+		list_del(&data->node);
+	}
 }
 
 static const struct of_device_id coresight_qmi_match[] = {
@@ -435,4 +501,3 @@ module_exit(coresight_qmi_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("CoreSight QMI driver");
-

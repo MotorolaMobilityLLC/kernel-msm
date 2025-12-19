@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/coresight.h>
@@ -20,36 +20,11 @@ struct dummy_drvdata {
 	struct coresight_device		*csdev;
 	u8				traceid;
 	bool				static_atid;
+	u32				inst_id;
 };
 
 DEFINE_CORESIGHT_DEVLIST(source_devs, "dummy_source");
 DEFINE_CORESIGHT_DEVLIST(sink_devs, "dummy_sink");
-
-/*
- * Dummy source could be connected to a QMI device, which can send command
- * to subsystem via QMI. This is represented by the Output port of the dummy
- * source connected to the input port of the QMI.
- *
- * Returns	: coresight_device ptr for the QMI device if a QMI is found.
- *		: NULL otherwise.
- */
-static struct coresight_device *
-dummy_source_get_qmi_device(struct dummy_drvdata *drvdata)
-{
-	int i;
-	struct coresight_device *tmp, *dummy = drvdata->csdev;
-
-	if (!IS_ENABLED(CONFIG_CORESIGHT_QMI))
-		return NULL;
-
-	for (i = 0; i < dummy->pdata->nr_outconns; i++) {
-		tmp = dummy->pdata->out_conns[i]->dest_dev;
-		if (tmp && coresight_is_qmi_device(tmp))
-			return tmp;
-	}
-
-	return NULL;
-}
 
 /* qmi_assign_dummy_source_atid: assign atid to subsystem via qmi
  * device. if there is no qmi helper device connection, retunr 0
@@ -60,28 +35,21 @@ dummy_source_get_qmi_device(struct dummy_drvdata *drvdata)
 
 static int qmi_assign_dummy_source_atid(struct dummy_drvdata *drvdata)
 {
-	struct coresight_device *qmi = dummy_source_get_qmi_device(drvdata);
-	struct  coresight_atid_assign_req_msg_v01 *atid_data;
+	struct coresight_atid_assign_req_msg_v01 atid_data;
 	const char *trace_name;
 	int ret;
 
 	ret = of_property_read_string(drvdata->dev->of_node,
 			"trace-name", &trace_name);
 	if (ret)
-		return -EINVAL;
+		return ret;
 
-	atid_data = kzalloc(sizeof(*atid_data), GFP_KERNEL);
-	if (!atid_data)
-		return -ENOMEM;
+	strscpy(atid_data.name, trace_name, CORESIGHT_QMI_TRACE_NAME_MAX_LEN);
 
-	strscpy(atid_data->name, trace_name, CORESIGHT_QMI_TRACE_NAME_MAX_LEN);
+	atid_data.atids[0] = drvdata->traceid;
+	atid_data.num_atids = 1;
 
-	atid_data->atids[0] = drvdata->traceid;
-	atid_data->num_atids = 1;
-
-	if (qmi)
-		return coresight_qmi_assign_atid(qmi, atid_data);
-	return 0;
+	return coresight_qmi_assign_atid(drvdata->inst_id, &atid_data);
 }
 
 static int dummy_source_enable(struct coresight_device *csdev,
@@ -207,7 +175,7 @@ static int dummy_probe(struct platform_device *pdev)
 	struct coresight_platform_data *pdata;
 	struct dummy_drvdata *drvdata;
 	struct coresight_desc desc = { 0 };
-	int trace_id;
+	int trace_id, ret;
 
 	if (of_device_is_compatible(node, "arm,coresight-dummy-source")) {
 
@@ -258,6 +226,12 @@ static int dummy_probe(struct platform_device *pdev)
 			drvdata->static_atid = true;
 			drvdata->traceid = (u8)trace_id;
 		}
+
+		/* qmi-id is not required for all dummy sources. */
+		ret = of_property_read_u32(node, "qcom,qmi-id",
+					&drvdata->inst_id);
+		if (ret)
+			dev_dbg(dev, "Instance id is not configured.\n");
 	}
 
 	dev_dbg(dev, "Dummy device initialized\n");
