@@ -2273,8 +2273,6 @@ static int geni_i3c_master_send_ccc_cmd(struct i3c_master_controller *m, struct 
 	if (ret)
 		return ret;
 
-	qcom_geni_i3c_conf(gi3c, OPEN_DRAIN_MODE);
-
 	/* store i3c_ccc_cmd * to process further as ccc_cmd */
 	ops_xfers.ccc_cmds = cmd;
 	ops_xfers.is_cmd_xfer = CCC_CMD;
@@ -2308,8 +2306,6 @@ geni_i3c_master_priv_xfers(struct i3c_dev_desc *dev, struct i3c_priv_xfer *xfers
 	if (ret)
 		return ret;
 
-	qcom_geni_i3c_conf(gi3c, PUSH_PULL_MODE);
-
 	ops_xfers.priv_xfers = xfers;
 	ops_xfers.is_cmd_xfer = I3C_XFER;
 
@@ -2337,7 +2333,6 @@ static int geni_i3c_master_i2c_xfers(struct i2c_dev_desc *dev, struct i2c_msg *m
 	if (ret)
 		return ret;
 
-	qcom_geni_i3c_conf(gi3c, OPEN_DRAIN_MODE);
 
 	ops_xfers.i2c_msgs = msgs;
 	ops_xfers.is_cmd_xfer = I2C_XFER;
@@ -3080,7 +3075,7 @@ static int geni_i3c_probe(struct platform_device *pdev)
 	INIT_WORK(&gi3c->hj_wd, geni_i3c_hotjoin);
 	gi3c->hj_wq = alloc_workqueue("%s", WQ_UNBOUND | WQ_HIGHPRI, 1, dev_name(gi3c->se.dev));
 	geni_i3c_enable_hotjoin_irq(gi3c, true);
-
+	qcom_geni_i3c_conf(gi3c, PUSH_PULL_MODE);
 	return 0;
 
 err_dma:
