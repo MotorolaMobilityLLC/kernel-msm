@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2013-2014, 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/export.h>
@@ -557,6 +557,7 @@ void qcom_cc_sync_state(struct device *dev, const struct qcom_cc_desc *desc)
 {
 	dev_info(dev, "sync_state\n");
 	clk_sync_state(dev);
+	of_genpd_sync_state(dev->of_node);
 
 	clk_vdd_proxy_unvote(dev, desc);
 }
