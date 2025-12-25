@@ -99,6 +99,7 @@ gh_rm_drv.ko
 gunyah_loader.ko
 mdt_loader.ko
 qcom_wdt_core.ko
+qcom_sdei.ko
 qcom_tzmem.ko
 icc-clk.ko
 cqhci.ko
