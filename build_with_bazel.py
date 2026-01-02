@@ -425,13 +425,35 @@ class BazelBuilder:
                 efi_dir = os.path.join(out_dir, "EFI/Boot")
                 os.makedirs(efi_dir, exist_ok=True)
 
-                generated_abl_efi = os.path.join(out_dir, "./{}_{}_abl_unpacked/abl-userdebug/obj/ABL_OUT/Build/DEBUG_CLANG35/AARCH64/LinuxLoader.efi".format(target.target,target.variant))
+                abl_userdebug_path = os.path.join(
+                    out_dir,
+                    "./{}_{}_abl_unpacked/abl-userdebug/obj/ABL_OUT/Build/DEBUG_CLANG35/AARCH64/LinuxLoader.efi".format(
+                        target.target, target.variant
+                    )
+                )
+
+                abl_user_path = os.path.join(
+                    out_dir,
+                    "./{}_{}_abl_unpacked/abl-user/obj/ABL_OUT/Build/DEBUG_CLANG35/AARCH64/LinuxLoader.efi".format(
+                        target.target, target.variant
+                    )
+                )
+
+                if not os.path.exists(abl_userdebug_path) and not os.path.exists(abl_user_path):
+                    logging.error("ABL EFI file not found in either userdebug or user paths")
+                    return
+                # Prefer userdebug, fall back to user path
+                generated_abl_efi = abl_userdebug_path if os.path.exists(abl_userdebug_path) else abl_user_path
+
                 expected_abl_efi = os.path.join(efi_dir, "bootaa64.efi")
                 final_abl_bin = os.path.join(out_dir, "abl.bin")
-                if not os.path.exists(generated_abl_efi):
-                    logging.error("ABL EFI file not found at {generated_abl_efi}")
+
+                try:
+                    shutil.copy2(generated_abl_efi, expected_abl_efi)
+                    logging.info(f"Copied ABL EFI from {generated_abl_efi} to {expected_abl_efi}")
+                except Exception as e:
+                    logging.error(f"Failed to copy ABL EFI to {expected_abl_efi}: {e}")
                     return
-                shutil.copy2(generated_abl_efi, expected_abl_efi)
 
                 fatgen_cmdline = ['python3', 'fatgen.py', '--fat12', '--name={}'.format(final_abl_bin), '--size=3']
                 fatadd_cmdline = ['python3', 'fatadd.py', '--name={}'.format(final_abl_bin), '--from={}'.format(efi_dir), '--dir=EFI/Boot']
@@ -445,8 +467,8 @@ class BazelBuilder:
                         logging.error("Failed to add files to FAT image with fatadd.py")
                         return
                 except Exception as e:
-                    logging.error("Error creating ABL binary: {e}")
-
+                    logging.error(f"Error creating ABL binary: {e}")
+                    return
 
 def build_gvm_image(variant):
     VM_BOOTLOADER_SRC = None
