@@ -25,8 +25,8 @@
 #include "reset.h"
 #include "vdd-level.h"
 
-static DEFINE_VDD_REGULATORS(vdd_mm, VDD_HIGH_L1 + 1, 1, vdd_corner);
-static DEFINE_VDD_REGULATORS(vdd_mxc, VDD_HIGH_L1 + 1, 1, vdd_corner);
+static DEFINE_VDD_REGULATORS_EX(vdd_mm, VDD_HIGH_L3 + 1, 1, vdd_corner, VDD_HIGH_L1);
+static DEFINE_VDD_REGULATORS_EX(vdd_mxc, VDD_HIGH_L3 + 1, 1, vdd_corner, VDD_HIGH_L1);
 
 static struct clk_vdd_class *video_cc_art_regulators[] = {
 	&vdd_mm,
@@ -320,6 +320,7 @@ static const struct freq_tbl ftbl_video_cc_mvs0_clk_src[] = {
 	F(533000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	F(630000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	F(714000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
+	F(826000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	{ }
 };
 
@@ -407,6 +408,7 @@ static const struct freq_tbl ftbl_video_cc_mvs0b_clk_src[] = {
 	F(533000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
 	F(630000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
 	F(667000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
+	F(710000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
 	{ }
 };
 
@@ -451,6 +453,7 @@ static const struct freq_tbl ftbl_video_cc_mvs0c_clk_src[] = {
 	F(782000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	F(928000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	F(1060000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
+	F(1170000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	{ }
 };
 
