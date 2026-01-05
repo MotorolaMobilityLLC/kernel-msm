@@ -1237,10 +1237,9 @@ out:
 	update_instruction_data(BINDER_RESTORE_PRIORITY_HOOK);
 }
 
-static void binder_restore_priority_hook(void *data,
-				struct binder_transaction *bndrtrans, struct task_struct *task)
+static void binder_restore_priority_hook(void *data, struct binder_transaction *bndrtrans)
 {
-	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(task);
+	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(current);
 
 	if (unlikely(walt_disabled))
 		return;
