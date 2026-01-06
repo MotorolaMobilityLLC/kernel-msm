@@ -151,15 +151,36 @@ def define_single_vm_build(
         visibility = ["//visibility:private"],
     )
 
+    # Collect DTBO outputs from the dtb_build for this VM target and expose them for dist.
+    # Only do this when a valid dtb_target is provided (e.g. art-tuivm, art-oemvm).
+    # We only include DTBOs (overlays) here to avoid conflicts and large DTB sets.
+    if dtb_target:
+        dtbo_names = get_dtbo_list(dtb_target)
+        dtbo_files = ["//soc-repo:{}_dtb_build/{}".format(name, f) for f in dtbo_names]
+    else:
+        dtbo_files = []
+
+    if dtbo_files:
+        pkg_files(
+            name = name + "_dtbo_files",
+            srcs = dtbo_files,
+            strip_prefix = strip_prefix.files_only(),
+            visibility = ["//visibility:private"],
+        )
+
+    vm_srcs = [
+        ":{}_m_files".format(name),
+        ":{}_dtb_build/.config".format(name),
+        ":{}_merge_msm_uapi_headers".format(name),
+        ":signing_key",
+        ":verity_key",
+    ]
+    if dtbo_files:
+        vm_srcs.append(":" + name + "_dtbo_files")
+
     pkg_files(
         name = name + "_vm_dist_files",
-        srcs = [
-            ":{}_m_files".format(name),
-            ":{}_dtb_build/.config".format(name),
-            ":{}_merge_msm_uapi_headers".format(name),
-            ":signing_key",
-            ":verity_key",
-        ],
+        srcs = vm_srcs,
         strip_prefix = strip_prefix.files_only(),
         visibility = ["//visibility:private"],
     )
