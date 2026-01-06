@@ -565,10 +565,10 @@ static const struct geni_i3c_clk_settings geni_i3c_clk_map[] = {
 		.clk_src_freq = 48000 * HZ_PER_KHZ,
 		.clk_div = 1,
 		.i2c_t_high_cnt = 32,
-		.i2c_t_low_cnt = 38,
+		.i2c_t_low_cnt = 62,
 		.i3c_t_high_cnt = 3,
 		.i3c_t_cycle_cnt = 7,
-		.i2c_t_cycle_cnt = 62
+		.i2c_t_cycle_cnt = 125
 	},
 	{
 		.clk_freq_out = 8300 * HZ_PER_KHZ,
@@ -2779,8 +2779,8 @@ static void qcom_geni_i3c_ibi_conf(struct geni_i3c_dev *gi3c)
 {
 	gi3c->ibi.err = 0;
 	reinit_completion(&gi3c->ibi.done);
-	/* set the configuration for 100Khz OD speed */
-	writel_relaxed(0x5FD74322, gi3c->ibi.ibi_base + IBI_SCL_OD_TYPE);
+	/* set the default configuration for 400Khz OD speed */
+	writel_relaxed(0x5fd74321, gi3c->ibi.ibi_base + IBI_SCL_OD_TYPE);
 	writel_relaxed(0x57, gi3c->ibi.ibi_base + IBI_SCL_PP_TIMING_CONFIG);
 
 	geni_i3c_enable_ibi_ctrl(gi3c, true);
