@@ -48,6 +48,7 @@
 #define SE_SPI_WORD_LEN		0x268
 #define WORD_LEN_MSK		GENMASK(9, 0)
 #define MIN_WORD_LEN		4
+#define BITS_PER_BYTE_SHIFT	3
 
 #define SE_SPI_TX_TRANS_LEN	0x26c
 #define SE_SPI_RX_TRANS_LEN	0x270
@@ -148,6 +149,8 @@ struct spi_geni_master {
 	bool levm_gpi_ready;
 	u32 proto;
 	u8 dummy_len;
+	bool is_tx_rx;
+	struct spi_transfer *tx_rx_xfer;
 };
 
 static int log_level = -1; /* Default: disable geni_trace_log unless set */
@@ -726,13 +729,14 @@ static int qspi_xfer_prepare(struct spi_transfer *xfer, struct spi_controller *s
 	unsigned int buswidth = QSPI_SINGLE_LANE; /* Default to single lane */
 
 	if (xfer->tx_buf && xfer->rx_buf) {
+		/* Tx->Rx operation: rx_nbits for data phase */
 		buswidth = xfer->rx_nbits;
-		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "tx_nbits=%u rx_nbits=%u\n",
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "QSPI Tx->Rx: tx_nbits=%u rx_nbits=%u\n",
 			    xfer->tx_nbits, xfer->rx_nbits);
 	} else if (xfer->tx_buf) {
 		/* TX-only operation */
 		buswidth = xfer->tx_nbits;
-		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "tx_nbits=%u\n", xfer->tx_nbits);
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "QSPI Tx-only: tx_nbits=%u\n", xfer->tx_nbits);
 	} else {
 		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Invalid QSPI operation\n");
 		return -EINVAL;
@@ -764,13 +768,33 @@ static int qspi_xfer_prepare(struct spi_transfer *xfer, struct spi_controller *s
 	return 0;
 }
 
+/**
+ * geni_spi_calc_rx_len() - Calculate RX length in words for SPI transfer
+ * @mas: Pointer to spi_geni_master structure
+ * @len: Transfer length in bytes
+ *
+ * Return: RX length in words based on current bits per word configuration
+ */
+static u32 geni_spi_calc_rx_len(struct spi_geni_master *mas, u32 len)
+{
+	int bytes_per_word;
+
+	if (mas->cur_bits_per_word && !(mas->cur_bits_per_word % MIN_WORD_LEN))
+		return ((len << BITS_PER_BYTE_SHIFT) / mas->cur_bits_per_word);
+
+	bytes_per_word = (mas->cur_bits_per_word / BITS_PER_BYTE) + 1;
+
+	return (len / bytes_per_word);
+}
+
 static int setup_gsi_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas,
-			  struct spi_device *spi_slv, struct spi_controller *spi)
+			  struct spi_device *spi_slv, struct spi_controller *spi,
+			  struct spi_transfer *tx_rx_xfer)
 {
 	unsigned long flags = DMA_PREP_INTERRUPT | DMA_CTRL_ACK;
 	struct dma_slave_config config = {};
 	struct gpi_spi_config peripheral = {};
-	struct dma_async_tx_descriptor *tx_desc, *rx_desc;
+	struct dma_async_tx_descriptor *tx_desc, *rx_desc = NULL;
 	int ret;
 
 	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - len=%u bpw=%u speed=%u\n",
@@ -789,24 +813,26 @@ static int setup_gsi_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas
 		mas->cur_speed_hz = xfer->speed_hz;
 	}
 
-	if (xfer->tx_buf && xfer->rx_buf) {
+	if (mas->is_tx_rx && tx_rx_xfer && mas->proto == GENI_SE_QSPI) {
+		peripheral.cmd = SPI_TX_RX;
+		peripheral.rx_len = geni_spi_calc_rx_len(mas, tx_rx_xfer->len);
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Tx->Rx transfer, rx_len=%u\n",
+			    peripheral.rx_len);
+	} else if (xfer->tx_buf && xfer->rx_buf) {
 		peripheral.cmd = SPI_DUPLEX;
-		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Setting up DUPLEX transfer\n");
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Full duplex transfer\n");
 	} else if (xfer->tx_buf) {
 		peripheral.cmd = SPI_TX;
 		peripheral.rx_len = 0;
-		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Setting up TX-only transfer\n");
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "TX-only transfer\n");
 	} else if (xfer->rx_buf) {
 		peripheral.cmd = SPI_RX;
-		if (!(mas->cur_bits_per_word % MIN_WORD_LEN)) {
-			peripheral.rx_len = ((xfer->len << 3) / mas->cur_bits_per_word);
-		} else {
-			int bytes_per_word = (mas->cur_bits_per_word / BITS_PER_BYTE) + 1;
-
-			peripheral.rx_len = (xfer->len / bytes_per_word);
-		}
-		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Setting up RX-only transfer, rx_len=%u\n",
+		peripheral.rx_len = geni_spi_calc_rx_len(mas, xfer->len);
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "RX-only transfer, rx_len=%u\n",
 			    peripheral.rx_len);
+	} else {
+		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Invalid transfer: no tx_buf or rx_buf\n");
+		return -EINVAL;
 	}
 
 	peripheral.loopback_en = !!(spi_slv->mode & SPI_LOOP);
@@ -860,8 +886,17 @@ static int setup_gsi_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas
 	if (peripheral.cmd & SPI_RX) {
 		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Configuring RX DMA\n");
 		dmaengine_slave_config(mas->rx, &config);
-		rx_desc = dmaengine_prep_slave_sg(mas->rx, xfer->rx_sg.sgl, xfer->rx_sg.nents,
-						  DMA_DEV_TO_MEM, flags);
+
+		/* For Tx->Rx transfers, use the rx_xfer buffer, otherwise use current xfer */
+		if (peripheral.cmd == SPI_TX_RX && tx_rx_xfer) {
+			rx_desc = dmaengine_prep_slave_sg(mas->rx, tx_rx_xfer->rx_sg.sgl,
+							  tx_rx_xfer->rx_sg.nents, DMA_DEV_TO_MEM,
+							  flags);
+		} else {
+			rx_desc = dmaengine_prep_slave_sg(mas->rx, xfer->rx_sg.sgl,
+							  xfer->rx_sg.nents, DMA_DEV_TO_MEM, flags);
+		}
+
 		if (!rx_desc) {
 			SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Err setting up rx desc\n");
 			return -EIO;
@@ -1456,7 +1491,7 @@ static int spi_geni_transfer_one(struct spi_controller *spi,
 		if (xfer->rx_buf)
 			spi_dump_trace(mas, "SPI Rx", (char *)xfer->rx_buf, xfer->len);
 	} else {
-		ret = setup_gsi_xfer(xfer, mas, slv, spi);
+		ret = setup_gsi_xfer(xfer, mas, slv, spi, mas->tx_rx_xfer);
 	}
 
 	return ret;
@@ -1465,23 +1500,59 @@ static int spi_geni_transfer_one(struct spi_controller *spi,
 static int spi_geni_transfer_one_message(struct spi_controller *spi, struct spi_message *msg)
 {
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
-	struct spi_transfer *xfer, *next_xfer;
-	int ret = 0;
+	struct spi_transfer *xfer, *next_xfer, *tx_rx_xfer = NULL;
 	unsigned long time_left;
+	int ret = 0;
 
 	list_for_each_entry(xfer, &msg->transfers, transfer_list) {
+		mas->is_tx_rx = false;
 		mas->dummy_len = 0;
+		tx_rx_xfer = NULL;
 
 		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev,
 			    "Transfer: len=%u speed=%u bpw=%u cs_change=%d\n",
 			    xfer->len, xfer->speed_hz, xfer->bits_per_word, xfer->cs_change);
 
-		/* Check whether the next transfer specifies dummy cycles */
-		if (!list_is_last(&xfer->transfer_list, &msg->transfers)) {
-			next_xfer = list_next_entry(xfer, transfer_list);
-			if (next_xfer->dummy_data)
-				mas->dummy_len = next_xfer->len;
+		/* Detect QSPI Tx->Rx pattern */
+		if (mas->proto == GENI_SE_QSPI && mas->cur_xfer_mode == GENI_GPI_DMA) {
+			if (!list_is_last(&xfer->transfer_list, &msg->transfers)) {
+				next_xfer = list_next_entry(xfer, transfer_list);
+
+				/*
+				 * Pattern 1: Tx -> Dummy -> Rx
+				 * Combine command/address + dummy cycles + read data
+				 */
+				if (next_xfer->dummy_data) {
+					mas->dummy_len = next_xfer->len;
+					/* The transfer after dummy should be Rx transfer */
+					if (!list_is_last(&next_xfer->transfer_list,
+							  &msg->transfers)) {
+						tx_rx_xfer = list_next_entry(next_xfer,
+									     transfer_list);
+						mas->is_tx_rx = true;
+						mas->tx_rx_xfer = tx_rx_xfer;
+						/* Mark transfers as processed to skip them */
+						next_xfer->len = 0;
+						tx_rx_xfer->len = 0;
+					}
+				}
+				/*
+				 * Pattern 2: Tx -> Rx (direct)
+				 * Combine command/address directly with read data
+				 */
+				else if (xfer->tx_buf && !xfer->rx_buf &&
+					 next_xfer->rx_buf && !next_xfer->tx_buf) {
+					tx_rx_xfer = next_xfer;
+					mas->is_tx_rx = true;
+					mas->tx_rx_xfer = tx_rx_xfer;
+					next_xfer->len = 0; /* Mark as processed */
+				}
+			}
 		}
+
+		/* Skip transfers that were already processed as part of combined operation */
+		if (xfer->len == 0)
+			continue;
 
 		reinit_completion(&mas->xfer_done);
 		ret = spi_geni_transfer_one(spi, msg->spi, xfer);
