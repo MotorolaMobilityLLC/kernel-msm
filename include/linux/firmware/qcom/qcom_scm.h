@@ -229,8 +229,6 @@ extern int qcom_scm_config_set_ice_key(uint32_t index, phys_addr_t paddr,
 				       unsigned int data_unit,
 				       unsigned int ce);
 extern int qcom_scm_clear_ice_key(uint32_t index, unsigned int ce);
-extern int qcom_scm_derive_sw_secret(phys_addr_t paddr_key, size_t size_key,
-				     phys_addr_t paddr_secret, size_t size_secret);
 
 extern int qcom_scm_lmh_fetch_data(u32 node_id, u32 debug_type, uint32_t *peak,
 		uint32_t *avg);

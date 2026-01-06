@@ -2176,8 +2176,8 @@ int qcom_scm_clear_ice_key(uint32_t index,  unsigned int ce)
 }
 EXPORT_SYMBOL(qcom_scm_clear_ice_key);
 
-int qcom_scm_derive_sw_secret(phys_addr_t paddr_key, size_t size_key,
-			      phys_addr_t paddr_secret, size_t size_secret)
+int qcom_scm_derive_raw_secret(phys_addr_t paddr_key, size_t size_key,
+		phys_addr_t paddr_secret, size_t size_secret)
 {
 	struct qcom_scm_desc desc = {
 		.svc = QCOM_SCM_SVC_ES,
@@ -2193,7 +2193,7 @@ int qcom_scm_derive_sw_secret(phys_addr_t paddr_key, size_t size_key,
 					QCOM_SCM_RW, QCOM_SCM_VAL);
 	return qcom_scm_call_noretry(__scm->dev, &desc, NULL);
 }
-EXPORT_SYMBOL_GPL(qcom_scm_derive_sw_secret);
+EXPORT_SYMBOL_GPL(qcom_scm_derive_raw_secret);
 
 /**
  * qcom_scm_hdcp_available() - Check if secure environment supports HDCP.
