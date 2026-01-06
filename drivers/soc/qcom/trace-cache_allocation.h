@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #if !defined(_TRACE_CACHE_ALLOC_H) || defined(TRACE_HEADER_MULTI_READ)
@@ -58,47 +58,50 @@ TRACE_EVENT(cache_alloc_gpu_update,
 
 TRACE_EVENT(cache_alloc_config_update,
 
-	TP_PROTO(int config1, int config2),
+	TP_PROTO(int idx, int config),
 
-	TP_ARGS(config1, config2),
+	TP_ARGS(idx, config),
 
 	TP_STRUCT__entry(
-		__field(int, config1)
-		__field(int, config2)
+		__field(int, idx)
+		__field(int, config)
 	),
 
 	TP_fast_assign(
-		__entry->config1 = config1;
-		__entry->config2 = config2;
+		__entry->idx = idx;
+		__entry->config = config;
 	),
 
-	TP_printk("set config, config1=%d, config2=%d",
-		__entry->config1,
-		__entry->config2)
+	TP_printk("set config, client=%d, config=%d",
+		__entry->idx,
+		__entry->config)
 );
 
 TRACE_EVENT(cache_alloc_config_check,
 
-	TP_PROTO(int gov, int config1, int config2),
+	TP_PROTO(int gov, int config1, int config2, int config3),
 
-	TP_ARGS(gov, config1, config2),
+	TP_ARGS(gov, config1, config2, config3),
 
 	TP_STRUCT__entry(
 		__field(int, gov)
 		__field(int, config1)
 		__field(int, config2)
+		__field(int, config3)
 	),
 
 	TP_fast_assign(
 		__entry->gov = gov;
 		__entry->config1 = config1;
 		__entry->config2 = config2;
+		__entry->config3 = config3;
 	),
 
-	TP_printk("check config, gov=%d, config1=%d, config2=%d",
+	TP_printk("check config, gov=%d, config1=%d, config2=%d, config3=%d",
 		__entry->gov,
 		__entry->config1,
-		__entry->config2)
+		__entry->config2,
+		__entry->config3)
 );
 
 TRACE_EVENT(cache_alloc_timestamp,
@@ -171,6 +174,33 @@ TRACE_EVENT(cache_alloc_bw_ratio,
 		__entry->cpu_bw,
 		__entry->gpu_bw,
 		__entry->bw_ratio)
+);
+
+TRACE_EVENT(cache_alloc_cap_fe_be,
+
+	TP_PROTO(char *name, u32 cap, u64 fe, u64 be),
+
+	TP_ARGS(name, cap, fe, be),
+
+	TP_STRUCT__entry(
+		__string(name, name)
+		__field(u32, cap)
+		__field(u64, fe)
+		__field(u64, be)
+	),
+
+	TP_fast_assign(
+		__assign_str(name);
+		__entry->cap = cap;
+		__entry->fe = fe;
+		__entry->be = be;
+	),
+
+	TP_printk("client=%s, cap_kb=%u, fe_mbps=%llu, be_mbps=%llu",
+		__get_str(name),
+		__entry->cap,
+		__entry->fe,
+		__entry->be)
 );
 
 #endif /* _TRACE_CACHE_ALLOC_H */
