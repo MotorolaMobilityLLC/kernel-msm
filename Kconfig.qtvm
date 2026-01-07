@@ -3,6 +3,7 @@
 config QTVM_HIDDEN_CONFIGS
 	bool "Hidden QTVM configuration"
 	select GKI_HIDDEN_DRM_CONFIGS
+	select MMU_NOTIFIER
 	select ARCH_HAS_DMA_OPS
 	select DMADEVICES
 	select DMA_VIRTUAL_CHANNELS
