@@ -605,6 +605,7 @@ def register_modules(registry):
         deps = [
             # do not sort
             "drivers/soc/qcom/minidump",
+            "drivers/virt/gunyah/gunyah_crash_cleaner",
         ],
     )
 

@@ -16,6 +16,7 @@
 #include <linux/arm-smccc.h>
 #include <linux/delay.h>
 #include <uapi/linux/psci.h>
+#include <linux/gunyah/gunyah_crash_cleaner.h>
 
 #define SDEI_EVENT_STANDARD		0x0
 #define SDEI_EVENT_WDG_BITE		0x40000000
@@ -75,6 +76,8 @@ static int sdei_wdg_bite_cb(u32 event, struct pt_regs *regs, void *arg)
 	int cpu;
 
 	pr_crit("SDEI event 0x%x triggered on cpu %d\n", event, smp_processor_id());
+
+	gunyah_crash_cleaner_sdei();
 
 	show_regs(regs);
 

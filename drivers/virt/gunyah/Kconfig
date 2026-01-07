@@ -266,5 +266,14 @@ config GH_SSR_NOTIFICATION
 	  status notifications from remoteproc clients and Gunyah Doorbell
 	  machanism to deliver the notifications.
 	  If unsure, say n
-endif
 
+config GUNYAH_CRASH_CLEANER
+	tristate "Gunyah crash cleaner driver"
+	depends on GUNYAH
+	help
+	  Gunyah crash cleaner driver provides a framework for system crash
+	  cleanup operations in gunyah VMs. It allows other drivers and modules
+	  to register cleanup callbacks that are executed during system panic
+	  or SDEI events.
+
+endif
