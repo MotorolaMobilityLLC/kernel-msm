@@ -4,6 +4,8 @@ common --check_visibility=false
 common --no//build/kernel/kleaf:zstd_dwarf_compression
 # Unsafe headers needed by our modules
 common --//build/kernel/kleaf:allow_ddk_unsafe_headers
+# TODO: Remove this line when ACK has the symbol list we want to track
+common --//build/kernel/kleaf:user_kmi_symbol_lists=//soc-repo:android/abi_gki_aarch64_qcom
 build --flag_alias=socrepo=//build/kernel/kleaf:socrepo
 build --//build/kernel/kleaf:socrepo=true
 build --flag_alias=qtisocrepo=//build/qcom_build_extensions:qtisocrepo
