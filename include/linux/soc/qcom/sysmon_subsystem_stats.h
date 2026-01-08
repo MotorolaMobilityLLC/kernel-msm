@@ -7,6 +7,9 @@
  */
 #ifndef __QCOM_SYSMON_SUBSYSTEM_STATS_H__
 #define __QCOM_SYSMON_SUBSYSTEM_STATS_H__
+
+#include <uapi/misc/sysmon_subsystem_stats_ioctl.h>
+
 /* Maximum number of clock levels in power stats */
 #define SYSMON_POWER_STATS_MAX_CLK_LEVELS   32
 #define SYSMON_DDR_STATS_MAX_CLK_LEVELS     32
@@ -14,6 +17,9 @@
 /* Error Codes */
 /* Error code when DSP PMU Counters are unavailable/overridden */
 #define DSP_PMU_COUNTER_NA 0x1
+
+/* Initial version structure size of BW stats feature */
+#define BWMON_STATS_INITIAL_FEATURE_SIZE	40
 
 /*
  * @struct sysmon_smem_power_stats
@@ -147,6 +153,19 @@ struct sysmon_smem_ddr_stats {
 };
 
 /*
+ * @enum ioctl_command
+ * @brief Enum to hold CMD ID for IOCTL commands.
+ */
+enum ioctl_command {
+	HVX_UTILIZATION = 1,
+	HMX_UTILIZATION,
+	CDSP_UTILIZATION,
+	HLX_UTILIZATION,
+	CDSP_BW_MON_STATS,
+	IOCTL_COMMANDS_MAX,
+};
+
+/*
  * @enum dsp_id_t
  * @brief Enum to hold SMEM HOST ID for DSP subsystems.
  */
@@ -233,4 +252,16 @@ int sysmon_stats_query_hmx_utlization(u32 *hmx_util);
  *        FAILURE (Non-zero) if Query could not be processed, refer error codes.
  */
 int sysmon_stats_query_hlx_utlization(u32 *hlx_util);
+
+/**
+ * sysmon_read_bw_stats() - API to read CDSP BandWidtch statistics.
+ * It will return current BandWidth and accumulated BandWidth along
+ * with timestamp when the stats were updated in smem.
+ * It will update current BandWidth as 0 if there is no active
+ * BandWidth in last 100ms.
+ * @arg1: smem_bw_stats_ioctl pointer to BandWidth stats.
+ * @return: SUCCESS (0) if Query is successful
+ *          FAILURE (Non-zero) if Query could not be processed, refer error codes.
+ */
+int sysmon_stats_query_bw_stats(struct smem_bw_stats_ioctl *bw_stats_ioctl);
 #endif
