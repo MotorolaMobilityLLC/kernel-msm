@@ -153,6 +153,42 @@ struct sysmon_smem_ddr_stats {
 };
 
 /*
+ * @struct smem_hmx_power_stats
+ * @brief Structure type to hold HMX clk residency statistics.
+ *
+ * @clk_arr:
+ *      HMX clock frequency(KHz) array.
+ *
+ * @on_time:
+ *      HMX Power ON time(us) array corresponding to core clock array.
+ *
+ * @off_time:
+ *      HMX Power OFF time(us).
+ *
+ * @num_hmxclk_levels:
+ *      Number of levels present in HMX clock table.
+ *
+ * @current_clk:
+ *      Current HMX clock frequency(KHz).
+ *
+ * @current_hmx_state:
+ *      Current HMX State Power ON/OFF.
+ */
+struct smem_hmx_power_stats {
+	uint32_t clk_arr[SYSMON_POWER_STATS_MAX_CLK_LEVELS];
+
+	uint64_t on_time[SYSMON_POWER_STATS_MAX_CLK_LEVELS];
+
+	uint64_t off_time;
+
+	uint32_t num_hmxclk_levels;
+
+	uint32_t current_clk;
+
+	uint32_t current_hmx_state;
+};
+
+/*
  * @enum ioctl_command
  * @brief Enum to hold CMD ID for IOCTL commands.
  */
@@ -276,4 +312,16 @@ int sysmon_stats_query_hlx_utilization(u32 *hlx_util);
  *          FAILURE (Non-zero) if Query could not be processed, refer error codes.
  */
 int sysmon_stats_query_bw_stats(struct smem_bw_stats_ioctl *bw_stats_ioctl);
+
+/**
+ * sysmon_stats_query_cdsp_hmx_residency() - API to read CDSP HMX BandWidtch
+ * statistics. updates HMX power residency statistics in the given
+ * smem_hmx_power_stats structure. CDSP HMX clock frequencies are
+ * stored in power stats array in ascending order and
+ * zero value entries are invalid entries.
+ * @arg1: smem_hmx_power_stats Pointer to sysmon_hmx_stats structure.
+ * @return: SUCCESS (0) if Query is successful.
+ *         FAILURE (Non-zero) if Query could not be processed, refer error codes.
+ */
+int sysmon_stats_query_cdsp_hmx_residency(struct smem_hmx_power_stats *sysmon_hmx_stats);
 #endif
