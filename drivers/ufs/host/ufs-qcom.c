@@ -2874,6 +2874,42 @@ out:
 	}
 }
 
+static void ufs_qcom_update_tx_tfs_trailing_units(struct ufs_hba *hba)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	u32 val, ret;
+
+	if (hba->dev_info.wspecversion < 0x500 || host->hw_ver.major < 0x7)
+		return;
+
+	ret = ufshcd_dme_peer_set(hba,
+				  UIC_ARG_MIB(PA_TxTFSTrailingUnits),
+				  TFS_TRAILING_UNITS_32);
+	if (ret) {
+		dev_err(hba->dev, "Failed to set device PA_TxTFSTrailingUnits\n");
+		goto limit_HS_G5;
+	}
+
+	/* Read back for verification */
+	ret = ufshcd_dme_peer_get(hba,
+				  UIC_ARG_MIB(PA_TxTFSTrailingUnits),
+				  &val);
+	if (ret) {
+		dev_err(hba->dev, "Failed to get device PA_TxTFSTrailingUnits\n");
+		goto limit_HS_G5;
+	}
+
+	if (val != TFS_TRAILING_UNITS_32) {
+		dev_err(hba->dev, "Device PA_TxTFSTrailingUnits was not updated\n");
+		goto limit_HS_G5;
+	}
+
+	return;
+
+limit_HS_G5:
+	ufs_qcom_limit_max_gear(hba, UFS_HS_G5);
+}
+
 static int ufs_qcom_apply_dev_quirks(struct ufs_hba *hba)
 {
 	unsigned long flags;
@@ -2886,6 +2922,8 @@ static int ufs_qcom_apply_dev_quirks(struct ufs_hba *hba)
 	/* Set the clock gating delay to performance mode */
 	hba->clk_gating.delay_ms = UFS_QCOM_CLK_GATING_DELAY_MS_PERF;
 	spin_unlock_irqrestore(hba->host->host_lock, flags);
+
+	ufs_qcom_update_tx_tfs_trailing_units(hba);
 
 	ufs_qcom_fixup_tx_adapt_l0l1l2l3(hba);
 
