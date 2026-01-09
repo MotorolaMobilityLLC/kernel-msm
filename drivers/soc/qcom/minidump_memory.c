@@ -420,18 +420,17 @@ static bool found_stack(depot_stack_handle_t handle,
 }
 
 static bool check_unaccounted(char *buf, ssize_t count,
-		struct page *page, depot_stack_handle_t handle)
+		struct folio *folio, depot_stack_handle_t handle)
 {
 	int i, ret = 0;
 	unsigned long *entries, flags;
 	unsigned int nr_entries;
 	struct accounted_call_site *call_site;
 
-	if ((page->flags &
-		((1UL << PG_lru) | (1UL << PG_swapbacked))))
+	if (folio_test_lru(folio) || folio_test_swapbacked(folio))
 		return false;
 
-	if (PageSlab(page))
+	if (folio_test_slab(folio))
 		return false;
 
 	nr_entries = stack_depot_fetch(handle, &entries);
@@ -462,6 +461,7 @@ static ssize_t dump_page_owner_md(char *buf, size_t count,
 	int i, bit, ret = 0;
 	unsigned long *entries;
 	unsigned int nr_entries;
+	struct folio *folio = page_folio(page);
 
 	if (page_owner_filter == 0xF)
 		goto dump;
@@ -470,20 +470,19 @@ static ssize_t dump_page_owner_md(char *buf, size_t count,
 		if (page_owner_filter & bit) {
 			switch (bit) {
 			case 0x1:
-				if (check_unaccounted(buf, count, page, handle))
+				if (check_unaccounted(buf, count, folio, handle))
 					goto dump;
 				break;
 			case 0x2:
-				if (PageSlab(page))
+				if (folio_test_slab(folio))
 					goto dump;
 				break;
 			case 0x4:
-				if (page->flags & (1UL << PG_swapbacked))
+				if (folio_test_swapbacked(folio))
 					goto dump;
 				break;
 			case 0x8:
-				if ((page->flags & (1UL << PG_lru)) &&
-					~(page->flags & (1UL << PG_swapbacked)))
+				if (folio_test_lru(folio) && !folio_test_swapbacked(folio))
 					goto dump;
 				break;
 			default:
