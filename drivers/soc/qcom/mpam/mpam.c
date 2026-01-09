@@ -11,6 +11,7 @@
 #include <linux/qcom_scmi_vendor.h>
 #include <linux/scmi_protocol.h>
 #include <soc/qcom/mpam.h>
+#include <soc/qcom/mpam_notifier.h>
 
 #define MPAM_ALGO_STR	0x4D50414D4558544E  /* "MPAMEXTN" */
 
@@ -186,6 +187,8 @@ static int __init qcom_mpam_init(void)
 		pr_err("Failed to register qcom_mpam platform driver %d\n", rc);
 		return rc;
 	}
+
+	qcom_mpam_notifier_init();
 
 	return qcom_mpam_rpmsg_init();
 }

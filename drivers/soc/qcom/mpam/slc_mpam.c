@@ -12,6 +12,7 @@
 #include <soc/qcom/mpam.h>
 #include <soc/qcom/mpam_msc.h>
 #include <soc/qcom/mpam_slc.h>
+#include <soc/qcom/mpam_notifier.h>
 
 #define NO_PARTID		(-1)
 #define MAX_RETRY_CNT		500
@@ -103,11 +104,19 @@ static ssize_t slc_mpam_schemata_store(struct config_item *item,
 			gear_config.gear_val = input;
 	}
 
+	ret = qcom_mpam_notifier_call_chain(query.client_id, MPAM_PRE_NOTIFIER, NULL);
+	if (ret)
+		pr_err("Failed to call pre-notifier ret %d\n", ret);
+
 	ret = msc_system_set_partition(SLC, &query, &gear_config);
 	if (ret) {
 		pr_err("set slc cache partition failed, ret=%d\n", ret);
 		return -EBUSY;
 	}
+
+	ret = qcom_mpam_notifier_call_chain(query.client_id, MPAM_POST_NOTIFIER, NULL);
+	if (ret)
+		pr_err("Failed to call post-notifier ret %d\n", ret);
 
 	return count;
 }
