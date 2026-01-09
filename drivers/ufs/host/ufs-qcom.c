@@ -6113,6 +6113,91 @@ static ssize_t eom_vstep_store(struct device *dev,
 
 static DEVICE_ATTR_RW(eom_vstep);
 
+static ssize_t err_hist_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct ufs_hba *hba = dev_get_drvdata(dev);
+	int i, j, len = 0;
+	const struct ufs_event_hist *e;
+	unsigned long flags;
+	const char *evt_name;
+
+	for (i = 0; i < UFS_EVT_CNT; i++) {
+		switch (i) {
+		case UFS_EVT_PA_ERR:
+			evt_name = "pa_err";
+			break;
+		case UFS_EVT_DL_ERR:
+			evt_name = "dl_err";
+			break;
+		case UFS_EVT_NL_ERR:
+			evt_name = "nl_err";
+			break;
+		case UFS_EVT_TL_ERR:
+			evt_name = "tl_err";
+			break;
+		case UFS_EVT_DME_ERR:
+			evt_name = "dme_err";
+			break;
+		case UFS_EVT_AUTO_HIBERN8_ERR:
+			evt_name = "auto_hibern8_err";
+			break;
+		case UFS_EVT_FATAL_ERR:
+			evt_name = "fatal_err";
+			break;
+		case UFS_EVT_LINK_STARTUP_FAIL:
+			evt_name = "link_startup_fail";
+			break;
+		case UFS_EVT_RESUME_ERR:
+			evt_name = "resume_fail";
+			break;
+		case UFS_EVT_SUSPEND_ERR:
+			evt_name = "suspend_fail";
+			break;
+		case UFS_EVT_WL_SUSP_ERR:
+			evt_name = "wlun suspend_fail";
+			break;
+		case UFS_EVT_WL_RES_ERR:
+			evt_name = "wlun resume_fail";
+			break;
+		case UFS_EVT_DEV_RESET:
+			evt_name = "dev_reset";
+			break;
+		case UFS_EVT_HOST_RESET:
+			evt_name = "host_reset";
+			break;
+		case UFS_EVT_ABORT:
+			evt_name = "task_abort";
+			break;
+		default:
+			evt_name = "unknown_error";
+			break;
+		}
+
+		e = &hba->ufs_stats.event[i];
+
+		len += scnprintf(buf + len, PAGE_SIZE - len,
+				"%s: total cnt=%llu\n", evt_name, e->cnt);
+
+		spin_lock_irqsave(hba->host->host_lock, flags);
+		for (j = 0; j < UFS_EVENT_HIST_LENGTH; j++) {
+			int p = (j + e->pos) % UFS_EVENT_HIST_LENGTH;
+
+			if (e->tstamp[p] == 0)
+				continue;
+
+			len += scnprintf(buf + len, PAGE_SIZE - len,
+					"  %s[%d] = 0x%x at %lld us\n", evt_name, p,
+					e->val[p], ktime_to_us(e->tstamp[p]));
+		}
+		spin_unlock_irqrestore(hba->host->host_lock, flags);
+	}
+
+	return len;
+}
+
+static DEVICE_ATTR_RO(err_hist);
+
 static struct attribute *ufs_qcom_sysfs_attrs[] = {
 	&dev_attr_err_state.attr,
 	&dev_attr_power_mode.attr,
@@ -6131,6 +6216,7 @@ static struct attribute *ufs_qcom_sysfs_attrs[] = {
 	&dev_attr_ufs_pm_mode.attr,
 	&dev_attr_eom_pam4_eye_sel.attr,
 	&dev_attr_eom_vstep.attr,
+	&dev_attr_err_hist.attr,
 	NULL
 };
 
