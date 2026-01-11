@@ -1367,6 +1367,8 @@ static int geni_serial_set_level(struct uart_port *uport, unsigned long baud)
 	 * |      3000000        |      3000000       |
 	 * |      3200000        |      3200000       |
 	 * |      4000000        |      4000000       |
+	 * |      8000000        |      8000000       |
+	 * |      10000000       |     10000000       |
 	 * +---------------------+--------------------+
 	 */
 
@@ -1389,7 +1391,7 @@ static void qcom_geni_serial_set_termios(struct uart_port *uport,
 	int ret = 0;
 
 	/* baud rate */
-	baud = uart_get_baud_rate(uport, termios, old, 300, 8000000);
+	baud = uart_get_baud_rate(uport, termios, old, 300, 10000000);
 
 	ret = port->dev_data->geni_serial_set_rate(uport, baud);
 	if (ret) {
