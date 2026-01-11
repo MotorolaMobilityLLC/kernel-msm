@@ -2028,6 +2028,10 @@ static const struct of_device_id qcom_geni_serial_match_table[] = {
 		.data = &sa8255p_qcom_geni_console_data,
 	},
 	{
+		.compatible = "qcom,geni-uart-hs",
+		.data = &qcom_geni_uart_data,
+	},
+	{
 		.compatible = "qcom,sa8255p-geni-uart",
 		.data = &sa8255p_qcom_geni_uart_data,
 	},
