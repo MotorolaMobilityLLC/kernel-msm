@@ -227,6 +227,7 @@ extern int walt_partial_resume_cpus(struct cpumask *cpus, enum pause_client clie
 extern int sched_set_boost(int type);
 extern bool should_boost_bus_dcvs(void);
 extern cpumask_t walt_get_halted_cpus(void);
+extern void cpufreq_walt_gfr_boost(unsigned int cpufreq, unsigned int gfr_cluster_id);
 #else
 static inline void sched_walt_oscillate(unsigned int busy_cpu) { }
 static inline int sched_lpm_disallowed_time(int cpu, u64 *timeout)
@@ -322,6 +323,10 @@ static inline cpumask_t walt_get_enforce_high_irq_cpus(void)
 {
 	cpumask_t t = { CPU_BITS_NONE };
 	return t;
+}
+
+static inline void cpufreq_walt_gfr_boost(unsigned int cpufreq, unsigned int gfr_cluster_id)
+{
 }
 #endif
 
