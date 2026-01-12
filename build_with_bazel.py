@@ -579,7 +579,9 @@ def main():
             builder.run_menuconfig()
         else:
             builder.build()
-            builder.build_gbl()
+            if args.build_gbl:
+                builder.build_gbl()
+
     except KeyboardInterrupt:
         logging.info("Received keyboard interrupt... exiting")
         del builder
