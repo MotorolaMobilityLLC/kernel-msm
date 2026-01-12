@@ -1,3 +1,4 @@
+load("//build:msm_kernel_extensions.bzl", "define_bootsys_image")
 load("//build/kernel/kleaf:kernel.bzl", "kernel_module_group")
 load(":configs/art_consolidate.bzl", "art_consolidate_config")
 load(":configs/art_perf.bzl", "art_perf_config")
@@ -5,7 +6,7 @@ load(":configs/art_tuivm.bzl", "art_tuivm_config")
 load(":configs/art_tuivm_debug.bzl", "art_tuivm_debug_config")
 load(":kleaf-scripts/android_16k_build.bzl", "define_16k_abl_alias", "define_16k_alias", "define_typical_16k_android_build")
 load(":kleaf-scripts/android_build.bzl", "define_typical_abl", "define_typical_android_build")
-load(":kleaf-scripts/image_opts.bzl", "boot_image_opts")
+load(":kleaf-scripts/image_opts.bzl", "boot_image_opts", "vm_image_opts")
 load(":kleaf-scripts/vm_build.bzl", "define_typical_vm_build")
 load(":target_variants.bzl", "la_variants")
 
@@ -85,6 +86,11 @@ def define_art_tuivm():
         dtb_target = "art-tuivm",
     )
 
+    # Additionally generate tuivm-only vm-bootsys.img and install into dist
+    _vm_opts = vm_image_opts()
+    for _v in ["debug-defconfig", "defconfig"]:
+        define_bootsys_image("art-tuivm", _v, _vm_opts.vm_size_ext4, "tuivm")
+
 def define_art_oemvm():
     define_typical_vm_build(
         name = "art-oemvm",
@@ -92,3 +98,8 @@ def define_art_oemvm():
         debug_config = art_tuivm_debug_config,
         dtb_target = "art-oemvm",
     )
+
+    # Additionally generate oemvm-only vm-bootsys.img and install into dist
+    _vm_opts = vm_image_opts()
+    for _v in ["debug-defconfig", "defconfig"]:
+        define_bootsys_image("art-oemvm", _v, _vm_opts.vm_size_ext4, "oemvm")

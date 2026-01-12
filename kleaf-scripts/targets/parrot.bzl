@@ -1,10 +1,11 @@
+load("//build:msm_kernel_extensions.bzl", "define_bootsys_image")
 load("//build/kernel/kleaf:kernel.bzl", "kernel_module_group")
 load(":configs/parrot_consolidate.bzl", "parrot_consolidate_config")
 load(":configs/parrot_perf.bzl", "parrot_perf_config")
 load(":configs/parrot_tuivm.bzl", "parrot_tuivm_config")
 load(":configs/parrot_tuivm_debug.bzl", "parrot_tuivm_debug_config")
 load(":kleaf-scripts/android_build.bzl", "define_typical_abl", "define_typical_android_build")
-load(":kleaf-scripts/image_opts.bzl", "boot_image_opts")
+load(":kleaf-scripts/image_opts.bzl", "boot_image_opts", "vm_image_opts")
 load(":kleaf-scripts/vm_build.bzl", "define_typical_vm_build")
 load(":target_variants.bzl", "la_variants")
 
@@ -78,3 +79,8 @@ def define_parrot_tuivm():
             "config_path": "configs/parrot_tuivm.bzl",
         },
     )
+
+    # Additionally generate tuivm-only vm-bootsys.img and install into dist
+    _vm_opts = vm_image_opts()
+    for _v in ["debug-defconfig", "defconfig"]:
+        define_bootsys_image("parrot-tuivm", _v, _vm_opts.vm_size_ext4, "tuivm")
