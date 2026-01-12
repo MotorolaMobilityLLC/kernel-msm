@@ -17,11 +17,13 @@
 #include "trace.h"
 
 static DEFINE_PER_CPU(u64, nr_prod_sum);
+static DEFINE_PER_CPU(u64, cpu_util_prod_scale);
 static DEFINE_PER_CPU(u64, last_time);
 static DEFINE_PER_CPU(int, last_time_cpu);
 static DEFINE_PER_CPU(u64, nr_big_prod_sum);
 static DEFINE_PER_CPU(u64, nr_giant_prod_sum);
 static DEFINE_PER_CPU(u64, nr);
+static DEFINE_PER_CPU(u64, cpu_util_scale);
 static DEFINE_PER_CPU(u64, nr_max);
 
 static DEFINE_PER_CPU(spinlock_t, nr_lock) = __SPIN_LOCK_UNLOCKED(nr_lock);
@@ -82,7 +84,7 @@ struct sched_avg_stats *sched_get_nr_running_avg(void)
 	int cpu;
 	u64 curr_time = sched_clock();
 	u64 period = curr_time - last_get_time;
-	u64 tmp_nr, tmp_misfit, tmp_giant;
+	u64 tmp_nr, tmp_cpu_util_scale, tmp_misfit, tmp_giant;
 	bool any_hyst_time = false;
 	struct walt_sched_cluster *cluster;
 	bool trailblazer_boost_cpu = false;
@@ -118,6 +120,10 @@ struct sched_avg_stats *sched_get_nr_running_avg(void)
 		tmp_nr += per_cpu(nr, cpu) * diff;
 		tmp_nr = div64_u64((tmp_nr * 100), period);
 
+		tmp_cpu_util_scale = per_cpu(cpu_util_prod_scale, cpu);
+		tmp_cpu_util_scale += per_cpu(cpu_util_scale, cpu) * diff;
+		tmp_cpu_util_scale = div64_u64((tmp_cpu_util_scale * 100), period);
+
 		tmp_misfit = per_cpu(nr_big_prod_sum, cpu);
 		tmp_misfit += walt_big_tasks(cpu) * diff;
 		tmp_misfit = div64_u64((tmp_misfit * 100), period);
@@ -132,6 +138,8 @@ struct sched_avg_stats *sched_get_nr_running_avg(void)
 		 */
 		stats[cpu].nr = (int)div64_u64((tmp_nr + NR_THRESHOLD_PCT),
 								100);
+		stats[cpu].cpu_util_scale = (int)div64_u64((tmp_cpu_util_scale +
+						NR_THRESHOLD_PCT), 100);
 		stats[cpu].nr_misfit = (int)div64_u64((tmp_misfit +
 						NR_THRESHOLD_PCT), 100);
 		stats[cpu].nr_giant = (int)div64_u64((tmp_giant +
@@ -148,6 +156,7 @@ struct sched_avg_stats *sched_get_nr_running_avg(void)
 		per_cpu(last_time, cpu) = curr_time;
 		per_cpu(last_time_cpu, cpu) = raw_smp_processor_id();
 		per_cpu(nr_prod_sum, cpu) = 0;
+		per_cpu(cpu_util_prod_scale, cpu) = 0;
 		per_cpu(nr_big_prod_sum, cpu) = 0;
 		per_cpu(nr_giant_prod_sum, cpu) = 0;
 		per_cpu(nr_max, cpu) = per_cpu(nr, cpu);
@@ -335,12 +344,15 @@ void sched_update_nr_prod(int cpu, int enq)
 	u64 diff;
 	u64 curr_time;
 	unsigned long flags, nr_running;
+	u64 util_scale = 0;
+	u64 util;
 
 	if (walt_quiet_state)
 		return;
 
 	spin_lock_irqsave(&per_cpu(nr_lock, cpu), flags);
 	nr_running = per_cpu(nr, cpu);
+	util_scale = per_cpu(cpu_util_scale, cpu);
 	curr_time = sched_clock();
 	diff = curr_time - per_cpu(last_time, cpu);
 	if ((s64)diff < 0) {
@@ -353,6 +365,9 @@ void sched_update_nr_prod(int cpu, int enq)
 	per_cpu(last_time_cpu, cpu) = raw_smp_processor_id();
 	per_cpu(nr, cpu) = cpu_rq(cpu)->nr_running + enq;
 
+	util = cpu_util(cpu);
+	per_cpu(cpu_util_scale, cpu) = div64_ul(util * 100, capacity_orig_of(cpu));
+
 	if (per_cpu(nr, cpu) > per_cpu(nr_max, cpu))
 		per_cpu(nr_max, cpu) = per_cpu(nr, cpu);
 
@@ -361,6 +376,7 @@ void sched_update_nr_prod(int cpu, int enq)
 		update_busy_hyst_end_time(cpu, enq, nr_running, curr_time);
 
 	per_cpu(nr_prod_sum, cpu) += nr_running * diff;
+	per_cpu(cpu_util_prod_scale, cpu) += util_scale * diff;
 	per_cpu(nr_big_prod_sum, cpu) += walt_big_tasks(cpu) * diff;
 	per_cpu(nr_giant_prod_sum, cpu) += (u64) walt_giant_tasks(cpu) * diff;
 	spin_unlock_irqrestore(&per_cpu(nr_lock, cpu), flags);

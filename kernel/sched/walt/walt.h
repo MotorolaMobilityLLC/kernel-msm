@@ -685,6 +685,7 @@ struct sched_avg_stats {
 	int nr_max;
 	int nr_scaled;
 	int nr_giant;
+	u64 cpu_util_scale;
 };
 
 struct waltgov_callback {

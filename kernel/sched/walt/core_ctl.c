@@ -56,6 +56,7 @@ struct cluster_data {
 	cpumask_t		assist_cpu_mask;
 	cpumask_t		assist_cpu_misfit_mask;
 	unsigned int		assist_cpu_min_misfit;
+	unsigned int		max_util_scale;
 };
 
 struct cpu_data {
@@ -992,6 +993,23 @@ static int compute_cluster_nr_busy(int index)
 	return nr_busy;
 }
 
+static unsigned int find_cluster_max_util_scale(int index)
+{
+	struct cluster_data *cluster = &cluster_state[index];
+	int cpu;
+	unsigned int max_cpu_util = 0;
+
+	for_each_cpu(cpu, &cluster->cpu_mask) {
+		if (cpu_partial_halted(cpu))
+			continue;
+
+		if (nr_stats[cpu].cpu_util_scale > max_cpu_util)
+			max_cpu_util = nr_stats[cpu].cpu_util_scale;
+	}
+
+	return max_cpu_util;
+}
+
 static void update_running_avg(u64 window_start, u32 wakeup_ctr_sum)
 {
 	struct cluster_data *cluster;
@@ -1021,6 +1039,8 @@ static void update_running_avg(u64 window_start, u32 wakeup_ctr_sum)
 
 		cluster->nrrun = nr_need + target_nr_misfit_need;
 		cluster->max_nr = compute_cluster_max_nr(index);
+
+		cluster->max_util_scale = find_cluster_max_util_scale(index);
 
 		nr_assist_need = compute_cluster_nr_run_assist(index);
 		nr_misfit_assist_need = compute_cluster_nr_misfit_assist(index);
@@ -1073,9 +1093,14 @@ static void update_running_avg(u64 window_start, u32 wakeup_ctr_sum)
 static unsigned int apply_task_need(const struct cluster_data *cluster)
 {
 	int new_need;
+	bool util_is_high = false;
+	unsigned long util_scaled_thres = capacity_orig_of(cluster->first_cpu) >> 3;
+
+	if (cluster->max_util_scale >= util_scaled_thres)
+		util_is_high = true;
 
 	/* resume all cores if there are enough tasks */
-	if (cluster->nrrun >= cluster->task_thres)
+	if ((cluster->nrrun >= cluster->task_thres) && util_is_high)
 		return cluster->num_cpus;
 
 	new_need = cluster->nr_busy;
@@ -1103,7 +1128,7 @@ static unsigned int apply_task_need(const struct cluster_data *cluster)
 	 * and impose the strict nr condition. Because all tasks can
 	 * spill onto little if big cluster is crowded.
 	 */
-	if (new_need < cluster->strict_nrrun)
+	if ((new_need < cluster->strict_nrrun) && util_is_high)
 		new_need = cluster->strict_nrrun;
 
 	return new_need;
