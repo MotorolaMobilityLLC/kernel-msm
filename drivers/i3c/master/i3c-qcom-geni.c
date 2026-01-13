@@ -1799,6 +1799,7 @@ static void geni_i3c_perform_daa(struct geni_i3c_dev *gi3c)
 			addr = I3C_START_ADDR;
 
 		addr = i3c_master_get_free_addr(m, addr);
+		addr = 0xa;
 		ret = addr;
 		if (ret < 0) {
 			dev_err(gi3c->se.dev,
@@ -2276,6 +2277,13 @@ static int geni_i3c_master_send_ccc_cmd(struct i3c_master_controller *m, struct 
 	ret = i3c_geni_runtime_get_mutex_lock(gi3c);
 	if (ret)
 		return ret;
+
+	geni_write_reg(0x7f, gi3c->se.base, GENI_OUTPUT_CTRL);
+	geni_read_reg(gi3c->se.base, GENI_OUTPUT_CTRL);
+	/* make sure write value reflected properly */
+	mb();
+	/* Added 10 us delay to settle the write of the register as per h/w spec */
+	udelay(10);
 
 	/* store i3c_ccc_cmd * to process further as ccc_cmd */
 	ops_xfers.ccc_cmds = cmd;
@@ -3185,6 +3193,13 @@ static int geni_i3c_runtime_resume(struct device *dev)
 	ret = geni_se_resources_on(&gi3c->se);
 	if (ret)
 		goto out;
+
+	geni_write_reg(0x7f, gi3c->se.base, GENI_OUTPUT_CTRL);
+	geni_read_reg(gi3c->se.base, GENI_OUTPUT_CTRL);
+	/* make sure write value reflected properly */
+	mb();
+	/* Added 10 us delay to settle the write of the register as per h/w spec */
+	udelay(10);
 
 	if (gi3c->gpi_mode) {
 		ret = geni_i3c_gpi_pause_resume(gi3c, false);
