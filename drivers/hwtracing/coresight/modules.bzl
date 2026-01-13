@@ -383,6 +383,7 @@ def register_modules(registry):
             # do not sort
             "drivers/hwtracing/coresight/coresight-common.h",
             "drivers/hwtracing/coresight/coresight-priv.h",
+            "drivers/hwtracing/coresight/coresight-qmi.h",
             "drivers/hwtracing/coresight/coresight-trace-id.h",
             "drivers/hwtracing/coresight/coresight-trace-noc.h",
             "drivers/hwtracing/coresight/coresight-uetm.c",
@@ -391,6 +392,7 @@ def register_modules(registry):
             # do not sort
             "drivers/hwtracing/coresight/coresight",
             "drivers/hwtracing/coresight/coresight-csr",
+            "drivers/hwtracing/coresight/coresight-qmi",
             "drivers/soc/qcom/dcvs/qcom_scmi_client",
         ],
     )

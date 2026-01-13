@@ -21,6 +21,7 @@
 #include "coresight-common.h"
 #include "coresight-trace-noc.h"
 #include "coresight-trace-id.h"
+#include "coresight-qmi.h"
 
 #define PARAM_GET_PLATFORM_CONFIG 0x1
 #define PARAM_GET_UETM_CONFIG 0x2
@@ -113,7 +114,7 @@ struct uetm_reg_config {
 };
 
 struct uetm_instance {
-	uint32_t                traceid;
+	u8                traceid;
 	uint32_t                uetm_id;
 	struct coresight_device *csdev;
 	struct uetm_reg_config  config;
@@ -133,6 +134,7 @@ struct uetm_drvdata {
 	uint16_t                major_ver;
 	uint16_t                minor_ver;
 	struct uetm_instance    **uetm_instances;
+	bool                    qdcp_support;
 };
 
 static const char * const str_uetm_type[] = {
@@ -704,7 +706,19 @@ static int uetm_enable(struct coresight_device *csdev,
 	uetm_store_config(drvdata, instance);
 	spin_unlock(&drvdata->spinlock);
 
-	coresight_csr_set_etr_atid(csdev, instance->traceid, true, NULL);
+	if (drvdata->qdcp_support) {
+		ret = coresight_qmi_qdcp_set_atid(CORESIGHT_QDCP_TRACE_SOURCE_OCLA_V01,
+			0, &instance->traceid, 1);
+
+		if (ret)
+			return ret;
+
+		ret = coresight_qmi_trace_path_set(CORESIGHT_QDCP_TRACE_SOURCE_OCLA_V01,
+					0, CORESIGHT_QDCP_STATE_ENABLED_V01);
+		if (ret)
+			return ret;
+	} else
+		coresight_csr_set_etr_atid(csdev, instance->traceid, true, NULL);
 
 	ret = uetm_scmi_set_uetm_config(instance->uetm_id);
 
@@ -719,7 +733,8 @@ static int uetm_enable(struct coresight_device *csdev,
 
 release_atid:
 	coresight_trace_id_put_system_id(instance->traceid);
-	coresight_csr_set_etr_atid(csdev, instance->traceid, false, NULL);
+	if (!drvdata->qdcp_support)
+		coresight_csr_set_etr_atid(csdev, instance->traceid, false, NULL);
 	coresight_set_mode(csdev, CS_MODE_DISABLED);
 	return ret;
 };
@@ -728,12 +743,21 @@ static void uetm_disable(struct coresight_device *csdev,
 			 struct perf_event *event)
 {
 	struct uetm_instance *instance = to_uetm_instance(&csdev->dev);
+	struct uetm_drvdata *drvdata = to_uetm_drvdata(&csdev->dev);
 
 	if (coresight_get_mode(csdev) == CS_MODE_SYSFS) {
 		uetm_scmi_stop_uetm_trace(instance->uetm_id);
 		coresight_trace_id_put_system_id(instance->traceid);
-		coresight_csr_set_etr_atid(csdev, instance->traceid, false, NULL);
+		if (drvdata->qdcp_support) {
+			coresight_qmi_qdcp_set_atid(CORESIGHT_QDCP_TRACE_SOURCE_OCLA_V01,
+				0, &instance->traceid, 0);
+
+			coresight_qmi_trace_path_set(CORESIGHT_QDCP_TRACE_SOURCE_OCLA_V01,
+						0, CORESIGHT_QDCP_STATE_DISABLED_V01);
+		} else
+			coresight_csr_set_etr_atid(csdev, instance->traceid, false, NULL);
 		coresight_set_mode(csdev, CS_MODE_DISABLED);
+
 		instance->traceid = 0;
 	}
 };
@@ -889,6 +913,7 @@ static int uetm_add_coresight_dev_v2(struct device *dev, struct uetm_drvdata *dr
 static int uetm_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
+	struct device_node *node = dev->of_node;
 	struct uetm_drvdata *drvdata;
 
 	drvdata = devm_kzalloc(dev, sizeof(*drvdata), GFP_KERNEL);
@@ -899,6 +924,9 @@ static int uetm_probe(struct platform_device *pdev)
 	spin_lock_init(&drvdata->spinlock);
 
 	uetm_scmi_get_uetm_version(drvdata);
+
+	if (of_device_is_compatible(node, "qcom,coresight-uetm-qdcp"))
+		drvdata->qdcp_support = true;
 
 	if (drvdata->major_ver < 3)
 		return uetm_add_coresight_dev(dev, drvdata);
@@ -918,6 +946,7 @@ static void uetm_remove(struct platform_device *pdev)
 
 static const struct of_device_id uetm_match[] = {
 	{.compatible = "qcom,coresight-uetm"},
+	{.compatible = "qcom,coresight-uetm-qdcp"},
 	{}
 };
 

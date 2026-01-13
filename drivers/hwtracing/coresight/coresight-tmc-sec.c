@@ -71,7 +71,7 @@ struct secure_etr_drvdata {
 	struct mutex	mem_lock;
 	spinlock_t	spinlock;
 	bool	reading;
-
+	bool	qdcp_support;
 	struct secure_etr_buf	*etr_buf;
 
 	struct coresight_csr	*csr;
@@ -464,6 +464,12 @@ static int enable_secure_etr_sink(struct coresight_device *csdev,
 	if (ret)
 		goto err;
 
+	ret = coresight_qmi_trace_etr_assign(CORESIGHT_QDCP_TRACE_SOURCE_ETM_V01,
+			drvdata->inst_id, real_sink->tmc_id,
+			CORESIGHT_QDCP_STATE_ENABLED_V01);
+	if (ret)
+		goto err;
+
 	dev_info(drvdata->dev, "modem etr enable\n");
 	coresight_set_mode(csdev, CS_MODE_SYSFS);
 	/*
@@ -500,6 +506,13 @@ static int disable_secure_etr_sink(struct coresight_device *csdev)
 		ret = -EBUSY;
 		goto unlock_out;
 	}
+
+	ret = coresight_qmi_trace_etr_assign(CORESIGHT_QDCP_TRACE_SOURCE_ETM_V01,
+			drvdata->inst_id, drvdata->real_sink->tmc_id,
+			CORESIGHT_QDCP_STATE_DISABLED_V01);
+	if (ret)
+		goto unlock_out;
+
 	/*
 	 * reclaim ownership of ETR.
 	 * assign the reserved memory region to apss.
@@ -561,6 +574,7 @@ static int secure_etr_probe(struct platform_device *pdev)
 {
 	int ret;
 	struct device *dev = &pdev->dev;
+	struct device_node *node = dev->of_node;
 	struct coresight_platform_data *pdata;
 	struct secure_etr_drvdata *drvdata;
 	struct coresight_desc desc = { 0 };
@@ -604,18 +618,23 @@ static int secure_etr_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	ret = of_get_coresight_csr_name(dev->of_node, &drvdata->csr_name);
-	if (ret)
-		dev_err(dev, "No csr data\n");
-	else {
-		drvdata->csr = coresight_csr_get(drvdata->csr_name);
-		if (IS_ERR(drvdata->csr)) {
-			dev_err(dev, "failed to get csr, defer probe\n");
-			return -EPROBE_DEFER;
+	if (of_device_is_compatible(node, "qcom,coresight-secure-etr-qdcp"))
+		drvdata->qdcp_support = true;
+
+	if (!drvdata->qdcp_support) {
+		ret = of_get_coresight_csr_name(dev->of_node, &drvdata->csr_name);
+		if (ret)
+			dev_err(dev, "No csr data\n");
+		else {
+			drvdata->csr = coresight_csr_get(drvdata->csr_name);
+			if (IS_ERR(drvdata->csr)) {
+				dev_err(dev, "failed to get csr, defer probe\n");
+				return -EPROBE_DEFER;
+			}
 		}
+		of_property_read_u32(dev->of_node, "csr-atid-offset",
+				&drvdata->atid_offset);
 	}
-	of_property_read_u32(dev->of_node, "csr-atid-offset",
-			&drvdata->atid_offset);
 
 	ret = secure_etr_map_memory(drvdata);
 	if (ret)
@@ -660,6 +679,7 @@ static void secure_etr_remove(struct platform_device *pdev)
 
 static const struct of_device_id secure_etr_match[] = {
 	{.compatible = "qcom,coresight-secure-etr"},
+	{.compatible = "qcom,coresight-secure-etr-qdcp"},
 	{}
 };
 

@@ -2642,6 +2642,70 @@ static struct qmi_elem_info coresight_qdcp_tgu_set_timer_resp_msg_v01_ei[] = {
 	},
 };
 
+static struct qmi_elem_info coresight_qdcp_trace_etr_assign_req_msg_v01_ei[] = {
+	{
+		.data_type = QMI_STRUCT,
+		.elem_len  = 1,
+		.elem_size = sizeof(struct coresight_qdcp_trace_source_type_v01),
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0x01,
+		.offset    = offsetof(struct coresight_qdcp_trace_etr_assign_req_msg_v01,
+				      trace_source),
+		.ei_array  = coresight_qdcp_trace_source_type_v01_ei,
+	},
+	{
+		.data_type = QMI_UNSIGNED_8_BYTE,
+		.elem_len  = 1,
+		.elem_size = sizeof(u64),
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0x02,
+		.offset    = offsetof(struct coresight_qdcp_trace_etr_assign_req_msg_v01,
+				      tmc_id),
+		.ei_array  = NULL,
+	},
+	{
+		.data_type = QMI_SIGNED_4_BYTE_ENUM,
+		.elem_len  = 1,
+		.elem_size = sizeof(enum coresight_qdcp_state_enum_type_v01),
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0x03,
+		.offset    = offsetof(struct coresight_qdcp_trace_etr_assign_req_msg_v01,
+				      state),
+		.ei_array  = NULL,
+	},
+	{
+		.data_type = QMI_EOTI,
+		.elem_len  = 0,
+		.elem_size = 0,
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0,
+		.offset    = 0,
+		.ei_array  = NULL,
+	},
+};
+
+static struct qmi_elem_info coresight_qdcp_trace_etr_assign_resp_msg_v01_ei[] = {
+	{
+		.data_type = QMI_STRUCT,
+		.elem_len  = 1,
+		.elem_size = sizeof(struct qmi_response_type_v01),
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0x02,
+		.offset = offsetof(struct coresight_qdcp_trace_etr_assign_resp_msg_v01,
+				      resp),
+		.ei_array  = qmi_response_type_v01_ei,
+	},
+	{
+		.data_type = QMI_EOTI,
+		.elem_len  = 0,
+		.elem_size = 0,
+		.array_type  = NO_ARRAY,
+		.tlv_type  = 0,
+		.offset = 0,
+		.ei_array  = NULL,
+	},
+};
+
 static int service_coresight_qmi_new_server(struct qmi_handle *qmi,
 		struct qmi_service *svc)
 {
@@ -4334,6 +4398,39 @@ int coresight_qmi_tgu_set_timer(u64 tgu_id, u8 step, u32 value)
 	return 0;
 }
 EXPORT_SYMBOL_GPL(coresight_qmi_tgu_set_timer);
+
+int coresight_qmi_trace_etr_assign(enum coresight_qdcp_trace_source_enum_type_v01 source_type,
+						u64 trace_source_id, u64 tmc_id,
+						enum coresight_qdcp_state_enum_type_v01 state)
+{
+	struct coresight_qdcp_trace_etr_assign_req_msg_v01 req = {};
+	struct coresight_qdcp_trace_etr_assign_resp_msg_v01 resp = {};
+	int ret = 0;
+
+	req.trace_source.trace_source_type = source_type;
+	req.trace_source.trace_source_id = trace_source_id;
+	req.tmc_id = tmc_id;
+	req.state = state;
+
+	ret = coresight_send_qmi_request(CORESIGHT_QMI_INSTANCE_QECP_V01,
+			CORESIGHT_QMI_QDCP_TRACE_ETR_ASSIGN_REQ_V01,
+			coresight_qdcp_trace_etr_assign_resp_msg_v01_ei,
+			coresight_qdcp_trace_etr_assign_req_msg_v01_ei,
+			&resp, &req, CORESIGHT_QMI_QDCP_TRACE_ETR_ASSIGN_REQ_MAX_LEN);
+
+	if (ret) {
+		pr_err("%s: Failed to send QMI request (ret=%d)\n", __func__, ret);
+		return ret;
+	}
+
+	if (resp.resp.result != QMI_RESULT_SUCCESS_V01) {
+		pr_err("%s: QMI response error (code=0x%x)\n", __func__, resp.resp.error);
+		return -EINVAL;
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(coresight_qmi_trace_etr_assign);
 
 static void coresight_qmi_remove(struct platform_device *pdev)
 {

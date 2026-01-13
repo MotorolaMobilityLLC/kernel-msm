@@ -196,6 +196,7 @@
 #define CORESIGHT_QMI_QDCP_TGU_SET_CONDITION_SELECT_REQ_MAX_LEN	26
 #define CORESIGHT_QMI_QDCP_TGU_SET_COUNTER_REQ_MAX_LEN	22
 #define CORESIGHT_QMI_QDCP_TGU_SET_TIMER_REQ_MAX_LEN	22
+#define CORESIGHT_QMI_QDCP_TRACE_ETR_ASSIGN_REQ_MAX_LEN 33
 
 /* Maximum number of ATIDs that can be assigned to a trace source */
 #define QDCP_SOURCE_ATID_MAX_V01 8
@@ -1091,6 +1092,16 @@ struct coresight_qdcp_tgu_get_timer_resp_msg_v01 {
 	u32 value;
 };
 
+struct coresight_qdcp_trace_etr_assign_req_msg_v01 {
+	struct coresight_qdcp_trace_source_type_v01 trace_source;
+	u64 tmc_id;
+	enum coresight_qdcp_state_enum_type_v01 state;
+};
+
+struct coresight_qdcp_trace_etr_assign_resp_msg_v01 {
+	struct qmi_response_type_v01 resp;
+};
+
 #if IS_ENABLED(CONFIG_CORESIGHT_QMI)
 extern int coresight_qmi_remote_etm_enable(u32 qmi_id);
 extern void coresight_qmi_remote_etm_disable(u32 qmi_id);
@@ -1102,7 +1113,8 @@ extern int coresight_qmi_stm_hwevent_enable(u64 stm_id);
 extern int coresight_qmi_stm_hwevent_disable(u64 stm_id);
 extern int coresight_qmi_stm_port_enable(u64 stm_id, u32 stmsper);
 extern int coresight_qmi_stm_port_disable(u64 stm_id);
-extern int coresight_qmi_qdcp_set_atid(enum  coresight_qdcp_trace_source_enum_type_v01 trace_source,
+extern int coresight_qmi_qdcp_set_atid(
+			enum  coresight_qdcp_trace_source_enum_type_v01 trace_source,
 			u64 trace_source_id, u8 *atid, u8 num_atids);
 extern int coresight_qmi_stm_port_select(u64 stm_id, u32 stmspscr);
 extern int coresight_qmi_stm_get_param_value(u64 stm_id,
@@ -1160,6 +1172,10 @@ extern int coresight_qmi_tgu_set_condition_decode(u64 tgu_id, u8 decode, u8 step
 extern int coresight_qmi_tgu_set_condition_select(u64 tgu_id, u8 select, u8 step, u32 value);
 extern int coresight_qmi_tgu_set_counter(u64 tgu_id, u8 step, u32 value);
 extern int coresight_qmi_tgu_set_timer(u64 tgu_id, u8 step, u32 value);
+extern int coresight_qmi_trace_etr_assign(
+		enum coresight_qdcp_trace_source_enum_type_v01 source_type,
+		u64 trace_source_id, u64 tmc_id,
+		enum coresight_qdcp_state_enum_type_v01 state);
 #else
 static inline int coresight_qmi_remote_etm_enable(u32 qmi_id) { return -EINVAL; }
 static inline void coresight_qmi_remote_etm_disable(u32 qmi_id) { }
@@ -1272,6 +1288,13 @@ static inline int coresight_qmi_tgu_set_counter(u64 tgu_id,
 		u8 step, u32 value) {return -EINVAL; }
 static inline int coresight_qmi_tgu_set_timer(u64 tgu_id,
 		u8 step, u32 value) {return -EINVAL; }
+static inline int coresight_qmi_trace_etr_assign(
+		enum coresight_qdcp_trace_source_enum_type_v01 source_type,
+		u64 trace_source_id,
+		u64 tmc_id, enum coresight_qdcp_state_enum_type_v01 state)
+{
+	return -EINVAL;
+}
 #endif
 
 #endif
