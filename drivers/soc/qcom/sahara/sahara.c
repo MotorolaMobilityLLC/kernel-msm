@@ -8,11 +8,9 @@
 #include <linux/minmax.h>
 #include <linux/mod_devicetable.h>
 #include <linux/overflow.h>
+#include <linux/sahara_image_table_ops.h>
 #include <linux/types.h>
 #include <linux/workqueue.h>
-
-#include "sahara.h"
-#include "sahara_image_table.h"
 
 #define SAHARA_HELLO_CMD		0x1  /* Min protocol version 1.0 */
 #define SAHARA_HELLO_RESP_CMD		0x2  /* Min protocol version 1.0 */
@@ -442,12 +440,17 @@ static struct mhi_driver sahara_mhi_driver = {
 	},
 };
 
-int sahara_register(void)
+static int sahara_register(void)
 {
 	return mhi_driver_register(&sahara_mhi_driver);
 }
+module_init(sahara_register);
 
-void sahara_unregister(void)
+static void sahara_unregister(void)
 {
 	mhi_driver_unregister(&sahara_mhi_driver);
 }
+module_exit(sahara_unregister);
+
+MODULE_LICENSE("GPL");
+MODULE_DESCRIPTION("Sahara driver");
