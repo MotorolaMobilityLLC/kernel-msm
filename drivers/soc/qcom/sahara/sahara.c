@@ -88,21 +88,10 @@ struct sahara_context {
 	struct sahara_packet		*rx;
 	struct work_struct		work;
 	struct mhi_device		*mhi_dev;
-	const char			**image_table;
+	const char * const		*image_table;
 	u32				table_size;
 	u32				active_image_id;
 	const struct firmware		*firmware;
-};
-
-static const char * const aic100_image_table[] = {
-	[1]  = "qcom/aic100/fw1.bin",
-	[2]  = "qcom/aic100/fw2.bin",
-	[4]  = "qcom/aic100/fw4.bin",
-	[5]  = "qcom/aic100/fw5.bin",
-	[6]  = "qcom/aic100/fw6.bin",
-	[8]  = "qcom/aic100/fw8.bin",
-	[9]  = "qcom/aic100/fw9.bin",
-	[10] = "qcom/aic100/fw10.bin",
 };
 
 static int sahara_find_image(struct sahara_context *context, u32 image_id)
@@ -383,8 +372,17 @@ static int sahara_mhi_probe(struct mhi_device *mhi_dev, const struct mhi_device_
 
 	context->mhi_dev = mhi_dev;
 	INIT_WORK(&context->work, sahara_processing);
-	context->image_table = aic100_image_table;
-	context->table_size = ARRAY_SIZE(aic100_image_table);
+
+	/* Get the image table for a given device name */
+	context->image_table = sahara_get_image_table(mhi_dev->mhi_cntrl->name);
+	if (!context->image_table)
+		return -EINVAL;
+
+	/* Get the image table size for a given device name */
+	context->table_size = sahara_get_image_table_size(mhi_dev->mhi_cntrl->name);
+	if (!context->table_size)
+		return -EINVAL;
+
 	context->active_image_id = SAHARA_IMAGE_ID_NONE;
 	dev_set_drvdata(&mhi_dev->dev, context);
 
@@ -428,7 +426,7 @@ static void sahara_mhi_dl_xfer_cb(struct mhi_device *mhi_dev, struct mhi_result 
 }
 
 static const struct mhi_device_id sahara_mhi_match_table[] = {
-	{ .chan = "QAIC_SAHARA", },
+	{ .chan = "SAHARA", },
 	{},
 };
 
