@@ -22,6 +22,7 @@
 void trace_spi_geni_log_info(struct device *dev, const char *msg);
 void trace_i2c_log_info(struct device *dev, const char *msg);
 void trace_gpi_log_info(struct device *dev, const char *msg);
+void trace_serial_log_info(struct device *dev, const char *msg);
 
 /**
  * geni_trace_log() - Common trace logging function for GENI drivers
@@ -55,6 +56,8 @@ static inline void geni_trace_log(struct device *dev, const char *driver_name,
 		trace_i2c_log_info(dev, msg);
 	} else if (strcmp(driver_name, "gpi") == 0) {
 		trace_gpi_log_info(dev, msg);
+	} else if (strcmp(driver_name, "serial") == 0) {
+		trace_serial_log_info(dev, msg);
 	} else {
 		/* Fallback to debug logging for unknown drivers */
 		dev_dbg(dev, "[%s] %s", driver_name, msg);
