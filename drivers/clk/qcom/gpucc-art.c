@@ -575,9 +575,6 @@ static int gpu_cc_art_probe(struct platform_device *pdev)
 	regmap_update_bits(regmap, 0x9004, BIT(0), BIT(0));
 	regmap_update_bits(regmap, 0x90cc, BIT(0), BIT(0));
 
-	/* Disable CX,MXG gdsc coupled mode*/
-	regmap_update_bits(regmap, 0x4010, BIT(0), 0);
-
 	ret = qcom_cc_really_probe(&pdev->dev, &gpu_cc_art_desc, regmap);
 	if (ret)
 		return dev_err_probe(&pdev->dev, ret, "Failed to register GPU CC clocks\n");
