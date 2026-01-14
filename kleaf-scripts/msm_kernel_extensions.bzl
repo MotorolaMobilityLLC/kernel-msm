@@ -18,6 +18,9 @@ def define_top_level_rules():
 def define_combined_vm_image(target, variant, vm_size_ext4):
     return
 
+def define_bootsys_image(target, variant, vm_size_ext4, vm_type):
+    return
+
 def export_init_boot_prebuilt(target, variant):
     return
 
