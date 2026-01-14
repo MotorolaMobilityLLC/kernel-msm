@@ -37,7 +37,7 @@
  *	Andrew F. Davis <afd@ti.com>
  *
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023, 2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/dma-buf.h>
@@ -574,6 +574,29 @@ static long __maybe_unused get_pool_size_bytes(struct dma_heap *heap)
 	return total_size << PAGE_SHIFT;
 }
 
+static ssize_t total_pools_kb_show(struct device *dev,
+				   struct device_attribute *attr, char *buf)
+{
+	struct dma_heap *heap = dev_get_drvdata(dev);
+	struct qcom_system_heap *sys_heap = dma_heap_get_drvdata(heap);
+	long total_size = 0;
+	int i;
+
+	for (i = 0; i < NUM_ORDERS; i++)
+		total_size += dynamic_page_pool_total(sys_heap->pool_list[i], true);
+
+	return sysfs_emit(buf, "%ld\n", (total_size << PAGE_SHIFT) / 1024);
+}
+
+static DEVICE_ATTR_RO(total_pools_kb);
+
+static struct attribute *qcom_system_heap_attrs[] = {
+	&dev_attr_total_pools_kb.attr,
+	NULL,
+};
+
+ATTRIBUTE_GROUPS(qcom_system_heap);
+
 static const struct dma_heap_ops system_heap_ops = {
 	.allocate = system_heap_allocate,
 };
@@ -617,6 +640,16 @@ void qcom_system_heap_create(const char *name, const char *system_alias, bool un
 		goto stop_worker;
 	}
 
+	/* Set heap as device driver data for sysfs access */
+	dev_set_drvdata(dma_heap_get_dev(heap), heap);
+
+	/* Add sysfs attributes */
+	ret = sysfs_create_groups(&dma_heap_get_dev(heap)->kobj, qcom_system_heap_groups);
+	if (ret) {
+		pr_err("%s: Failed to create sysfs attributes for '%s': %d\n", __func__, name, ret);
+		/* Continue without sysfs attributes - not critical */
+	}
+
 	if (uncached)
 		dma_coerce_mask_and_coherent(dma_heap_get_dev(heap),
 					     DMA_BIT_MASK(64));
@@ -631,6 +664,17 @@ void qcom_system_heap_create(const char *name, const char *system_alias, bool un
 			pr_err("%s: Failed to create '%s', error is %ld\n", __func__,
 			       system_alias, PTR_ERR(heap));
 			return;
+		}
+
+		/* Set heap as device driver data for sysfs access */
+		dev_set_drvdata(dma_heap_get_dev(heap), heap);
+
+		/* Add sysfs attributes */
+		ret = sysfs_create_groups(&dma_heap_get_dev(heap)->kobj, qcom_system_heap_groups);
+		if (ret) {
+			pr_err("%s: Failed to create sysfs attributes for '%s': %d\n",
+					__func__, system_alias, ret);
+			/* Continue without sysfs attributes - not critical */
 		}
 
 		dma_coerce_mask_and_coherent(dma_heap_get_dev(heap), DMA_BIT_MASK(64));
