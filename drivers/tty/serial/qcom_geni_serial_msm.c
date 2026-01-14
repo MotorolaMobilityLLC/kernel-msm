@@ -1367,6 +1367,8 @@ static int geni_serial_set_level(struct uart_port *uport, unsigned long baud)
 	 * |      3000000        |      3000000       |
 	 * |      3200000        |      3200000       |
 	 * |      4000000        |      4000000       |
+	 * |      8000000        |      8000000       |
+	 * |      10000000       |     10000000       |
 	 * +---------------------+--------------------+
 	 */
 
@@ -1389,7 +1391,7 @@ static void qcom_geni_serial_set_termios(struct uart_port *uport,
 	int ret = 0;
 
 	/* baud rate */
-	baud = uart_get_baud_rate(uport, termios, old, 300, 4000000);
+	baud = uart_get_baud_rate(uport, termios, old, 300, 10000000);
 
 	ret = port->dev_data->geni_serial_set_rate(uport, baud);
 	if (ret) {
@@ -2024,6 +2026,10 @@ static const struct of_device_id qcom_geni_serial_match_table[] = {
 	{
 		.compatible = "qcom,sa8255p-geni-debug-uart",
 		.data = &sa8255p_qcom_geni_console_data,
+	},
+	{
+		.compatible = "qcom,geni-uart-hs",
+		.data = &qcom_geni_uart_data,
 	},
 	{
 		.compatible = "qcom,sa8255p-geni-uart",
