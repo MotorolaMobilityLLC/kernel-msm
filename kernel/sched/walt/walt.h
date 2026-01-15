@@ -35,7 +35,8 @@
 #endif
 
 /* Max window size (in ns) = 1s */
-#define MAX_SCHED_RAVG_WINDOW 1000000000
+#define MIN_SCHED_RAVG_WINDOW 8000000
+#define MAX_SCHED_RAVG_WINDOW 256000000
 
 #define SCHED_RAVG_8MS_WINDOW 8000000
 #define SCHED_RAVG_12MS_WINDOW 12000000
@@ -143,7 +144,9 @@ struct walt_sched_stats {
 };
 
 #define NUM_TRACKED_WINDOWS 2
-#define NUM_LOAD_INDICES 1000
+#define MIN_NUM_LOAD_INDICES 100
+#define MIN_LOAD_SLICE (MIN_SCHED_RAVG_WINDOW / MIN_NUM_LOAD_INDICES)
+#define NUM_LOAD_INDICES (MAX_SCHED_RAVG_WINDOW / MIN_LOAD_SLICE)
 
 struct group_cpu_time {
 	u64			curr_runnable_sum;
