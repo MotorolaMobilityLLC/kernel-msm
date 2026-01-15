@@ -656,13 +656,6 @@ static int ufs_qcom_ice_init(struct ufs_qcom_host *host)
 	int err;
 	int i;
 
-	/* TODO:
-	 * Crypto team will add proper support for ICE later.
-	 * Emulation platform does not have support for ICE.
-	 */
-	if (host->hw_ver.major == 0x7)
-		return 0;
-
 	ice = devm_of_qcom_ice_get(dev);
 	if (ice == ERR_PTR(-EOPNOTSUPP)) {
 		dev_warn(dev, "Disabling inline encryption support\n");

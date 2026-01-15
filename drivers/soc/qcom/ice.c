@@ -109,7 +109,7 @@ static bool qcom_ice_check_supported(struct qcom_ice *ice)
 	int step = FIELD_GET(GENMASK(15, 0), regval);
 
 	/* For now this driver only supports ICE version 3 and 4. */
-	if (major != 3 && major != 4) {
+	if (major < 3) {
 		dev_warn(dev, "Unsupported ICE version: v%d.%d.%d\n",
 			 major, minor, step);
 		return false;
@@ -149,7 +149,9 @@ static bool qcom_ice_check_supported(struct qcom_ice *ice)
 			dev_info(dev, "Using HWKM. Supporting wrapped keys only.\n");
 			ice->use_hwkm = true;
 		} else {
-			dev_info(dev, "Not using HWKM. Supporting raw keys only.\n");
+			// Temporary for merging across targets.
+			dev_info(dev, "Advertising wrapped keys even without modparam\n");
+			ice->use_hwkm = true;
 		}
 	} else if (qcom_ice_use_wrapped_keys) {
 		dev_warn(dev, "A supported HWKM is not present. Ignoring qcom_ice.use_wrapped_keys=1.\n");
@@ -274,15 +276,7 @@ EXPORT_SYMBOL_GPL(qcom_ice_enable);
 
 int qcom_ice_resume(struct qcom_ice *ice)
 {
-	struct device *dev = ice->dev;
-	int err;
-
-	err = clk_prepare_enable(ice->core_clk);
-	if (err) {
-		dev_err(dev, "failed to enable core clock (%d)\n",
-			err);
-		return err;
-	}
+	// TODO: Move to ICE standalone node.
 	qcom_ice_hwkm_init(ice);
 	return qcom_ice_wait_bist_status(ice);
 }
@@ -390,9 +384,12 @@ EXPORT_SYMBOL_GPL(qcom_ice_program_key);
 
 int qcom_ice_evict_key(struct qcom_ice *ice, int slot)
 {
-	if (ice->hwkm_init_complete)
+	if (ice->hwkm_init_complete) {
 		slot = translate_hwkm_slot(ice, slot);
-	return qcom_scm_ice_invalidate_key(slot);
+		return qcom_scm_clear_ice_key(slot, 0);
+	} else {
+		return 0;
+	}
 }
 EXPORT_SYMBOL_GPL(qcom_ice_evict_key);
 
@@ -542,18 +539,12 @@ static struct qcom_ice *qcom_ice_create(struct device *dev,
 	 * Also, enable the clock before we check what HW version the driver
 	 * supports.
 	 */
-	engine->core_clk = devm_clk_get_optional_enabled(dev, "ice_core_clk");
-	if (!engine->core_clk)
-		engine->core_clk = devm_clk_get_optional_enabled(dev, "ice");
-	if (!engine->core_clk)
-		engine->core_clk = devm_clk_get_enabled(dev, NULL);
-	if (IS_ERR(engine->core_clk))
-		return ERR_CAST(engine->core_clk);
+	// TODO: Move to ICE standalone node.
 
 	if (!qcom_ice_check_supported(engine))
 		return ERR_PTR(-EOPNOTSUPP);
 
-	dev_dbg(dev, "Registered Qualcomm Inline Crypto Engine\n");
+	dev_info(dev, "Registered Qualcomm Inline Crypto Engine\n");
 
 	return engine;
 }
