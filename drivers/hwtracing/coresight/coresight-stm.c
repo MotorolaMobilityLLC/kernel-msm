@@ -778,11 +778,16 @@ static ssize_t coresight_stm_qdcp_param_show32(struct device *_dev,
 	u32 val;
 	int ret;
 
+	ret = pm_runtime_get_sync(_dev->parent);
+	if (ret < 0)
+		return ret;
+
 	mutex_lock(&drvdata->mutex);
 	ret = coresight_qmi_stm_get_param_value(drvdata->trace_source_id, stm_attr->param_id,
 				&val);
 	mutex_unlock(&drvdata->mutex);
 
+	pm_runtime_put(_dev->parent);
 	if (ret)
 		return ret;
 
