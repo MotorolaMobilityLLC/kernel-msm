@@ -170,6 +170,11 @@ void ufs_qcom_phy_qmp_v5_power_control(struct ufs_qcom_phy *phy,
 	int err;
 
 	if (!power_ctrl) {
+		writel(0x8, phy->mmio + QSERDES_L0_CDR_RESET_OVERRIDE);
+		writel(0x8, phy->mmio + QSERDES_L1_CDR_RESET_OVERRIDE);
+		/* Make sure DFE_RESET_MUX is set before going power OFF. */
+		mb();
+
 		/* apply analog power collapse */
 		writel_relaxed(0x0, phy->mmio + UFS_PHY_POWER_DOWN_CONTROL);
 		/*
@@ -208,6 +213,11 @@ void ufs_qcom_phy_qmp_v5_power_control(struct ufs_qcom_phy *phy,
 		 * Before any transactions involving PHY, ensure PHY knows
 		 * that it's analog rail is powered ON.
 		 */
+		mb();
+
+		writel(0x0, phy->mmio + QSERDES_L0_CDR_RESET_OVERRIDE);
+		writel(0x0, phy->mmio + QSERDES_L1_CDR_RESET_OVERRIDE);
+		/* Make sure DFE_RESET_MUX is cleared before hibern8 exit. */
 		mb();
 	}
 }
