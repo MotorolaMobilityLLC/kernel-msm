@@ -2656,18 +2656,17 @@ static void ufs_qcom_set_caps(struct ufs_hba *hba)
 			UFSHCD_CAP_AUTO_BKOPS_SUSPEND |
 			UFSHCD_CAP_AGGR_POWER_COLLAPSE |
 			UFSHCD_CAP_WB_WITH_CLK_SCALING;
+		if (ufs_qcom_is_genpd_supported(hba)) {
+			hba->caps |= UFSHCD_CAP_RPM_AUTOSUSPEND;
+			hba->caps &= ~(UFSHCD_CAP_CLK_GATING |
+				       UFSHCD_CAP_HIBERN8_WITH_CLK_GATING);
+		}
 		if (!host->disable_wb_support)
 			hba->caps |= UFSHCD_CAP_WB_EN;
 	}
 
 	if (host->hw_ver.major == 0x5 || host->hw_ver.major == 0x6)
 		host->caps |= UFS_QCOM_CAP_SHARED_ICE;
-
-	if (ufs_qcom_is_genpd_supported(hba)) {
-		hba->caps |= UFSHCD_CAP_RPM_AUTOSUSPEND;
-		hba->caps &= ~(UFSHCD_CAP_CLK_GATING |
-			       UFSHCD_CAP_HIBERN8_WITH_CLK_GATING);
-	}
 }
 
 static int ufs_qcom_unvote_qos_all(struct ufs_hba *hba)
