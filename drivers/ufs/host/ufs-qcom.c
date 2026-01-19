@@ -211,6 +211,7 @@ static int ufs_qcom_core_clk_ctrl(struct ufs_hba *hba, bool is_scale_up, unsigne
 static void ufs_qcom_parse_limits(struct ufs_qcom_host *host);
 static void ufs_qcom_parse_lpm(struct ufs_qcom_host *host);
 static void ufs_qcom_parse_wb(struct ufs_qcom_host *host);
+static void ufs_qcom_parse_ber_monitor(struct ufs_qcom_host *host);
 static int ufs_qcom_set_dme_vs_core_clk_ctrl_max_freq_mode(struct ufs_hba *hba);
 static int ufs_qcom_init_sysfs(struct ufs_hba *hba);
 static int ufs_qcom_update_qos_constraints(struct qos_cpu_group *qcg,
@@ -4087,6 +4088,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	ufs_qcom_parse_max_cpus(host);
 	ufs_qcom_parse_storage_boost_flag(host);
 	ufs_qcom_parse_broken_ahit_workaround_flag(host);
+	ufs_qcom_parse_ber_monitor(host);
 	ufs_qcom_set_caps(hba);
 	ufs_qcom_advertise_quirks(hba);
 
@@ -4526,6 +4528,9 @@ static bool ufs_qcom_update_ber_event(struct ufs_qcom_host *host,
 	u32 mode = ber_table[gear].mode;
 	bool rc = false;
 
+	if (host->disable_ber_mon)
+		return false;
+
 	/* Check if the gear mode is valid */
 	if (mode >= UFS_QCOM_BER_MODE_MAX) {
 		dev_err(host->hba->dev, "%s: Invalid gear mode: %d\n", __func__, mode);
@@ -4582,25 +4587,16 @@ static void ufs_qcom_save_all_regs(struct ufs_qcom_host *host)
 	ufs_qcom_phy_dbg_register_save(phy);
 }
 
-static void ufs_qcom_event_notify(struct ufs_hba *hba,
-								  enum ufs_event_type evt,
-								  void *data)
+static void ufs_qcom_event_notify(struct ufs_hba *hba, enum ufs_event_type evt, void *data)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	struct phy *phy = host->generic_phy;
-	bool ber_th_exceeded = false;
-	bool disable_ber = true;
+	bool ber_th_exceeded;
 
 	switch (evt) {
 	case UFS_EVT_PA_ERR:
-		if (disable_ber) {
-			dev_err(hba->dev, "%s: BER is disabled.\n", __func__);
-			return;
-		}
-
 		ber_th_exceeded = ufs_qcom_update_ber_event(host, *(u32 *)data,
-								hba->pwr_info.gear_rx);
-
+							    hba->pwr_info.gear_rx);
 		if (ber_th_exceeded) {
 			host->ber_th_exceeded = true;
 			ufs_qcom_save_all_regs(host);
@@ -5188,6 +5184,19 @@ static void ufs_qcom_parse_wb(struct ufs_qcom_host *host)
 			"qcom,disable-wb-support");
 	if (host->disable_wb_support)
 		pr_info("%s: WB support disabled\n", __func__);
+}
+
+/*
+ * ufs_qcom_parse_ber_monitor - read from DTS whether BER monitor should be disabled.
+ */
+static void ufs_qcom_parse_ber_monitor(struct ufs_qcom_host *host)
+{
+	struct device_node *node = host->hba->dev->of_node;
+
+	host->disable_ber_mon = of_property_read_bool(node, "qcom,disable-ber-mon");
+	if (host->disable_ber_mon)
+		dev_info(host->hba->dev, "%s: BER monitor is disabled\n",
+			 __func__);
 }
 
 /**

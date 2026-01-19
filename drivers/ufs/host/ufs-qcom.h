@@ -648,6 +648,7 @@ struct ufs_qcom_host {
 	u32 min_boost_thres;
 	u32 max_boost_thres;
 	u32 debug_spare_cfg_copy;
+	bool disable_ber_mon;
 };
 
 static inline u32
