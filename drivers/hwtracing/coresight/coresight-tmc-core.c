@@ -1105,7 +1105,7 @@ static int tmc_probe(struct amba_device *adev, const struct amba_id *id)
 		cpumask = pd->cpus;
 
 		if (cpumask_empty(cpumask))
-			return tmc_add_coresight_dev(dev, &adev->res);
+			goto add_csdev;
 
 		cpus_read_lock();
 		for_each_online_cpu(cpu) {
@@ -1125,6 +1125,10 @@ static int tmc_probe(struct amba_device *adev, const struct amba_id *id)
 					spin_unlock(&delay_lock);
 				}
 				cpus_read_unlock();
+
+				if (!ret)
+					pm_runtime_put_sync(dev);
+
 				return ret;
 			}
 		}
@@ -1145,8 +1149,11 @@ static int tmc_probe(struct amba_device *adev, const struct amba_id *id)
 		return 0;
 	}
 
+add_csdev:
 	ret = __tmc_probe(dev, &adev->res);
-	pm_runtime_put_sync(dev);
+	if (!ret)
+		pm_runtime_put_sync(dev);
+
 	return ret;
 }
 
