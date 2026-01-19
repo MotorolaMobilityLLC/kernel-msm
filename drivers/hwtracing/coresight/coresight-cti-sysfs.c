@@ -14,6 +14,7 @@
 #include <linux/sysfs.h>
 
 #include "coresight-cti.h"
+#include "coresight-qmi.h"
 
 /*
  * Declare the number of static declared attribute groups
@@ -186,11 +187,20 @@ static ssize_t coresight_cti_reg_show(struct device *dev,
 	ret = pm_runtime_resume_and_get(dev->parent);
 	if (ret < 0)
 		return ret;
-	spin_lock(&drvdata->spinlock);
-	if (drvdata->config.hw_powered)
-		val = readl_relaxed(drvdata->base + cti_attr->off);
-	spin_unlock(&drvdata->spinlock);
+	if (!drvdata->cti_id) {
+		spin_lock(&drvdata->spinlock);
+		if (drvdata->config.hw_powered)
+			val = readl_relaxed(drvdata->base + cti_attr->off);
+		spin_unlock(&drvdata->spinlock);
+	} else {
+		ret = coresight_qmi_cti_get_param(drvdata->cti_id, cti_attr->off, &val);
+		if (ret) {
+			pm_runtime_put_sync(dev->parent);
+			return ret;
+		}
+	}
 	pm_runtime_put_sync(dev->parent);
+
 	return sysfs_emit(buf, "0x%x\n", val);
 }
 
@@ -211,10 +221,19 @@ static __maybe_unused ssize_t coresight_cti_reg_store(struct device *dev,
 	if (ret < 0)
 		return ret;
 
-	spin_lock(&drvdata->spinlock);
-	if (drvdata->config.hw_powered)
-		cti_write_single_reg(drvdata, cti_attr->off, val);
-	spin_unlock(&drvdata->spinlock);
+	if (!drvdata->cti_id) {
+		spin_lock(&drvdata->spinlock);
+		if (drvdata->config.hw_powered)
+			cti_write_single_reg(drvdata, cti_attr->off, val);
+		spin_unlock(&drvdata->spinlock);
+	} else {
+		ret = coresight_qmi_cti_set_param(drvdata->cti_id,
+				cti_attr->off, val);
+		if (ret) {
+			pm_runtime_put_sync(dev->parent);
+			return ret;
+		}
+	}
 	pm_runtime_put_sync(dev->parent);
 	return size;
 }
@@ -387,7 +406,7 @@ static ssize_t outen_store(struct device *dev,
 	config->ctiouten[index] = val;
 
 	/* write through if enabled */
-	if (cti_active(config)) {
+	if (cti_active(config) && !drvdata->cti_id) {
 		if (drvdata->extended_cti)
 			cti_write_single_reg(drvdata, CTIOUTEN_EXTENDED(index), val);
 		else
@@ -420,9 +439,10 @@ static ssize_t gate_show(struct device *dev,
 	u32 val = 0;
 	struct cti_drvdata *drvdata = dev_get_drvdata(dev->parent);
 	struct cti_config *config = &drvdata->config;
+	int ret;
 
 	spin_lock(&drvdata->spinlock);
-	if (cti_active(config)) {
+	if (cti_active(config) && !drvdata->cti_id) {
 		CS_UNLOCK(drvdata->base);
 		if (drvdata->extended_cti)
 			val = readl_relaxed(drvdata->base + CTIGATE_EXTENDED);
@@ -431,6 +451,13 @@ static ssize_t gate_show(struct device *dev,
 		CS_LOCK(drvdata->base);
 	}
 	spin_unlock(&drvdata->spinlock);
+
+	if (cti_active(config) && drvdata->cti_id) {
+		ret = coresight_qmi_cti_get_param(drvdata->cti_id,
+				CORESIGHT_QDCP_CTI_GATE_V01, &val);
+		if (ret)
+			return ret;
+	}
 	return scnprintf(buf, PAGE_SIZE, "%#x\n", val);
 
 }
@@ -442,19 +469,27 @@ static ssize_t gate_store(struct device *dev,
 	unsigned long val;
 	struct cti_drvdata *drvdata = dev_get_drvdata(dev->parent);
 	struct cti_config *config = &drvdata->config;
+	int ret;
 
 	if (kstrtoul(buf, 0, &val))
 		return -EINVAL;
 
 	spin_lock(&drvdata->spinlock);
 	/* write through if offset and enabled */
-	if (cti_active(config)) {
+	if (cti_active(config) && !drvdata->cti_id) {
 		if (drvdata->extended_cti)
 			cti_write_single_reg(drvdata, CTIGATE_EXTENDED, val);
 		else
 			cti_write_single_reg(drvdata, CTIGATE, val);
 	}
 	spin_unlock(&drvdata->spinlock);
+
+	if (cti_active(config) && drvdata->cti_id) {
+		ret = coresight_qmi_cti_set_param(drvdata->cti_id,
+				CORESIGHT_QDCP_CTI_GATE_V01, val);
+		if (ret)
+			return ret;
+	}
 	return size;
 }
 static DEVICE_ATTR_RW(gate);
@@ -466,9 +501,10 @@ static ssize_t asicctl_show(struct device *dev,
 	u32 val = 0;
 	struct cti_drvdata *drvdata = dev_get_drvdata(dev->parent);
 	struct cti_config *config = &drvdata->config;
+	int ret;
 
 	spin_lock(&drvdata->spinlock);
-	if (cti_active(config)) {
+	if (cti_active(config) && !drvdata->cti_id) {
 		CS_UNLOCK(drvdata->base);
 		if (drvdata->extended_cti)
 			val = readl_relaxed(drvdata->base + ASICCTL_EXTENDED);
@@ -477,6 +513,13 @@ static ssize_t asicctl_show(struct device *dev,
 		CS_LOCK(drvdata->base);
 	}
 	spin_unlock(&drvdata->spinlock);
+
+	if (cti_active(config) && drvdata->cti_id) {
+		ret = coresight_qmi_cti_get_param(drvdata->cti_id,
+				CORESIGHT_QDCP_CTI_ASICCTL_V01, &val);
+		if (ret)
+			return ret;
+	}
 	return scnprintf(buf, PAGE_SIZE, "%#x\n", val);
 
 }
@@ -488,19 +531,27 @@ static ssize_t asicctl_store(struct device *dev,
 	unsigned long val;
 	struct cti_drvdata *drvdata = dev_get_drvdata(dev->parent);
 	struct cti_config *config = &drvdata->config;
+	int ret;
 
 	if (kstrtoul(buf, 0, &val))
 		return -EINVAL;
 
 	spin_lock(&drvdata->spinlock);
 	/* write through if offset and enabled */
-	if (cti_active(config)) {
+	if (cti_active(config) && !drvdata->cti_id) {
 		if (drvdata->extended_cti)
 			cti_write_single_reg(drvdata, ASICCTL_EXTENDED, val);
 		else
 			cti_write_single_reg(drvdata, ASICCTL, val);
 	}
 	spin_unlock(&drvdata->spinlock);
+
+	if (cti_active(config) && drvdata->cti_id) {
+		ret = coresight_qmi_cti_set_param(drvdata->cti_id,
+				CORESIGHT_QDCP_CTI_ASICCTL_V01, val);
+		if (ret)
+			return ret;
+	}
 	return size;
 }
 static DEVICE_ATTR_RW(asicctl);
@@ -512,9 +563,10 @@ static ssize_t appset_show(struct device *dev,
 	u32 val = 0;
 	struct cti_drvdata *drvdata = dev_get_drvdata(dev->parent);
 	struct cti_config *config = &drvdata->config;
+	int ret;
 
 	spin_lock(&drvdata->spinlock);
-	if (cti_active(config)) {
+	if (cti_active(config) && !drvdata->cti_id) {
 		CS_UNLOCK(drvdata->base);
 		if (drvdata->extended_cti)
 			val = readl_relaxed(drvdata->base + CTIAPPSET_EXTENDED);
@@ -523,6 +575,14 @@ static ssize_t appset_show(struct device *dev,
 		CS_LOCK(drvdata->base);
 	}
 	spin_unlock(&drvdata->spinlock);
+
+	if (cti_active(config) && drvdata->cti_id) {
+		ret = coresight_qmi_cti_get_param(drvdata->cti_id,
+				CORESIGHT_QDCP_CTI_APPSET_V01, &val);
+		if (ret)
+			return ret;
+	}
+
 	return scnprintf(buf, PAGE_SIZE, "%#x\n", val);
 
 }
@@ -534,19 +594,27 @@ static ssize_t appset_store(struct device *dev,
 	unsigned long val;
 	struct cti_drvdata *drvdata = dev_get_drvdata(dev->parent);
 	struct cti_config *config = &drvdata->config;
+	int ret;
 
 	if (kstrtoul(buf, 0, &val))
 		return -EINVAL;
 
 	spin_lock(&drvdata->spinlock);
 	/* write through if offset and enabled */
-	if (cti_active(config)) {
+	if (cti_active(config) && !drvdata->cti_id) {
 		if (drvdata->extended_cti)
 			cti_write_single_reg(drvdata, CTIAPPSET_EXTENDED, val);
 		else
 			cti_write_single_reg(drvdata, CTIAPPSET, val);
 	}
 	spin_unlock(&drvdata->spinlock);
+
+	if (cti_active(config) && drvdata->cti_id) {
+		ret = coresight_qmi_cti_set_param(drvdata->cti_id,
+				CORESIGHT_QDCP_CTI_APPSET_V01, val);
+		if (ret)
+			return ret;
+	}
 	return size;
 }
 static DEVICE_ATTR_RW(appset);
@@ -558,6 +626,7 @@ static ssize_t appclear_store(struct device *dev,
 	unsigned long val;
 	struct cti_drvdata *drvdata = dev_get_drvdata(dev->parent);
 	struct cti_config *config = &drvdata->config;
+	int ret;
 
 	if (kstrtoul(buf, 0, &val))
 		return -EINVAL;
@@ -568,13 +637,20 @@ static ssize_t appclear_store(struct device *dev,
 	config->ctiappset &= ~val;
 
 	/* write through if enabled */
-	if (cti_active(config)) {
+	if (cti_active(config) && !drvdata->cti_id) {
 		if (drvdata->extended_cti)
 			cti_write_single_reg(drvdata, CTIAPPCLEAR, val);
 		else
 			cti_write_single_reg(drvdata, CTIAPPCLEAR_EXTENDED, val);
 	}
 	spin_unlock(&drvdata->spinlock);
+
+	if (cti_active(config) && drvdata->cti_id) {
+		ret = coresight_qmi_cti_set_param(drvdata->cti_id,
+				CORESIGHT_QDCP_CTI_APPCLEAR_V01, val);
+		if (ret)
+			return ret;
+	}
 	return size;
 }
 static DEVICE_ATTR_WO(appclear);
@@ -586,6 +662,7 @@ static ssize_t apppulse_store(struct device *dev,
 	unsigned long val;
 	struct cti_drvdata *drvdata = dev_get_drvdata(dev->parent);
 	struct cti_config *config = &drvdata->config;
+	int ret;
 
 	if (kstrtoul(buf, 0, &val))
 		return -EINVAL;
@@ -593,13 +670,20 @@ static ssize_t apppulse_store(struct device *dev,
 	spin_lock(&drvdata->spinlock);
 
 	/* write through if enabled */
-	if (cti_active(config)) {
+	if (cti_active(config) && !drvdata->cti_id) {
 		if (drvdata->extended_cti)
 			cti_write_single_reg(drvdata, CTIAPPPULSE_EXTENDED, val);
 		else
 			cti_write_single_reg(drvdata, CTIAPPPULSE, val);
 	}
 	spin_unlock(&drvdata->spinlock);
+
+	if (cti_active(config) && drvdata->cti_id) {
+		ret = coresight_qmi_cti_set_param(drvdata->cti_id,
+				CORESIGHT_QDCP_CTI_APPPULSE_V01, val);
+		if (ret)
+			return ret;
+	}
 	return size;
 }
 static DEVICE_ATTR_WO(apppulse);
@@ -619,7 +703,7 @@ static ssize_t triginstatus_show(struct device *dev,
 		return ret;
 
 	spin_lock(&drvdata->spinlock);
-	if (drvdata->config.hw_powered) {
+	if (drvdata->config.hw_powered && !drvdata->cti_id) {
 		if (drvdata->extended_cti) {
 			i = (config->nr_trig_max - 1) / 32;
 			for (n = 0; n <= i; n++) {
@@ -655,7 +739,7 @@ static ssize_t trigoutstatus_show(struct device *dev,
 		return ret;
 
 	spin_lock(&drvdata->spinlock);
-	if (drvdata->config.hw_powered) {
+	if (drvdata->config.hw_powered && !drvdata->cti_id) {
 		if (drvdata->extended_cti) {
 			i = (config->nr_trig_max - 1) / 32;
 			for (n = 0; n <= i; n++) {
@@ -688,7 +772,7 @@ static ssize_t chinstatus_show(struct device *dev,
 		return ret;
 
 	spin_lock(&drvdata->spinlock);
-	if (drvdata->config.hw_powered) {
+	if (drvdata->config.hw_powered && !drvdata->cti_id) {
 		if (drvdata->extended_cti)
 			val = readl_relaxed(drvdata->base + CTICHINSTATUS_EXTENDED);
 		else
@@ -712,7 +796,7 @@ static ssize_t choutstatus_show(struct device *dev,
 		return ret;
 
 	spin_lock(&drvdata->spinlock);
-	if (drvdata->config.hw_powered) {
+	if (drvdata->config.hw_powered && !drvdata->cti_id) {
 		if (drvdata->extended_cti)
 			val = readl_relaxed(drvdata->base + CTICHOUTSTATUS_EXTENDED);
 		else
