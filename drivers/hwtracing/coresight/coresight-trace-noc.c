@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/kernel.h>
@@ -216,9 +216,10 @@ static int trace_noc_alloc_trace_id(struct coresight_device *csdev)
 
 	nr_conns = csdev->pdata->nr_inconns;
 
-	for (i = 0; i < nr_conns; i++)
+	for (i = 0; i < nr_conns; i++) {
 		if (atomic_read(&csdev->pdata->in_conns[i]->dest_refcnt) != 0)
 			return 0;
+	}
 
 	trace_id = coresight_trace_id_get_system_id();
 	if (trace_id < 0)
@@ -245,29 +246,10 @@ static void trace_noc_release_trace_id(struct coresight_device *csdev)
 	drvdata->atid = 0;
 }
 
-static int trace_noc_enable(struct coresight_device *csdev, struct coresight_connection *inport,
-							struct coresight_connection *outport)
+static void __trace_noc_enable_hw(struct trace_noc_drvdata *drvdata)
 {
-	struct trace_noc_drvdata *drvdata = dev_get_drvdata(csdev->dev.parent);
-	int ret;
 	u32 val;
-	int i, nr_conns;
 
-	spin_lock(&drvdata->spinlock);
-
-	nr_conns = csdev->pdata->nr_inconns;
-	for (i = 0; i < nr_conns; i++) {
-		if (atomic_read(&csdev->pdata->in_conns[i]->dest_refcnt) != 0) {
-			atomic_inc(&inport->dest_refcnt);
-			spin_unlock(&drvdata->spinlock);
-			return 0;
-		}
-	}
-	ret = trace_noc_alloc_trace_id(csdev);
-	if (ret < 0) {
-		spin_unlock(&drvdata->spinlock);
-		return ret;
-	}
 	/* Set ATID */
 	writel_relaxed(drvdata->atid, drvdata->base + TRACE_NOC_XLD);
 
@@ -303,6 +285,34 @@ static int trace_noc_enable(struct coresight_device *csdev, struct coresight_con
 
 	val = val | TRACE_NOC_CTRL_PORTEN;
 	writel_relaxed(val, drvdata->base + TRACE_NOC_CTRL);
+}
+
+static int trace_noc_enable(struct coresight_device *csdev, struct coresight_connection *inport,
+							struct coresight_connection *outport)
+{
+	struct trace_noc_drvdata *drvdata = dev_get_drvdata(csdev->dev.parent);
+	int ret;
+	int i, nr_conns;
+
+	spin_lock(&drvdata->spinlock);
+
+	nr_conns = csdev->pdata->nr_inconns;
+	for (i = 0; i < nr_conns; i++) {
+		if (atomic_read(&csdev->pdata->in_conns[i]->dest_refcnt) != 0) {
+			atomic_inc(&inport->dest_refcnt);
+			spin_unlock(&drvdata->spinlock);
+			return 0;
+		}
+	}
+	ret = trace_noc_alloc_trace_id(csdev);
+	if (ret < 0) {
+		spin_unlock(&drvdata->spinlock);
+		return ret;
+	}
+
+	if (drvdata->base)
+		__trace_noc_enable_hw(drvdata);
+
 	atomic_inc(&inport->dest_refcnt);
 	drvdata->enable = true;
 	spin_unlock(&drvdata->spinlock);
@@ -328,7 +338,8 @@ static void trace_noc_disable(struct coresight_device *csdev, struct coresight_c
 		}
 	}
 
-	writel_relaxed(0x0, drvdata->base + TRACE_NOC_CTRL);
+	if (drvdata->base)
+		writel_relaxed(0x0, drvdata->base + TRACE_NOC_CTRL);
 	drvdata->enable = false;
 	trace_noc_release_trace_id(csdev);
 	spin_unlock(&drvdata->spinlock);
@@ -360,10 +371,13 @@ static int interconnect_trace_noc_enable(struct coresight_device *csdev,
 			return 0;
 		}
 	}
-	/* Set Ctrl register */
-	val = readl_relaxed(drvdata->base + TRACE_NOC_CTRL);
-	val = val | TRACE_NOC_CTRL_PORTEN;
-	writel_relaxed(val, drvdata->base + TRACE_NOC_CTRL);
+
+	if (drvdata->base) {
+		/* Set Ctrl register */
+		val = readl_relaxed(drvdata->base + TRACE_NOC_CTRL);
+		val = val | TRACE_NOC_CTRL_PORTEN;
+		writel_relaxed(val, drvdata->base + TRACE_NOC_CTRL);
+	}
 
 	drvdata->enable = true;
 	atomic_inc(&inport->dest_refcnt);
@@ -389,7 +403,9 @@ static void interconnect_trace_noc_disable(struct coresight_device *csdev,
 			return;
 		}
 	}
-	writel_relaxed(0x0, drvdata->base + TRACE_NOC_CTRL);
+
+	if (drvdata->base)
+		writel_relaxed(0x0, drvdata->base + TRACE_NOC_CTRL);
 	drvdata->enable = false;
 	spin_unlock(&drvdata->spinlock);
 	dev_info(drvdata->dev, "Trace NOC is disabled\n");
@@ -411,9 +427,8 @@ static void trace_noc_init_default_data(struct trace_noc_drvdata *drvdata)
 	drvdata->freqTsReq = true;
 }
 
-static int trace_noc_probe(struct amba_device *adev, const struct amba_id *id)
+static int __trace_noc_probe(struct device *dev, struct resource *res)
 {
-	struct device *dev = &adev->dev;
 	struct coresight_platform_data *pdata;
 	struct trace_noc_drvdata *drvdata;
 	struct coresight_desc desc = { 0 };
@@ -424,40 +439,41 @@ static int trace_noc_probe(struct amba_device *adev, const struct amba_id *id)
 	pdata = coresight_get_platform_data(dev);
 	if (IS_ERR(pdata))
 		return PTR_ERR(pdata);
-	adev->dev.platform_data = pdata;
+	dev->platform_data = pdata;
 
 	drvdata = devm_kzalloc(dev, sizeof(*drvdata), GFP_KERNEL);
 	if (!drvdata)
 		return -ENOMEM;
 
-	drvdata->dev = &adev->dev;
+	drvdata->dev = dev;
 	dev_set_drvdata(dev, drvdata);
 
-	drvdata->base = devm_ioremap_resource(dev, &adev->res);
-	if (!drvdata->base)
-		return -ENOMEM;
+	if (res) {
+		drvdata->base = devm_ioremap_resource(dev, res);
+		if (!drvdata->base)
+			return -ENOMEM;
 
-	if (of_property_read_bool(dev->of_node, "qcom,trace-noc-v2"))
-		drvdata->version = TRACE_NOC_VERSION_V2;
+		if (of_property_read_bool(dev->of_node, "qcom,trace-noc-v2"))
+			drvdata->version = TRACE_NOC_VERSION_V2;
 
-	if (of_property_read_bool(dev->of_node, "qcom,interconnect-trace-noc")) {
-		drvdata->atid = 0;
-		desc.ops = &interconnect_trace_noc_cs_ops;
-	} else {
-		trace_noc_init_default_data(drvdata);
+		if (of_property_read_bool(dev->of_node, "qcom,interconnect-trace-noc")) {
+			drvdata->atid = 0;
+			desc.ops = &interconnect_trace_noc_cs_ops;
+		} else {
+			trace_noc_init_default_data(drvdata);
+			desc.ops = &trace_noc_cs_ops;
+			desc.groups = trace_noc_attr_grps;
+		}
+	} else
 		desc.ops = &trace_noc_cs_ops;
-		desc.groups = trace_noc_attr_grps;
-	}
 
 	desc.type = CORESIGHT_DEV_TYPE_LINK;
 	desc.subtype.link_subtype = CORESIGHT_DEV_SUBTYPE_LINK_MERG;
-	desc.pdata = adev->dev.platform_data;
-	desc.dev = &adev->dev;
+	desc.pdata = pdata;
+	desc.dev = dev;
 	drvdata->csdev = coresight_register(&desc);
 	if (IS_ERR(drvdata->csdev))
 		return PTR_ERR(drvdata->csdev);
-
-	pm_runtime_put_sync(&adev->dev);
 
 	spin_lock_init(&drvdata->spinlock);
 
@@ -465,12 +481,58 @@ static int trace_noc_probe(struct amba_device *adev, const struct amba_id *id)
 	return 0;
 }
 
-static void trace_noc_remove(struct amba_device *adev)
+static int trace_noc_probe(struct amba_device *adev,
+				const struct amba_id *id)
 {
-	struct trace_noc_drvdata *drvdata = dev_get_drvdata(&adev->dev);
+	int ret;
+
+	ret = __trace_noc_probe(&adev->dev, &adev->res);
+	if (!ret)
+		pm_runtime_put_sync(&adev->dev);
+
+	return ret;
+}
+
+static int static_trace_noc_probe(struct platform_device *pdev)
+{
+	struct resource *res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+
+	return __trace_noc_probe(&pdev->dev, res);
+}
+
+static void __trace_noc_remove(struct device *dev)
+{
+	struct trace_noc_drvdata *drvdata = dev_get_drvdata(dev);
 
 	coresight_unregister(drvdata->csdev);
 }
+
+static void trace_noc_remove(struct amba_device *adev)
+{
+	__trace_noc_remove(&adev->dev);
+}
+
+static void static_trace_noc_remove(struct platform_device *pdev)
+{
+	__trace_noc_remove(&pdev->dev);
+}
+
+static const struct of_device_id trace_noc_match[] = {
+	{.compatible = "qcom,coresight-static-trace-noc"},
+	{}
+};
+
+MODULE_DEVICE_TABLE(of, trace_noc_match);
+
+static struct platform_driver static_trace_noc_driver = {
+	.probe		= static_trace_noc_probe,
+	.remove		= static_trace_noc_remove,
+	.driver		= {
+		.name   = "coresight-trace-noc",
+		.of_match_table = trace_noc_match,
+		.suppress_bind_attrs = true,
+	},
+};
 
 static struct amba_id trace_noc_ids[] = {
 	{
@@ -492,7 +554,29 @@ static struct amba_driver trace_noc_driver = {
 	.id_table	= trace_noc_ids,
 };
 
-module_amba_driver(trace_noc_driver);
+static int __init trace_noc_init(void)
+{
+	int ret;
+
+	ret = platform_driver_register(&static_trace_noc_driver);
+	if (ret)
+		return ret;
+
+	ret = amba_driver_register(&trace_noc_driver);
+	if (ret)
+		return ret;
+
+	return 0;
+}
+
+static void __exit trace_noc_exit(void)
+{
+	platform_driver_unregister(&static_trace_noc_driver);
+	amba_driver_unregister(&trace_noc_driver);
+}
+
+module_init(trace_noc_init);
+module_exit(trace_noc_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("Trace NOC driver");

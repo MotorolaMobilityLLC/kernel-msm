@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2019 Linaro Limited, All rights reserved.
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  * Author: Mike Leach <mike.leach@linaro.org>
  */
 
@@ -974,8 +974,14 @@ static ssize_t chan_xtrigs_reset_store(struct device *dev,
 	config->xtrig_rchan_sel = 0;
 
 	/* if enabled then write through */
-	if (cti_active(config))
-		cti_write_all_hw_regs(drvdata);
+	if (cti_active(config)) {
+		if (drvdata->cti_id) {
+			spin_unlock(&drvdata->spinlock);
+			cti_qmi_write_all_hw_regs(drvdata);
+			spin_lock(&drvdata->spinlock);
+		} else
+			cti_write_all_hw_regs(drvdata);
+	}
 
 	spin_unlock(&drvdata->spinlock);
 	return size;

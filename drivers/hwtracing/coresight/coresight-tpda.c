@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/amba/bus.h>
@@ -238,6 +238,9 @@ static int __tpda_enable(struct tpda_drvdata *drvdata, int port)
 {
 	int ret;
 
+	if (!drvdata->base)
+		return 0;
+
 	CS_UNLOCK(drvdata->base);
 
 	/*
@@ -265,9 +268,10 @@ static int tpda_alloc_trace_id(struct coresight_device *csdev)
 
 	nr_conns = csdev->pdata->nr_inconns;
 
-	for (i = 0; i < nr_conns; i++)
+	for (i = 0; i < nr_conns; i++) {
 		if (atomic_read(&csdev->pdata->in_conns[i]->dest_refcnt) != 0)
 			return 0;
+	}
 
 	trace_id = coresight_trace_id_get_system_id();
 	if (trace_id < 0)
@@ -325,6 +329,9 @@ static int tpda_enable(struct coresight_device *csdev,
 static void __tpda_disable(struct tpda_drvdata *drvdata, int port)
 {
 	u32 val;
+
+	if (!drvdata->base)
+		return;
 
 	CS_UNLOCK(drvdata->base);
 
@@ -678,10 +685,9 @@ static void tpda_init_default_data(struct tpda_drvdata *drvdata)
 	drvdata->freq_ts = true;
 }
 
-static int tpda_probe(struct amba_device *adev, const struct amba_id *id)
+static int __tpda_probe(struct device *dev, struct resource *res)
 {
 	int ret;
-	struct device *dev = &adev->dev;
 	struct coresight_platform_data *pdata;
 	struct tpda_drvdata *drvdata;
 	struct coresight_desc desc = { 0 };
@@ -690,26 +696,30 @@ static int tpda_probe(struct amba_device *adev, const struct amba_id *id)
 	pdata = coresight_get_platform_data(dev);
 	if (IS_ERR(pdata))
 		return PTR_ERR(pdata);
-	adev->dev.platform_data = pdata;
+	dev->platform_data = pdata;
 
 	drvdata = devm_kzalloc(dev, sizeof(*drvdata), GFP_KERNEL);
 	if (!drvdata)
 		return -ENOMEM;
 
-	drvdata->dev = &adev->dev;
+	drvdata->dev = dev;
 	dev_set_drvdata(dev, drvdata);
 
-	drvdata->atclk = devm_clk_get_optional_enabled(dev, "atclk"); /* optional */
-	if (IS_ERR(drvdata->atclk)) {
-		ret = PTR_ERR(drvdata->atclk);
-		dev_err(dev, "enable/get atclk fail, ret = %d\n", ret);
-		return  ret == -ETIMEDOUT ? -EPROBE_DEFER : ret;
-	}
+	if (res) {
+		drvdata->atclk = devm_clk_get_optional_enabled(dev, "atclk"); /* optional */
+		if (IS_ERR(drvdata->atclk)) {
+			ret = PTR_ERR(drvdata->atclk);
+			dev_err(dev, "enable/get atclk fail, ret = %d\n", ret);
+			return  ret == -ETIMEDOUT ? -EPROBE_DEFER : ret;
+		}
 
-	base = devm_ioremap_resource(dev, &adev->res);
-	if (IS_ERR(base))
-		return PTR_ERR(base);
-	drvdata->base = base;
+		base = devm_ioremap_resource(dev, res);
+		if (IS_ERR(base))
+			return PTR_ERR(base);
+		drvdata->base = base;
+		desc.groups = tpda_attr_grps;
+		desc.access = CSDEV_ACCESS_IOMEM(base);
+	}
 
 	spin_lock_init(&drvdata->spinlock);
 
@@ -721,17 +731,33 @@ static int tpda_probe(struct amba_device *adev, const struct amba_id *id)
 	desc.type = CORESIGHT_DEV_TYPE_LINK;
 	desc.subtype.link_subtype = CORESIGHT_DEV_SUBTYPE_LINK_MERG;
 	desc.ops = &tpda_cs_ops;
-	desc.pdata = adev->dev.platform_data;
-	desc.dev = &adev->dev;
-	desc.groups = tpda_attr_grps;
-	desc.access = CSDEV_ACCESS_IOMEM(base);
+	desc.pdata = pdata;
+	desc.dev = dev;
 	drvdata->csdev = coresight_register(&desc);
 	if (IS_ERR(drvdata->csdev))
 		return PTR_ERR(drvdata->csdev);
 
-	pm_runtime_put_sync(&adev->dev);
 	dev_dbg(drvdata->dev, "TPDA initialized\n");
 	return 0;
+}
+
+static int tpda_probe(struct amba_device *adev,
+				const struct amba_id *id)
+{
+	int ret;
+
+	ret = __tpda_probe(&adev->dev, &adev->res);
+	if (!ret)
+		pm_runtime_put_sync(&adev->dev);
+
+	return ret;
+}
+
+static int static_tpda_probe(struct platform_device *pdev)
+{
+	struct resource *res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+
+	return __tpda_probe(&pdev->dev, res);
 }
 
 #ifdef CONFIG_PM
@@ -761,13 +787,40 @@ static const struct dev_pm_ops tpda_dev_pm_ops = {
 			   tpda_runtime_resume, NULL)
 };
 
-static void tpda_remove(struct amba_device *adev)
+static void __tpda_remove(struct device *dev)
 {
-	struct tpda_drvdata *drvdata = dev_get_drvdata(&adev->dev);
+	struct tpda_drvdata *drvdata = dev_get_drvdata(dev);
 
 	coresight_trace_id_put_system_id(drvdata->atid);
 	coresight_unregister(drvdata->csdev);
 }
+
+static void tpda_remove(struct amba_device *adev)
+{
+	__tpda_remove(&adev->dev);
+}
+
+static void static_tpda_remove(struct platform_device *pdev)
+{
+	__tpda_remove(&pdev->dev);
+}
+
+static const struct of_device_id tpda_match[] = {
+	{.compatible = "qcom,coresight-static-tpda"},
+	{}
+};
+
+MODULE_DEVICE_TABLE(of, tpda_match);
+
+static struct platform_driver static_tpda_driver = {
+	.probe		= static_tpda_probe,
+	.remove		= static_tpda_remove,
+	.driver		= {
+		.name   = "coresight-tpda",
+		.of_match_table = tpda_match,
+		.suppress_bind_attrs = true,
+	},
+};
 
 /*
  * Different TPDA has different periph id.
@@ -792,7 +845,29 @@ static struct amba_driver tpda_driver = {
 	.id_table	= tpda_ids,
 };
 
-module_amba_driver(tpda_driver);
+static int __init tpda_init(void)
+{
+	int ret;
+
+	ret = platform_driver_register(&static_tpda_driver);
+	if (ret)
+		return ret;
+
+	ret = amba_driver_register(&tpda_driver);
+	if (ret)
+		return ret;
+
+	return 0;
+}
+
+static void __exit tpda_exit(void)
+{
+	platform_driver_unregister(&static_tpda_driver);
+	amba_driver_unregister(&tpda_driver);
+}
+
+module_init(tpda_init);
+module_exit(tpda_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("Trace, Profiling & Diagnostic Aggregator driver");

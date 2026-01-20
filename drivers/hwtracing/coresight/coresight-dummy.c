@@ -20,7 +20,9 @@ struct dummy_drvdata {
 	struct coresight_device		*csdev;
 	u8				traceid;
 	bool				static_atid;
+	bool			qdcp_support;
 	u32				inst_id;
+	u32				trace_source_type;
 };
 
 DEFINE_CORESIGHT_DEVLIST(source_devs, "dummy_source");
@@ -88,7 +90,20 @@ static int dummy_source_enable(struct coresight_device *csdev,
 		}
 	}
 
-	coresight_csr_set_etr_atid(csdev, drvdata->traceid, true, NULL);
+	if (drvdata->qdcp_support) {
+		ret = coresight_qmi_qdcp_set_atid(drvdata->trace_source_type,
+			drvdata->inst_id, &drvdata->traceid, 1);
+
+		if (ret)
+			return ret;
+
+		ret = coresight_qmi_trace_path_set(drvdata->trace_source_type,
+					drvdata->inst_id, CORESIGHT_QDCP_STATE_ENABLED_V01);
+		if (ret)
+			return ret;
+	} else
+		coresight_csr_set_etr_atid(csdev, drvdata->traceid, true, NULL);
+
 	dev_dbg(csdev->dev.parent, "Dummy source enabled\n");
 
 	return 0;
@@ -100,7 +115,11 @@ static void dummy_source_disable(struct coresight_device *csdev,
 	struct dummy_drvdata *drvdata =
 		 dev_get_drvdata(csdev->dev.parent);
 	if (coresight_get_mode(csdev) == CS_MODE_SYSFS) {
-		coresight_csr_set_etr_atid(csdev, drvdata->traceid, false, NULL);
+		if (drvdata->qdcp_support)
+			coresight_qmi_trace_path_set(drvdata->trace_source_type,
+				drvdata->inst_id, CORESIGHT_QDCP_STATE_DISABLED_V01);
+		else
+			coresight_csr_set_etr_atid(csdev, drvdata->traceid, false, NULL);
 		if (drvdata->static_atid)
 			coresight_trace_id_free_reserved_id(drvdata->traceid);
 		else
@@ -177,7 +196,8 @@ static int dummy_probe(struct platform_device *pdev)
 	struct coresight_desc desc = { 0 };
 	int trace_id, ret;
 
-	if (of_device_is_compatible(node, "arm,coresight-dummy-source")) {
+	if (of_device_is_compatible(node, "arm,coresight-dummy-source")
+		|| of_device_is_compatible(node, "arm,coresight-dummy-source-qdcp")) {
 
 		desc.name = coresight_alloc_device_name(&source_devs, dev);
 		if (!desc.name)
@@ -221,17 +241,24 @@ static int dummy_probe(struct platform_device *pdev)
 
 	pm_runtime_enable(dev);
 
-	if (of_device_is_compatible(node, "arm,coresight-dummy-source")) {
+	if (of_device_is_compatible(node, "arm,coresight-dummy-source")
+		|| of_device_is_compatible(node, "arm,coresight-dummy-source-qdcp")) {
 		if (!of_property_read_u32(pdev->dev.of_node, "atid", &trace_id)) {
 			drvdata->static_atid = true;
 			drvdata->traceid = (u8)trace_id;
 		}
 
-		/* qmi-id is not required for all dummy sources. */
-		ret = of_property_read_u32(node, "qcom,qmi-id",
-					&drvdata->inst_id);
-		if (ret)
-			dev_dbg(dev, "Instance id is not configured.\n");
+		of_property_read_u32(node, "qcom,qmi-id", &drvdata->inst_id);
+
+		if (of_device_is_compatible(node, "arm,coresight-dummy-source-qdcp"))
+			drvdata->qdcp_support = true;
+
+		if (drvdata->qdcp_support) {
+			ret = of_property_read_u32(node, "qcom,source-type",
+					&drvdata->trace_source_type);
+			if (ret)
+				return ret;
+		}
 	}
 
 	dev_dbg(dev, "Dummy device initialized\n");
@@ -251,6 +278,7 @@ static void dummy_remove(struct platform_device *pdev)
 
 static const struct of_device_id dummy_match[] = {
 	{.compatible = "arm,coresight-dummy-source"},
+	{.compatible = "arm,coresight-dummy-source-qdcp"},
 	{.compatible = "arm,coresight-dummy-sink"},
 	{},
 };
