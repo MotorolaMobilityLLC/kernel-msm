@@ -2097,17 +2097,14 @@ static int bwmon_dcvs_register(struct platform_device *pdev, struct bwmon *m)
 		of_node_put(of_node);
 		return -EINVAL;
 	}
+	of_node_put(of_node);
 	m->hw.dcvs_hw = dcvs_hw;
-	ret = of_property_read_u32(of_node, "qcom,bus-width",
-							&m->hw.dcvs_width);
-	if (ret < 0 || !m->hw.dcvs_width) {
-		dev_err(dev, "invalid hw width=%d, ret=%d\n",
-							m->hw.dcvs_width, ret);
-		of_node_put(of_node);
+	m->hw.dcvs_path = DCVS_SLOW_PATH;
+	ret = qcom_dcvs_get_dcvs_width(dcvs_hw, &m->hw.dcvs_width);
+	if (ret < 0) {
+		dev_err(dev, "invalid hw width, ret=%d\n", ret);
 		return -EINVAL;
 	}
-	m->hw.dcvs_path = DCVS_SLOW_PATH;
-	of_node_put(of_node);
 
 	of_node = of_parse_phandle(dev->of_node, "qcom,second-vote", 0);
 	if (of_node) {
@@ -2131,14 +2128,10 @@ static int bwmon_dcvs_register(struct platform_device *pdev, struct bwmon *m)
 				return -EINVAL;
 			}
 		}
-		ret = of_property_read_u32(tmp_of_node, "qcom,bus-width",
-					&m->hw.second_dcvs_width);
-		if (ret < 0 || !m->hw.second_dcvs_width) {
-			if (!m->hw.second_map) {
-				dev_err(dev, "invalid sec hw width=%d, ret=%d\n",
-					m->hw.second_dcvs_width, ret);
-				return -EINVAL;
-			}
+		ret = qcom_dcvs_get_dcvs_width(second_hw, &m->hw.second_dcvs_width);
+		if (ret < 0 && !m->hw.second_map) {
+			dev_err(dev, "invalid sec hw width, ret=%d\n", ret);
+			return -EINVAL;
 		}
 		snprintf(m->hw.second_dev_name, MAX_NAME_SIZE + 1, "%s_hw-%d",
 						dev_name(dev), second_hw);

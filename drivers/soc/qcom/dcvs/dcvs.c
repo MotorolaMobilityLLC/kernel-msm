@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #define pr_fmt(fmt) "qcom-dcvs: " fmt
@@ -593,6 +593,23 @@ struct device_node *qcom_dcvs_get_ddr_child_node(
 }
 EXPORT_SYMBOL_GPL(qcom_dcvs_get_ddr_child_node);
 
+int qcom_dcvs_get_dcvs_width(enum dcvs_hw_type hw_type, u32 *width)
+{
+	if (!dcvs_data || !dcvs_data->inited)
+		return -EPROBE_DEFER;
+
+	if (hw_type >= NUM_DCVS_HW_TYPES)
+		return -EINVAL;
+
+	if (!dcvs_data->hw_devs[hw_type])
+		return -ENODEV;
+
+	*width = dcvs_data->hw_devs[hw_type]->width;
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(qcom_dcvs_get_dcvs_width);
+
 static bool qcom_dcvs_hw_and_paths_inited(void)
 {
 	int i;
@@ -613,9 +630,10 @@ static bool qcom_dcvs_hw_and_paths_inited(void)
 }
 
 #define FTBL_PROP	"qcom,freq-tbl"
-static int populate_freq_table(struct device *dev, u32 **freq_table)
+static int populate_freq_table(struct device *dev, struct dcvs_hw *hw)
 {
 	int ret, len;
+	u32 *freq_table;
 	struct device_node *of_tbl_node, *of_node = dev->of_node;
 
 	of_node = of_parse_phandle(of_node, FTBL_PROP, 0);
@@ -632,23 +650,31 @@ static int populate_freq_table(struct device *dev, u32 **freq_table)
 		ret = -EINVAL;
 		goto out;
 	}
-	len /= sizeof(**freq_table);
+	len /= sizeof(*freq_table);
 	if (!len) {
 		dev_err(dev, "Error: empty freq table\n");
 		ret = -EINVAL;
 		goto out;
 	}
 
-	*freq_table = devm_kzalloc(dev, len * sizeof(**freq_table), GFP_KERNEL);
-	if (!*freq_table) {
+	freq_table = devm_kzalloc(dev, len * sizeof(*freq_table), GFP_KERNEL);
+	if (!freq_table) {
 		ret = -ENOMEM;
 		goto out;
 	}
 
-	ret = of_property_read_u32_array(of_tbl_node, FTBL_PROP, *freq_table, len);
+	ret = of_property_read_u32_array(of_tbl_node, FTBL_PROP, freq_table, len);
 	if (ret < 0) {
 		dev_err(dev, "Error reading freq table from DT: %d\n", ret);
 		goto out;
+	}
+	hw->freq_table = freq_table;
+
+	/* Check for bus width tied to freq table */
+	if (of_find_property(of_tbl_node, QCOM_DCVS_WIDTH_PROP, &ret)) {
+		ret = of_property_read_u32(of_tbl_node, QCOM_DCVS_WIDTH_PROP, &hw->width);
+		if (ret < 0 || !hw->width)
+			dev_err(dev, "Invalid bus-width with table: %d, ret=%d\n", hw->width, ret);
 	}
 	ret = len;
 
@@ -725,7 +751,7 @@ static int qcom_dcvs_hw_probe(struct platform_device *pdev)
 	if (hw_type == DCVS_L3)
 		ret = populate_l3_table(dev, &hw->freq_table);
 	else
-		ret = populate_freq_table(dev, &hw->freq_table);
+		ret = populate_freq_table(dev, hw);
 
 	if (ret <= 0) {
 		dev_err(dev, "Error reading freq table: %d\n", ret);
@@ -736,10 +762,11 @@ static int qcom_dcvs_hw_probe(struct platform_device *pdev)
 	hw->hw_max_freq = hw->freq_table[hw->table_len-1];
 	hw->hw_min_freq = hw->freq_table[0];
 
-	ret = of_property_read_u32(dev->of_node, QCOM_DCVS_WIDTH_PROP,
-								&hw->width);
+	if (!hw->width)
+		ret = of_property_read_u32(dev->of_node, QCOM_DCVS_WIDTH_PROP, &hw->width);
+
 	if (ret < 0 || !hw->width) {
-		dev_err(dev, "Missing or invalid bus-width: %d\n", ret);
+		dev_err(dev, "Missing or invalid bus-width: %d, ret=%d\n", hw->width, ret);
 		return -EINVAL;
 	}
 

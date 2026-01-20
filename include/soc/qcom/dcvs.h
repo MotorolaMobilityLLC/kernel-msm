@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef _QCOM_DCVS_H
@@ -45,6 +45,7 @@ int qcom_dcvs_update_votes(const char *name, struct dcvs_freq *votes,
 struct kobject *qcom_dcvs_kobject_get(enum dcvs_hw_type type);
 int qcom_dcvs_hw_minmax_get(enum dcvs_hw_type hw_type, u32 *min, u32 *max);
 struct device_node *qcom_dcvs_get_ddr_child_node(struct device_node *of_parent);
+int qcom_dcvs_get_dcvs_width(enum dcvs_hw_type hw_type, u32 *width);
 #else
 static inline int qcom_dcvs_register_voter(const char *name,
 		enum dcvs_hw_type hw_type, enum dcvs_path_type path_type)
@@ -75,6 +76,10 @@ static inline struct device_node *qcom_dcvs_get_ddr_child_node(
 					struct device_node *of_parent)
 {
 	return NULL;
+}
+static inline int qcom_dcvs_get_dcvs_width(enum dcvs_hw_type hw_type, u32 *width)
+{
+	return 0;
 }
 #endif
 
