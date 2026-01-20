@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 [abi_symbol_list]
   access_process_vm
   account_locked_vm
@@ -1163,6 +1164,7 @@
   fwnode_property_present
   fwnode_property_read_string
   fwnode_property_read_u32_array
+  fwnode_property_read_u64_array
   fwnode_property_read_u8_array
   gcd
   generic_device_group
