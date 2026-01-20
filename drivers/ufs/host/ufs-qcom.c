@@ -5319,7 +5319,12 @@ static struct ufs_dev_quirk ufs_qcom_dev_fixups[] = {
 
 static void ufs_qcom_fixup_dev_quirks(struct ufs_hba *hba)
 {
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+
 	ufshcd_fixup_dev_quirks(hba, ufs_qcom_dev_fixups);
+
+	if (host->hw_ver.major >= 0x7)
+		hba->dev_quirks &= ~UFS_DEVICE_QUIRK_RECOVERY_FROM_DL_NAC_ERRORS;
 }
 
 static int ufs_qcom_mcq_config_resource(struct ufs_hba *hba)
