@@ -124,7 +124,40 @@ void walt_config(void)
 	if (!name)
 		return;
 
-	if (!strcmp(name, "SUN") || !strcmp(name, "SUNP") || !strcmp(name, "CANOE")
+	if (!strcmp(name, "ART") || !strcmp(name, "ARTP")) {
+		sysctl_sched_suppress_region2		= 1;
+		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_TOPAPP_BIT);
+		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_FG_BIT);
+		soc_feat_unset(SOC_ENABLE_UCLAMP_BOOSTED_BIT);
+		soc_feat_unset(SOC_ENABLE_PER_TASK_BOOST_ON_MID_BIT);
+		trailblazer_floor_freq[0] = 2500000;
+		trailblazer_floor_freq[1] = 2500000;
+		sysctl_walt_features |= WALT_FEAT_TRAILBLAZER_BIT;
+		sysctl_walt_features |= WALT_FEAT_SYNC_FREQ_CAP_BIT;
+		sysctl_walt_features |= WALT_FEAT_TOPAPP_BASED_HISPEED;
+		soc_feat_set(SOC_ENABLE_FT_BOOST_TO_ALL);
+
+		cpumask_copy(&pipeline_sync_cpus, cpu_possible_mask);
+		cpumask_copy(&storage_boost_cpus, cpu_possible_mask);
+		soc_sched_lib_name_capacity = 2;
+		soc_feat_unset(SOC_ENABLE_PIPELINE_SWAPPING_BIT);
+		pipeline_swap_util_th = 50;
+
+		/* CPU0 needs an 9mS bias for all legacy smart freq reasons */
+		for (i = 1; i < LEGACY_SMART_FREQ; i++)
+			smart_freq_legacy_reason_hyst_ms[i][0] = 9;
+		for_each_cpu(cpu, &cpu_array[0][num_sched_clusters - 1]) {
+			for (i = 1; i < LEGACY_SMART_FREQ; i++)
+				smart_freq_legacy_reason_hyst_ms[i][cpu] = 2;
+		}
+		for_each_possible_cpu(cpu) {
+			smart_freq_legacy_reason_hyst_ms[PIPELINE_60FPS_OR_LESSER_SMART_FREQ][cpu] =
+				1;
+		}
+		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
+		demand_scaling_factor = 70;
+
+	} else if (!strcmp(name, "SUN") || !strcmp(name, "SUNP") || !strcmp(name, "CANOE")
 			|| !strcmp(name, "ALOR_INTERPOSER") || !strcmp(name, "ALOR")
 			|| !strcmp(name, "WHALE") || !strcmp(name, "WHALEP")
 			|| !strcmp(name, "CANOEPSG") || !strcmp(name, "CANOEP")) {
@@ -451,6 +484,126 @@ void early_walt_config(void)
 		soc_cluster_freq_table[1][29] = 8680;
 		soc_cluster_freq_table[1][30] = 9099;
 		soc_cluster_freq_table[1][31] = 9502;
+	} else if (!strcmp(name, "ART") || !strcmp(name, "ARTP")) {
+		soc_cluster_freq_table_size[0] = 35;
+		soc_cluster_freq_table_size[1] = 38;
+		soc_cluster_freq_table_size[2] = 40;
+
+		soc_cluster_freq_table[0][0] = 731;
+		soc_cluster_freq_table[0][1] = 788;
+		soc_cluster_freq_table[0][2] = 809;
+		soc_cluster_freq_table[0][3] = 834;
+		soc_cluster_freq_table[0][4] = 842;
+		soc_cluster_freq_table[0][5] = 857;
+		soc_cluster_freq_table[0][6] = 868;
+		soc_cluster_freq_table[0][7] = 877;
+		soc_cluster_freq_table[0][8] = 903;
+		soc_cluster_freq_table[0][9] = 925;
+		soc_cluster_freq_table[0][10] = 949;
+		soc_cluster_freq_table[0][11] = 964;
+		soc_cluster_freq_table[0][12] = 978;
+		soc_cluster_freq_table[0][13] = 1015;
+		soc_cluster_freq_table[0][14] = 1052;
+		soc_cluster_freq_table[0][15] = 1081;
+		soc_cluster_freq_table[0][16] = 1115;
+		soc_cluster_freq_table[0][17] = 1148;
+		soc_cluster_freq_table[0][18] = 1178;
+		soc_cluster_freq_table[0][19] = 1206;
+		soc_cluster_freq_table[0][20] = 1249;
+		soc_cluster_freq_table[0][21] = 1291;
+		soc_cluster_freq_table[0][22] = 1332;
+		soc_cluster_freq_table[0][23] = 1365;
+		soc_cluster_freq_table[0][24] = 1465;
+		soc_cluster_freq_table[0][25] = 1577;
+		soc_cluster_freq_table[0][26] = 1676;
+		soc_cluster_freq_table[0][27] = 1765;
+		soc_cluster_freq_table[0][28] = 1847;
+		soc_cluster_freq_table[0][29] = 1921;
+		soc_cluster_freq_table[0][30] = 1990;
+		soc_cluster_freq_table[0][31] = 2064;
+		soc_cluster_freq_table[0][32] = 2142;
+		soc_cluster_freq_table[0][33] = 2216;
+		soc_cluster_freq_table[0][34] = 2631;
+
+		soc_cluster_freq_table[1][0] = 800;
+		soc_cluster_freq_table[1][1] = 822;
+		soc_cluster_freq_table[1][2] = 850;
+		soc_cluster_freq_table[1][3] = 857;
+		soc_cluster_freq_table[1][4] = 891;
+		soc_cluster_freq_table[1][5] = 917;
+		soc_cluster_freq_table[1][6] = 937;
+		soc_cluster_freq_table[1][7] = 946;
+		soc_cluster_freq_table[1][8] = 972;
+		soc_cluster_freq_table[1][9] = 999;
+		soc_cluster_freq_table[1][10] = 1023;
+		soc_cluster_freq_table[1][11] = 1043;
+		soc_cluster_freq_table[1][12] = 1060;
+		soc_cluster_freq_table[1][13] = 1088;
+		soc_cluster_freq_table[1][14] = 1125;
+		soc_cluster_freq_table[1][15] = 1161;
+		soc_cluster_freq_table[1][16] = 1190;
+		soc_cluster_freq_table[1][17] = 1223;
+		soc_cluster_freq_table[1][18] = 1263;
+		soc_cluster_freq_table[1][19] = 1296;
+		soc_cluster_freq_table[1][20] = 1326;
+		soc_cluster_freq_table[1][21] = 1385;
+		soc_cluster_freq_table[1][22] = 1439;
+		soc_cluster_freq_table[1][23] = 1481;
+		soc_cluster_freq_table[1][24] = 1510;
+		soc_cluster_freq_table[1][25] = 1633;
+		soc_cluster_freq_table[1][26] = 1730;
+		soc_cluster_freq_table[1][27] = 1819;
+		soc_cluster_freq_table[1][28] = 1901;
+		soc_cluster_freq_table[1][29] = 1977;
+		soc_cluster_freq_table[1][30] = 2044;
+		soc_cluster_freq_table[1][31] = 2106;
+		soc_cluster_freq_table[1][32] = 2167;
+		soc_cluster_freq_table[1][33] = 2226;
+		soc_cluster_freq_table[1][34] = 2313;
+		soc_cluster_freq_table[1][35] = 2392;
+		soc_cluster_freq_table[1][36] = 2531;
+		soc_cluster_freq_table[1][37] = 3094;
+
+		soc_cluster_freq_table[2][0] = 1071;
+		soc_cluster_freq_table[2][1] = 1124;
+		soc_cluster_freq_table[2][2] = 1168;
+		soc_cluster_freq_table[2][3] = 1217;
+		soc_cluster_freq_table[2][4] = 1251;
+		soc_cluster_freq_table[2][5] = 1343;
+		soc_cluster_freq_table[2][6] = 1376;
+		soc_cluster_freq_table[2][7] = 1413;
+		soc_cluster_freq_table[2][8] = 1444;
+		soc_cluster_freq_table[2][9] = 1470;
+		soc_cluster_freq_table[2][10] = 1491;
+		soc_cluster_freq_table[2][11] = 1510;
+		soc_cluster_freq_table[2][12] = 1546;
+		soc_cluster_freq_table[2][13] = 1599;
+		soc_cluster_freq_table[2][14] = 1645;
+		soc_cluster_freq_table[2][15] = 1687;
+		soc_cluster_freq_table[2][16] = 1734;
+		soc_cluster_freq_table[2][17] = 1799;
+		soc_cluster_freq_table[2][18] = 1858;
+		soc_cluster_freq_table[2][19] = 1914;
+		soc_cluster_freq_table[2][20] = 1963;
+		soc_cluster_freq_table[2][21] = 2063;
+		soc_cluster_freq_table[2][22] = 2182;
+		soc_cluster_freq_table[2][23] = 2350;
+		soc_cluster_freq_table[2][24] = 2532;
+		soc_cluster_freq_table[2][25] = 2709;
+		soc_cluster_freq_table[2][26] = 2915;
+		soc_cluster_freq_table[2][27] = 3073;
+		soc_cluster_freq_table[2][28] = 3219;
+		soc_cluster_freq_table[2][29] = 3357;
+		soc_cluster_freq_table[2][30] = 3528;
+		soc_cluster_freq_table[2][31] = 3752;
+		soc_cluster_freq_table[2][32] = 3966;
+		soc_cluster_freq_table[2][33] = 4169;
+		soc_cluster_freq_table[2][34] = 4397;
+		soc_cluster_freq_table[2][35] = 4673;
+		soc_cluster_freq_table[2][36] = 4935;
+		soc_cluster_freq_table[2][37] = 5393;
+		soc_cluster_freq_table[2][38] = 6067;
+		soc_cluster_freq_table[2][39] = 6779;
 	}
 
 }
