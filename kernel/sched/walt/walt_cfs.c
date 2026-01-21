@@ -13,27 +13,49 @@
 #include "drivers/android/binder_internal.h"
 #include "drivers/android/binder_trace.h"
 
-static void create_freq_to_cost_pd(struct em_perf_domain *pd)
+static void create_util_to_cost_pd(struct em_perf_domain *pd)
 {
 	int cpu = cpumask_first(to_cpumask(pd->cpus));
 	struct walt_sched_cluster *cluster = cpu_cluster(cpu);
 	struct em_perf_table *em_table = rcu_dereference(pd->em_table);
 	struct em_perf_state *ps;
-	bool size_mismatch;
+
+	bool size_mismatch = false;
+	u64 fmax, util_f;
+	unsigned int scale_cpu;
+	int j;
 
 	if (pd->nr_perf_states > soc_cluster_freq_table_size[cluster->id])
 		size_mismatch = true;
 
-	for (int i = 0; i < pd->nr_perf_states; i++) {
-		ps = &em_table->state[i];
+	/* Prepare for util->cost mapping */
+	ps = &em_table->state[pd->nr_perf_states - 1];
+	fmax = (u64)ps->frequency;
+	scale_cpu = arch_scale_cpu_capacity(cpu);
+
+	/* Populate util_to_cost table for util in [0, 1023] */
+	for (int util = 0; util < 1024; util++) {
+		/* Map utilization to frequency */
+		util_f = (fmax * util) / scale_cpu;
+		/* Clamp to fmax to guarantee a valid perf state index */
+		if (util_f > fmax)
+			util_f = fmax;
+
+		/* Find the first perf state with frequency >= util_f */
+		for (j = 0; j < pd->nr_perf_states; j++) {
+			ps = &em_table->state[j];
+			if (ps->frequency >= util_f)
+				break;
+		}
+		/* j is guaranteed < pd->nr_perf_states due to clamping above */
 		if (size_mismatch)
-			cluster->freq_to_cost[i] = ps->cost;
+			cluster->util_to_cost[util] = ps->cost;
 		else
-			cluster->freq_to_cost[i] = soc_cluster_freq_table[cluster->id][i];
+			cluster->util_to_cost[util] = soc_cluster_freq_table[cluster->id][j];
 	}
 }
 
-void create_freq_to_cost(void)
+void create_util_to_cost(void)
 {
 	struct perf_domain *pd;
 	struct root_domain *rd = cpu_rq(smp_processor_id())->rd;
@@ -41,7 +63,7 @@ void create_freq_to_cost(void)
 	rcu_read_lock();
 	pd = rcu_dereference(rd->pd);
 	for (; pd; pd = pd->next)
-		create_freq_to_cost_pd(pd->em_pd);
+		create_util_to_cost_pd(pd->em_pd);
 	rcu_read_unlock();
 }
 
@@ -677,36 +699,27 @@ cpu_util_next_walt_prs(int cpu, struct task_struct *p, int dst_cpu, bool prev_ds
 static inline unsigned long get_util_to_cost(int cpu, unsigned long util)
 {
 	struct walt_sched_cluster *cluster;
-	struct em_perf_domain *pd;
-	struct em_perf_table *em_table;
-	struct em_perf_state *ps;
 	unsigned long cost;
-	unsigned long freq;
 
 	if (unlikely(walt_disabled))
 		return 0;
 
+	/* account  for TARGET_LOAD usually 80 */
+	util = util + (util >> 2);
+
+	/* Clamp util into valid range for the lookup table */
+	if (util >= 1024)
+		util = 1023;
+
 	cluster = cpu_cluster(cpu);
-	pd = em_cpu_get(cpu);
-	if (!pd)
-		return 0;
+	cost = cluster->util_to_cost[util];
 
-	em_table =  rcu_dereference(pd->em_table);
-	freq = mult_frac(cluster->max_possible_freq, util, 1024);
-	freq = freq + (freq >> 2);
-
-	for (int i = 0; i < pd->nr_perf_states; i++) {
-		ps = &em_table->state[i];
-		cost = cluster->freq_to_cost[i];
-		if (ps->frequency >= freq)
-			break;
-	}
-
+	/* Apply inflate for prime cluster if above threshold */
 	if (cpumask_test_cpu(cpu, &cpu_array[0][num_sched_clusters - 1]) &&
 	    util > sysctl_em_inflate_thres)
 		return mult_frac(cost, sysctl_em_inflate_pct, 100);
-	else
-		return cost;
+
+	return cost;
 }
 
 /**
@@ -798,9 +811,6 @@ static inline unsigned long walt_em_cpu_energy(struct em_perf_domain *pd,
 	 *
 	 *   pd_nrg = ps->cost * \Sum cpu_util                       (4)
 	 */
-	if (max_util >= 1024)
-		max_util = 1023;
-
 	cost = get_util_to_cost(cpu, max_util);
 
 	if (output) {

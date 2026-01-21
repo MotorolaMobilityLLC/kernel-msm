@@ -3514,7 +3514,7 @@ static void walt_update_cluster_topology(void)
 	find_cache_siblings();
 
 	early_walt_config();
-	create_freq_to_cost();
+	create_util_to_cost();
 	walt_clusters_parsed = true;
 }
 
