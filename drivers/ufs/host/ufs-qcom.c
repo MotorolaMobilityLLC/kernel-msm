@@ -295,6 +295,17 @@ static int ufs_qcom_ber_duration_set(const char *val, const struct kernel_param 
 	return param_set_int(val, kp);
 }
 
+static inline bool ufs_qcom_no_ah8_while_pmc(struct ufs_hba *hba)
+{
+	struct ufs_pa_layer_attr *pwr_info = &hba->max_pwr_info.info;
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct ufs_qcom_dev_params *host_pwr_cap = &host->host_pwr_cap;
+
+	return host->hw_ver.major == 0x7 && host->hw_ver.minor <= 0x1 &&
+	       host_pwr_cap->hs_tx_gear > UFS_HS_G5 &&
+	       pwr_info->gear_tx > UFS_HS_G5;
+}
+
 /**
  * Checks if the populated CPUs are the same as the SoC's max CPUs.
  * Return: 1 if some CPUs are not populated (partial); 0 otherwise.
@@ -2414,6 +2425,16 @@ static int ufs_qcom_pwr_change_notify(struct ufs_hba *hba,
 			ufs_qcom_set_tx_hs_equalizer(hba,
 				dev_req_params->gear_tx, dev_req_params->lane_tx);
 
+		if (ufshcd_is_auto_hibern8_supported(hba) && ufs_qcom_no_ah8_while_pmc(hba)) {
+			val = ufshcd_readl(hba, REG_AUTO_HIBERNATE_IDLE_TIMER);
+			if (val)
+				host->recover_ah8_post_pmc = true;
+			/* Stop AH8 idle timer */
+			ufshcd_writel(hba, 0, REG_AUTO_HIBERNATE_IDLE_TIMER);
+			/* Do a DME peer get to activate the link to be on the safe side */
+			ufshcd_dme_peer_get(hba, UIC_ARG_MIB(PA_CONNECTEDTXDATALANES), &val);
+		}
+
 		break;
 	case POST_CHANGE:
 		if (ufs_qcom_cfg_timers(hba, false)) {
@@ -2443,6 +2464,13 @@ static int ufs_qcom_pwr_change_notify(struct ufs_hba *hba,
 		/* update BER threshold depends on gear mode */
 		if (!override_ber_threshold && !ret)
 			ber_threshold = ber_table[dev_req_params->gear_rx].ber_threshold;
+
+		/* Recover AH8 idle timer */
+		if (ufshcd_is_auto_hibern8_supported(hba) && host->recover_ah8_post_pmc) {
+			ufshcd_writel(hba, hba->ahit, REG_AUTO_HIBERNATE_IDLE_TIMER);
+			host->recover_ah8_post_pmc = false;
+		}
+
 		break;
 	default:
 		ret = -EINVAL;
