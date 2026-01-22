@@ -6438,6 +6438,56 @@ static ssize_t err_hist_show(struct device *dev,
 
 static DEVICE_ATTR_RO(err_hist);
 
+static ssize_t eom_eye_h_vth_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	struct ufs_hba *hba = dev_get_drvdata(dev);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct phy *phy = host->generic_phy;
+	u32 vth;
+	int i, ret = 0;
+
+	pm_runtime_get_sync(hba->dev);
+	ufshcd_hold(hba);
+
+	for (i = 0; i < hba->lanes_per_direction; i++) {
+		vth = ufs_qcom_phy_get_vth_status(phy, i, UFS_EOM_EYE_U);
+		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "Lane%d_EYE_H_VTH = %u\n", i, vth);
+	}
+
+	ufshcd_release(hba);
+	pm_runtime_put_sync(hba->dev);
+
+	return ret;
+}
+
+static DEVICE_ATTR_RO(eom_eye_h_vth);
+
+static ssize_t eom_eye_l_vth_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	struct ufs_hba *hba = dev_get_drvdata(dev);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct phy *phy = host->generic_phy;
+	u32 vth;
+	int i, ret = 0;
+
+	pm_runtime_get_sync(hba->dev);
+	ufshcd_hold(hba);
+
+	for (i = 0; i < hba->lanes_per_direction; i++) {
+		vth = ufs_qcom_phy_get_vth_status(phy, i, UFS_EOM_EYE_L);
+		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "Lane%d_EYE_L_VTH = %u\n", i, vth);
+	}
+
+	ufshcd_release(hba);
+	pm_runtime_put_sync(hba->dev);
+
+	return ret;
+}
+
+static DEVICE_ATTR_RO(eom_eye_l_vth);
+
 static struct attribute *ufs_qcom_sysfs_attrs[] = {
 	&dev_attr_err_state.attr,
 	&dev_attr_power_mode.attr,
@@ -6457,6 +6507,8 @@ static struct attribute *ufs_qcom_sysfs_attrs[] = {
 	&dev_attr_eom_pam4_eye_sel.attr,
 	&dev_attr_eom_vstep.attr,
 	&dev_attr_err_hist.attr,
+	&dev_attr_eom_eye_h_vth.attr,
+	&dev_attr_eom_eye_l_vth.attr,
 	NULL
 };
 
