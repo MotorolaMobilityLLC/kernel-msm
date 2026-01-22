@@ -1090,4 +1090,13 @@ config SM_VIDEOCC_PEBBLE
 	  Say Y if you want to support video devices and functionality such as
 	  video encode/decode.
 
+config SM_EVACC_PEBBLE
+	tristate "PEBBLE EVA Clock Controller"
+	depends on SM_GCC_PEBBLE
+	help
+	  Support for the EVA clock controller on Qualcomm Technologies, Inc
+	  PEBBLE devices.
+	  Say Y if you want to support EVA devices to get better
+	  visual analysis.
+
 endif
