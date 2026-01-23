@@ -86,8 +86,6 @@ struct mem_blocks {
 	phys_addr_t phy_addr;
 	/* Virtual address for the physical address allocated */
 	void *virtual_addr;
-	/* Release memory only when XPU is released*/
-	uint8_t free_memory;
 	/* Need Hypervisor mapping*/
 	uint8_t hyp_mapping;
 	/* Ops for s1 nested or s2 only configuration  */

@@ -31,13 +31,11 @@
 static unsigned long(attrs);
 
 static struct qmi_handle *mem_share_svc_handle;
-static uint64_t bootup_request;
 
 /* Memshare Driver Structure */
 struct memshare_driver {
 	struct device *dev;
 	struct mutex mem_share;
-	struct mutex mem_free;
 	struct work_struct memshare_init_work;
 };
 
@@ -128,7 +126,6 @@ static void initialize_client(void)
 		memblock[i].peripheral = -1;
 		memblock[i].sequence_id = -1;
 		memblock[i].memory_type = MEMORY_CMA;
-		memblock[i].free_memory = 0;
 		memblock[i].hyp_mapping = 0;
 		memblock[i].ops = NULL;
 		memblock[i].sid = 0;
@@ -177,10 +174,8 @@ static int ssr_handler(char *name, uint32_t peripheral, unsigned long code)
 
 	case QCOM_SSR_BEFORE_SHUTDOWN:
 		trace_rproc_qcom_event(name, "QCOM_SSR_BEFORE_SHUTDOWN", "ssr_notifier-enter");
-		bootup_request++;
 		dev_info(memsh_drv->dev,
-			"memshare: QCOM_SSR_BEFORE_SHUTDOWN: proc_id: %d bootup_request:%llu\n",
-			peripheral, bootup_request);
+			"memshare: QCOM_SSR_BEFORE_SHUTDOWN: proc_id: %d\n", peripheral);
 		for (i = 0; i < MAX_CLIENTS; i++) {
 			if (memblock[i].peripheral != peripheral)
 				continue;
@@ -204,43 +199,35 @@ static int ssr_handler(char *name, uint32_t peripheral, unsigned long code)
 		for (i = 0; i < MAX_CLIENTS; i++) {
 			if (memblock[i].peripheral != peripheral)
 				continue;
+
+			if (memblock[i].guarantee || memblock[i].client_request ||
+			    !memblock[i].allotted)
+				continue;
+
+			dev_dbg(memsh_drv->dev,
+				"memshare: free_memory for proc_id: %d client id: %d\n",
+				peripheral, memblock[i].client_id);
+
 			client_node = memsh_child[i];
 			size = memblock[i].size;
-			if (memblock[i].free_memory > 0 &&
-					bootup_request >= 2) {
-				memblock[i].free_memory -= 1;
-				dev_dbg(memsh_drv->dev,
-					"memshare: free_memory count: %d for proc_id: %d client id: %d\n",
-					memblock[i].free_memory,
-					peripheral,
-					memblock[i].client_id);
-			}
 
-			if (memblock[i].free_memory == 0 &&
-				!memblock[i].guarantee &&
-				!memblock[i].client_request &&
-				memblock[i].allotted &&
-				!memblock[i].alloc_request) {
-				if (memblock[i].ops->free)
-					memblock[i].ops->free(i);
-				if (memblock[i].guard_band) {
-				/*
-				 *	Check if the client required guard band
-				 *	support so the memory region of client's
-				 *	size + guard bytes of 4K can be freed.
-				 */
-					size += MEMSHARE_GUARD_BYTES;
-				}
-				dma_free_attrs(client_node->dev,
-					size, memblock[i].virtual_addr,
-					memblock[i].phy_addr,
-					attrs);
-				free_client(i);
+			if (memblock[i].ops->free)
+				memblock[i].ops->free(i);
+			if (memblock[i].guard_band) {
+			/*
+			 *	Check if the client required guard band
+			 *	support so the memory region of client's
+			 *	size + guard bytes of 4K can be freed.
+			 */
+				size += MEMSHARE_GUARD_BYTES;
 			}
+			dma_free_attrs(client_node->dev,
+				size, memblock[i].virtual_addr,
+				memblock[i].phy_addr,
+				attrs);
+			free_client(i);
 		}
-		bootup_request++;
 		break;
-
 	default:
 		break;
 	}
@@ -382,7 +369,6 @@ static void handle_alloc_generic_req(struct qmi_handle *handle,
 			resp = 1;
 		}
 		if (!resp) {
-			memblock[index].free_memory += 1;
 			memblock[index].allotted = 1;
 			memblock[index].size = alloc_req->num_bytes;
 			memblock[index].peripheral = alloc_req->proc_id;
@@ -398,9 +384,6 @@ static void handle_alloc_generic_req(struct qmi_handle *handle,
 		client_node->mem_entry = qcom_glink_mem_entry_init(client_node->dev,
 				mb->virtual_addr, mb->phy_addr, mb->size, mb->phy_addr);
 	}
-	dev_dbg(memsh_drv->dev,
-		"memshare_alloc: free memory count for client id: %d = %d\n",
-		memblock[index].client_id, memblock[index].free_memory);
 
 	memblock[index].sequence_id = alloc_req->sequence_id;
 	memblock[index].alloc_request = 1;
@@ -436,7 +419,7 @@ static void handle_free_generic_req(struct qmi_handle *handle,
 	int rc, flag = 0, size = 0, i;
 	int index = DHMS_MEM_CLIENT_INVALID;
 
-	mutex_lock(&memsh_drv->mem_free);
+	mutex_lock(&memsh_drv->mem_share);
 	free_req = (struct mem_free_generic_req_msg_v01 *)decoded_msg;
 	memset(&free_resp, 0, sizeof(free_resp));
 	free_resp.resp.error = QMI_ERR_INTERNAL_V01;
@@ -467,7 +450,7 @@ static void handle_free_generic_req(struct qmi_handle *handle,
 	if (!client_node) {
 		dev_err(memsh_drv->dev,
 			"memshare_free: No valid client node found\n");
-		mutex_unlock(&memsh_drv->mem_free);
+		mutex_unlock(&memsh_drv->mem_share);
 		goto resp_fill;
 	}
 
@@ -509,7 +492,7 @@ static void handle_free_generic_req(struct qmi_handle *handle,
 		free_resp.resp.error = QMI_ERR_NONE_V01;
 	}
 
-	mutex_unlock(&memsh_drv->mem_free);
+	mutex_unlock(&memsh_drv->mem_share);
 
 resp_fill:
 	rc = qmi_send_response(mem_share_svc_handle, sq, txn,
@@ -1034,7 +1017,6 @@ static int memshare_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, memsh_drv);
 
 	/* Memory allocation has been done successfully */
-	mutex_init(&drv->mem_free);
 	mutex_init(&drv->mem_share);
 
 	INIT_WORK(&drv->memshare_init_work, memshare_init_worker);
