@@ -26,6 +26,7 @@
 
 struct memshare_child {
 	int client_id;
+	uint32_t peripheral;
 	uint32_t dynamic_size;
 	struct device *dev;
 	struct qcom_glink_mem_entry *mem_entry;

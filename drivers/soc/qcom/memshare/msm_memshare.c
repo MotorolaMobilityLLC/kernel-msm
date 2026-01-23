@@ -166,8 +166,7 @@ static void unshared_hyp_mapping(int index)
 	}
 }
 
-static int modem_notifier_cb(struct notifier_block *this, unsigned long code,
-					void *_cmd)
+static int ssr_handler(char *name, uint32_t peripheral, unsigned long code)
 {
 	int i, size = 0;
 	struct memshare_child *client_node = NULL;
@@ -177,46 +176,51 @@ static int modem_notifier_cb(struct notifier_block *this, unsigned long code,
 	switch (code) {
 
 	case QCOM_SSR_BEFORE_SHUTDOWN:
-		trace_rproc_qcom_event("modem", "QCOM_SSR_BEFORE_SHUTDOWN", "modem_notifier-enter");
+		trace_rproc_qcom_event(name, "QCOM_SSR_BEFORE_SHUTDOWN", "ssr_notifier-enter");
 		bootup_request++;
 		dev_info(memsh_drv->dev,
-		"memshare: QCOM_SSR_BEFORE_SHUTDOWN: bootup_request:%llu\n", bootup_request);
-		for (i = 0; i < MAX_CLIENTS; i++)
+			"memshare: QCOM_SSR_BEFORE_SHUTDOWN: proc_id: %d bootup_request:%llu\n",
+			peripheral, bootup_request);
+		for (i = 0; i < MAX_CLIENTS; i++) {
+			if (memblock[i].peripheral != peripheral)
+				continue;
 			memblock[i].alloc_request = 0;
+		}
 		break;
 
 	case QCOM_SSR_AFTER_SHUTDOWN:
-		trace_rproc_qcom_event("modem", "QCOM_SSR_AFTER_SHUTDOWN", "modem_notifier-enter");
+		trace_rproc_qcom_event(name, "QCOM_SSR_AFTER_SHUTDOWN", "ssr_notifier-enter");
 		break;
 
 	case QCOM_SSR_BEFORE_POWERUP:
-		trace_rproc_qcom_event("modem", "QCOM_SSR_BEFORE_POWERUP", "modem_notifier-enter");
+		trace_rproc_qcom_event(name, "QCOM_SSR_BEFORE_POWERUP", "ssr_notifier-enter");
 		break;
 
 	case QCOM_SSR_AFTER_POWERUP:
-		trace_rproc_qcom_event("modem", "QCOM_SSR_AFTER_POWERUP", "modem_notifier-enter");
-		dev_info(memsh_drv->dev, "memshare: QCOM_SSR_AFTER_POWERUP: Modem has booted up\n");
+		trace_rproc_qcom_event(name, "QCOM_SSR_AFTER_POWERUP", "ssr_notifier-enter");
+		dev_info(memsh_drv->dev,
+			"memshare: QCOM_SSR_AFTER_POWERUP: booted up for proc_id: %d\n",
+			peripheral);
 		for (i = 0; i < MAX_CLIENTS; i++) {
+			if (memblock[i].peripheral != peripheral)
+				continue;
 			client_node = memsh_child[i];
 			size = memblock[i].size;
 			if (memblock[i].free_memory > 0 &&
 					bootup_request >= 2) {
 				memblock[i].free_memory -= 1;
-				dev_dbg(memsh_drv->dev, "memshare: free_memory count: %d for client id: %d\n",
+				dev_dbg(memsh_drv->dev,
+					"memshare: free_memory count: %d for proc_id: %d client id: %d\n",
 					memblock[i].free_memory,
+					peripheral,
 					memblock[i].client_id);
 			}
 
 			if (memblock[i].free_memory == 0 &&
-				memblock[i].peripheral ==
-				DHMS_MEM_PROC_MPSS_V01 &&
 				!memblock[i].guarantee &&
 				!memblock[i].client_request &&
 				memblock[i].allotted &&
 				!memblock[i].alloc_request) {
-				dev_info(memsh_drv->dev,
-					"memshare: hypervisor unmapping for allocated memory with client id: %d\n",
-					memblock[i].client_id);
 				if (memblock[i].ops->free)
 					memblock[i].ops->free(i);
 				if (memblock[i].guard_band) {
@@ -243,12 +247,26 @@ static int modem_notifier_cb(struct notifier_block *this, unsigned long code,
 	mutex_unlock(&memsh_drv->mem_share);
 	dev_info(memsh_drv->dev, "memshare: notifier_cb processed for code: %lu\n", code);
 
-	trace_rproc_qcom_event("modem", "modem_notifier", "exit");
+	trace_rproc_qcom_event(name, "ssr_notifier", "exit");
 	return NOTIFY_DONE;
 }
 
-static struct notifier_block nb = {
+static int modem_notifier_cb(struct notifier_block *nb, unsigned long code, void *data)
+{
+	return ssr_handler("modem", DHMS_MEM_PROC_MPSS_V01, code);
+}
+
+static struct notifier_block modem_nb = {
 	.notifier_call = modem_notifier_cb,
+};
+
+static int lpass_notifier_cb(struct notifier_block *nb, unsigned long code, void *data)
+{
+	return ssr_handler("lpass", DHMS_MEM_PROC_ADSP_V01, code);
+}
+
+static struct notifier_block lpass_nb = {
+	.notifier_call = lpass_notifier_cb,
 };
 
 static void shared_hyp_mapping(int index)
@@ -320,11 +338,12 @@ static void handle_alloc_generic_req(struct qmi_handle *handle,
 	}
 
 	for (i = 0; i < num_clients; i++) {
-		if (memsh_child[i]->client_id == alloc_req->client_id) {
+		if (memsh_child[i]->peripheral == alloc_req->proc_id &&
+		    memsh_child[i]->client_id == alloc_req->client_id) {
 			client_node = memsh_child[i];
 			dev_dbg(memsh_drv->dev,
-				"memshare_alloc: found client with client_id: %d, index: %d\n",
-				alloc_req->client_id, index);
+				"memshare_alloc: found client with client_id: %d, proc_id: %d, index: %d\n",
+				alloc_req->client_id, alloc_req->proc_id, index);
 			break;
 		}
 	}
@@ -434,11 +453,13 @@ static void handle_free_generic_req(struct qmi_handle *handle,
 	}
 
 	for (i = 0; i < num_clients; i++) {
-		if (memsh_child[i]->client_id == free_req->client_id) {
+
+		if (memsh_child[i]->peripheral == free_req->proc_id &&
+		    memsh_child[i]->client_id == free_req->client_id) {
 			client_node = memsh_child[i];
 			dev_info(memsh_drv->dev,
-				"memshare_free: found client with client_id: %d, index: %d\n",
-				free_req->client_id, index);
+				"memshare_free: found client with client_id: %d, proc_id: %d, index: %d\n",
+				free_req->client_id, free_req->proc_id, index);
 			break;
 		}
 	}
@@ -905,12 +926,16 @@ static int memshare_child_probe(struct platform_device *pdev)
 		return rc;
 	}
 
-	if (strcmp(name, "modem") == 0)
+	if (strcmp(name, "modem") == 0) {
 		memblock[num_clients].peripheral = DHMS_MEM_PROC_MPSS_V01;
-	else if (strcmp(name, "adsp") == 0)
+		drv->peripheral = DHMS_MEM_PROC_MPSS_V01;
+	} else if (strcmp(name, "adsp") == 0) {
 		memblock[num_clients].peripheral = DHMS_MEM_PROC_ADSP_V01;
-	else if (strcmp(name, "wcnss") == 0)
+		drv->peripheral = DHMS_MEM_PROC_ADSP_V01;
+	} else if (strcmp(name, "wcnss") == 0) {
 		memblock[num_clients].peripheral = DHMS_MEM_PROC_WCNSS_V01;
+		drv->peripheral = DHMS_MEM_PROC_WCNSS_V01;
+	}
 
 	memblock[num_clients].init_size = size;
 	memblock[num_clients].client_id = client_id;
@@ -1027,7 +1052,8 @@ static int memshare_probe(struct platform_device *pdev)
 		return rc;
 	}
 
-	qcom_register_ssr_notifier("modem", &nb);
+	qcom_register_ssr_notifier("modem", &modem_nb);
+	qcom_register_ssr_notifier("lpass", &lpass_nb);
 	dev_dbg(memsh_drv->dev, "memshare: Memshare inited\n");
 
 	return 0;
