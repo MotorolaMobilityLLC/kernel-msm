@@ -225,9 +225,11 @@ static int cti_disable_hw(struct cti_drvdata *drvdata)
 	if (!config->hw_enabled || !config->hw_powered)
 		goto cti_not_disabled;
 
-	if (drvdata->cti_id)
+	if (drvdata->cti_id) {
+		spin_unlock(&drvdata->spinlock);
 		coresight_qmi_cti_reset(drvdata->cti_id);
-	else {
+		spin_lock(&drvdata->spinlock);
+	} else {
 		CS_UNLOCK(drvdata->base);
 
 		/* disable CTI */
