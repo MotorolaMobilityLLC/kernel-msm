@@ -425,7 +425,10 @@ static int m31eusb2_phy_probe(struct platform_device *pdev)
 
 	dev_set_drvdata(dev, phy);
 	pm_runtime_set_active(dev);
-	pm_runtime_enable(dev);
+
+	ret = devm_pm_runtime_enable(dev);
+	if (ret)
+		return ret;
 
 	phy->phy = devm_phy_create(dev, NULL, &m31eusb2_phy_gen_ops);
 	if (IS_ERR(phy->phy))
