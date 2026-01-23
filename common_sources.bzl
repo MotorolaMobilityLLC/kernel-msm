@@ -78,6 +78,7 @@ COPY_FILES = [
     # cfg80211.ko files end
     "drivers/mfd/qcom-pm8008.c",
     "drivers/regulator/qcom-pm8008-regulator.c",
+    "drivers/tty/rpmsg_tty.c",
     #zram.ko files begin
     "drivers/block/zram/zram_drv.c",
     "drivers/block/zram/zram_drv.h",
