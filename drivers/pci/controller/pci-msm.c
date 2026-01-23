@@ -10622,8 +10622,7 @@ static int msm_pcie_handle_pm_resume(struct msm_pcie_dev_t *pcie_dev,
 	ret = msm_pcie_pm_resume(dev, user, data, options);
 	if (ret) {
 		PCIE_ERR(pcie_dev,
-			 "PCIe: RC%d: user failed to resume the link.\n",
-			 pcie_dev->rc_idx);
+			 "PCIe: RC%d: user failed to resume the link.\n", pcie_dev->rc_idx);
 
 		mutex_lock(&pcie_dev->enumerate_lock);
 		if (dev_info) {
@@ -10632,12 +10631,12 @@ static int msm_pcie_handle_pm_resume(struct msm_pcie_dev_t *pcie_dev,
 				      &pcie_dev->susp_ep_list);
 		}
 		mutex_unlock(&pcie_dev->enumerate_lock);
-	}
-	PCIE_DBG(pcie_dev,
-		"PCIe: RC%d: user succeeded to resume the link.\n",
-		pcie_dev->rc_idx);
+	} else {
+		PCIE_DBG(pcie_dev,
+			"PCIe: RC%d: user succeeded to resume the link.\n", pcie_dev->rc_idx);
 
-	pcie_dev->user_suspend = false;
+		pcie_dev->user_suspend = false;
+	}
 
 	mutex_unlock(&pcie_dev->recovery_lock);
 
