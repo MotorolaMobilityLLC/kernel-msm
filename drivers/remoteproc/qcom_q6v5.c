@@ -5,7 +5,7 @@
  * Copyright (C) 2016-2018 Linaro Ltd.
  * Copyright (C) 2014 Sony Mobile Communications AB
  * Copyright (c) 2012-2013, The Linux Foundation. All rights reserved.
- * Copyright (c) 2024-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 #include <linux/glob.h>
 #include <linux/kernel.h>
@@ -485,6 +485,21 @@ int qcom_q6v5_init(struct qcom_q6v5 *q6v5, struct platform_device *pdev,
 
 	init_completion(&q6v5->start_done);
 	init_completion(&q6v5->stop_done);
+
+	/*
+	 * Read back the smp2p slave bits to check if the Subsystem has been
+	 * brought out of reset by another entitiy before kernel entry
+	 */
+	if (q6v5->early_boot) {
+		init_completion(&q6v5->subsys_booted);
+		rproc->state = RPROC_DETACHED;
+		ret = ping_subsystem_init(q6v5, pdev);
+		if (ret) {
+			dev_err(&pdev->dev, "Unable to find ping/pong bits\n");
+			return ret;
+		}
+	}
+
 	q6v5->ws = wakeup_source_register(q6v5->dev, "remoteproc SSR wake lock");
 	if (!q6v5->ws) {
 		dev_err(&pdev->dev, "failed to allocate wakeup source\n");
