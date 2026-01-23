@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2013-2020, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023, 2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef _LINUX_MEM_SHARE_H
@@ -18,6 +18,32 @@
 #define CHECK	0
 #define FREE	1
 #define MEMSHARE_GUARD_BYTES	(4*1024)
+
+#define MEMSHARE_S1_SID_MASK (0xF)
+#define MEMSHARE_S1_SID_POS (32ULL)
+#define MEMSHARE_S1_IOVA_TO_IOVASID(iova, sid) ((iova) | (sid) << MEMSHARE_S1_SID_POS)
+#define MEMSHARE_S1_IOVASID_TO_IOVA(iovasid) ((iovasid) & ((1ULL << MEMSHARE_S1_SID_POS) - 1ULL))
+
+struct memshare_child {
+	int client_id;
+	uint32_t dynamic_size;
+	struct device *dev;
+	struct qcom_glink_mem_entry *mem_entry;
+	struct attribute_group client_attr_grp;
+	struct kobject *client_kobject;
+	struct kobject kobject_member;
+	const char *client_name;
+};
+
+struct memshare_ops {
+	int (*init)(struct memshare_child *client, int index);
+	int (*alloc)(int index);
+	void (*free)(int index);
+};
+
+struct memshare_data {
+	const struct memshare_ops *ops;
+};
 
 struct memshare_hyp_mapping {
 	u32 num_vmids;
@@ -63,6 +89,10 @@ struct mem_blocks {
 	uint8_t free_memory;
 	/* Need Hypervisor mapping*/
 	uint8_t hyp_mapping;
+	/* Ops for s1 nested or s2 only configuration  */
+	const struct memshare_ops *ops;
+	/* stream id of client */
+	int sid;
 };
 
 int memshare_alloc(struct device *dev,
