@@ -389751,6 +389751,15 @@ elf_symbol {
   full_name: "skb_copy_expand"
 }
 elf_symbol {
+  id: 0x8b5a0e2d
+  name: "skb_copy_header"
+  is_defined: true
+  symbol_type: FUNCTION
+  crc: 0xa730840d
+  type_id: 0x1132058e
+  full_name: "skb_copy_header"
+}
+elf_symbol {
   id: 0xf1f40891
   name: "skb_cow_data"
   is_defined: true
@@ -405755,6 +405764,7 @@ interface {
   symbol_id: 0x9065463e
   symbol_id: 0x5f0785ba
   symbol_id: 0x9d80748f
+  symbol_id: 0x8b5a0e2d
   symbol_id: 0xf1f40891
   symbol_id: 0xff7ffd9c
   symbol_id: 0xe40dd16b
