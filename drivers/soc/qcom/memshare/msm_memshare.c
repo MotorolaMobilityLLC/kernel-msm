@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2013-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/err.h>
@@ -144,13 +144,41 @@ static void initialize_client(void)
 	}
 }
 
+static void unshared_hyp_mapping(int index)
+{
+	struct qcom_scm_vmperm dest_vmids[] = {{QCOM_SCM_VMID_HLOS},
+						{PERM_READ|PERM_WRITE|PERM_EXEC}};
+	struct memshare_hyp_mapping *source;
+	u64 source_vmids = 0;
+	int i, ret;
+
+	dev_dbg(memsh_drv->dev,
+		"memshare: hypervisor unmapping for client_id: %d - size: %d\n",
+		memblock[index].client_id, memblock[index].size);
+
+	source = &memblock[index].hyp_map_info;
+	for (i = 0; i < source->num_vmids; i++)
+		source_vmids |= BIT(source->vmids[i]);
+
+	ret = qcom_scm_assign_mem(memblock[index].phy_addr, memblock[index].size,
+			      &source_vmids, dest_vmids, 1);
+	if (ret && memblock[index].hyp_mapping == 1) {
+		/*
+		 * This is an error case as hyp mapping was successful
+		 * earlier but during unmap it lead to failure.
+		 */
+		dev_err(memsh_drv->dev,
+			"memshare: failed to unmap the region for client id:%d\n",
+			memblock[index].client_id);
+	} else {
+		memblock[index].hyp_mapping = 0;
+	}
+}
+
 static int modem_notifier_cb(struct notifier_block *this, unsigned long code,
 					void *_cmd)
 {
-	u64 source_vmids = 0;
-	int i, j, ret, size = 0;
-	struct qcom_scm_vmperm dest_vmids[] = {{QCOM_SCM_VMID_HLOS},
-					       {PERM_READ|PERM_WRITE|PERM_EXEC}};
+	int i, size = 0;
 	struct memshare_child *client_node = NULL;
 
 	mutex_lock(&memsh_drv->mem_share);
@@ -198,33 +226,8 @@ static int modem_notifier_cb(struct notifier_block *this, unsigned long code,
 				dev_info(memsh_drv->dev,
 					"memshare: hypervisor unmapping for allocated memory with client id: %d\n",
 					memblock[i].client_id);
-				if (memblock[i].hyp_mapping) {
-					struct memshare_hyp_mapping *source;
-
-					source = &memblock[i].hyp_map_info;
-					for (j = 0; j < source->num_vmids; j++)
-						source_vmids |= BIT(source->vmids[j]);
-
-					ret = qcom_scm_assign_mem(
-							memblock[i].phy_addr,
-							memblock[i].size,
-							&source_vmids,
-							dest_vmids, 1);
-					if (ret &&
-						memblock[i].hyp_mapping == 1) {
-						/*
-						 * This is an error case as hyp
-						 * mapping was successful
-						 * earlier but during unmap
-						 * it lead to failure.
-						 */
-						dev_err(memsh_drv->dev,
-							"memshare: failed to hypervisor unmap the memory region for client id: %d\n",
-							memblock[i].client_id);
-					} else {
-						memblock[i].hyp_mapping = 0;
-					}
-				}
+				if (memblock[i].hyp_mapping)
+					unshared_hyp_mapping(i);
 				if (memblock[i].guard_band) {
 				/*
 				 *	Check if the client required guard band
@@ -421,14 +424,11 @@ resp_send:
 static void handle_free_generic_req(struct qmi_handle *handle,
 	struct sockaddr_qrtr *sq, struct qmi_txn *txn, const void *decoded_msg)
 {
-	u64 source_vmids = 0;
 	struct mem_free_generic_req_msg_v01 *free_req;
 	struct mem_free_generic_resp_msg_v01 free_resp;
 	struct memshare_child *client_node = NULL;
-	int rc, flag = 0, ret = 0, size = 0, i, j;
+	int rc, flag = 0, size = 0, i;
 	int index = DHMS_MEM_CLIENT_INVALID;
-	struct qcom_scm_vmperm dest_vmids[] = {{QCOM_SCM_VMID_HLOS},
-						{PERM_READ|PERM_WRITE|PERM_EXEC}};
 
 	mutex_lock(&memsh_drv->mem_free);
 	free_req = (struct mem_free_generic_req_msg_v01 *)decoded_msg;
@@ -471,28 +471,7 @@ static void handle_free_generic_req(struct qmi_handle *handle,
 	if (!flag && !memblock[index].guarantee &&
 				!memblock[index].client_request &&
 				memblock[index].allotted) {
-		struct memshare_hyp_mapping *source;
-
-		dev_dbg(memsh_drv->dev,
-			"memshare_free: hypervisor unmapping for free_req->client_id: %d - size: %d\n",
-			free_req->client_id, memblock[index].size);
-
-		source = &memblock[index].hyp_map_info;
-		for (j = 0; j < source->num_vmids; j++)
-			source_vmids |= BIT(source->vmids[j]);
-
-		ret = qcom_scm_assign_mem(memblock[index].phy_addr, memblock[index].size,
-				      &source_vmids,
-				      dest_vmids, 1);
-		if (ret && memblock[index].hyp_mapping == 1) {
-		/*
-		 * This is an error case as hyp mapping was successful
-		 * earlier but during unmap it lead to failure.
-		 */
-			dev_err(memsh_drv->dev,
-				"memshare_free: failed to unmap the region for client id:%d\n",
-				index);
-		}
+		unshared_hyp_mapping(index);
 		size = memblock[index].size;
 		if (memblock[index].guard_band) {
 		/*
