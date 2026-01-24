@@ -232,7 +232,7 @@ void i3c_trace_log(struct device *dev, const char *fmt, ...)
 
 #define I3C_AUTO_SUSPEND_DELAY	250
 #define PACKING_BYTES_PER_WORD	4
-#define XFER_TIMEOUT		250
+#define XFER_TIMEOUT		msecs_to_jiffies(2500)
 #define DFS_INDEX_MAX		7
 
 #define I3C_ADDR_MASK		I2C_MAX_ADDR
@@ -367,6 +367,7 @@ struct geni_i3c_dev {
 	void *tx_buf;
 	void *rx_buf;
 	bool is_tx_multi_desc_xfer;
+	bool is_hj_in_progress;
 	u32 num_msgs;
 	u32 tx_irq_cnt;
 	struct geni_i3c_gpi_multi_desc_xfer i3c_multi_desc_config;
@@ -565,10 +566,10 @@ static const struct geni_i3c_clk_settings geni_i3c_clk_map[] = {
 		.clk_src_freq = 48000 * HZ_PER_KHZ,
 		.clk_div = 1,
 		.i2c_t_high_cnt = 32,
-		.i2c_t_low_cnt = 38,
+		.i2c_t_low_cnt = 62,
 		.i3c_t_high_cnt = 3,
 		.i3c_t_cycle_cnt = 7,
-		.i2c_t_cycle_cnt = 62
+		.i2c_t_cycle_cnt = 125
 	},
 	{
 		.clk_freq_out = 8300 * HZ_PER_KHZ,
@@ -741,14 +742,15 @@ static void geni_i3c_hotjoin(struct work_struct *work)
 	int ret;
 	struct geni_i3c_dev *gi3c = container_of(work, struct geni_i3c_dev, hj_wd);
 
+	gi3c->is_hj_in_progress = true;
 	pm_stay_awake(gi3c->se.dev);
 	i3c_trace_log(gi3c->se.dev, "Hotjoin requested\n");
-	complete(&gi3c->wait_for_hj_done);
 	ret = i3c_master_do_daa(&gi3c->ctrlr);
 	if (ret)
 		i3c_trace_log(gi3c->se.dev, "Hotjoin DAA failed: %d\n", ret);
 	i3c_trace_log(gi3c->se.dev, "Hotjoin request end\n");
 	pm_relax(gi3c->se.dev);
+	gi3c->is_hj_in_progress = false;
 }
 
 static void geni_i3c_handle_received_ibi(struct geni_i3c_dev *gi3c)
@@ -1365,31 +1367,6 @@ static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 	tx_multi_xfer = &gi3c->i3c_multi_desc_config;
 	memset(tx_multi_xfer, 0, sizeof(*tx_multi_xfer));
 
-	/*
-	 * If number of write messages are two and higher then
-	 * configure hardware for multi descriptor transfers with BEI.
-	 */
-	if (num_xfers >= QCOM_I3C_MIN_NUM_OF_MSGS_MULTI_DESC) {
-		gi3c->is_tx_multi_desc_xfer = true;
-		for (i = 0; i < num_xfers; i++) {
-			if (ops_xfers->is_cmd_xfer == I3C_XFER)
-				is_write = !ops_xfers->priv_xfers[i].rnw;
-			else if (ops_xfers->is_cmd_xfer == I2C_XFER)
-				is_write = !(ops_xfers->i2c_msgs[i].flags & I2C_M_RD);
-
-			if (!is_write) {
-				/*
-				 * Multi descriptor transfer with BEI
-				 * support is enabled for write transfers.
-				 * TODO: Add BEI optimization support for
-				 * read transfers later.
-				 */
-				gi3c->is_tx_multi_desc_xfer = false;
-				break;
-			}
-		}
-	}
-
 	gi3c->num_msgs = num_xfers;
 	i3c_trace_log(gi3c->se.dev, "Preparing for xfer, num_xfers:%d\n", num_xfers);
 
@@ -1729,7 +1706,7 @@ static void geni_i3c_perform_daa(struct geni_i3c_dev *gi3c)
 			gi3c->cur_len = len;
 
 			peripheral.is_write = false;
-			peripheral.ieob = 1;
+			peripheral.ieob = 0;
 			peripheral.ieot = 0;
 			peripheral.link_rx = 1;
 			peripheral.len = DAA_PID_LEN;
@@ -1754,8 +1731,8 @@ static void geni_i3c_perform_daa(struct geni_i3c_dev *gi3c)
 			peripheral.set_go_tre = 0;
 			peripheral.set_config_tre = 0;
 			peripheral.set_dma_tre = 1;
-			peripheral.ieob = 1;
-			peripheral.ieot = 0;
+			peripheral.ieob = 0;
+			peripheral.ieot = 1;
 			peripheral.link_rx = 0;
 			peripheral.is_write = 0;
 
@@ -2282,6 +2259,12 @@ static int geni_i3c_master_send_ccc_cmd(struct i3c_master_controller *m, struct 
 	if (!(cmd->id & I3C_CCC_DIRECT) && cmd->ndests != 1)
 		return -EINVAL;
 
+	if (gi3c->is_hj_in_progress) {
+		gi3c->is_hj_in_progress = false;
+		complete(&gi3c->wait_for_hj_done);
+		i3c_trace_log(gi3c->se.dev, "Send completion for hotjoin wait\n");
+	}
+
 	tx_multi_xfer = &gi3c->i3c_multi_desc_config;
 	memset(tx_multi_xfer, 0, sizeof(*tx_multi_xfer));
 	gi3c->is_tx_multi_desc_xfer = false;
@@ -2289,8 +2272,6 @@ static int geni_i3c_master_send_ccc_cmd(struct i3c_master_controller *m, struct 
 	ret = i3c_geni_runtime_get_mutex_lock(gi3c);
 	if (ret)
 		return ret;
-
-	qcom_geni_i3c_conf(gi3c, OPEN_DRAIN_MODE);
 
 	/* store i3c_ccc_cmd * to process further as ccc_cmd */
 	ops_xfers.ccc_cmds = cmd;
@@ -2325,8 +2306,6 @@ geni_i3c_master_priv_xfers(struct i3c_dev_desc *dev, struct i3c_priv_xfer *xfers
 	if (ret)
 		return ret;
 
-	qcom_geni_i3c_conf(gi3c, PUSH_PULL_MODE);
-
 	ops_xfers.priv_xfers = xfers;
 	ops_xfers.is_cmd_xfer = I3C_XFER;
 
@@ -2354,7 +2333,6 @@ static int geni_i3c_master_i2c_xfers(struct i2c_dev_desc *dev, struct i2c_msg *m
 	if (ret)
 		return ret;
 
-	qcom_geni_i3c_conf(gi3c, OPEN_DRAIN_MODE);
 
 	ops_xfers.i2c_msgs = msgs;
 	ops_xfers.is_cmd_xfer = I2C_XFER;
@@ -2779,8 +2757,8 @@ static void qcom_geni_i3c_ibi_conf(struct geni_i3c_dev *gi3c)
 {
 	gi3c->ibi.err = 0;
 	reinit_completion(&gi3c->ibi.done);
-	/* set the configuration for 100Khz OD speed */
-	writel_relaxed(0x5FD74322, gi3c->ibi.ibi_base + IBI_SCL_OD_TYPE);
+	/* set the default configuration for 400Khz OD speed */
+	writel_relaxed(0x5fd74321, gi3c->ibi.ibi_base + IBI_SCL_OD_TYPE);
 	writel_relaxed(0x57, gi3c->ibi.ibi_base + IBI_SCL_PP_TIMING_CONFIG);
 
 	geni_i3c_enable_ibi_ctrl(gi3c, true);
@@ -3097,7 +3075,7 @@ static int geni_i3c_probe(struct platform_device *pdev)
 	INIT_WORK(&gi3c->hj_wd, geni_i3c_hotjoin);
 	gi3c->hj_wq = alloc_workqueue("%s", WQ_UNBOUND | WQ_HIGHPRI, 1, dev_name(gi3c->se.dev));
 	geni_i3c_enable_hotjoin_irq(gi3c, true);
-
+	qcom_geni_i3c_conf(gi3c, PUSH_PULL_MODE);
 	return 0;
 
 err_dma:
@@ -3172,7 +3150,7 @@ static int geni_i3c_wait_for_hotjoin(struct geni_i3c_dev *gi3c)
 {
 	unsigned long time_remaining;
 
-	i3c_trace_log(gi3c->se.dev, "hotjoin start\n");
+	i3c_trace_log(gi3c->se.dev, "wait for hotjoin start\n");
 	reinit_completion(&gi3c->wait_for_hj_done);
 	time_remaining = wait_for_completion_timeout(&gi3c->wait_for_hj_done,
 						     msecs_to_jiffies(HOTJOIN_TIMEOUT_MS));
@@ -3181,7 +3159,7 @@ static int geni_i3c_wait_for_hotjoin(struct geni_i3c_dev *gi3c)
 		return -ETIMEDOUT;
 	}
 
-	i3c_trace_log(gi3c->se.dev, "hotjoin end\n");
+	i3c_trace_log(gi3c->se.dev, "wait for hotjoin end\n");
 
 	return 0;
 }
@@ -3212,6 +3190,7 @@ static int geni_i3c_runtime_resume(struct device *dev)
 		enable_irq(gi3c->irq);
 	}
 
+	/* client will set this flag to wait for hot-join */
 	if (*(u32 *)dev->of_node->data)
 		geni_i3c_wait_for_hotjoin(gi3c);
 
