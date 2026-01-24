@@ -20,6 +20,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_platform.h>
+#include <linux/pinctrl/qcom-pinctrl.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/qcom-geni-se-common.h>
@@ -220,6 +221,9 @@ void i3c_trace_log(struct device *dev, const char *fmt, ...)
 #define I3C_MAX_GPII_NUM		12
 #define DAA_PID_LEN			8
 #define	FIFO_SIZE			64
+
+/* I3C TLMM MODE SETINGS */
+#define TLMM_I3C_MODE	0x3f
 
 /* GSI callback error fields - DMA_TX_IRQ_STAT */
 #define GP_IRQ0			BIT(5)
@@ -1795,6 +1799,7 @@ static void geni_i3c_perform_daa(struct geni_i3c_dev *gi3c)
 			addr = I3C_START_ADDR;
 
 		addr = i3c_master_get_free_addr(m, addr);
+		addr = 0xa;
 		ret = addr;
 		if (ret < 0) {
 			dev_err(gi3c->se.dev,
@@ -2272,6 +2277,13 @@ static int geni_i3c_master_send_ccc_cmd(struct i3c_master_controller *m, struct 
 	ret = i3c_geni_runtime_get_mutex_lock(gi3c);
 	if (ret)
 		return ret;
+
+	geni_write_reg(0x7f, gi3c->se.base, GENI_OUTPUT_CTRL);
+	geni_read_reg(gi3c->se.base, GENI_OUTPUT_CTRL);
+	/* make sure write value reflected properly */
+	mb();
+	/* Added 10 us delay to settle the write of the register as per h/w spec */
+	udelay(10);
 
 	/* store i3c_ccc_cmd * to process further as ccc_cmd */
 	ops_xfers.ccc_cmds = cmd;
@@ -2861,6 +2873,9 @@ static int i3c_ibi_resources_init(struct geni_i3c_dev *gi3c, struct platform_dev
 		return -ENXIO;
 	}
 
+	/* Enable TLMM I3C MODE registers */
+	msm_qup_write(gi3c->ibi.ctrl_id, TLMM_I3C_MODE);
+
 	/* IBI register address */
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 1);
 	if (!res) {
@@ -3178,6 +3193,13 @@ static int geni_i3c_runtime_resume(struct device *dev)
 	ret = geni_se_resources_on(&gi3c->se);
 	if (ret)
 		goto out;
+
+	geni_write_reg(0x7f, gi3c->se.base, GENI_OUTPUT_CTRL);
+	geni_read_reg(gi3c->se.base, GENI_OUTPUT_CTRL);
+	/* make sure write value reflected properly */
+	mb();
+	/* Added 10 us delay to settle the write of the register as per h/w spec */
+	udelay(10);
 
 	if (gi3c->gpi_mode) {
 		ret = geni_i3c_gpi_pause_resume(gi3c, false);
