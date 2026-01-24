@@ -17,6 +17,7 @@
   adjust_managed_page_count
   aes_encrypt
   aes_expandkey
+  ahash_request_free
   alloc_anon_inode
   alloc_candev_mqs
   alloc_can_err_skb
@@ -686,6 +687,7 @@
   dev_pm_genpd_get_next_hrtimer
   dev_pm_genpd_remove_notifier
   dev_pm_genpd_resume
+  dev_pm_genpd_set_hwmode
   dev_pm_genpd_set_next_wakeup
   dev_pm_genpd_set_performance_state
   dev_pm_genpd_suspend
@@ -848,6 +850,8 @@
   driver_unregister
   drm_add_edid_modes
   drm_add_modes_noedid
+  drm_atomic_bridge_chain_enable
+  drm_atomic_bridge_chain_pre_enable
   drm_atomic_commit
   drm_atomic_get_connector_state
   drm_atomic_get_crtc_state
@@ -1109,6 +1113,7 @@
   fasync_helper
   fd_install
   fget
+  fget_task_next
   _find_first_bit
   _find_first_zero_bit
   find_get_pid
@@ -1224,6 +1229,7 @@
   get_each_kmemcache_object
   get_free_pages_noprof
   get_governor_parent_kobj
+  get_netmem
   get_net_ns_by_fd
   get_net_ns_by_pid
   get_option
@@ -1270,6 +1276,7 @@
   gpiod_direction_input
   gpiod_direction_output
   gpiod_direction_output_raw
+  gpiod_get_index
   gpiod_get_optional
   gpiod_get_raw_value
   gpiod_get_raw_value_cansleep
@@ -1292,6 +1299,7 @@
   gro_cells_destroy
   gro_cells_init
   gro_cells_receive
+  __gro_flush
   h4_recv_buf
   handle_bad_irq
   handle_edge_irq
@@ -1639,6 +1647,7 @@
   kernel_param_lock
   kernel_param_unlock
   kernel_power_off
+  kernel_read_file_from_path
   kernel_recvmsg
   kernel_restart
   kernel_sendmsg
@@ -1671,6 +1680,7 @@
   kick_all_cpus_sync
   kill_anon_super
   kill_fasync
+  kill_pid
   kimage_voffset
   __kmalloc_cache_node_noprof
   __kmalloc_cache_noprof
@@ -1753,6 +1763,7 @@
   ktime_get_snapshot
   ktime_get_ts64
   ktime_get_with_offset
+  ktime_mono_to_any
   kvasprintf_const
   kvfree
   kvfree_call_rcu
@@ -1821,6 +1832,15 @@
   lowpan_unregister_netdev
   lowpan_unregister_netdevice
   __lruvec_stat_mod_folio
+  LZ4_compress_fast
+  LZ4_compress_fast_continue
+  LZ4_decompress_safe
+  LZ4_decompress_safe_continue
+  LZ4_loadDict
+  LZ4_setStreamDecode
+  lzo1x_1_compress
+  lzo1x_decompress_safe
+  lzorle1x_1_compress
   mac_pton
   mas_find
   match_string
@@ -1857,13 +1877,17 @@
   memcmp
   memcpy
   memcpy_and_pad
+  memcpy_from_sglist
+  memcpy_to_sglist
   mem_dump_obj
   memdup_user
   memmove
   memory_block_size_bytes
   memory_read_from_buffer
   memparse
+  mempool_alloc_noprof
   mempool_alloc_slab
+  mempool_create_node_noprof
   mempool_destroy
   mempool_free
   mempool_free_slab
@@ -1884,6 +1908,8 @@
   __migrate_task
   mipi_dsi_create_packet
   mipi_dsi_dcs_set_display_brightness
+  mipi_dsi_dcs_set_tear_off_multi
+  mipi_dsi_dcs_write
   mipi_dsi_host_register
   mipi_dsi_host_unregister
   misc_deregister
@@ -1997,6 +2023,7 @@
   net_selftest
   net_selftest_get_count
   net_selftest_get_strings
+  next_arg
   nfc_add_se
   nfc_allocate_device
   nfc_alloc_recv_skb
@@ -2163,6 +2190,7 @@
   oops_in_progress
   open_candev
   out_of_line_wait_on_bit
+  out_of_line_wait_on_bit_lock
   out_of_line_wait_on_bit_timeout
   overflowgid
   overflowuid
@@ -2486,6 +2514,7 @@
   __put_task_struct
   put_unused_fd
   put_user_ifreq
+  pwm_apply_might_sleep
   __pwmchip_add
   pwmchip_remove
   qca_read_soc_version
@@ -2637,6 +2666,7 @@
   regmap_irq_get_virq
   regmap_mmio_detach_clk
   regmap_read
+  regmap_reinit_cache
   regmap_update_bits_base
   regmap_write
   regulator_allow_bypass
@@ -2858,6 +2888,7 @@
   security_sk_clone
   security_sock_graft
   select_fallback_rq
+  send_sig_info
   seq_buf_printf
   seq_hex_dump
   seq_hlist_next
@@ -3103,6 +3134,7 @@
   sock_wmalloc
   softnet_data
   sort
+# SPDX-License-Identifier: GPL-2.0-only
   __spi_alloc_controller
   spi_register_controller
   __spi_register_driver
@@ -3665,6 +3697,7 @@
   __uio_register_device
   uio_unregister_device
   unlock_page
+  unmap_mapping_pages
   unpin_user_page
   unpin_user_pages
   unregister_blkdev
@@ -3855,6 +3888,7 @@
   vb2_buffer_done
   vb2_create_bufs
   vb2_dqbuf
+  vb2_expbuf
   vb2_prepare_buf
   vb2_qbuf
   vb2_querybuf
@@ -3993,6 +4027,7 @@
   __xa_alloc
   __xa_alloc_cyclic
   xa_destroy
+  __xa_erase
   xa_erase
   xa_find
   xa_find_after
@@ -4000,6 +4035,7 @@
   xa_load
   xas_find
   xas_load
+  __xa_store
   xa_store
   xdp_convert_zc_to_xdp_frame
   xdp_do_flush
