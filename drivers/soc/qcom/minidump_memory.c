@@ -266,7 +266,7 @@ static void md_dump_slabinfo(struct seq_buf *m)
 static inline void md_dump_slabinfo(void) {}
 #endif /* CONFIG_SLUB_DEBUG */
 
-bool md_register_memory_dump(int size, char *name)
+static bool md_register_memory_dump(int size, char *name)
 {
 	struct md_region md_entry;
 	void *buffer_start;
@@ -315,7 +315,7 @@ bool md_register_memory_dump(int size, char *name)
 	return true;
 }
 
-bool md_unregister_memory_dump(char *name)
+static bool md_unregister_memory_dump(char *name)
 {
 	struct page *page;
 	struct md_region mdr;
@@ -388,7 +388,7 @@ struct accounted_call_site {
 	char name[50];
 };
 
-bool is_page_owner_enabled(void)
+static bool is_page_owner_enabled(void)
 {
 	if (md_debug_page_owner_inited &&
 		atomic_read(&md_debug_page_owner_inited->enabled))

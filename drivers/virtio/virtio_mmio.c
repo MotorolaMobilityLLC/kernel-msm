@@ -816,7 +816,7 @@ static void virtio_unmap_page(struct device *dev, dma_addr_t dev_addr,
 	swiotlb_tbl_unmap_single(dev, dev_addr, size, dir, attrs);
 }
 
-size_t virtio_max_mapping_size(struct device *dev)
+static size_t virtio_max_mapping_size(struct device *dev)
 {
 	return SZ_4K;
 }

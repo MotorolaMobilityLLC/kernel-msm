@@ -6,6 +6,7 @@
 
 #include <linux/module.h>
 #include <linux/thermal.h>
+#include <linux/thermal_pause.h>
 #include <linux/err.h>
 #include <linux/slab.h>
 #include <linux/cpu.h>

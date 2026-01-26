@@ -32,7 +32,7 @@
 #define CREATE_TRACE_POINTS
 #include <trace/events/qup_buses_trace.h>
 
-void i3c_trace_log(struct device *dev, const char *fmt, ...)
+static void i3c_trace_log(struct device *dev, const char *fmt, ...)
 {
 	struct va_format vaf = {
 		.fmt = fmt,
@@ -428,7 +428,7 @@ static void i3c_log_fn(struct device *dev, const char *fmt, ...)
 
 static void qcom_geni_i3c_ibi_conf(struct geni_i3c_dev *gi3c);
 
-void geni_i3c_dump_dbg_regs(struct geni_i3c_dev *gi3c, void __iomem *base)
+static void geni_i3c_dump_dbg_regs(struct geni_i3c_dev *gi3c, void __iomem *base)
 {
 	geni_common_dump_dbg_regs(base, gi3c->se.dev, i3c_log_fn);
 

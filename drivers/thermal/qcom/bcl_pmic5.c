@@ -196,12 +196,12 @@ static struct bcl_device *bcl_devices[MAX_PERPH_COUNT];
 static int bcl_device_ct;
 static BLOCKING_NOTIFIER_HEAD(bcl_pmic5_notifier);
 
-void bcl_pmic5_notifier_register(struct notifier_block *n)
+static void bcl_pmic5_notifier_register(struct notifier_block *n)
 {
 	blocking_notifier_chain_register(&bcl_pmic5_notifier, n);
 }
 
-void bcl_pmic5_notifier_unregister(struct notifier_block *n)
+static void bcl_pmic5_notifier_unregister(struct notifier_block *n)
 {
 	blocking_notifier_chain_unregister(&bcl_pmic5_notifier, n);
 }

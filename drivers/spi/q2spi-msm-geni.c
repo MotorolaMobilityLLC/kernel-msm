@@ -86,7 +86,7 @@ void q2spi_kfree(struct q2spi_geni *q2spi, void *ptr, int line)
 		    ptr, line, atomic_read(&q2spi->alloc_count));
 }
 
-void __q2spi_dump_ipc(struct q2spi_geni *q2spi, char *prefix,
+static void __q2spi_dump_ipc(struct q2spi_geni *q2spi, char *prefix,
 		      char *str, int total, int offset, int size)
 {
 	char buf[DATA_BYTES_PER_LINE * 5];
@@ -108,7 +108,7 @@ void __q2spi_dump_ipc(struct q2spi_geni *q2spi, char *prefix,
  *
  * Return: none
  */
-void q2spi_dump_ipc_always(struct q2spi_geni *q2spi, char *prefix, char *str, int size)
+static void q2spi_dump_ipc_always(struct q2spi_geni *q2spi, char *prefix, char *str, int size)
 {
 	int offset = 0, total_bytes = size;
 
@@ -240,7 +240,7 @@ static DEVICE_ATTR_RW(max_dump_size);
  *
  * Return: q2spi packet state in string format
  */
-const char *q2spi_pkt_state(struct q2spi_packet *q2spi_pkt)
+static const char *q2spi_pkt_state(struct q2spi_packet *q2spi_pkt)
 {
 	if (q2spi_pkt->state == NOT_IN_USE)
 		return "NOT IN USE";
@@ -262,7 +262,7 @@ const char *q2spi_pkt_state(struct q2spi_packet *q2spi_pkt)
  *
  * Return: None
  */
-void q2spi_tx_queue_status(struct q2spi_geni *q2spi)
+static void q2spi_tx_queue_status(struct q2spi_geni *q2spi)
 {
 	if (list_empty(&q2spi->tx_queue_list))
 		Q2SPI_DBG_2(q2spi, "%s tx_queue empty\n", __func__);
@@ -276,7 +276,7 @@ void q2spi_tx_queue_status(struct q2spi_geni *q2spi)
  *
  * Return: None
  */
-void q2spi_free_q2spi_pkt(struct q2spi_packet *q2spi_pkt, int line)
+static void q2spi_free_q2spi_pkt(struct q2spi_packet *q2spi_pkt, int line)
 {
 	if (q2spi_pkt->xfer) {
 		Q2SPI_DBG_2(q2spi_pkt->q2spi, "%s q2spi_pkt=%p q2spi_pkt->xfer=%p\n",
@@ -293,7 +293,7 @@ void q2spi_free_q2spi_pkt(struct q2spi_packet *q2spi_pkt, int line)
  *
  * Return: Upon successful memory allocation returns pointer of q2spi_pkt, else NULL
  */
-struct q2spi_packet *q2spi_alloc_q2spi_pkt(struct q2spi_geni *q2spi, int line)
+static struct q2spi_packet *q2spi_alloc_q2spi_pkt(struct q2spi_geni *q2spi, int line)
 {
 	struct q2spi_packet *q2spi_pkt = q2spi_kzalloc(q2spi, sizeof(struct q2spi_packet), line);
 
@@ -632,7 +632,7 @@ q2spi_unmap_dma_buf_used(struct q2spi_geni *q2spi, dma_addr_t tx_dma, dma_addr_t
  *
  * Return: None
  */
-void q2spi_unmap_var_bufs(struct q2spi_geni *q2spi, struct q2spi_packet *q2spi_pkt)
+static void q2spi_unmap_var_bufs(struct q2spi_geni *q2spi, struct q2spi_packet *q2spi_pkt)
 {
 	if (q2spi_pkt->vtype == VARIANT_1_LRA || q2spi_pkt->vtype == VARIANT_1_HRF) {
 		Q2SPI_DBG_1(q2spi, "%s Unmapping Var1 buffers..\n", __func__);
@@ -873,7 +873,7 @@ static int q2spi_hrf_entry_format(struct q2spi_geni *q2spi, struct q2spi_request
  *
  * Return: none
  */
-void q2spi_wait_for_doorbell_setup_ready(struct q2spi_geni *q2spi)
+static void q2spi_wait_for_doorbell_setup_ready(struct q2spi_geni *q2spi)
 {
 	long timeout = 0;
 
@@ -897,7 +897,7 @@ void q2spi_wait_for_doorbell_setup_ready(struct q2spi_geni *q2spi)
  *
  * Return: none
  */
-void q2spi_unmap_doorbell_rx_buf(struct q2spi_geni *q2spi)
+static void q2spi_unmap_doorbell_rx_buf(struct q2spi_geni *q2spi)
 {
 	if (!q2spi->db_xfer->rx_dma) {
 		Q2SPI_DEBUG(q2spi, "%s Doorbell DMA buffer already unmapped\n", __func__);
@@ -917,7 +917,7 @@ void q2spi_unmap_doorbell_rx_buf(struct q2spi_geni *q2spi)
  *
  * Return: 0 for success, negative number for error condition.
  */
-int q2spi_map_doorbell_rx_buf(struct q2spi_geni *q2spi)
+static int q2spi_map_doorbell_rx_buf(struct q2spi_geni *q2spi)
 {
 	struct q2spi_packet *q2spi_pkt;
 	int ret = 0;
@@ -983,7 +983,7 @@ int q2spi_map_doorbell_rx_buf(struct q2spi_geni *q2spi)
  * Return: address of the buffer on success, NULL or ERR_PTR on
  * failure/error.
  */
-void *q2spi_alloc_host_variant(struct q2spi_geni *q2spi, int len)
+static void *q2spi_alloc_host_variant(struct q2spi_geni *q2spi, int len)
 {
 	void *ptr = NULL;
 
@@ -1023,7 +1023,7 @@ void q2spi_doorbell(struct q2spi_geni *q2spi,
  *
  * Return: pointer to allocated q2spi cr packet
  */
-struct q2spi_cr_packet *q2spi_prepare_cr_pkt(struct q2spi_geni *q2spi)
+static struct q2spi_cr_packet *q2spi_prepare_cr_pkt(struct q2spi_geni *q2spi)
 {
 	struct q2spi_cr_packet *q2spi_cr_pkt = NULL;
 	const struct qup_q2spi_cr_header_event *q2spi_cr_hdr_event = NULL;
@@ -1286,7 +1286,7 @@ int q2spi_alloc_xfer_tid(struct q2spi_geni *q2spi)
  * @q2spi: Pointer to main q2spi_geni structure
  *
  */
-void q2spi_free_xfer_tid(struct q2spi_geni *q2spi, int tid)
+static void q2spi_free_xfer_tid(struct q2spi_geni *q2spi, int tid)
 {
 	unsigned long flags;
 
@@ -1311,7 +1311,7 @@ q2spi_get_dw_offset(struct q2spi_geni *q2spi, enum cmd_type c_type, unsigned int
 	return offset;
 }
 
-int q2spi_frame_lra(struct q2spi_geni *q2spi, struct q2spi_request *q2spi_req_ptr,
+static int q2spi_frame_lra(struct q2spi_geni *q2spi, struct q2spi_request *q2spi_req_ptr,
 		    struct q2spi_packet **q2spi_pkt_ptr, int vtype)
 {
 	struct q2spi_packet *q2spi_pkt;
@@ -1381,7 +1381,7 @@ int q2spi_frame_lra(struct q2spi_geni *q2spi, struct q2spi_request *q2spi_req_pt
 	return q2spi_hc_var1->flow_id;
 }
 
-int q2spi_sma_format(struct q2spi_geni *q2spi, struct q2spi_request *q2spi_req_ptr,
+static int q2spi_sma_format(struct q2spi_geni *q2spi, struct q2spi_request *q2spi_req_ptr,
 		     struct q2spi_packet *q2spi_pkt)
 {
 	struct q2spi_host_variant4_5_pkt *q2spi_hc_var5;
@@ -1581,7 +1581,7 @@ static int q2spi_soft_reset(struct q2spi_geni *q2spi, struct q2spi_request q2spi
 	return 0;
 }
 
-void q2spi_notify_data_avail_for_client(struct q2spi_geni *q2spi)
+static void q2spi_notify_data_avail_for_client(struct q2spi_geni *q2spi)
 {
 	atomic_inc(&q2spi->rx_avail);
 	wake_up_interruptible(&q2spi->readq);
@@ -1590,7 +1590,7 @@ void q2spi_notify_data_avail_for_client(struct q2spi_geni *q2spi)
 		    atomic_read(&q2spi->rx_avail));
 }
 
-int q2spi_hrf_sleep(struct q2spi_geni *q2spi, struct q2spi_request q2spi_req,
+static int q2spi_hrf_sleep(struct q2spi_geni *q2spi, struct q2spi_request q2spi_req,
 		    struct q2spi_packet **q2spi_pkt_ptr)
 {
 	struct q2spi_request *q2spi_hrf_req;
@@ -1620,7 +1620,7 @@ int q2spi_hrf_sleep(struct q2spi_geni *q2spi, struct q2spi_request q2spi_req,
 	return ret;
 }
 
-int q2spi_hrf_flow(struct q2spi_geni *q2spi, struct q2spi_request q2spi_req,
+static int q2spi_hrf_flow(struct q2spi_geni *q2spi, struct q2spi_request q2spi_req,
 		   struct q2spi_packet **q2spi_pkt_ptr)
 {
 	struct q2spi_request *q2spi_hrf_req;
@@ -1665,7 +1665,7 @@ int q2spi_hrf_flow(struct q2spi_geni *q2spi, struct q2spi_request q2spi_req,
 	return ret;
 }
 
-void q2spi_print_req_cmd(struct q2spi_geni *q2spi, struct q2spi_request q2spi_req)
+static void q2spi_print_req_cmd(struct q2spi_geni *q2spi, struct q2spi_request q2spi_req)
 {
 	if (q2spi_req.cmd == LOCAL_REG_READ)
 		Q2SPI_DBG_2(q2spi, "%s cmd:LOCAL_REG_READ\n", __func__);
@@ -1697,7 +1697,8 @@ void q2spi_print_req_cmd(struct q2spi_geni *q2spi, struct q2spi_request q2spi_re
  *
  * Return: Returns true if given packet is found in tx_queue_list and deleted, else returns false.
  */
-bool q2spi_del_pkt_from_tx_queue(struct q2spi_geni *q2spi, struct q2spi_packet *cur_q2spi_pkt)
+static bool q2spi_del_pkt_from_tx_queue(struct q2spi_geni *q2spi,
+					struct q2spi_packet *cur_q2spi_pkt)
 {
 	struct q2spi_packet *q2spi_pkt, *q2spi_pkt_tmp;
 	bool found = false;
@@ -1743,7 +1744,7 @@ bool q2spi_del_pkt_from_tx_queue(struct q2spi_geni *q2spi, struct q2spi_packet *
  *
  * Return: 0 on success. Error code on failure.
  */
-int q2spi_add_req_to_tx_queue(struct q2spi_geni *q2spi, struct q2spi_request *q2spi_req_ptr,
+static int q2spi_add_req_to_tx_queue(struct q2spi_geni *q2spi, struct q2spi_request *q2spi_req_ptr,
 			      struct q2spi_packet **q2spi_pkt_ptr)
 {
 	struct q2spi_packet *q2spi_pkt = NULL;
@@ -1830,7 +1831,7 @@ int q2spi_add_req_to_tx_queue(struct q2spi_geni *q2spi, struct q2spi_request *q2
  *
  * Return: true if q2spi request command is of valid type, else false
  */
-bool q2spi_cmd_type_valid(struct q2spi_geni *q2spi, struct q2spi_request *q2spi_req)
+static bool q2spi_cmd_type_valid(struct q2spi_geni *q2spi, struct q2spi_request *q2spi_req)
 {
 	if (q2spi_req->cmd != LOCAL_REG_READ &&
 	    q2spi_req->cmd != LOCAL_REG_WRITE &&
@@ -3827,7 +3828,7 @@ static int q2spi_clks_get(struct q2spi_geni *q2spi)
  *
  * @Return: None
  */
-void
+static void
 q2spi_copy_cr_data_to_pkt(struct q2spi_packet *q2spi_pkt, struct q2spi_cr_packet *cr_pkt, int idx)
 {
 	memcpy(&q2spi_pkt->cr_hdr, &cr_pkt->cr_hdr[idx], sizeof(struct q2spi_cr_header));
@@ -3849,7 +3850,7 @@ q2spi_copy_cr_data_to_pkt(struct q2spi_packet *q2spi_pkt, struct q2spi_cr_packet
  *
  * @Return: None
  */
-int q2spi_send_system_mem_access(struct q2spi_geni *q2spi, struct q2spi_packet **q2spi_pkt,
+static int q2spi_send_system_mem_access(struct q2spi_geni *q2spi, struct q2spi_packet **q2spi_pkt,
 				 struct q2spi_cr_packet *cr_pkt, int idx)
 {
 	unsigned long xfer_timeout = 0;
@@ -3925,7 +3926,8 @@ int q2spi_send_system_mem_access(struct q2spi_geni *q2spi, struct q2spi_packet *
  *
  * @Return: None
  */
-void q2spi_find_pkt_by_flow_id(struct q2spi_geni *q2spi, struct q2spi_cr_packet *cr_pkt, int idx)
+static void q2spi_find_pkt_by_flow_id(struct q2spi_geni *q2spi,
+					struct q2spi_cr_packet *cr_pkt, int idx)
 {
 	struct q2spi_packet *q2spi_pkt = NULL, *q2spi_pkt_tmp1, *q2spi_pkt_tmp2;
 	u8 flow_id = cr_pkt->var3_pkt[idx].flow_id;
@@ -3963,7 +3965,8 @@ void q2spi_find_pkt_by_flow_id(struct q2spi_geni *q2spi, struct q2spi_cr_packet 
  *
  * @Return: None
  */
-void q2spi_set_data_avail_in_pkt(struct q2spi_geni *q2spi, struct q2spi_cr_packet *cr_pkt, int idx)
+static void q2spi_set_data_avail_in_pkt(struct q2spi_geni *q2spi,
+					struct q2spi_cr_packet *cr_pkt, int idx)
 {
 	struct q2spi_packet *q2spi_pkt = NULL, *q2spi_pkt_tmp1, *q2spi_pkt_tmp2;
 	u8 flow_id = cr_pkt->bulk_pkt[idx].flow_id;
@@ -4001,7 +4004,8 @@ void q2spi_set_data_avail_in_pkt(struct q2spi_geni *q2spi, struct q2spi_cr_packe
  *
  * @Return: None
  */
-void q2spi_complete_bulk_status(struct q2spi_geni *q2spi, struct q2spi_cr_packet *cr_pkt, int idx)
+static void q2spi_complete_bulk_status(struct q2spi_geni *q2spi,
+					struct q2spi_cr_packet *cr_pkt, int idx)
 {
 	struct q2spi_packet *q2spi_pkt = NULL, *q2spi_pkt_tmp1, *q2spi_pkt_tmp2;
 	u8 flow_id = cr_pkt->bulk_pkt[idx].flow_id;
@@ -4301,7 +4305,7 @@ static int q2spi_sleep_config(struct q2spi_geni *q2spi, struct platform_device *
  *
  * Return: None
  */
-void q2spi_client_sleep_timeout_handler(struct timer_list *t)
+static void q2spi_client_sleep_timeout_handler(struct timer_list *t)
 {
 	struct q2spi_geni *q2spi = timer_container_of(q2spi, t, slave_sleep_timer);
 
@@ -4319,7 +4323,7 @@ void q2spi_client_sleep_timeout_handler(struct timer_list *t)
  *
  * Return: None
  */
-void q2spi_destroy_workqueue(struct q2spi_geni *q2spi)
+static void q2spi_destroy_workqueue(struct q2spi_geni *q2spi)
 {
 	if (q2spi->sleep_wq)
 		destroy_workqueue(q2spi->sleep_wq);

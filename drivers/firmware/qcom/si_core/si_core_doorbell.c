@@ -10,6 +10,7 @@
 #include <linux/firmware/qcom/si_core_xts.h>
 
 #include "si_core.h"
+#include "si_core_doorbell.h"
 
 #define SI_OBJECT_OP_CALLRUNNABLE 0
 #define SI_DOORBELL_UID	439

@@ -28,6 +28,7 @@ static struct dentry *genpd_rootdir;
 
 int gdsc_genpd_debug_register(struct gdsc *sc);
 void gdsc_genpd_debug_unregister(struct gdsc *sc);
+void qcom_gdsc_genpd_dump(struct device *device);
 #endif /* CONFIG_QCOM_GDSC */
 
 #endif  /* __QCOM_GDSC_DEBUG_H__ */

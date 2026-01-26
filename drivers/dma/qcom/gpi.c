@@ -10,6 +10,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/dma/qcom-gpi-dma.h>
 #include <linux/dmaengine.h>
+#include <linux/gpi.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of_dma.h>

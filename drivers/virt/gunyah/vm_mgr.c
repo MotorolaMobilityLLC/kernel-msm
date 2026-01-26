@@ -172,7 +172,7 @@ static int gunyah_generic_pre_vm_start(struct gunyah_vm *ghvm)
 	return ret;
 }
 
-void gunyah_generic_vm_start_fail(struct gunyah_vm *ghvm)
+static void gunyah_generic_vm_start_fail(struct gunyah_vm *ghvm)
 {
 	/**
 	 * need to rollback parcel_to_paged because RM is still

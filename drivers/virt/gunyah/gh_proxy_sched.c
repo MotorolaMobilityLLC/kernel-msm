@@ -655,7 +655,7 @@ int gh_poll_vcpu_run(gh_vmid_t vmid)
 }
 EXPORT_SYMBOL_GPL(gh_poll_vcpu_run);
 
-void gh_vcpu_work_function(struct work_struct *work)
+static void gh_vcpu_work_function(struct work_struct *work)
 {
 	struct gh_proxy_vcpu *vcpu =
 		container_of(work, struct gh_proxy_vcpu, work);
@@ -717,7 +717,7 @@ void gh_vcpu_work_function(struct work_struct *work)
 	}
 }
 
-int gh_vcpu_pm_notifier_call(struct notifier_block *nb, unsigned long action,
+static int gh_vcpu_pm_notifier_call(struct notifier_block *nb, unsigned long action,
 			     void *data)
 {
 	struct gh_proxy_vcpu *vcpu =

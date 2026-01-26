@@ -35,6 +35,9 @@ struct si_object *qtee_get_si_object(unsigned int object_id);
 int si_object_invoke_ctx_invoke(struct si_object_invoke_ctx *oic, int *result,
 	u64 *response_type, unsigned int *data);
 
+struct si_object *erase_si_object(u32 idx);
+ssize_t release_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf);
+
 #ifdef CONFIG_QCOM_SI_CORE_WQ
 int init_si_core_wq(void);
 void destroy_si_core_wq(void);

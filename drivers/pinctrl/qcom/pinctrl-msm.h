@@ -231,4 +231,7 @@ int msm_pinctrl_probe(struct platform_device *pdev,
 		      const struct msm_pinctrl_soc_data *soc_data);
 void msm_pinctrl_remove(struct platform_device *pdev);
 
+void debug_pintctrl_msm_enable(void);
+void debug_pintctrl_msm_disable(void);
+
 #endif

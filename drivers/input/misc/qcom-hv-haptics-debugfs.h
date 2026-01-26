@@ -1,6 +1,6 @@
-// SPDX-License-Identifier: GPL-2.0-only
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2023, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifdef CONFIG_DEBUG_FS
@@ -656,12 +656,12 @@ static int haptics_add_debugfs(struct dentry *hap_dir, struct haptics_effect *ef
 	return rc;
 }
 
-void haptics_remove_debugfs(struct haptics_chip *chip)
+static void haptics_remove_debugfs(struct haptics_chip *chip)
 {
 	debugfs_remove_recursive(chip->debugfs_dir);
 }
 
-int haptics_create_debugfs(struct haptics_chip *chip)
+static int haptics_create_debugfs(struct haptics_chip *chip)
 {
 	struct dentry *hap_dir, *file;
 	int rc = 0;

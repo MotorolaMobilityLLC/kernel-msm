@@ -1140,7 +1140,7 @@ bool qcom_scm_is_mode_switch_available(void)
 }
 EXPORT_SYMBOL(qcom_scm_is_mode_switch_available);
 
-int __qcom_scm_get_feat_version(struct device *dev, u64 feat_id, u64 *version)
+static int __qcom_scm_get_feat_version(struct device *dev, u64 feat_id, u64 *version)
 {
 	int ret;
 	struct qcom_scm_desc desc = {
@@ -1168,7 +1168,7 @@ int __qcom_scm_get_feat_version(struct device *dev, u64 feat_id, u64 *version)
  * SPMI lockup on certain PMIC chips if PS_HOLD is lowered in the middle of
  * an SPMI transaction.
  */
-void qcom_scm_halt_spmi_pmic_arbiter(void)
+static void qcom_scm_halt_spmi_pmic_arbiter(void)
 {
 	int ret;
 	struct qcom_scm_desc desc = {

@@ -18,6 +18,7 @@
 #include <linux/mm.h>
 #include <linux/vmalloc.h>
 #include <linux/panic_notifier.h>
+#include <linux/soc/qcom/qcom_sdei.h>
 #include <uapi/linux/psci.h>
 #include <linux/gunyah/gunyah_crash_cleaner.h>
 #include <soc/qcom/minidump.h>

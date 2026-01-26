@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 #include <linux/gunyah/gh_rm_drv.h>
 #include <linux/gunyah/gh_msgq.h>
@@ -14,6 +14,7 @@
 
 #include "af_qmsgq.h"
 #include "qmsgq_gunyah.h"
+#include "qmsgq_transport.h"
 
 #define QMSGQ_GH_PROTO_VER_1 1
 

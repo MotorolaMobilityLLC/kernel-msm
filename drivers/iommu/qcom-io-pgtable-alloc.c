@@ -8,6 +8,7 @@
 #include <linux/slab.h>
 #include <linux/firmware/qcom/qcom_scm.h>
 
+#include "qcom-io-pgtable-alloc.h"
 #include <soc/qcom/secure_buffer.h>
 
 struct io_pgtable_pool {

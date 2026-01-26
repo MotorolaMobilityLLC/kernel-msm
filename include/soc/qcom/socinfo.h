@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2019-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef __SOC_QCOM_SOCINFO_H__
@@ -148,6 +148,7 @@ int socinfo_get_part_count(enum subset_part_type part);
 int socinfo_get_subpart_info(enum subset_part_type part,
 		u32 *part_info,
 		u32 num_parts);
+uint32_t socinfo_get_package_type(void);
 #else
 static inline uint32_t socinfo_get_id(void)
 {
@@ -200,6 +201,11 @@ int socinfo_get_subpart_info(enum subset_part_type part,
 		u32 num_parts)
 {
 	return -EINVAL;
+}
+
+uint32_t socinfo_get_package_type(void)
+{
+	return 0;
 }
 #endif /* CONFIG_QCOM_SOCINFO */
 
