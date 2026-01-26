@@ -20,6 +20,8 @@ struct platform_mpam_item {
 	int client_id;
 	int monitor_index;
 	bool monitor_enabled;
+	int support_gear_cnt;
+	struct platform_mpam_gear *support_gears;
 	struct platform_mpam_bw_ctrl_config *cfg;
 	struct platform_mpam_bw_limit_cfg *bw_cfg;
 };
@@ -29,10 +31,8 @@ struct platform_mpam_gear {
 	const char *gear_name;
 };
 
-static int support_gear_cnt;
 static struct mpam_ver_ret mpam_version;
 static struct config_group *root_group;
-static struct platform_mpam_gear *support_gears;
 static void *mpam_mon_base;
 
 static inline struct platform_mpam_item *get_pm_item(
@@ -192,11 +192,15 @@ static ssize_t platform_mpam_available_gear_show(struct config_item *item,
 {
 	int i;
 	size_t len = 0;
+	struct platform_mpam_item *pm_item = get_pm_item(item);
 
-	for (i = 0; i < support_gear_cnt; i++) {
+	if (!pm_item->support_gears || pm_item->support_gear_cnt <= 0)
+		return scnprintf(page, PAGE_SIZE, "No gears available\n");
+
+	for (i = 0; i < pm_item->support_gear_cnt; i++) {
 		len += scnprintf(page + len, PAGE_SIZE - len,
-			"%d - %s\n", support_gears[i].gear_id,
-			support_gears[i].gear_name);
+			"%d - %s\n", pm_item->support_gears[i].gear_id,
+			pm_item->support_gears[i].gear_name);
 	}
 
 	return len;
@@ -250,6 +254,40 @@ static struct configfs_subsystem platform_mpam_subsys = {
 	},
 };
 
+static struct platform_mpam_gear *platform_mpam_parse_gears(
+		struct platform_device *pdev,
+		struct device_node *node, int gear_cnt)
+{
+	int i, ret;
+	struct platform_mpam_gear *gears;
+
+	if (gear_cnt <= 0)
+		return ERR_PTR(-EINVAL);
+
+	gears = devm_kcalloc(&pdev->dev, gear_cnt,
+		sizeof(struct platform_mpam_gear), GFP_KERNEL);
+	if (!gears)
+		return ERR_PTR(-ENOMEM);
+
+	for (i = 0; i < gear_cnt; i++) {
+		ret = of_property_read_string_index(node,
+			"qcom,gears", i, &gears[i].gear_name);
+		if (ret) {
+			dev_err(&pdev->dev, "Failed to read gear name at index %d\n", i);
+			return ERR_PTR(ret);
+		}
+
+		ret = of_property_read_u32_index(node,
+			"qcom,gear-id", i, &gears[i].gear_id);
+		if (ret) {
+			dev_err(&pdev->dev, "Failed to read gear id at index %d\n", i);
+			return ERR_PTR(ret);
+		}
+	}
+
+	return gears;
+}
+
 static int platform_mpam_probe(struct platform_device *pdev)
 {
 	int i, ret, mscid, clientid;
@@ -262,6 +300,8 @@ static int platform_mpam_probe(struct platform_device *pdev)
 	struct platform_mpam_item *new_item;
 	struct platform_mpam_read_bw_ctrl bw_ctrl_param;
 	struct device_node *np = pdev->dev.of_node;
+	int default_gear_cnt, gear_cnt;
+	struct platform_mpam_gear *default_gears;
 
 	ret = qcom_mpam_get_version(&mpam_version);
 	if (ret || mpam_version.version < 0x10000) {
@@ -282,45 +322,44 @@ static int platform_mpam_probe(struct platform_device *pdev)
 	client_cnt = of_get_child_count(np);
 	if (!client_cnt) {
 		dev_err(&pdev->dev, "No client found\n");
-		return -ENODEV;
+		ret = -ENODEV;
+		goto unregister_subsys;
 	}
 
-	support_gear_cnt = of_property_count_strings(np, "qcom,gears");
-	if (!support_gear_cnt) {
+	default_gear_cnt = of_property_count_strings(np, "qcom,gears");
+	if (default_gear_cnt <= 0) {
 		dev_err(&pdev->dev, "No available gears found\n");
-		return -ENODEV;
+		ret = -ENODEV;
+		goto unregister_subsys;
 	}
 
-	support_gears = devm_kcalloc(&pdev->dev, support_gear_cnt,
-		sizeof(struct platform_mpam_gear), GFP_KERNEL);
-	if (!support_gears)
-		return -ENOMEM;
-
-	for (i = 0; i < support_gear_cnt; i++) {
-		of_property_read_string_index(np, "qcom,gears", i,
-				&support_gears[i].gear_name);
-		of_property_read_u32_index(np, "qcom,gear-id", i,
-				&support_gears[i].gear_id);
+	default_gears = platform_mpam_parse_gears(pdev, np, default_gear_cnt);
+	if (IS_ERR(default_gears)) {
+		dev_err(&pdev->dev, "Failed to get gears\n");
+		ret = PTR_ERR(default_gears);
+		goto unregister_subsys;
 	}
 
 	ret = of_property_read_u32(np, "qcom,msc-id", &mscid);
 	of_property_read_string(np, "qcom,msc-name", &msc_name_dt);
 	if (ret || mscid >= MSC_MAX || IS_ERR_OR_NULL(msc_name_dt))
-		return -ENODEV;
+		goto unregister_subsys;
 
 	root_group = &platform_mpam_subsys.su_group;
 	p_group = configfs_register_default_group(root_group,
 		msc_name_dt, &platform_mpam_base_type);
 	if (IS_ERR(p_group)) {
 		dev_err(&pdev->dev, "Error register group %s\n", msc_name_dt);
-		return PTR_ERR(p_group);
+		ret = PTR_ERR(p_group);
+		goto unregister_subsys;
 	}
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "mon-base");
 	mpam_mon_base = devm_ioremap_resource(&pdev->dev, res);
 	if (IS_ERR_OR_NULL(mpam_mon_base)) {
 		dev_err(&pdev->dev, "Error ioremap mpam_mon_base\n");
-		return -ENODEV;
+		ret = -ENODEV;
+		goto unregister_subsys;
 	}
 
 	i = 0;
@@ -339,6 +378,25 @@ static int platform_mpam_probe(struct platform_device *pdev)
 		new_item->monitor_index = i;
 		new_item->msc_id = mscid;
 		new_item->client_id = clientid;
+
+		gear_cnt = of_property_count_strings(node, "qcom,gears");
+		if (gear_cnt <= 0) {
+			dev_info(&pdev->dev,
+				"using default gears property for %s\n", msc_name_dt);
+			new_item->support_gears = default_gears;
+			new_item->support_gear_cnt = default_gear_cnt;
+		} else {
+			new_item->support_gear_cnt = gear_cnt;
+			new_item->support_gears = platform_mpam_parse_gears(
+				pdev, node, gear_cnt);
+
+			if (IS_ERR(new_item->support_gears)) {
+				dev_err(&pdev->dev,
+					"Failed to get gears for %s\n", msc_name_dt);
+				new_item->support_gears = default_gears;
+				new_item->support_gear_cnt = default_gear_cnt;
+			}
+		}
 
 		bw_ctrl_param.msc_id = mscid;
 		bw_ctrl_param.client_id = clientid;
@@ -361,6 +419,11 @@ static int platform_mpam_probe(struct platform_device *pdev)
 	}
 
 	return 0;
+
+unregister_subsys:
+	configfs_unregister_subsystem(&platform_mpam_subsys);
+	mutex_destroy(&platform_mpam_subsys.su_mutex);
+	return ret;
 }
 
 static void platform_mpam_remove(struct platform_device *pdev)
