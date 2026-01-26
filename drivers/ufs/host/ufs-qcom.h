@@ -21,6 +21,9 @@
 #endif
 
 #include <ufs/unipro.h>
+#ifdef CONFIG_UFS_JEDEC_HID
+#include "vendor/ufs_hid_jedec.h"
+#endif
 
 #define MAX_UFS_QCOM_HOSTS	2
 #define MAX_U32                 (~(u32)0)
@@ -653,6 +656,10 @@ struct ufs_qcom_host {
 	struct work_struct update_sysfs_work;
 	/* manual_gc */
 	struct ufs_manual_gc manual_gc;
+#endif
+#ifdef CONFIG_UFS_JEDEC_HID
+	struct work_struct update_sysfs_work;
+	struct moto_hid_jedec_feature hid_jedec;
 #endif
 #if defined(CONFIG_UFSFEATURE)
 	struct ufsf_feature ufsf;
