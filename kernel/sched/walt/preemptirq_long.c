@@ -12,6 +12,7 @@
 #include <trace/hooks/preemptirq.h>
 #define CREATE_TRACE_POINTS
 #include "preemptirq_long.h"
+#include "walt_debug.h"
 
 #define IRQSOFF_SENTINEL 0x0fffDEAD
 

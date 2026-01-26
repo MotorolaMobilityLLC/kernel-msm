@@ -1627,6 +1627,8 @@ extern int stop_walt_lb_active_migration(void *data);
 extern void walt_detach_task(struct task_struct *p, struct rq *src_rq, struct rq *dst_rq);
 extern void walt_attach_task(struct task_struct *p, struct rq *rq);
 
+extern void remove_heavy(struct walt_task_struct *wts);
+
 #define MAX_NR_PIPELINE 3
 /* smart freq */
 #define SMART_FREQ_LEGACY_TUPLE_SIZE		3

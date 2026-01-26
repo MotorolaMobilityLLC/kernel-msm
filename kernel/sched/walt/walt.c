@@ -616,18 +616,6 @@ int walt_giant_tasks(int cpu)
 	return wrq->walt_stats.nr_giant_tasks;
 }
 
-bool trailblazer_on_prime(void)
-{
-	int cpu;
-
-	for_each_cpu(cpu, &cpu_array[0][num_sched_clusters - 1]) {
-		if (walt_trailblazer_tasks(cpu))
-			return true;
-	}
-
-	return false;
-}
-
 static void clear_walt_request(int cpu)
 {
 	struct rq *rq = cpu_rq(cpu);
@@ -813,7 +801,7 @@ __cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *rea
 #define PIPELINE_SYNC_VAL(first, second, x)       \
 	(max(first, mult_frac(second, x, 100)))
 
-int other_sync_pct(unsigned long util_other)
+static int other_sync_pct(unsigned long util_other)
 {
 	int pct;
 
@@ -837,7 +825,7 @@ int other_sync_pct(unsigned long util_other)
 	return pct;
 }
 
-int prime_sync_pct(unsigned long util_prime)
+static int prime_sync_pct(unsigned long util_prime)
 {
 	int pct;
 
@@ -3089,7 +3077,6 @@ static void init_new_task_load(struct task_struct *p)
 	walt_flag_set(p, WALT_GIANT_BIT, 0);
 }
 
-int remove_heavy(struct walt_task_struct *wts);
 static int __sched_set_group_id(struct task_struct *p, unsigned int group_id);
 static void walt_task_dead(struct task_struct *p)
 {
