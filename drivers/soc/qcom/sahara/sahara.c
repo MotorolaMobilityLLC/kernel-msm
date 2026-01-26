@@ -394,6 +394,11 @@ static int sahara_mhi_probe(struct mhi_device *mhi_dev, const struct mhi_device_
 
 	ret = mhi_queue_buf(mhi_dev, DMA_FROM_DEVICE, context->rx, SAHARA_PACKET_MAX_SIZE, MHI_EOT);
 	if (ret) {
+		/*
+		 * Cancel any work that may have been scheduled by callbacks during
+		 * mhi_prepare_for_transfer
+		 */
+		cancel_work_sync(&context->work);
 		mhi_unprepare_from_transfer(mhi_dev);
 		return ret;
 	}
