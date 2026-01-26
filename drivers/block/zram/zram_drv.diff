@@ -1,5 +1,5 @@
 diff --git a/drivers/block/zram/zram_drv.c b/drivers/block/zram/zram_drv.c
-index 469c10420dcf..5172ea29cdc0 100644
+index 141a2d7c378e..8c4a27857f93 100644
 --- a/drivers/block/zram/zram_drv.c
 +++ b/drivers/block/zram/zram_drv.c
 @@ -35,7 +35,7 @@
@@ -11,7 +11,7 @@ index 469c10420dcf..5172ea29cdc0 100644
  #include "zram_ioctl.h"
 
  static DEFINE_IDR(zram_index_idr);
-@@ -1688,6 +1688,10 @@ static int read_incompressible_page(struct zram *zram, struct page *page,
+@@ -1681,6 +1681,10 @@ static int read_incompressible_page(struct zram *zram, struct page *page,
  	return 0;
  }
 
@@ -22,7 +22,7 @@ index 469c10420dcf..5172ea29cdc0 100644
  static int read_compressed_page(struct zram *zram, struct page *page, u32 index)
  {
  	struct zcomp_strm *zstrm;
-@@ -1701,9 +1705,16 @@ static int read_compressed_page(struct zram *zram, struct page *page, u32 index)
+@@ -1694,9 +1698,16 @@ static int read_compressed_page(struct zram *zram, struct page *page, u32 index)
  	prio = zram_get_priority(zram, index);
 
  	zstrm = zcomp_stream_get(zram->comps[prio]);
@@ -41,7 +41,7 @@ index 469c10420dcf..5172ea29cdc0 100644
  	kunmap_local(dst);
  	zs_obj_read_end(zram->mem_pool, handle, src);
  	zcomp_stream_put(zstrm);
-@@ -2398,7 +2409,10 @@ static void zram_submit_bio(struct bio *bio)
+@@ -2391,7 +2402,10 @@ static void zram_submit_bio(struct bio *bio)
  		zram_bio_read(zram, bio);
  		break;
  	case REQ_OP_WRITE:
@@ -53,37 +53,27 @@ index 469c10420dcf..5172ea29cdc0 100644
  		break;
  	case REQ_OP_DISCARD:
  	case REQ_OP_WRITE_ZEROES:
-@@ -2685,6 +2699,14 @@ static int zram_add(void)
- 	if (!zram)
- 		return -ENOMEM;
-
-+	/*
-+	 * Override the first ZRAM device to use QPaCE, let other block
-+	 * devices use chosen sw algorithm.
-+	 */
-+	ret = qpace_zram_init(zram, &lim);
-+	if (ret)
-+		goto out_free_dev;
+@@ -2439,6 +2453,10 @@ static void zram_destroy_comps(struct zram *zram)
+ 		zram->comps[prio] = NULL;
+ 		if (!comp)
+ 			continue;
 +
- 	ret = idr_alloc(&zram_index_idr, zram, 0, 0, GFP_KERNEL);
- 	if (ret < 0)
- 		goto out_free_dev;
-@@ -2730,6 +2752,8 @@ static int zram_add(void)
- out_free_idr:
- 	idr_remove(&zram_index_idr, device_id);
- out_free_dev:
-+	if (zram->qpace)
-+		qpace_zram_destroy();
- 	kfree(zram);
- 	return ret;
- }
-@@ -2763,6 +2787,9 @@ static int zram_remove(struct zram *zram)
- 		zram_reset_device(zram);
++		if (zram->qpace)
++			qpace_zram_destroy(zram);
++
+ 		zcomp_destroy(comp);
+ 		zram->num_active_comps--;
  	}
+@@ -2513,6 +2531,12 @@ static ssize_t disksize_store(struct device *dev,
+ 			goto out_free_comps;
+ 		}
 
-+	if (zram->qpace)
-+		qpace_zram_destroy();
++		if (is_qpace_comp(comp->ops->name)) {
++			err = qpace_zram_init(zram);
++			if (err)
++				goto out_free_comps;
++		}
 +
- 	pr_info("Removed device: %s\n", zram->disk->disk_name);
-
- 	del_gendisk(zram->disk);
+ 		zram->comps[prio] = comp;
+ 		zram->num_active_comps++;
+ 	}

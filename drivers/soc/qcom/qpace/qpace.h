@@ -251,12 +251,12 @@ static inline int qpace_consume_er(int er_num,
 	return 0;
 }
 
-void get_qpace(void)
+static inline void get_qpace(void)
 {
 
 }
 
-void put_qpace(void)
+static inline void put_qpace(void)
 {
 
 }

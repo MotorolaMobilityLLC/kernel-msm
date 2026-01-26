@@ -100,6 +100,19 @@ struct qpace_control comp_control = {
 	.work_available_timer = __TIMER_INITIALIZER(signal_comp_work_available, 0),
 };
 
+static bool is_qpace_comp(const char *comp)
+{
+	if (!comp || !*comp) {
+		pr_err("Invalid algorithm name: NULL or empty\n");
+		return false;
+	}
+
+	if (!strncmp(comp, "qpace-", 6))
+		return true;
+
+	return false;
+}
+
 static long qpace_congestion_wait(unsigned long timeout)
 {
 	long ret;
@@ -558,9 +571,10 @@ free_pages:
 	return -ENOMEM;
 }
 
-static int qpace_zram_init(struct zram *zram, struct queue_limits *lim)
+static int qpace_zram_init(struct zram *zram)
 {
 	static bool use_qpace = true;
+	struct queue_limits *lim = &zram->disk->queue->limits;
 	int ret = 0;
 
 #if !IS_ENABLED(CONFIG_QTI_PAGE_COMPRESSION_ENGINE)
@@ -570,8 +584,10 @@ static int qpace_zram_init(struct zram *zram, struct queue_limits *lim)
 		use_qpace = false;
 #endif
 
-	if (!use_qpace)
-		return 0;
+	if (!use_qpace) {
+		pr_err("Qpace already being used by a ZRAM device or is not available.\n");
+		return -EINVAL;
+	}
 
 	if (PAGE_SIZE == SZ_16K) {
 		pr_err("16k not yet supported for Qpace. Continue with SW compression only.\n");
@@ -620,7 +636,7 @@ out:
 	return ret;
 }
 
-static void qpace_zram_destroy(void)
+static void qpace_zram_destroy(struct zram *zram)
 {
 	pr_debug("Cleaning up qpace resources.\n");
 	complete_all(&comp_control.work_available);
@@ -632,6 +648,7 @@ static void qpace_zram_destroy(void)
 
 	/* remove mempool */
 	mempool_exit(&zmeta_pool);
+	zram->qpace = false;
 }
 
 module_param(qpace_pool_size, uint, 0);
