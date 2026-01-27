@@ -369,7 +369,7 @@ canoe_perf_config = {
     "CONFIG_SM_GPUCC_CANOE": "m",
     "CONFIG_SM_TCSRCC_CANOE": "m",
     "CONFIG_SM_VIDEOCC_CANOE": "m",
-    "CONFIG_SND_USB_AUDIO_QMI": "n",
+    "CONFIG_SND_USB_AUDIO_QMI": "m",
     "CONFIG_SPI_MSM_GENI": "m",
     "CONFIG_SPI_QCOM_GENI": "n",
     "CONFIG_SPMI_MSM_PMIC_ARB": "m",
