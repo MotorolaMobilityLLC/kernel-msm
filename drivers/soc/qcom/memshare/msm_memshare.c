@@ -19,9 +19,11 @@
 #include <linux/remoteproc/qcom_rproc.h>
 #include <linux/rpmsg/qcom_glink.h>
 #include <linux/firmware/qcom/qcom_scm.h>
+#include <linux/remoteproc.h>
 #include "msm_memshare.h"
 #include "heap_mem_ext_v01.h"
 
+#include <soc/qcom/memshare.h>
 #include <soc/qcom/secure_buffer.h>
 #include <trace/events/rproc_qcom.h>
 
@@ -774,6 +776,84 @@ static void memshare_s1_nested_free(int index)
 {
 	memblock[index].phy_addr = MEMSHARE_S1_IOVASID_TO_IOVA(memblock[index].phy_addr);
 }
+
+/**
+ * memshare_dhms_segment_dump - Custom memory segment dump handler for ADSP
+ * @rproc: Remote processor handle
+ * @segment: Segment to dump
+ * @dest: Destination buffer for the dumped data
+ * @offset: Offset within the segment to start dumping
+ * @size: Number of bytes to dump
+ *
+ * This function handles dumping of memory segments that were allocated through
+ * the memory sharing system. IMPORTANT: The memory was allocated via dma_alloc_attrs(),
+ * which returns regular system virtual addresses (not I/O memory), so we use
+ * regular memcpy() rather than memcpy_fromio().
+ */
+static void memshare_dhms_segment_dump(struct rproc *rproc, struct rproc_dump_segment *segment,
+				       void *dest, size_t offset, size_t size)
+{
+	void *va = segment->priv;
+
+	if (!dest || !va || !size) {
+		dev_err(&rproc->dev, "invalid input parameters\n");
+		return;
+	}
+
+	/* Check if the requested dump is within segment bounds */
+	if (offset > segment->size || size > segment->size - offset) {
+		dev_err(&rproc->dev,
+			"invalid copy request for segment %pad with offset %zu and size %zu\n",
+			&segment->da, offset, size);
+		return;
+	}
+
+	memcpy(dest, va + offset, size);
+}
+
+/**
+ * memshare_add_adsp_dhms_mem_ssr_dump - Register ADSP memory regions for SSR dump
+ * @rproc: Remote processor handle for ADSP
+ *
+ * Registers all memory regions allocated for ADSP through the memory sharing
+ * system with the rproc coredump framework. This ensures these regions are
+ * included in crash dumps when subsystem restart (SSR) occurs.
+ */
+void memshare_add_adsp_dhms_mem_ssr_dump(struct rproc *rproc)
+{
+	int ret, i;
+
+	if (!rproc) {
+		pr_err("memshare: invalid rproc handle for ADSP dump registration\n");
+		return;
+	}
+
+	if (!memsh_drv) {
+		dev_err(&rproc->dev, "Driver not initialized for ADSP dump registration\n");
+		return;
+	}
+
+	if (!strstr(rproc->name, "remoteproc-adsp"))
+		return;
+
+	mutex_lock(&memsh_drv->mem_share);
+	for (i = 0; i < num_clients; i++) {
+		if (memblock[i].peripheral == DHMS_MEM_PROC_ADSP_V01 &&
+		    memblock[i].allotted) {
+			ret = rproc_coredump_add_custom_segment(rproc,
+								memblock[i].phy_addr,
+								memblock[i].size,
+								memshare_dhms_segment_dump,
+								memblock[i].virtual_addr);
+			if (ret)
+				dev_err(&rproc->dev,
+					"Failed (ret: %d) to add segment at %pa (size: %u)\n",
+					ret, &memblock[i].phy_addr, memblock[i].size);
+		}
+	}
+	mutex_unlock(&memsh_drv->mem_share);
+}
+EXPORT_SYMBOL_GPL(memshare_add_adsp_dhms_mem_ssr_dump);
 
 static const struct memshare_ops s1_nested_ops = {
 	.init = memshare_s1_nested_init,
