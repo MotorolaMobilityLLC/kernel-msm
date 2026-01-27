@@ -12,6 +12,7 @@
 #include <linux/workqueue.h>
 
 #include "sahara.h"
+#include "sahara_image_table.h"
 
 #define SAHARA_HELLO_CMD		0x1  /* Min protocol version 1.0 */
 #define SAHARA_HELLO_RESP_CMD		0x2  /* Min protocol version 1.0 */
