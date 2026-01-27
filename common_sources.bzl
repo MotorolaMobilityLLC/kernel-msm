@@ -99,6 +99,12 @@ COPY_FILES = [
     "drivers/block/zram/backend_zstd.h",
     "drivers/block/zram/zram_ioctl.c",
     "drivers/block/zram/zram_ioctl.h",
+    "drivers/mmc/host/sdhci-msm.c",
+    "drivers/mmc/host/sdhci.h",
+    "drivers/mmc/host/sdhci-cqhci.h",
+    "drivers/mmc/host/sdhci-pltfm.h",
+    "drivers/mmc/host/cqhci-crypto.c",
+    "drivers/mmc/host/cqhci-crypto.h",
     #zram.ko files end
     #zsmalloc.ko file begin
     "mm/zsmalloc.c",
