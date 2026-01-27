@@ -52,7 +52,8 @@ struct qpace_request_queue {
 };
 
 typedef int (*qpace_queue_op)(int tr_num, struct page *bio_page,
-			      struct page *tmp_output_page);
+			      struct page *tmp_output_page,
+			      struct zcomp_params *comp_param);
 
 struct qpace_control {
 	int queue_size;
@@ -82,7 +83,8 @@ static struct task_struct *comp_thread;
 static void signal_comp_work_available(struct timer_list *unused);
 static int comp_request_submit(struct qpace_request_meta *zmeta);
 static int qpace_queue_compress_wrapper(int tr_num, struct page *bio_page,
-					struct page *tmp_output_page);
+					struct page *tmp_output_page,
+					struct zcomp_params *comp_param);
 
 struct qpace_control comp_control = {
 	.queue_size = 0,
@@ -99,19 +101,6 @@ struct qpace_control comp_control = {
 	.work_available_lock = __SPIN_LOCK_UNLOCKED(comp_control.work_available_lock),
 	.work_available_timer = __TIMER_INITIALIZER(signal_comp_work_available, 0),
 };
-
-static bool is_qpace_comp(const char *comp)
-{
-	if (!comp || !*comp) {
-		pr_err("Invalid algorithm name: NULL or empty\n");
-		return false;
-	}
-
-	if (!strncmp(comp, "qpace-", 6))
-		return true;
-
-	return false;
-}
 
 static long qpace_congestion_wait(unsigned long timeout)
 {
@@ -192,6 +181,7 @@ static inline int _zram_req_queue(struct qpace_control *qpace_ctl,
 {
 	int pos;
 	int arr_offset = qpace_ctl->output_queue->arr_offset;
+	struct zcomp_params *comp_param = &zmeta->zram->params[ZRAM_PRIMARY_COMP];
 	struct page *tmp_output_page;
 
 	lockdep_assert_held(&qpace_ctl->queue_lock);
@@ -201,7 +191,7 @@ static inline int _zram_req_queue(struct qpace_control *qpace_ctl,
 
 	tmp_output_page = qpace_ctl->output_queue->request_arr[arr_offset].out_page;
 
-	pos = qpace_ctl->qpace_queue_op(qpace_ctl->ring, zmeta->page, tmp_output_page);
+	pos = qpace_ctl->qpace_queue_op(qpace_ctl->ring, zmeta->page, tmp_output_page, comp_param);
 
 	qpace_ctl->output_queue->request_arr[pos].zmeta = zmeta;
 
@@ -244,10 +234,14 @@ static void _zram_req_queue_overflow_list_insert(struct qpace_control *qpace_ctl
 }
 
 static int qpace_queue_compress_wrapper(int tr_num, struct page *bio_page,
-		struct page *tmp_output_page)
+					struct page *tmp_output_page,
+					struct zcomp_params *comp_param)
 {
+	struct algorithm *algo = (struct algorithm *)comp_param->drv_data;
+
 	return qpace_queue_compress(tr_num, page_to_phys(bio_page),
-				    page_to_phys(tmp_output_page));
+				    page_to_phys(tmp_output_page),
+				    algo);
 }
 
 static int comp_request_submit(struct qpace_request_meta *zmeta)
@@ -524,13 +518,15 @@ static int qpace_zram_submit_bio(struct zram *zram, struct bio *bio)
 
 }
 
-static int qpace_zram_urgent_decompress_wrapper(void *src, void *dst, unsigned int size)
+static int qpace_zram_urgent_decompress_wrapper(void *src, void *dst, unsigned int size,
+						struct zcomp_params *comp_param)
 {
 	int ret = 0;
+	struct algorithm *algo = (struct algorithm *)comp_param->drv_data;
 
 	pr_debug("%d: About to urgent-decomp: src: %p, dest: %p, size: %x!\n",
 		current->pid, src, dst, size);
-	ret = qpace_urgent_decompress(virt_to_phys(src), virt_to_phys(dst), size);
+	ret = qpace_urgent_decompress(virt_to_phys(src), virt_to_phys(dst), size, algo);
 
 	if (ret > 0) {
 		pr_debug("Decompressed: src: %p, dest: %p, size: %x!\n",

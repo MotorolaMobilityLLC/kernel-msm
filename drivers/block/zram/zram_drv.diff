@@ -1,5 +1,5 @@
 diff --git a/drivers/block/zram/zram_drv.c b/drivers/block/zram/zram_drv.c
-index 141a2d7c378e..8c4a27857f93 100644
+index 141a2d7c378e..4e443e68ef1d 100644
 --- a/drivers/block/zram/zram_drv.c
 +++ b/drivers/block/zram/zram_drv.c
 @@ -35,7 +35,7 @@
@@ -32,7 +32,7 @@ index 141a2d7c378e..8c4a27857f93 100644
 +	if (zram->qpace) {
 +		struct page *straddle_page = vmalloc_to_page(zstrm->local_copy);
 +		src = zs_obj_read_begin(zram->mem_pool, handle, page_address(straddle_page));
-+		ret = qpace_zram_urgent_decompress_wrapper(src, dst, size);
++		ret = qpace_zram_urgent_decompress_wrapper(src, dst, size, &zram->params[prio]);
 +	} else {
 +		src = zs_obj_read_begin(zram->mem_pool, handle, zstrm->local_copy);
 +		ret = zcomp_decompress(zram->comps[prio], zstrm, src, size, dst);
@@ -53,22 +53,21 @@ index 141a2d7c378e..8c4a27857f93 100644
  		break;
  	case REQ_OP_DISCARD:
  	case REQ_OP_WRITE_ZEROES:
-@@ -2439,6 +2453,10 @@ static void zram_destroy_comps(struct zram *zram)
+@@ -2439,6 +2453,9 @@ static void zram_destroy_comps(struct zram *zram)
  		zram->comps[prio] = NULL;
  		if (!comp)
  			continue;
 +
 +		if (zram->qpace)
 +			qpace_zram_destroy(zram);
-+
  		zcomp_destroy(comp);
  		zram->num_active_comps--;
  	}
-@@ -2513,6 +2531,12 @@ static ssize_t disksize_store(struct device *dev,
+@@ -2513,6 +2530,12 @@ static ssize_t disksize_store(struct device *dev,
  			goto out_free_comps;
  		}
 
-+		if (is_qpace_comp(comp->ops->name)) {
++		if (is_valid_qpace_algorithm(comp->ops->name)) {
 +			err = qpace_zram_init(zram);
 +			if (err)
 +				goto out_free_comps;
