@@ -5,6 +5,7 @@
 #include <linux/device.h>
 #include <linux/list.h>
 #include <linux/mutex.h>
+#include <linux/string.h>
 
 #include "sahara_image_table.h"
 
@@ -63,20 +64,25 @@ int sahara_register_image_table_provider(struct sahara_image_table_provider
 const char * const *sahara_get_image_table(const char *dev_name)
 {
 	struct sahara_image_table_provider *provider;
+	const char * const *result = NULL;
 
 	/* Validate the device name */
 	if (!dev_name) {
-		pr_debug("sahara: Invalid argument %s\n", dev_name);
+		pr_debug("sahara: Invalid argument - dev_name must not be NULL\n");
 		return NULL;
 	}
 
 	/* Iterate through the list to find the matching provider */
+	mutex_lock(&sahara_img_ctx.provider_mutex);
 	list_for_each_entry(provider, &sahara_img_ctx.provider_list, list) {
-		if (strcmp(provider->dev_name, dev_name) == 0)
-			return provider->image_table;
+		if (strcmp(provider->dev_name, dev_name) == 0) {
+			result = provider->image_table;
+			break;
+		}
 	}
+	mutex_unlock(&sahara_img_ctx.provider_mutex);
 
-	return NULL;
+	return result;
 }
 
 /**
@@ -94,20 +100,26 @@ const char * const *sahara_get_image_table(const char *dev_name)
 size_t sahara_get_image_table_size(const char *dev_name)
 {
 	struct sahara_image_table_provider *provider;
+	size_t size = 0;
+
 
 	/* Validate the dev name */
 	if (!dev_name) {
-		pr_debug("sahara: Invalid argument %s\n", dev_name);
-		return 0;
+		pr_debug("sahara: Invalid argument - dev_name must not be NULL\n");
+		return size;
 	}
 
 	/* Iterate through the list to find the matching provider */
+	mutex_lock(&sahara_img_ctx.provider_mutex);
 	list_for_each_entry(provider, &sahara_img_ctx.provider_list, list) {
-		if (strcmp(provider->dev_name, dev_name) == 0)
-			return provider->image_table_size;
+		if (strcmp(provider->dev_name, dev_name) == 0) {
+			size = provider->image_table_size;
+			break;
+		}
 	}
+	mutex_unlock(&sahara_img_ctx.provider_mutex);
 
-	return 0;
+	return size;
 }
 
 /**
@@ -132,7 +144,8 @@ int sahara_unregister_image_table_provider(struct sahara_image_table_provider
 	mutex_lock(&sahara_img_ctx.provider_mutex);
 
 	/* Remove the provider from the list */
-	list_del(&provider->list);
+	if (!list_empty(&provider->list))
+		list_del_init(&provider->list);
 
 	/* Release the mutex after modification */
 	mutex_unlock(&sahara_img_ctx.provider_mutex);
@@ -156,18 +169,24 @@ int sahara_unregister_image_table_provider(struct sahara_image_table_provider
 char *sahara_get_fw_folder_name(const char *dev_name)
 {
 	struct sahara_image_table_provider *provider;
+	char *folder_name = NULL;
+
 
 	/* Validate the device name */
 	if (!dev_name) {
-		pr_debug("sahara: Invalid argument %s\n", dev_name);
-		return NULL;
+		pr_debug("sahara: Invalid argument - dev_name must not be NULL\n");
+		return folder_name;
 	}
 
 	/* Iterate through the list to find the matching provider */
+	mutex_lock(&sahara_img_ctx.provider_mutex);
 	list_for_each_entry(provider, &sahara_img_ctx.provider_list, list) {
-		if (strcmp(provider->dev_name, dev_name) == 0)
-			return provider->fw_folder_name;
+		if (strcmp(provider->dev_name, dev_name) == 0) {
+			folder_name = provider->fw_folder_name;
+			break;
+		}
 	}
+	mutex_unlock(&sahara_img_ctx.provider_mutex);
 
-	return NULL;
+	return folder_name;
 }
