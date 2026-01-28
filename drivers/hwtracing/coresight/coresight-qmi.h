@@ -390,6 +390,8 @@ struct coresight_qdcp_stm_hwe_get_state_resp_msg_v01 {
 
 enum coresight_qdcp_stm_param_enum_type_v01 {
 	CORESIGHT_QDCP_STM_PARAM_ENUM_TYPE_MIN_ENUM_VAL_V01 = INT_MIN,
+	CORESIGHT_QDCP_STMHEER_V01 = 0xd00, /**<   STMHEER register */
+	CORESIGHT_QDCP_STMHETER_V01 = 0xd20, /**<   STMHETER register */
 	CORESIGHT_QDCP_STMTCSR_V01 = 0xe80, /**<   STMTCSR register */
 	CORESIGHT_QDCP_STMTSFREQR_V01 = 0xe8c, /**<   STMTSFREQR register */
 	CORESIGHT_QDCP_STMSYNCR_V01 = 0xe90, /**<   STMSYNCR register */
@@ -1117,6 +1119,8 @@ extern int coresight_qmi_qdcp_set_atid(
 			enum  coresight_qdcp_trace_source_enum_type_v01 trace_source,
 			u64 trace_source_id, u8 *atid, u8 num_atids);
 extern int coresight_qmi_stm_port_select(u64 stm_id, u32 stmspscr);
+extern int coresight_qmi_stm_hwe_mask_set(u64 stm_id, u32 stmheer);
+extern int coresight_qmi_stm_hwe_trig_mask_set(u64 stm_id, u32 stmheter);
 extern int coresight_qmi_stm_get_param_value(u64 stm_id,
 			enum coresight_qdcp_stm_param_enum_type_v01 param_id,
 			u32 *value);
@@ -1196,6 +1200,11 @@ static inline int coresight_qmi_qdcp_set_atid(
 	return -EINVAL;
 }
 static inline int coresight_qmi_stm_port_select(u64 stm_id, u32 stmspscr) { return -EINVAL; }
+static inline int coresight_qmi_stm_hwe_mask_set(u64 stm_id, u32 stmheer) { return -EINVAL; }
+static inline int coresight_qmi_stm_hwe_trig_mask_set(u64 stm_id, u32 stmheter)
+{
+	return -EINVAL;
+}
 static inline int coresight_qmi_stm_get_param_value(u64 stm_id,
 			enum coresight_qdcp_stm_param_enum_type_v01 param_id,
 			u32 *value)

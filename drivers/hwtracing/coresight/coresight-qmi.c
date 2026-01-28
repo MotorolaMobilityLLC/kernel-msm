@@ -3093,15 +3093,16 @@ int coresight_qmi_stm_hwevent_disable(u64 stm_id)
 }
 EXPORT_SYMBOL_GPL(coresight_qmi_stm_hwevent_disable);
 
-int coresight_qmi_stm_port_enable(u64 stm_id, u32 stmsper)
+static int coresight_qmi_stm_param_set(u64 stm_id,
+			enum coresight_qdcp_stm_param_enum_type_v01 param_type, u32 param_val)
 {
 	struct coresight_qdcp_stm_set_param_req_msg_v01 req = {};
 	struct coresight_qdcp_stm_set_param_resp_msg_v01 resp = {};
 	int ret = 0;
 
 	req.stm_id = stm_id;
-	req.param_id = CORESIGHT_QDCP_STM_PORTENABLE_V01;
-	req.value = stmsper;
+	req.param_id = param_type;
+	req.value = param_val;
 	ret = coresight_send_qmi_request(CORESIGHT_QMI_INSTANCE_QECP_V01,
 			CORESIGHT_QMI_QDCP_STM_SET_PARAM_REQ_V01,
 			coresight_qdcp_stm_set_param_resp_msg_v01_ei,
@@ -3119,66 +3120,42 @@ int coresight_qmi_stm_port_enable(u64 stm_id, u32 stmsper)
 	}
 
 	return 0;
+}
+
+int coresight_qmi_stm_port_enable(u64 stm_id, u32 stmsper)
+{
+	return coresight_qmi_stm_param_set(stm_id,
+				CORESIGHT_QDCP_STM_PORTENABLE_V01, stmsper);
 }
 EXPORT_SYMBOL_GPL(coresight_qmi_stm_port_enable);
 
 int coresight_qmi_stm_port_disable(u64 stm_id)
 {
-	struct coresight_qdcp_stm_set_param_req_msg_v01 req = {};
-	struct coresight_qdcp_stm_set_param_resp_msg_v01 resp = {};
-	int ret = 0;
-
-	req.stm_id = stm_id;
-	req.param_id = CORESIGHT_QDCP_STM_PORTENABLE_V01;
-	req.value = 0;
-	ret = coresight_send_qmi_request(CORESIGHT_QMI_INSTANCE_QECP_V01,
-			CORESIGHT_QMI_QDCP_STM_SET_PARAM_REQ_V01,
-			coresight_qdcp_stm_set_param_resp_msg_v01_ei,
-			coresight_qdcp_stm_set_param_req_msg_v01_ei,
-			&resp, &req, CORESIGHT_QMI_QDCP_STM_SET_PARAM_REQ_MAX_LEN);
-
-	if (ret) {
-		pr_err("%s: Failed to send QMI request (ret=%d)\n", __func__, ret);
-		return ret;
-	}
-
-	if (resp.resp.result != QMI_RESULT_SUCCESS_V01) {
-		pr_err("%s: QMI response error (code=0x%x)\n", __func__, resp.resp.error);
-		return -EINVAL;
-	}
-
-	return 0;
+	return coresight_qmi_stm_param_set(stm_id,
+				CORESIGHT_QDCP_STM_PORTENABLE_V01, 0);
 }
 EXPORT_SYMBOL_GPL(coresight_qmi_stm_port_disable);
 
 int coresight_qmi_stm_port_select(u64 stm_id, u32 stmspscr)
 {
-	struct coresight_qdcp_stm_set_param_req_msg_v01 req = {};
-	struct coresight_qdcp_stm_set_param_resp_msg_v01 resp = {};
-	int ret = 0;
-
-	req.stm_id = stm_id;
-	req.param_id = CORESIGHT_QDCP_STM_PORTSEL_V01;
-	req.value = stmspscr;
-	ret = coresight_send_qmi_request(CORESIGHT_QMI_INSTANCE_QECP_V01,
-			CORESIGHT_QMI_QDCP_STM_SET_PARAM_REQ_V01,
-			coresight_qdcp_stm_set_param_resp_msg_v01_ei,
-			coresight_qdcp_stm_set_param_req_msg_v01_ei,
-			&resp, &req, CORESIGHT_QMI_QDCP_STM_SET_PARAM_REQ_MAX_LEN);
-
-	if (ret) {
-		pr_err("%s: Failed to send QMI request (ret=%d)\n", __func__, ret);
-		return ret;
-	}
-
-	if (resp.resp.result != QMI_RESULT_SUCCESS_V01) {
-		pr_err("%s: QMI response error (code=0x%x)\n", __func__, resp.resp.error);
-		return -EINVAL;
-	}
-
-	return 0;
+	return coresight_qmi_stm_param_set(stm_id,
+				CORESIGHT_QDCP_STM_PORTSEL_V01, stmspscr);
 }
 EXPORT_SYMBOL_GPL(coresight_qmi_stm_port_select);
+
+int coresight_qmi_stm_hwe_mask_set(u64 stm_id, u32 stmheer)
+{
+	return coresight_qmi_stm_param_set(stm_id,
+				CORESIGHT_QDCP_STMHEER_V01, stmheer);
+}
+EXPORT_SYMBOL_GPL(coresight_qmi_stm_hwe_mask_set);
+
+int coresight_qmi_stm_hwe_trig_mask_set(u64 stm_id, u32 stmheter)
+{
+	return coresight_qmi_stm_param_set(stm_id,
+				CORESIGHT_QDCP_STMHETER_V01, stmheter);
+}
+EXPORT_SYMBOL_GPL(coresight_qmi_stm_hwe_trig_mask_set);
 
 int coresight_qmi_qdcp_set_atid(enum  coresight_qdcp_trace_source_enum_type_v01 trace_source,
 			u64 trace_source_id, u8 *atid, u8 num_atids)
