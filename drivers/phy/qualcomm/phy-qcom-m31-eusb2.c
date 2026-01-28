@@ -112,7 +112,6 @@ static const struct m31_phy_tbl_entry m31_eusb_phy_reset_tbl[] = {
 static const struct regulator_bulk_data m31_eusb_phy_vregs[] = {
 	{ .supply = "vdd" },
 	{ .supply = "vdda12" },
-	{ .supply = "vdd_refgen" },
 };
 
 #define M31_EUSB_NUM_VREGS		ARRAY_SIZE(m31_eusb_phy_vregs)
@@ -126,6 +125,7 @@ struct m31eusb2_phy {
 	enum phy_mode			 mode;
 
 	struct regulator_bulk_data	 *vregs;
+	struct regulator		 *vdd_refgen;
 	struct clk			 *clk;
 	struct reset_control		 *reset;
 	struct clk			 *ref_clk_src;
@@ -134,6 +134,7 @@ struct m31eusb2_phy {
 	struct phy			 *repeater;
 	bool				 clocks_enabled;
 	bool				 power_enabled;
+	bool				 vdd_refgen_enabled;
 	bool				 repeater_enabled;
 };
 
@@ -233,6 +234,44 @@ static int m31eusb2_phy_clocks(struct m31eusb2_phy *phy, bool on)
 	return 0;
 }
 
+static int m31eusb2_phy_refgen_control(struct m31eusb2_phy *phy, bool on)
+{
+	int ret = 0;
+
+	dev_dbg(&phy->phy->dev, "turn %s vdd_refgen regulator. vdd_refgen_enabled:%d\n",
+		on ? "on" : "off", phy->vdd_refgen_enabled);
+
+	if (phy->vdd_refgen_enabled == on) {
+		dev_dbg(&phy->phy->dev, "vdd_refgen regulator is already %s.\n",
+			on ? "ON" : "OFF");
+		return 0;
+	}
+
+	if (!on)
+		goto disable_vdd_refgen;
+
+	ret = regulator_enable(phy->vdd_refgen);
+	if (ret) {
+		dev_err(&phy->phy->dev, "Unable to enable vdd_refgen\n");
+		return ret;
+	}
+
+	phy->vdd_refgen_enabled = true;
+	dev_dbg(&phy->phy->dev, "vdd_refgen regulator is turned ON.\n");
+	return 0;
+
+disable_vdd_refgen:
+	ret = regulator_disable(phy->vdd_refgen);
+	if (ret) {
+		dev_err(&phy->phy->dev, "Unable to disable vdd_refgen:%d\n", ret);
+		return ret;
+	}
+
+	phy->vdd_refgen_enabled = false;
+	dev_dbg(&phy->phy->dev, "vdd_refgen regulator is turned OFF.\n");
+	return ret;
+}
+
 static int m31eusb2_phy_power(struct m31eusb2_phy *phy, bool on)
 {
 	int ret;
@@ -241,9 +280,17 @@ static int m31eusb2_phy_power(struct m31eusb2_phy *phy, bool on)
 		return 0;
 
 	if (on) {
-		ret = regulator_bulk_enable(M31_EUSB_NUM_VREGS, phy->vregs);
-		if (ret)
+		ret = m31eusb2_phy_refgen_control(phy, true);
+		if (ret) {
+			dev_err(&phy->phy->dev, "Unable to turn on vdd_refgen:%d\n", ret);
 			return ret;
+		}
+
+		ret = regulator_bulk_enable(M31_EUSB_NUM_VREGS, phy->vregs);
+		if (ret) {
+			m31eusb2_phy_refgen_control(phy, false);
+			return ret;
+		}
 
 		/*
 		 * Set eud_detect_reg after powering on eUSB PHY rails to bring
@@ -258,6 +305,7 @@ static int m31eusb2_phy_power(struct m31eusb2_phy *phy, bool on)
 		mb();
 
 		regulator_bulk_disable(M31_EUSB_NUM_VREGS, phy->vregs);
+		m31eusb2_phy_refgen_control(phy, false);
 	}
 	phy->power_enabled = on;
 
@@ -358,6 +406,7 @@ static int m31eusb2_phy_runtime_suspend(struct device *dev)
 	dev_dbg(dev, "Suspending M31 eUSB2 Phy\n");
 
 	m31eusb2_phy_clocks(phy, false);
+	m31eusb2_phy_refgen_control(phy, false);
 
 	return 0;
 }
@@ -368,6 +417,7 @@ static int m31eusb2_phy_runtime_resume(struct device *dev)
 
 	dev_dbg(dev, "Resuming M31 eUSB2 Phy\n");
 
+	m31eusb2_phy_refgen_control(phy, true);
 	m31eusb2_phy_clocks(phy, true);
 
 	return 0;
@@ -425,7 +475,10 @@ static int m31eusb2_phy_probe(struct platform_device *pdev)
 
 	dev_set_drvdata(dev, phy);
 	pm_runtime_set_active(dev);
-	pm_runtime_enable(dev);
+
+	ret = devm_pm_runtime_enable(dev);
+	if (ret)
+		return ret;
 
 	phy->phy = devm_phy_create(dev, NULL, &m31eusb2_phy_gen_ops);
 	if (IS_ERR(phy->phy))
@@ -437,6 +490,11 @@ static int m31eusb2_phy_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(dev, ret,
 				"failed to get regulator supplies\n");
+
+	phy->vdd_refgen = devm_regulator_get(dev, "vdd_refgen");
+	if (IS_ERR(phy->vdd_refgen))
+		return dev_err_probe(dev, PTR_ERR(phy->vdd_refgen),
+				     "failed to get vdd_refgen supply\n");
 
 	phy_set_drvdata(phy->phy, phy);
 
