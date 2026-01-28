@@ -27,3 +27,13 @@ config QCOM_POWER_TELEMETRY_DATA_SHARE
 	  data sharing module. It allows sharing of power and energy data collected
 	  by the Power Telemetry Hardware driver with other components via a
 	  dedicated shared memory data structure.
+
+config QCOM_SPEL
+	tristate "Qualcomm Technologies, Inc. SPEL Power Telemetry Interface module"
+	depends on POWERCAP
+	help
+	  This enables Qualcomm Technologies, Inc. SPEL power telemetry
+	  interface module. It provides powercap framework-based interface
+	  to the SPEL hardware. The SPEL hardware provides reports detailing
+	  consumed energy and enforces operating power limits on the various
+	  subsystems.

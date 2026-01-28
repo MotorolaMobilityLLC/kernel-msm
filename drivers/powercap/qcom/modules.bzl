@@ -68,3 +68,14 @@ def register_modules(registry):
             "arch/arm64/gunyah/gh_arm_drv",
         ],
     )
+
+    registry.register(
+        name = "drivers/powercap/qcom/spel",
+        out = "spel.ko",
+        config = "CONFIG_QCOM_SPEL",
+        srcs = [
+            # do not sort
+            "drivers/powercap/qcom/spel.c",
+            "drivers/powercap/qcom/spel_internal.h",
+        ],
+    )

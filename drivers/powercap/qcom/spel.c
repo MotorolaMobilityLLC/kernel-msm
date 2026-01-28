@@ -1,0 +1,996 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ */
+
+#define pr_fmt(fmt)	"spel: %s: " fmt, __func__
+
+#include <linux/completion.h>
+#include <linux/init.h>
+#include <linux/io.h>
+#include <linux/mutex.h>
+#include <linux/of.h>
+#include <linux/platform_device.h>
+#include <linux/slab.h>
+
+#include "spel_internal.h"
+
+#define SPEL_HW "spel-hw"
+
+#define ROOT_NODE "root"
+
+#define REPORT_UNITS_OFFSET 4
+#define LIMITS_CAPABILITY_OFFSET 32
+
+struct child_spec {
+	enum CHILD_NODE	index;
+	char		*name;
+	uintptr_t	offset;
+	int		nr_constraints;
+};
+
+static struct child_spec children_nodes[] = {
+	{ CHILD_NODE_SYS,       CHILD_NODE_SYS_NAME,       0x40, 4 },
+	{ CHILD_NODE_SOC,       CHILD_NODE_SOC_NAME,       0x00, 4 },
+	{ CHILD_NODE_SOC_CL0,   CHILD_NODE_SOC_CL0_NAME,   0x5C, 0 },
+	{ CHILD_NODE_SOC_CL1,   CHILD_NODE_SOC_CL1_NAME,   0x60, 0 },
+	{ CHILD_NODE_SOC_CL2,   CHILD_NODE_SOC_CL2_NAME,   0x64, 0 },
+	{ CHILD_NODE_SOC_IGPU,  CHILD_NODE_SOC_IGPU_NAME,  0x08, 0 },
+	{ CHILD_NODE_SOC_DGPU,  CHILD_NODE_SOC_DGPU_NAME,  0x44, 0 },
+	{ CHILD_NODE_SOC_NSP,   CHILD_NODE_SOC_NSP_NAME,   0x0C, 0 },
+	{ CHILD_NODE_SOC_MMCX,  CHILD_NODE_SOC_MMCX_NAME,  0x10, 0 },
+	{ CHILD_NODE_SOC_INFRA, CHILD_NODE_SOC_INFRA_NAME, 0x18, 0 },
+	{ CHILD_NODE_SOC_DRAM,  CHILD_NODE_SOC_DRAM_NAME,  0x1C, 0 },
+	{ CHILD_NODE_SOC_MDM,   CHILD_NODE_SOC_MDM_NAME,   0x48, 0 },
+	{ CHILD_NODE_SOC_WLAN,  CHILD_NODE_SOC_WLAN_NAME,  0x4C, 0 },
+	{ CHILD_NODE_SOC_USB1,  CHILD_NODE_SOC_USB1_NAME,  0x50, 0 },
+	{ CHILD_NODE_SOC_USB2,  CHILD_NODE_SOC_USB2_NAME,  0x54, 0 },
+	{ CHILD_NODE_SOC_USB3,  CHILD_NODE_SOC_USB3_NAME,  0x58, 0 },
+	{ CHILD_NODE_SOC_MODEM, CHILD_NODE_SOC_MODEM_NAME, 0x68, 0 },
+};
+
+struct constraint_spec {
+	int		cid;
+	char		*zone_name;
+	char		*constraint_name;
+	uintptr_t	limit_offset;
+	uintptr_t	time_window_offset;
+	u32		supported_mask;
+	bool		supported;
+};
+
+static struct constraint_spec constraints[] = {
+	{ -1, CHILD_NODE_SYS_NAME, CONSTRAINT_NAME_SYS_PL1, 0x10, 0x70, 0x01, false },
+	{ -1, CHILD_NODE_SYS_NAME, CONSTRAINT_NAME_SYS_PL2, 0x14, 0x74, 0x02, false },
+	{ -1, CHILD_NODE_SYS_NAME, CONSTRAINT_NAME_SYS_PL3, 0x18, 0x78, 0x04, false },
+	{ -1, CHILD_NODE_SYS_NAME, CONSTRAINT_NAME_SYS_PL4, 0x1C, 0x7C, 0x08, false },
+	{ -1, CHILD_NODE_SOC_NAME, CONSTRAINT_NAME_SOC_PL1, 0x00, 0x60, 0x10, false },
+	{ -1, CHILD_NODE_SOC_NAME, CONSTRAINT_NAME_SOC_PL2, 0x04, 0x64, 0x20, false },
+	{ -1, CHILD_NODE_SOC_NAME, CONSTRAINT_NAME_SOC_PL3, 0x08, 0x68, 0x40, false },
+	{ -1, CHILD_NODE_SOC_NAME, CONSTRAINT_NAME_SOC_PL4, 0x0C, 0x6C, 0x80, false },
+};
+
+static struct spel_base_address base_address;
+static struct spel_units budget_units;
+static struct spel_units report_units;
+static LIST_HEAD(spel_list);
+static DEFINE_MUTEX(spel_list_lock);
+
+struct spel_hierarchy {
+	int count;
+	int cur_index;
+	struct powercap_control_type *pct;
+	struct spel_node *hierarchy;
+	struct spel *root;
+};
+static struct spel_hierarchy *sh;
+
+static int get_spel_count(void)
+{
+	return ARRAY_SIZE(children_nodes);
+}
+
+static int get_constraint_count(void)
+{
+	return ARRAY_SIZE(constraints);
+}
+
+static u32 spel_readl(void __iomem *addr)
+{
+	u32 val;
+
+	if (!addr) {
+		pr_err("Invalid register address\n");
+		return 0;
+	}
+
+	pr_debug("reading from address: %p\n", addr);
+
+	val = readl(addr);
+	if (val == SUSPICIOUS_VALUE)
+		pr_warn("Suspicious register read value 0x%X\n", SUSPICIOUS_VALUE);
+
+	return val;
+}
+
+static void spel_writel(u32 val, void __iomem *addr)
+{
+	if (!addr) {
+		pr_err("Invalid register address\n");
+		return;
+	}
+
+	pr_debug("writing %d to address: %p\n", val, addr);
+
+	writel(val, addr);
+}
+
+static int spel_get_units(void __iomem *address)
+{
+	u32 val;
+	u32 energy_shift, time_shift, power_shift;
+
+	val = spel_readl(address);
+
+	energy_shift = (val & ENERGY_UNITS_MASK) >> ENERGY_UNITS_SHIFT;
+	time_shift = (val & TIME_UNITS_MASK) >> TIME_UNITS_SHIFT;
+	power_shift = (val & POWER_UNITS_MASK) >> POWER_UNITS_SHIFT;
+
+	if (energy_shift >= 32 || time_shift >= 32 || power_shift >= 32) {
+		pr_err("Invalid unit shift values: energy=%u, time=%u, power=%u\n",
+			energy_shift, time_shift, power_shift);
+		return -EINVAL;
+	}
+
+	budget_units.energy = 1 << energy_shift;
+	budget_units.time   = 1 << time_shift;
+	budget_units.power  = 1 << power_shift;
+
+	val = spel_readl(MMIO_OFFSET(address, REPORT_UNITS_OFFSET));
+
+	energy_shift = (val & ENERGY_UNITS_MASK) >> ENERGY_UNITS_SHIFT;
+	time_shift = (val & TIME_UNITS_MASK) >> TIME_UNITS_SHIFT;
+	power_shift = (val & POWER_UNITS_MASK) >> POWER_UNITS_SHIFT;
+
+	if (energy_shift >= 32 || time_shift >= 32 || power_shift >= 32) {
+		pr_err("Invalid report unit shift values\n");
+		return -EINVAL;
+	}
+
+	report_units.energy = 1 << energy_shift;
+	report_units.time   = 1 << time_shift;
+	report_units.power  = 1 << power_shift;
+
+	pr_debug("budget_units.energy: %d\n", budget_units.energy);
+	pr_debug("budget_units.time: %d\n", budget_units.time);
+	pr_debug("budget_units.power: %d\n", budget_units.power);
+	pr_debug("report_units.energy: %d\n", report_units.energy);
+	pr_debug("report_units.time: %d\n", report_units.time);
+	pr_debug("report_units.power: %d\n", report_units.power);
+
+	return 0;
+}
+
+static bool constraint_is_supported(void __iomem *address, u32 bit_mask)
+{
+	u32 val;
+
+	val = spel_readl(MMIO_OFFSET(address, LIMITS_CAPABILITY_OFFSET)) & bit_mask;
+
+	return val != 0;
+}
+
+static void update_constraints(struct child_spec *node)
+{
+	int cid = 0;
+
+	for (int i = 0; i < get_constraint_count(); ++i)
+		if (!strcmp(node->name, constraints[i].zone_name) &&
+				constraints[i].supported) {
+			constraints[i].cid = cid;
+			cid++;
+		}
+	node->nr_constraints = cid;
+}
+
+static void spel_init_constraints(void __iomem *address)
+{
+	for (int i = 0; i < get_constraint_count(); ++i)
+		if (constraint_is_supported(address, constraints[i].supported_mask))
+			constraints[i].supported = true;
+
+	for (int i = 0; i < get_spel_count(); ++i)
+		if (children_nodes[i].nr_constraints)
+			update_constraints(&children_nodes[i]);
+}
+
+static int hw_set_enable(struct spel *spel, bool enable)
+{
+	return 0;
+}
+
+static int hw_get_enable(struct spel *spel, bool *enable)
+{
+	*enable = true;
+
+	return 0;
+}
+
+static u64 hw_get_spel_energy_uj(struct spel *spel)
+{
+	return (u64)spel_readl(spel->address) * report_units.energy;
+}
+
+static void hw_release(struct spel *spel)
+{
+}
+
+static int decode_time_window(u32 *time_window)
+{
+	u32 window = *time_window;
+	u32 final_window = 0;
+
+	if (!budget_units.time) {
+		pr_err("budget time window cannot be 0\n");
+		return -EINVAL;
+	}
+	final_window = (window & (TIME_WINDOW_MASK_H << 1)) >> 1;
+	final_window |= window & TIME_WINDOW_MASK_L;
+	final_window = final_window / budget_units.time;
+	*time_window = final_window;
+
+	return 0;
+}
+
+static int get_time_window_us(struct powercap_zone *pcz, int cid, u64 *time_window)
+{
+	u32 window;
+	int ret;
+
+	for (int i = 0; i < get_constraint_count(); i++)
+		if (!strcmp(pcz->name, constraints[i].zone_name) &&
+				constraints[i].cid == cid) {
+			window = (u32)spel_readl(MMIO_OFFSET(
+				base_address.constraints,
+				constraints[i].time_window_offset));
+			ret = decode_time_window(&window);
+			if (ret)
+				return ret;
+			*time_window = (u64)window;
+			return 0;
+		}
+
+	return -EINVAL;
+}
+
+static int encode_time_window(u32 *time_window)
+{
+	u32 window;
+	u32 final_window = 0;
+
+	if (!budget_units.time) {
+		pr_err("budget time window cannot be 0\n");
+		return -EINVAL;
+	}
+
+	window = *time_window / budget_units.time;
+
+	if (window > MAX_TIME_WINDOW) {
+		pr_err("time window exceeds maximum value: %d\n",
+			MAX_TIME_WINDOW);
+		return -EINVAL;
+	}
+	final_window = (window & TIME_WINDOW_MASK_H) << 1;
+	final_window |= window & TIME_WINDOW_MASK_L;
+	*time_window = final_window;
+
+	return 0;
+}
+
+static int set_time_window_us(struct powercap_zone *pcz, int cid, u64 time_window)
+{
+	u32 window = (u32)time_window;
+	int ret;
+
+	for (int i = 0; i < get_constraint_count(); i++)
+		if (!strcmp(pcz->name, constraints[i].zone_name) &&
+				constraints[i].cid == cid) {
+			ret = encode_time_window(&window);
+			if (ret)
+				return ret;
+			spel_writel(window,
+				MMIO_OFFSET(base_address.constraints,
+				constraints[i].time_window_offset));
+			return 0;
+		}
+
+	return -EINVAL;
+}
+
+static int decode_power_limit(u64 *power_limit)
+{
+	u64 limit = *power_limit & MAX_POWER_LIMIT;
+
+	limit *= budget_units.power;
+	*power_limit = limit;
+
+	return 0;
+}
+
+static int get_power_limit_uw(struct powercap_zone *pcz,
+			      int cid, u64 *power_limit)
+{
+	u64 limit;
+	int ret;
+
+	for (int i = 0; i < get_constraint_count(); i++)
+		if (!strcmp(pcz->name, constraints[i].zone_name) &&
+				constraints[i].cid == cid) {
+			limit = (u64)spel_readl(MMIO_OFFSET(
+				base_address.constraints,
+				constraints[i].limit_offset));
+			ret = decode_power_limit(&limit);
+			if (ret)
+				return ret;
+			*power_limit = limit;
+			return 0;
+		}
+
+	return -EINVAL;
+}
+
+static int encode_power_limit(u32 *power_limit)
+{
+	u32 limit;
+
+	if (!budget_units.power) {
+		pr_err("budget power units cannot be 0\n");
+		return -EINVAL;
+	}
+
+	limit = *power_limit / budget_units.power;
+
+	if (limit > MAX_POWER_LIMIT) {
+		pr_err("power limit exceeds maximum value: %d\n",
+			MAX_POWER_LIMIT);
+		return -EINVAL;
+	}
+	limit |= ENABLE_POWER_LIMIT;
+	*power_limit = limit;
+
+	return 0;
+}
+
+static int set_power_limit_uw(struct powercap_zone *pcz,
+			      int cid, u64 power_limit)
+{
+	u32 limit = (u32)power_limit;
+	int ret;
+
+	for (int i = 0; i < get_constraint_count(); i++)
+		if (!strcmp(pcz->name, constraints[i].zone_name) &&
+				constraints[i].cid == cid) {
+			ret = encode_power_limit(&limit);
+			if (ret)
+				return ret;
+			spel_writel(limit,
+				MMIO_OFFSET(base_address.constraints,
+				constraints[i].limit_offset));
+			return 0;
+		}
+
+	return -EINVAL;
+}
+
+static const char *get_constraint_name(struct powercap_zone *pcz, int cid)
+{
+	for (int i = 0; i < get_constraint_count(); i++)
+		if (!strcmp(pcz->name, constraints[i].zone_name) &&
+				constraints[i].cid == cid)
+			return constraints[i].constraint_name;
+
+	return CONSTRAINT_NAME_UNDEFINED;
+}
+
+static int get_max_power_uw(struct powercap_zone *pcz, int id, u64 *max_power)
+{
+	return -EOPNOTSUPP;
+}
+
+static int __get_energy_uj(struct spel *spel, u64 *energy_uj)
+{
+	*energy_uj = spel->ops->get_spel_energy_uj(spel);
+
+	return 0;
+}
+
+static int get_energy_uj(struct powercap_zone *pcz, u64 *energy_uj)
+{
+	int ret = 0;
+	struct spel *spel = to_spel(pcz);
+
+	mutex_lock(&spel->lock);
+	ret = __get_energy_uj(spel, energy_uj);
+	mutex_unlock(&spel->lock);
+
+	return ret;
+}
+
+static void spel_clean_up_constraints(struct spel *spel)
+{
+	struct spel_constraints *constraint, *aux;
+
+	if (!spel->constraints_list)
+		return;
+
+	constraint = spel->constraints_list;
+	list_for_each_entry_safe(constraint, aux,
+			&spel->constraints_list->pzc_list, pzc_list) {
+		kfree(constraint->pzc);
+		constraint->pzc = NULL;
+		mutex_lock(&spel_list_lock);
+		list_del(&constraint->pzc_list);
+		mutex_unlock(&spel_list_lock);
+		kfree(constraint);
+	}
+
+	/* Free the head node as well */
+	kfree(spel->constraints_list->pzc);
+	kfree(spel->constraints_list);
+	spel->constraints_list = NULL;
+}
+
+static int spel_release_zone(struct powercap_zone *pcz)
+{
+	struct spel *spel = to_spel(pcz);
+	struct spel *parent = spel->parent;
+
+	if (!list_empty(&spel->children))
+		return -EBUSY;
+
+	if (parent)
+		list_del(&spel->sibling);
+
+	if (spel->ops) {
+		spel->ops->release(spel);
+	} else {
+		mutex_lock(&spel_list_lock);
+		list_del(&spel->node);
+		mutex_unlock(&spel_list_lock);
+		spel_clean_up_constraints(spel);
+		kfree(spel);
+	}
+
+	return 0;
+}
+
+static struct powercap_zone_constraint_ops constraint_ops = {
+	.set_power_limit_uw = set_power_limit_uw,
+	.get_power_limit_uw = get_power_limit_uw,
+	.set_time_window_us = set_time_window_us,
+	.get_time_window_us = get_time_window_us,
+	.get_max_power_uw = get_max_power_uw,
+	.get_name = get_constraint_name,
+};
+
+static struct powercap_zone_ops zone_ops = {
+	.get_energy_uj = get_energy_uj,
+	.release = spel_release_zone,
+};
+
+static struct spel_ops hw_ops = {
+	.set_enable = hw_set_enable,
+	.get_enable = hw_get_enable,
+	.get_spel_energy_uj = hw_get_spel_energy_uj,
+	.release = hw_release,
+};
+
+static void spel_ops_init(struct spel *spel, struct spel_ops *ops)
+{
+	if (spel) {
+		INIT_LIST_HEAD(&spel->children);
+		INIT_LIST_HEAD(&spel->sibling);
+		spel->ops = ops;
+	}
+}
+
+static void spel_unregister(struct spel *spel)
+{
+	if (!spel)
+		return;
+
+	pr_debug("Unregistered spel node '%s'\n", spel->zone.name);
+
+	powercap_unregister_zone(sh->pct, &spel->zone);
+}
+
+static int spel_add_constraint(struct spel *spel, int constraint_id)
+{
+	struct spel_constraints *constraints_list;
+	struct powercap_zone_constraint *pzc;
+
+	constraints_list = kzalloc(sizeof(*constraints_list), GFP_KERNEL);
+	if (!constraints_list)
+		return -ENOMEM;
+
+	INIT_LIST_HEAD(&constraints_list->pzc_list);
+
+	pzc = kzalloc(sizeof(*pzc), GFP_KERNEL);
+	if (!pzc) {
+		kfree(constraints_list);
+		return -ENOMEM;
+	}
+
+	pzc->id = constraint_id;
+	pzc->power_zone = &spel->zone;
+	pzc->ops = &constraint_ops;
+	constraints_list->pzc = pzc;
+
+	mutex_lock(&spel_list_lock);
+	if (!spel->constraints_list)
+		spel->constraints_list = constraints_list;
+	else
+		list_add(&constraints_list->pzc_list, &spel->constraints_list->pzc_list);
+	mutex_unlock(&spel_list_lock);
+
+	pr_debug("added constraint %d for %s\n", constraint_id, spel->name);
+
+	return 0;
+}
+
+static int spel_register(const char *name, struct spel *spel, struct spel *parent)
+{
+	struct powercap_zone *pcz;
+	struct spel *prnt = NULL;
+	int ret;
+
+	if (!sh->pct)
+		return -EAGAIN;
+
+	if (!spel)
+		return -EINVAL;
+
+	if (spel->ops && !(spel->ops->get_spel_energy_uj &&
+			   spel->ops->release))
+		return -EINVAL;
+
+	if (!parent || parent == sh->root)
+		prnt = NULL;
+	else
+		prnt = parent;
+
+	pcz = powercap_register_zone(&spel->zone, sh->pct, name,
+				     prnt ? &prnt->zone : NULL,
+				     &zone_ops, spel->nr_constraints,
+				     &constraint_ops);
+	if (IS_ERR(pcz))
+		return PTR_ERR(pcz);
+
+	if (parent) {
+		list_add_tail(&spel->sibling, &parent->children);
+		spel->parent = parent;
+	} else {
+		list_add_tail(&spel->sibling, &sh->root->children);
+		spel->parent = sh->root;
+	}
+
+	for (int i = 0; i < spel->nr_constraints; i++) {
+		ret = spel_add_constraint(spel, i);
+		if (ret) {
+			pr_err("Failed to add constraint %d: %d\n", i, ret);
+			/* Clean up previously allocated constraints */
+			spel_clean_up_constraints(spel);
+			/* Remove from parent's children list */
+			list_del(&spel->sibling);
+			/* Unregister the zone */
+			powercap_unregister_zone(sh->pct, &spel->zone);
+			return ret;
+		}
+	}
+
+	spel->enabled = true;
+
+	pr_debug("Registered spel node '%s'\n", spel->zone.name);
+
+	return 0;
+}
+
+static struct spel *spel_setup_virtual(struct spel_node *hierarchy,
+				       struct spel *parent)
+{
+	struct spel *spel;
+	int ret;
+
+	spel = kzalloc(sizeof(*spel), GFP_KERNEL);
+	if (!spel)
+		return ERR_PTR(-ENOMEM);
+
+	strscpy(spel->name, hierarchy->name, SPEL_NAME_MAX);
+	spel->np = hierarchy->np;
+	spel->address = hierarchy->address;
+	spel->nr_constraints = hierarchy->nr_constraints;
+	mutex_init(&spel->lock);
+	INIT_LIST_HEAD(&spel->pz_list);
+	mutex_lock(&spel_list_lock);
+	list_add(&spel->node, &spel_list);
+	mutex_unlock(&spel_list_lock);
+	spel_ops_init(spel, &hw_ops);
+	hierarchy->spel = spel;
+
+	ret = spel_register(hierarchy->name, spel, parent);
+	if (ret) {
+		pr_err("Failed to register spel node '%s': %d\n",
+		       hierarchy->name, ret);
+		spel_clean_up_constraints(spel);
+		mutex_lock(&spel_list_lock);
+		list_del(&spel->node);
+		mutex_unlock(&spel_list_lock);
+		kfree(spel);
+		return ERR_PTR(ret);
+	}
+
+	return spel;
+}
+
+static int for_spel_each_child(struct spel_node *hierarchy,
+		const struct spel_node *it, struct spel *parent)
+{
+	struct spel *spel = NULL;
+	int i, ret;
+
+	for (i = 0; i < sh->count; i++) {
+		if (hierarchy[i].parent != it)
+			continue;
+
+		if (hierarchy[i].type == SPEL_NODE_VIRTUAL) {
+			spel = spel_setup_virtual(&hierarchy[i], parent);
+			/*
+			 * A NULL pointer means there is no children, hence we
+			 * continue without going deeper in the recursivity.
+			 */
+			if (!spel)
+				continue;
+			if (IS_ERR(spel)) {
+				pr_warn("Failed to create '%s' in the hierarchy\n",
+					hierarchy[i].name);
+				return PTR_ERR(spel);
+			}
+			ret = for_spel_each_child(hierarchy, &hierarchy[i], spel);
+			if (ret)
+				return ret;
+		}
+	}
+
+	return 0;
+}
+
+static int spel_pct_set_enable(struct powercap_control_type *pct, bool mode)
+{
+	int ret = 0;
+	struct spel *pos;
+
+	if (sh->pct != pct)
+		return -EINVAL;
+
+	list_for_each_entry(pos, &spel_list, node) {
+		if (pos->ops && pos->ops->set_enable) {
+			ret = pos->ops->set_enable(pos, mode);
+			break;
+		}
+	}
+
+	if (ret)
+		pr_err("Failed to %s power zones\n", mode ? "enable" : "disable");
+
+	return ret;
+}
+
+static int spel_pct_get_enable(struct powercap_control_type *pct, bool *mode)
+{
+	int ret = 0;
+	struct spel *pos;
+
+	if (sh->pct != pct)
+		return -EINVAL;
+
+	list_for_each_entry(pos, &spel_list, node) {
+		if (pos->ops && pos->ops->get_enable) {
+			ret = pos->ops->get_enable(pos, mode);
+			break;
+		}
+	}
+
+	if (ret)
+		pr_err("Failed to get power zones modes\n");
+
+	return ret;
+}
+
+static struct powercap_control_type_ops pc_ops = {
+	.set_enable = spel_pct_set_enable,
+	.get_enable = spel_pct_get_enable,
+};
+
+static int spel_create_root_node(void)
+{
+	/*
+	 * Create a root spel node and this node won't be adding
+	 * into powercap sysfs. It helps to add different spel
+	 * nodes as independent node under root node.
+	 */
+	sh->root = kzalloc(sizeof(*sh->root), GFP_KERNEL);
+	if (!sh->root)
+		return -ENOMEM;
+
+	strscpy(sh->root->name, ROOT_NODE, SPEL_NAME_MAX);
+	sh->root->np = NULL;
+	mutex_init(&sh->root->lock);
+	INIT_LIST_HEAD(&sh->root->pz_list);
+	mutex_lock(&spel_list_lock);
+	list_add(&sh->root->node, &spel_list);
+	mutex_unlock(&spel_list_lock);
+	spel_ops_init(sh->root, NULL);
+
+	return 0;
+}
+
+static int spel_create_hierarchy(struct spel_node *hierarchy)
+{
+	int ret;
+
+	if (sh->pct)
+		return -EBUSY;
+
+	sh->pct = powercap_register_control_type(NULL, "spel", &pc_ops);
+	if (IS_ERR(sh->pct)) {
+		pr_err("Failed to register control type\n");
+		ret = PTR_ERR(sh->pct);
+		goto out_pct;
+	}
+
+	if (!hierarchy) {
+		ret = -EFAULT;
+		goto out_err;
+	}
+
+	ret = for_spel_each_child(hierarchy, NULL, sh->root);
+	if (ret)
+		goto out_err;
+
+	return 0;
+
+out_err:
+	powercap_unregister_control_type(sh->pct);
+out_pct:
+	sh->pct = NULL;
+
+	return ret;
+}
+
+static void __spel_destroy_hierarchy(struct spel *spel)
+{
+	struct spel *child, *aux;
+
+	list_for_each_entry_safe(child, aux, &spel->children, sibling)
+		__spel_destroy_hierarchy(child);
+
+	/*
+	 * At this point, we know all children were removed from the
+	 * recursive call before
+	 */
+	if (spel != sh->root) {
+		spel_unregister(spel);
+	} else {
+		mutex_lock(&spel_list_lock);
+		list_del(&spel->node);
+		mutex_unlock(&spel_list_lock);
+		spel_clean_up_constraints(spel);
+		kfree(spel);
+	}
+}
+
+static void spel_destroy_hierarchy(void)
+{
+	if (!sh->pct)
+		return;
+
+	__spel_destroy_hierarchy(sh->root);
+
+	powercap_unregister_control_type(sh->pct);
+
+	sh->pct = NULL;
+
+	sh->root = NULL;
+}
+
+static int of_each_spel_child(void)
+{
+	struct spel_node *sys = NULL;
+	struct spel_node *soc = NULL;
+
+	for (int i = 0; i < sh->count; ++i) {
+		strscpy(sh->hierarchy[sh->cur_index].name,
+			children_nodes[i].name, SPEL_NAME_MAX);
+		sh->hierarchy[sh->cur_index].type =
+			SPEL_NODE_VIRTUAL;
+		sh->hierarchy[sh->cur_index].address = MMIO_OFFSET(
+			base_address.nodes, children_nodes[i].offset);
+		sh->hierarchy[sh->cur_index].nr_constraints =
+			children_nodes[i].nr_constraints;
+		switch (children_nodes[i].index) {
+		case CHILD_NODE_SYS:
+			sys = &sh->hierarchy[sh->cur_index];
+			sh->hierarchy[sh->cur_index].parent = NULL;
+			break;
+		case CHILD_NODE_SOC:
+			soc = &sh->hierarchy[sh->cur_index];
+			sh->hierarchy[sh->cur_index].parent = sys;
+			break;
+		case CHILD_NODE_SOC_CL0:
+		case CHILD_NODE_SOC_CL1:
+		case CHILD_NODE_SOC_CL2:
+		case CHILD_NODE_SOC_IGPU:
+		case CHILD_NODE_SOC_DGPU:
+		case CHILD_NODE_SOC_NSP:
+		case CHILD_NODE_SOC_MMCX:
+		case CHILD_NODE_SOC_INFRA:
+		case CHILD_NODE_SOC_DRAM:
+		case CHILD_NODE_SOC_MDM:
+		case CHILD_NODE_SOC_WLAN:
+		case CHILD_NODE_SOC_USB1:
+		case CHILD_NODE_SOC_USB2:
+		case CHILD_NODE_SOC_USB3:
+		case CHILD_NODE_SOC_MODEM:
+			sh->hierarchy[sh->cur_index].parent = soc;
+			break;
+		}
+		sh->cur_index++;
+	}
+
+	return 0;
+}
+
+static int spel_get_mem_resource(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct resource *res;
+	void __iomem **dest;
+
+	for (int i = 0; i < 3; ++i) {
+		res = platform_get_resource(pdev, IORESOURCE_MEM, i);
+		if (!res) {
+			pr_err("Cannot get MEM resource #%d\n", i);
+			return -EINVAL;
+		}
+
+		pr_debug("mem@0x%llx size:%lld\n", res->start,
+				resource_size(res));
+
+		switch (i) {
+		case 0:
+			dest = &base_address.nodes;
+			break;
+		case 1:
+			dest = &base_address.constraints;
+			break;
+		case 2:
+			dest = &base_address.config;
+			break;
+		default:
+			pr_err("Invalid resource index: %d\n", i);
+			return -EINVAL;
+		}
+
+		*dest = devm_ioremap_resource(dev, res);
+
+		pr_debug("mem@%p\n", *dest);
+
+		if (IS_ERR(*dest)) {
+			pr_err("Cannot get regmap for resource #%d\n", i);
+			return PTR_ERR(*dest);
+		}
+	}
+
+	return 0;
+}
+
+static int spel_init(struct platform_device *pdev)
+{
+	int ret;
+
+	ret = spel_get_mem_resource(pdev);
+	if (ret)
+		return ret;
+
+	ret = spel_get_units((void __iomem *)base_address.config);
+	if (ret)
+		return ret;
+
+	spel_init_constraints((void __iomem *)base_address.config);
+
+	sh = kzalloc(sizeof(*sh), GFP_KERNEL);
+	if (!sh)
+		return -ENOMEM;
+
+	ret = get_spel_count();
+	if (ret <= 1) {
+		pr_err("Invalid count: %d\n", ret);
+		ret = -ENODEV;
+		goto release_sh;
+	}
+
+	sh->count = ret;
+	sh->hierarchy = kcalloc(sh->count, sizeof(*sh->hierarchy), GFP_KERNEL);
+	if (!sh->hierarchy) {
+		ret = -ENOMEM;
+		goto release_sh;
+	}
+
+	ret = spel_create_root_node();
+	if (ret < 0)
+		goto release_hierarchy;
+
+	ret = of_each_spel_child();
+	if (ret) {
+		pr_err("Failed to read powerzones hierarchy: %d\n", ret);
+		goto release_root;
+	}
+
+	ret = spel_create_hierarchy(sh->hierarchy);
+	if (ret < 0)
+		goto release_root;
+
+	return 0;
+
+release_root:
+	mutex_lock(&spel_list_lock);
+	list_del(&sh->root->node);
+	mutex_unlock(&spel_list_lock);
+	kfree(sh->root);
+release_hierarchy:
+	kfree(sh->hierarchy);
+release_sh:
+	kfree(sh);
+
+	return ret;
+}
+
+static void spel_exit(void)
+{
+	if (!sh)
+		return;
+
+	spel_destroy_hierarchy();
+	kfree(sh->hierarchy);
+	kfree(sh);
+	sh = NULL;
+}
+
+static int spel_device_probe(struct platform_device *pdev)
+{
+	return spel_init(pdev);
+}
+
+static void spel_device_remove(struct platform_device *pdev)
+{
+	spel_exit();
+}
+
+static const struct of_device_id qti_spel_device_match[] = {
+	{.compatible = "qcom,power-telemetry-spel"},
+	{}
+};
+
+static struct platform_driver qti_spel_module = {
+	.probe          = spel_device_probe,
+	.remove         = spel_device_remove,
+	.driver         = {
+		.name   = SPEL_HW,
+		.of_match_table = qti_spel_device_match,
+	},
+};
+
+module_platform_driver(qti_spel_module);
+
+MODULE_DESCRIPTION("QTI SPEL Power Telemetry interface driver");
+MODULE_LICENSE("GPL");
