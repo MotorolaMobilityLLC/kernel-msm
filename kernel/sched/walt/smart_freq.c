@@ -741,7 +741,8 @@ void smart_freq_init(const char *name)
 	/* initialize smart_freq with default values, if socinfo is not available */
 	if (!name)
 		goto done;
-	if (!strcmp(name, "ART") || !strcmp(name, "ARTP")) {
+	if (!strcmp(name, "ART") || !strcmp(name, "ARTP") || !strcmp(name, "ARTL")
+			|| !strcmp(name, "ARTH")) {
 		for_each_sched_cluster(cluster) {
 			if (cluster->id == 0) {
 				/* Legacy */
