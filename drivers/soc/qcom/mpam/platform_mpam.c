@@ -14,6 +14,17 @@
 	(mpam_version.version >= 0x10002) ?	\
 	ptr->V2.member : ptr->V1.member; })
 
+enum platform_mpam_bw_limit_transport {
+	TRANSPORT_NOT_SUPPORT,
+	TRANSPORT_SCMI,
+	TRANSPORT_RPMSG,
+};
+
+struct platform_mpam_gear {
+	int gear_id;
+	const char *gear_name;
+};
+
 struct platform_mpam_item {
 	struct config_group group;
 	int msc_id;
@@ -23,12 +34,8 @@ struct platform_mpam_item {
 	int support_gear_cnt;
 	struct platform_mpam_gear *support_gears;
 	struct platform_mpam_bw_ctrl_config *cfg;
-	struct platform_mpam_bw_limit_cfg *bw_cfg;
-};
-
-struct platform_mpam_gear {
-	int gear_id;
-	const char *gear_name;
+	struct platform_mpam_bw_limit_config *bw_cfg;
+	enum platform_mpam_bw_limit_transport transport;
 };
 
 static struct mpam_ver_ret mpam_version;
@@ -42,9 +49,43 @@ static inline struct platform_mpam_item *get_pm_item(
 				struct platform_mpam_item, group);
 }
 
+static int qcom_mpam_get_bw_limit(struct platform_mpam_item *pm_item)
+{
+	struct platform_mpam_read_bw_ctrl bw_limit_param;
+
+	if (pm_item->transport == TRANSPORT_SCMI) {
+		bw_limit_param.msc_id = pm_item->msc_id;
+		bw_limit_param.client_id = pm_item->client_id;
+		return qcom_mpam_get_platform_bw_limit(&bw_limit_param, pm_item->bw_cfg);
+	} else if (pm_item->transport == TRANSPORT_RPMSG) {
+		return qcom_mpam_get_bw_limit_rpmsg(pm_item->bw_cfg);
+	}
+
+	return -ENODEV;
+}
+
+static int qcom_mpam_set_bw_limit(struct platform_mpam_item *pm_item,
+		int ratio)
+{
+	struct platform_mpam_bw_limit_cfg bw_limit_cfg;
+
+	if (pm_item->transport == TRANSPORT_SCMI) {
+		bw_limit_cfg.msc_id = pm_item->msc_id;
+		bw_limit_cfg.client_id = pm_item->client_id;
+		bw_limit_cfg.bw_ratio = ratio;
+		bw_limit_cfg.config_ctrl = 0;
+		return qcom_mpam_set_platform_bw_limit(&bw_limit_cfg);
+	} else if (pm_item->transport == TRANSPORT_RPMSG) {
+		return qcom_mpam_set_bw_limit_rpmsg(ratio);
+	}
+
+	return -ENODEV;
+}
+
 static ssize_t platform_mpam_schemata_show(struct config_item *item,
 		char *page)
 {
+	int ret;
 	size_t len = 0;
 	struct platform_mpam_item *pm_item = get_pm_item(item);
 
@@ -52,13 +93,19 @@ static ssize_t platform_mpam_schemata_show(struct config_item *item,
 		pm_item->cfg->platform_mpam_gear);
 
 	if (pm_item->bw_cfg) {
-		qcom_mpam_get_bw_limit_rpmsg();
+		ret = qcom_mpam_get_bw_limit(pm_item);
 		len -= 1;
-		len += scnprintf(page + len, PAGE_SIZE - len,
-			",limit_ratio=%d,limit_mbps=%d\n",
-			pm_item->bw_cfg->limit_ratio,
-			pm_item->bw_cfg->limit_ratio *
-			pm_item->bw_cfg->max_bw / 100);
+		if (!ret) {
+			len += scnprintf(page + len, PAGE_SIZE - len,
+				",limit_ratio=%d,limit_mbps=%d\n",
+				pm_item->bw_cfg->bw_ratio,
+				pm_item->bw_cfg->bw_ratio *
+				pm_item->bw_cfg->bw_max / 100);
+		} else {
+			pr_err("get platform bw limit failed %d\n", ret);
+			len += scnprintf(page + len, PAGE_SIZE - len,
+				",limit_ratio=0,limit_mbps=0\n");
+		}
 	}
 
 	return len;
@@ -94,15 +141,28 @@ static ssize_t platform_mpam_schemata_store(struct config_item *item,
 			if (!ret)
 				pm_item->cfg->platform_mpam_gear = cfg.platform_mpam_gear;
 			else
-				pr_err("set platform bw ctrl failed, ret=%d\n", ret);
-		} else if (!strcmp("limit_ratio", param_name))
-			bw_set_ratio = input;
-		else if (!strcmp("limit_mbps", param_name) &&
-				pm_item->bw_cfg->max_bw != 0)
-			bw_set_ratio = DIV_ROUND_UP(input * 100, pm_item->bw_cfg->max_bw);
+				pr_err("set platform bw ctrl failed %d\n", ret);
+		} else if (!strcmp("limit_ratio", param_name)) {
+			if (pm_item->bw_cfg)
+				bw_set_ratio = input;
+		} else if (!strcmp("limit_mbps", param_name)) {
+			if (!pm_item->bw_cfg)
+				continue;
+			if (pm_item->bw_cfg->bw_max == 0) {
+				ret = qcom_mpam_get_bw_limit(pm_item);
+				if (ret || pm_item->bw_cfg->bw_max == 0) {
+					pr_err("bw max unavailable %d\n", ret);
+					continue;
+				}
+			}
+			bw_set_ratio = DIV_ROUND_UP(input * 100, pm_item->bw_cfg->bw_max);
+		}
 
-		if (bw_set_ratio)
-			qcom_mpam_set_bw_limit_rpmsg(bw_set_ratio);
+		if (bw_set_ratio) {
+			ret = qcom_mpam_set_bw_limit(pm_item, bw_set_ratio);
+			if (ret)
+				pr_err("set platform bw limit failed %d\n", ret);
+		}
 	}
 
 	return count;
@@ -292,8 +352,8 @@ static int platform_mpam_probe(struct platform_device *pdev)
 {
 	int i, ret, mscid, clientid;
 	int client_cnt;
-	bool support_bw_limit;
 	const char *msc_name_dt;
+	const char *bw_limit_transport;
 	struct resource *res;
 	struct device_node *node;
 	struct config_group *p_group;
@@ -366,7 +426,6 @@ static int platform_mpam_probe(struct platform_device *pdev)
 	for_each_child_of_node(np, node) {
 		ret = of_property_read_u32(node, "qcom,client-id", &clientid);
 		of_property_read_string(node, "qcom,client-name", &msc_name_dt);
-		support_bw_limit = of_property_read_bool(node, "qcom,support-bw-limit");
 		if (ret || IS_ERR_OR_NULL(msc_name_dt))
 			continue;
 
@@ -406,8 +465,26 @@ static int platform_mpam_probe(struct platform_device *pdev)
 			continue;
 		}
 
-		if (support_bw_limit)
-			new_item->bw_cfg = qcom_mpam_get_bw_limit();
+		ret = of_property_read_string(node,
+			"qcom,bw-limit-transport", &bw_limit_transport);
+		if (!ret) {
+			if (!strcmp(bw_limit_transport, "scmi"))
+				new_item->transport = TRANSPORT_SCMI;
+			else if (!strcmp(bw_limit_transport, "rpmsg"))
+				new_item->transport = TRANSPORT_RPMSG;
+		} else {
+			if (of_property_read_bool(node, "qcom,support-bw-limit"))
+				new_item->transport = TRANSPORT_RPMSG;
+		}
+
+		if (new_item->transport) {
+			new_item->bw_cfg = devm_kzalloc(&pdev->dev,
+				sizeof(struct platform_mpam_bw_limit_config), GFP_KERNEL);
+			if (!new_item->bw_cfg) {
+				ret = -ENOMEM;
+				goto unregister_subsys;
+			}
+		}
 
 		ret = configfs_register_group(p_group, &new_item->group);
 		if (ret) {

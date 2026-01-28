@@ -148,7 +148,18 @@ struct platform_mpam_bw_monitor_cfg {
 	uint64_t config_ctrl;
 } __packed;
 
-/* PARAM_GET_PLATFORM_BW_CTRL_CONFIG */
+/* PARAM_SET_PLATFORM_BW_LIMIT */
+struct platform_mpam_bw_limit_cfg {
+	uint32_t msc_id;
+	uint32_t client_id;
+	uint32_t bw_ratio;
+	uint64_t config_ctrl;
+} __packed;
+
+/*
+ * PARAM_GET_PLATFORM_BW_CTRL_CONFIG
+ * PARAM_GET_PLATFORM_BW_LIMIT_CONFIG
+ */
 struct platform_mpam_read_bw_ctrl {
 	uint32_t msc_id;
 	uint32_t client_id;
@@ -156,6 +167,12 @@ struct platform_mpam_read_bw_ctrl {
 
 struct platform_mpam_bw_ctrl_config {
 	uint32_t platform_mpam_gear;
+} __packed;
+
+struct platform_mpam_bw_limit_config {
+	uint32_t bw_ratio;
+	uint32_t bw_max;
+	uint64_t config_ctrl;
 } __packed;
 
 /* NOC Monitor structure in shared memory */
@@ -177,12 +194,6 @@ union platform_monitor_value {
 	} V2 __packed;
 };
 
-struct platform_mpam_bw_limit_cfg {
-	int limit_ratio;
-	int limit_mbps;
-	int max_bw;
-};
-
 int __init qcom_mpam_rpmsg_init(void);
 void __exit qcom_mpam_rpmsg_exit(void);
 
@@ -196,8 +207,10 @@ int qcom_mpam_set_platform_bw_ctrl(struct platform_mpam_bw_ctrl_cfg *param);
 int qcom_mpam_get_platform_bw_ctrl(struct platform_mpam_read_bw_ctrl *param,
 						struct platform_mpam_bw_ctrl_config *val);
 int qcom_mpam_set_platform_bw_monitor(struct platform_mpam_bw_monitor_cfg *param);
-struct platform_mpam_bw_limit_cfg *qcom_mpam_get_bw_limit(void);
-int qcom_mpam_get_bw_limit_rpmsg(void);
+int qcom_mpam_set_platform_bw_limit(struct platform_mpam_bw_limit_cfg *param);
+int qcom_mpam_get_platform_bw_limit(struct platform_mpam_read_bw_ctrl *param,
+						struct platform_mpam_bw_limit_config *val);
+int qcom_mpam_get_bw_limit_rpmsg(struct platform_mpam_bw_limit_config *val);
 int qcom_mpam_set_bw_limit_rpmsg(int ratio);
 #else
 static inline int qcom_mpam_set_cache_partition(struct mpam_set_cache_partition *param)
@@ -237,12 +250,18 @@ static inline int qcom_mpam_set_platform_bw_monitor(struct platform_mpam_bw_moni
 	return 0;
 }
 
-static inline struct platform_mpam_bw_limit_cfg *qcom_mpam_get_bw_limit(void)
+static inline int qcom_mpam_set_platform_bw_limit(struct platform_mpam_bw_limit_cfg *param)
 {
-	return NULL;
+	return 0;
 }
 
-static inline int qcom_mpam_get_bw_limit_rpmsg(void)
+static inline int qcom_mpam_get_platform_bw_limit(struct platform_mpam_read_bw_ctrl *param,
+						struct platform_mpam_bw_limit_config *val)
+{
+	return 0;
+}
+
+static inline int qcom_mpam_get_bw_limit_rpmsg(struct platform_mpam_bw_limit_config *val)
 {
 	return 0;
 }

@@ -17,97 +17,89 @@
 
 static struct rpmsg_device *rpmsgdev;
 static struct completion rpmsg_complete;
-static struct platform_mpam_bw_limit_cfg cdsp_limit_cfg;
 static struct dsp_status_t cdsp_status;
+static DEFINE_MUTEX(rpmsg_lock);
 static int cdsp_version;
 
-struct platform_mpam_bw_limit_cfg *qcom_mpam_get_bw_limit(void)
+int qcom_mpam_get_bw_limit_rpmsg(struct platform_mpam_bw_limit_config *val)
 {
-	return &cdsp_limit_cfg;
-}
-EXPORT_SYMBOL_GPL(qcom_mpam_get_bw_limit);
-
-static inline void set_cdsp_limit_cfg(void)
-{
-	cdsp_limit_cfg.limit_ratio = cdsp_status.ratio;
-	cdsp_limit_cfg.limit_mbps = cdsp_status.bwlimit;
-	cdsp_limit_cfg.max_bw = cdsp_status.bwmax;
-}
-
-int qcom_mpam_get_bw_limit_rpmsg(void)
-{
-	int result = -ENODEV;
+	int ret;
 	struct mpam2dsp_msg_t rpmsg;
 
 	if (!rpmsgdev || !cdsp_version)
-		return result;
+		return -ENODEV;
 
+	mutex_lock(&rpmsg_lock);
+	reinit_completion(&rpmsg_complete);
 	rpmsg.feature_id = MPAM_DSP_FEATURE_GET_BW_LIMIT;
 	rpmsg.version = MPAM_DSP_GLINK_VERSION;
 	rpmsg.size = sizeof(rpmsg);
 
-	result = rpmsg_send(rpmsgdev->ept, &rpmsg, sizeof(rpmsg));
-
-	if (result) {
-		pr_err("Get cdsp bw limit failed %d\n", result);
-		return result;
+	ret = rpmsg_send(rpmsgdev->ept, &rpmsg, sizeof(rpmsg));
+	if (ret) {
+		pr_err("Get cdsp bw limit failed %d\n", ret);
+		goto exit;
 	}
 
 	if (!wait_for_completion_timeout(&rpmsg_complete, MPAM_RPMSG_TIMEOUT)) {
 		pr_err("Get cdsp bw limit timeout\n");
-		cdsp_limit_cfg.limit_ratio = -1;
-		cdsp_limit_cfg.limit_mbps = -1;
-		return -EIO;
+		ret = -EIO;
+		goto exit;
 	}
 
 	if (cdsp_status.status) {
 		pr_err("Get cdsp bw limit failed ret %d\n", cdsp_status.status);
-		return -EIO;
+		ret = -EIO;
+		goto exit;
 	}
 
-	set_cdsp_limit_cfg();
+	val->bw_ratio = cdsp_status.ratio;
+	val->bw_max = cdsp_status.bwmax;
 
-	return 0;
+exit:
+	mutex_unlock(&rpmsg_lock);
+	return ret;
 }
 EXPORT_SYMBOL_GPL(qcom_mpam_get_bw_limit_rpmsg);
 
 
 int qcom_mpam_set_bw_limit_rpmsg(int ratio)
 {
-	int result = -ENODEV;
+	int ret;
 	struct mpam2dsp_msg_t rpmsg;
 
 	if (!rpmsgdev || !cdsp_version)
-		return result;
+		return -ENODEV;
 
+	mutex_lock(&rpmsg_lock);
+	reinit_completion(&rpmsg_complete);
 	rpmsg.feature_id = MPAM_DSP_FEATURE_SET_BW_LIMIT;
 	rpmsg.version = MPAM_DSP_GLINK_VERSION;
 	rpmsg.size = sizeof(rpmsg);
 	rpmsg.fs.limit_params.set_ratio = 1;
 	rpmsg.fs.limit_params.ratio = ratio;
 
-	result = rpmsg_send(rpmsgdev->ept, &rpmsg, sizeof(rpmsg));
-
-	if (result) {
-		pr_err("Set cdsp bw limit failed %d\n", result);
-		return result;
+	ret = rpmsg_send(rpmsgdev->ept, &rpmsg, sizeof(rpmsg));
+	if (ret) {
+		pr_err("Set cdsp bw limit failed %d\n", ret);
+		goto exit;
 	}
 
 	if (!wait_for_completion_timeout(&rpmsg_complete, MPAM_RPMSG_TIMEOUT)) {
 		pr_err("Set cdsp bw limit timeout\n");
-		cdsp_limit_cfg.limit_ratio = -1;
-		cdsp_limit_cfg.limit_mbps = -1;
-		return -EIO;
+		ret = -EIO;
+		goto exit;
 	}
 
 	if (cdsp_status.status) {
 		pr_err("Set cdsp bw limit failed ret %d\n", cdsp_status.status);
-		return -EIO;
+		ret = -EIO;
+		goto exit;
 	}
 
-	set_cdsp_limit_cfg();
-
-	return 0;
+exit:
+	mutex_unlock(&rpmsg_lock);
+	return ret;
 }
 EXPORT_SYMBOL_GPL(qcom_mpam_set_bw_limit_rpmsg);
 
@@ -126,12 +118,9 @@ static int qcom_mpam_rpmsg_callback(struct rpmsg_device *dev, void *data,
 	if (msg->feature_id == MPAM_DSP_FEATURE_STATUS) {
 		memcpy(&cdsp_status, &msg->fs.dsp_state, sizeof(struct dsp_status_t));
 
-		if (cdsp_version)
-			complete(&rpmsg_complete);
-		else {
+		if (!cdsp_version)
 			cdsp_version = msg->version;
-			set_cdsp_limit_cfg();
-		}
+		complete(&rpmsg_complete);
 	}
 
 	return 0;
@@ -146,10 +135,9 @@ static int qcom_mpam_rpmsg_probe(struct rpmsg_device *dev)
 
 static void qcom_mpam_rpmsg_remove(struct rpmsg_device *dev)
 {
+	complete_all(&rpmsg_complete);
 	rpmsgdev = NULL;
 	cdsp_version = 0;
-	cdsp_limit_cfg.limit_ratio = -1;
-	cdsp_limit_cfg.limit_mbps = -1;
 }
 
 static const struct rpmsg_device_id qcom_mpam_rpmsg_match[] = {
