@@ -55,6 +55,7 @@ art_tuivm_config = {
     "CONFIG_QCOM_SCM": "m",
     "CONFIG_QCOM_SI_CORE": "m",
     "CONFIG_QCOM_SI_CORE_ADCI": "y",
+    "CONFIG_QCOM_SI_CORE_DOORBELL": "y",
     "CONFIG_QCOM_SI_CORE_WQ": "y",
     "CONFIG_QCOM_SOC_WATCHDOG": "m",
     "CONFIG_QCOM_TLMM_VM_IRQCHIP": "m",
