@@ -185,6 +185,7 @@ static int get_spi_clk_cfg(unsigned int speed_hz,
 {
 	unsigned long sclk_freq;
 	unsigned int actual_hz;
+	struct geni_se *se = &mas->se;
 	int ret;
 
 	ret = geni_se_clk_freq_match(&mas->se,
@@ -198,6 +199,11 @@ static int get_spi_clk_cfg(unsigned int speed_hz,
 
 	*clk_div = DIV_ROUND_UP(sclk_freq, mas->oversampling * speed_hz);
 	actual_hz = sclk_freq / (mas->oversampling * *clk_div);
+	/*
+	 * The GENI_CLK_SEL is expected to be updated with dfs-index before
+	 * clk_set_rate() api is called by the clock driver.
+	 */
+	writel((*clk_idx & CLK_SEL_MSK), se->base + SE_GENI_CLK_SEL);
 
 	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "actual speed %u sclk %lu, idx %d, div %d\n",
 		    actual_hz, sclk_freq, *clk_idx, *clk_div);
@@ -457,7 +463,7 @@ static void spi_setup_word_len(struct spi_geni_master *mas, u16 mode,
 static int geni_spi_set_clock_and_bw(struct spi_geni_master *mas,
 					unsigned long clk_hz)
 {
-	u32 clk_sel, m_clk_cfg, idx, div;
+	u32 m_clk_cfg, idx, div;
 	struct geni_se *se = &mas->se;
 	int ret;
 
@@ -481,13 +487,9 @@ static int geni_spi_set_clock_and_bw(struct spi_geni_master *mas,
 	 * of calling clk_get_rate() API.
 	 */
 	mas->cur_speed_hz = clk_hz;
-
-	clk_sel = idx & CLK_SEL_MSK;
 	m_clk_cfg = (div << CLK_DIV_SHFT) | SER_CLK_EN;
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "m_clk_cfg=0x%x\n", m_clk_cfg);
 
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "clk_sel=0x%x m_clk_cfg=0x%x\n", clk_sel, m_clk_cfg);
-
-	writel(clk_sel, se->base + SE_GENI_CLK_SEL);
 	writel(m_clk_cfg, se->base + GENI_SER_M_CLK_CFG);
 
 	/* Set BW quota for CPU as driver supports FIFO mode only. */
