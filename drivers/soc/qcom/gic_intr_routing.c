@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 #define pr_fmt(fmt) "gic-router: %s: " fmt, __func__
 
@@ -38,8 +38,42 @@
 #define GICD_SETCLASSR	0x28
 #define GICD_TYPER_1_OF_N	BIT(25)
 #define GICR_CTLR_DPG1NS	BIT(25)
-#define MAX_IRQS	1020U
+#define GIC_SPI_MIN		32U
+#define GIC_SPI_MAX		1020U
+#define GIC_ESPI_MIN		4096U
+#define GIC_ESPI_MAX		5120U
+#define GIC_SPI_NR		(GIC_SPI_MAX - GIC_SPI_MIN)	/* 988 */
+#define GIC_ESPI_NR		(GIC_ESPI_MAX - GIC_ESPI_MIN)	/* 1024 */
+#define MAX_IRQS		(GIC_SPI_NR + GIC_ESPI_NR)
 #define GIC_V3_NAME	"GICv3"
+
+static inline bool is_hwirq_spi(u32 hwirq)
+{
+	return (hwirq >= GIC_SPI_MIN) && (hwirq < GIC_SPI_MAX);
+}
+
+static inline bool is_hwirq_espi(u32 hwirq)
+{
+	return (hwirq >= GIC_ESPI_MIN) && (hwirq < GIC_ESPI_MAX);
+}
+
+static inline bool is_hwirq_spi_or_espi(u32 hwirq)
+{
+	return is_hwirq_spi(hwirq) || is_hwirq_espi(hwirq);
+}
+
+/*
+ * Compact bitmap index:
+ *  - SPIs map to [0..GIC_SPI_NR-1]
+ *  - ESPIs map to [GIC_SPI_NR..GIC_SPI_NR+GIC_ESPI_NR-1]
+ */
+static inline u32 gic_hwirq_to_bitpos(u32 hwirq)
+{
+	if (is_hwirq_spi(hwirq))
+		return hwirq - GIC_SPI_MIN;
+
+	return GIC_SPI_NR + (hwirq - GIC_ESPI_MIN);
+}
 
 struct gic_intr_routing_data {
 	struct irq_chip *gic_chip;
@@ -298,20 +332,20 @@ static void qcom_gic_enable_quirks(u32 iidr, const struct gic_quirk *quirks,
  * For next class update, check the current class setting, and
  * skip class update, if it hasn't changed.
  */
-static bool gic_need_class_update(u32 irq, bool is_class0, bool is_class1)
+static bool gic_need_class_update(u32 bitpos, bool is_class0, bool is_class1)
 {
 	pr_debug("initialized: %d is_class0: %d test-class0: %d is_class1: %d test-class1: %d\n",
-		test_bit(irq, gic_class_initialized), is_class0,
-		test_bit(irq, active_gic_class0),
-		is_class1, test_bit(irq, active_gic_class1));
+		test_bit(bitpos, gic_class_initialized), is_class0,
+		test_bit(bitpos, active_gic_class0),
+		is_class1, test_bit(bitpos, active_gic_class1));
 	if (gic_routing_data.gic_is_virtual &&
-	    !test_bit(irq, gic_class_initialized) &&
+	    !test_bit(bitpos, gic_class_initialized) &&
 	    is_class0 && !is_class1)
 		return false;
 
-	if (test_bit(irq, gic_class_initialized) &&
-	    (is_class0 == !!test_bit(irq, active_gic_class0)) &&
-	    (is_class1 == !!test_bit(irq, active_gic_class1))) {
+	if (test_bit(bitpos, gic_class_initialized) &&
+	    (is_class0 == !!test_bit(bitpos, active_gic_class0)) &&
+	    (is_class1 == !!test_bit(bitpos, active_gic_class1))) {
 		return false;
 	}
 
@@ -334,10 +368,11 @@ void gic_do_class_update_virtual(
 }
 
 void gic_do_class_update_physical(
-		void __iomem *base, u32 irq,
+		void __iomem *base, u32 hwirq,
 		bool is_class0, bool is_class1)
 {
-	void __iomem *reg = base + GICD_ICLAR2 + (irq / 16) * 4;
+	u32 off = gic_hwirq_to_bitpos(hwirq);
+	void __iomem *reg = base + GICD_ICLAR2 + (off / 16) * 4;
 	int val, offset, class_bits_val = 0;
 
 	if (is_class0)
@@ -347,26 +382,23 @@ void gic_do_class_update_physical(
 
 	spin_lock(&gic_class_lock);
 	val = readl_relaxed(reg);
-	offset = (irq % 16) << 2;
+	offset = (off % 16) << 2;
 	val &= ~(0x3 << offset);
 	val |= class_bits_val << offset;
 	writel_relaxed(val, reg);
 	spin_unlock(&gic_class_lock);
-	pr_debug("Set class of hwirq: %d class: %#x\n", (irq + 32), val);
+	pr_debug("Set class of hwirq: %u class: %#x\n", hwirq, val);
 }
 
 void gic_do_class_update(
-	void __iomem *base, u32 irq, bool is_class0,
+	void __iomem *base, u32 hwirq, bool is_class0,
 	bool is_class1)
 {
 	if (gic_routing_data.gic_is_virtual)
-		gic_do_class_update_virtual(base, irq + 32, is_class0,
-						 is_class1);
+		gic_do_class_update_virtual(base, hwirq, is_class0, is_class1);
 	else
-		gic_do_class_update_physical(base, irq, is_class0,
-						  is_class1);
+		gic_do_class_update_physical(base, hwirq, is_class0, is_class1);
 }
-
 /** IRQ Balancing Design
  *
  * 1. At module load time, queue a work (affinity_initialize_work)
@@ -424,7 +456,8 @@ static void trace_gic_v3_set_affinity(void *unused, struct irq_data *d,
 {
 	const struct cpumask *cpu_affinity = mask_val;
 	bool is_class0 = false, is_class1 = false;
-	u32 irq = d->hwirq - 32;
+	u32 hwirq = d->hwirq;
+	u32 bitpos;
 	bool need_class_update = false;
 	const struct cpumask *current_affinity = irq_data_get_affinity_mask(d);
 	struct cpumask all_cpus;
@@ -432,8 +465,9 @@ static void trace_gic_v3_set_affinity(void *unused, struct irq_data *d,
 	u32 gicr_ctlr_val;
 	void __iomem *cpu_gicr_ctlr_addr;
 
-	if (d->hwirq < 32 || d->hwirq >= MAX_IRQS)
+	if (!is_hwirq_spi_or_espi(hwirq))
 		return;
+	bitpos = gic_hwirq_to_bitpos(hwirq);
 
 	pr_debug("irq : %lu mask: %*pb current affinity: %*pb\n",
 		d->hwirq, cpumask_pr_args(cpu_affinity),
@@ -531,21 +565,21 @@ static void trace_gic_v3_set_affinity(void *unused, struct irq_data *d,
 
 	*affinity |= GIC_INTERRUPT_ROUTING_MODE;
 
-	need_class_update = gic_need_class_update(irq, is_class0, is_class1);
+	need_class_update = gic_need_class_update(bitpos, is_class0, is_class1);
 	spin_lock(&gic_class_lock);
-	set_bit(irq, gic_class_initialized);
+	set_bit(bitpos, gic_class_initialized);
 	if (is_class0)
-		set_bit(irq, active_gic_class0);
+		set_bit(bitpos, active_gic_class0);
 	else
-		clear_bit(irq, active_gic_class0);
+		clear_bit(bitpos, active_gic_class0);
 	if (is_class1)
-		set_bit(irq, active_gic_class1);
+		set_bit(bitpos, active_gic_class1);
 	else
-		clear_bit(irq, active_gic_class1);
+		clear_bit(bitpos, active_gic_class1);
 	spin_unlock(&gic_class_lock);
 
 	if (need_class_update)
-		gic_do_class_update(base, irq, is_class0, is_class1);
+		gic_do_class_update(base, hwirq, is_class0, is_class1);
 
 	return;
 }
@@ -570,10 +604,12 @@ static bool need_affinity_setting(struct irq_desc *desc,
 {
 	bool need_affinity;
 	struct irq_data *data = irq_desc_get_irq_data(desc);
-	u32 irq = data->hwirq - 32;
+	u32 hwirq = data->hwirq;
+	u32 bitpos;
 
-	if (data->hwirq < 32 || data->hwirq >= MAX_IRQS)
+	if (!is_hwirq_spi_or_espi(hwirq))
 		return false;
+	bitpos = gic_hwirq_to_bitpos(hwirq);
 
 	need_affinity = is_gic_chip(desc, gic_chip);
 
@@ -582,8 +618,8 @@ static bool need_affinity_setting(struct irq_desc *desc,
 	if (check_saved_class &&
 		!bitmap_empty(gic_saved_class0, MAX_IRQS)) {
 		spin_lock(&gic_class_lock);
-		need_affinity = test_bit(irq, active_gic_class0) &&
-				!test_bit(irq, active_gic_class1);
+		need_affinity = test_bit(bitpos, active_gic_class0) &&
+				!test_bit(bitpos, active_gic_class1);
 		spin_unlock(&gic_class_lock);
 	}
 	return need_affinity;
@@ -725,7 +761,7 @@ void gic_irq_handler_entry_notifer(void *ignore, int irq,
 	struct irq_chip *gic_chip = NULL;
 	struct irq_desc *desc;
 	struct irq_data *data;
-	u32 hwirq, hwirq_bitpos;
+	u32 hwirq, bitpos;
 	const struct cpumask *effective_affinity;
 
 	if (!action->thread_fn)
@@ -738,8 +774,9 @@ void gic_irq_handler_entry_notifer(void *ignore, int irq,
 	data = irq_desc_get_irq_data(desc);
 	hwirq = data->hwirq;
 
-	if (hwirq < 32 || hwirq >= MAX_IRQS)
+	if (!is_hwirq_spi_or_espi(hwirq))
 		return;
+	bitpos = gic_hwirq_to_bitpos(hwirq);
 
 	if (READ_ONCE(gic_routing_data.gic_1_of_N_init_done)) {
 		/* Order .gic_1_of_N_init_done and .gic_chip read */
@@ -749,9 +786,9 @@ void gic_irq_handler_entry_notifer(void *ignore, int irq,
 	if (!is_gic_chip(desc, gic_chip))
 		return;
 
-	hwirq_bitpos = hwirq - 32;
-	if (!test_bit(hwirq_bitpos, active_gic_class0) &&
-	    !test_bit(hwirq_bitpos, active_gic_class1))
+	/* use compact bitmap index */
+	if (!test_bit(bitpos, active_gic_class0) &&
+	    !test_bit(bitpos, active_gic_class1))
 		return;
 
 	if (raw_spin_trylock(&desc->lock)) {
