@@ -445,7 +445,6 @@ static void i3c_gpi_cb_result(void *cb, const struct dmaengine_result *result)
 		      result->result, result->residue);
 
 	if (result->result != DMA_TRANS_NOERROR) {
-		dev_err(gi3c->se.dev, "DMA txn failed:0x%x\n", result->result);
 		i3c_trace_log(gi3c->se.dev, "DMA txn failed:0x%x\n", result->result);
 		gi3c->err = -EIO;
 	} else if (result->residue) {
