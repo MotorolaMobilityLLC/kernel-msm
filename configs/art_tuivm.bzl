@@ -1,6 +1,7 @@
 art_tuivm_config = {
     # keep sorted
     "CONFIG_ARCH_ART": "y",
+    "CONFIG_ARCH_PEBBLE": "y",
     "CONFIG_ARCH_QTI_VM": "y",
     "CONFIG_ARM_SMMU": "m",
     "CONFIG_COMMON_CLK_QCOM": "m",
@@ -35,6 +36,7 @@ art_tuivm_config = {
     "CONFIG_MSM_GPI_DMA": "y",
     "CONFIG_PINCTRL_MSM": "m",
     "CONFIG_PINCTRL_ART": "m",
+    "CONFIG_PINCTRL_PEBBLE": "m",
     "CONFIG_PM_AUTOSLEEP": "y",
     "CONFIG_PSI": "y",
     "CONFIG_QCOM_DEBUG_SYMBOL": "m",
