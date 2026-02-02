@@ -11,12 +11,17 @@
 #if IS_ENABLED(CONFIG_QCOM_CPU_PHYS_LOG_MAP)
 extern int cpu_logical_to_phys(int cpu);
 extern int cpu_phys_to_logical(int cpu);
+extern int get_cpu_logical_index(int cpu);
 #else
 static inline int cpu_logical_to_phys(int cpu)
 {
 	return cpu;
 }
 static inline int cpu_phys_to_logical(int cpu)
+{
+	return cpu;
+}
+static inline int get_cpu_logical_index(int cpu)
 {
 	return cpu;
 }
