@@ -314,7 +314,9 @@
 #define QCOM_ID_PARROTPROQ		714
 #define QCOM_ID_ART			707
 #define QCOM_ID_ARTP			708
+#define QCOM_ID_PEBBLE			735
 #define QCOM_ID_PIKACHU			736
+#define QCOM_ID_PEBBLEP			741
 #define QCOM_ID_ARTL			755
 #define QCOM_ID_ARTH			760
 #define QCOM_ID_COAST			761
