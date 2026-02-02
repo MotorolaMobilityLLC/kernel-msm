@@ -1065,6 +1065,7 @@ drivers/gpu/drm/drm_bridge.c
 drivers/gpu/drm/drm_bridge_helper.c
 drivers/gpu/drm/drm_cache.c
 drivers/gpu/drm/drm_color_mgmt.c
+drivers/gpu/drm/drm_colorop.c
 drivers/gpu/drm/drm_connector.c
 drivers/gpu/drm/drm_crtc.c
 drivers/gpu/drm/drm_crtc_helper.c
@@ -1496,6 +1497,7 @@ drivers/net/phy/phy_caps.c
 drivers/net/phy/phy_device.c
 drivers/net/phy/phy_led_triggers.c
 drivers/net/phy/phy_link_topology.c
+drivers/net/phy/phy_package.c
 drivers/net/phy/phylib-internal.h
 drivers/net/phy/phylib.h
 drivers/net/phy/phylink.c
@@ -2829,6 +2831,7 @@ include/drm/drm_bridge_helper.h
 include/drm/drm_cache.h
 include/drm/drm_client_event.h
 include/drm/drm_color_mgmt.h
+include/drm/drm_colorop.h
 include/drm/drm_connector.h
 include/drm/drm_crtc.h
 include/drm/drm_crtc_helper.h
@@ -4777,6 +4780,7 @@ include/trace/hooks/fpsimd.h
 include/trace/hooks/fs.h
 include/trace/hooks/fsnotify.h
 include/trace/hooks/ftrace_dump.h
+include/trace/hooks/fuse.h
 include/trace/hooks/futex.h
 include/trace/hooks/gic.h
 include/trace/hooks/gic_v3.h
@@ -5543,6 +5547,7 @@ kernel/cgroup/cpuset.c
 kernel/cgroup/freezer.c
 kernel/cgroup/legacy_freezer.c
 kernel/cgroup/namespace.c
+kernel/cgroup/pids.c
 kernel/cgroup/rstat.c
 kernel/compat.c
 kernel/configs.c
@@ -6418,6 +6423,7 @@ net/core/net-sysfs.c
 net/core/net-sysfs.h
 net/core/net-traces.c
 net/core/net_namespace.c
+net/core/netclassid_cgroup.c
 net/core/netdev-genl-gen.c
 net/core/netdev-genl-gen.h
 net/core/netdev-genl.c
@@ -6846,6 +6852,7 @@ net/sched/act_skbedit.c
 net/sched/cls_api.c
 net/sched/cls_basic.c
 net/sched/cls_bpf.c
+net/sched/cls_cgroup.c
 net/sched/cls_flow.c
 net/sched/cls_fw.c
 net/sched/cls_matchall.c
