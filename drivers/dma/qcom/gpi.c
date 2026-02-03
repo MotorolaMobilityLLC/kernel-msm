@@ -1419,7 +1419,7 @@ static void gpi_process_xfer_compl_event(struct gchan *gchan,
 	}
 
 	if (compl_event->code == MSM_GPI_TCE_UNEXP_ERR) {
-		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev, "Error in Transaction\n");
+		GPI_DBG_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev, "Error in Transaction\n");
 		result.result = DMA_TRANS_ABORTED;
 	} else {
 		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Transaction Success\n");
