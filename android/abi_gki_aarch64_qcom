@@ -1647,7 +1647,6 @@
   kernel_param_lock
   kernel_param_unlock
   kernel_power_off
-  kernel_read_file_from_path
   kernel_recvmsg
   kernel_restart
   kernel_sendmsg
@@ -4096,3 +4095,4 @@
   zs_huge_class_size
   zs_malloc
   zs_pool_stats
+  read_comp_algo_dictionary
