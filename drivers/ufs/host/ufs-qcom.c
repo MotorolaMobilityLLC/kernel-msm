@@ -1398,7 +1398,7 @@ static int ufs_qcom_set_dme_vs_core_clk_ctrl_max_freq_mode(struct ufs_hba *hba)
 
 	list_for_each_entry(clki, head, list) {
 		if (!IS_ERR_OR_NULL(clki->clk) &&
-		    (!strcmp(clki->name, "core_clk_unipro"))) {
+		    (!strcmp(clki->name, "core_clk"))) {
 			max_freq = clki->max_freq;
 			break;
 		}
