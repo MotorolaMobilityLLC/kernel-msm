@@ -427,6 +427,38 @@ static int qcom_icc_init_disabled_parts(struct qcom_icc_provider *qp)
 	return 0;
 }
 
+static void qcom_icc_init_topo_data(struct qcom_icc_provider *qp)
+{
+	struct qcom_icc_node *qn;
+	const struct topo_db *topo_data;
+	const struct node_info *node_info;
+	const char *cmd_db_name;
+	size_t i, j;
+
+	topo_data = cmd_db_read_aux_data("TOPO0", NULL);
+	if (IS_ERR(topo_data))
+		return;
+
+	for (i = 0; i < qp->num_nodes; i++) {
+		qn = qp->nodes[i];
+		if (!qn || qn->disabled)
+			continue;
+
+		cmd_db_name = qn->cmd_db_name ? qn->cmd_db_name : qn->name;
+
+		for (j = 0; j < le16_to_cpu(topo_data->len); j++) {
+			node_info = &topo_data->nodes[j];
+			if (!strcmp(cmd_db_name, node_info->name)) {
+				qn->channels = le32_to_cpu(node_info->num_ports);
+				qn->buswidth = le32_to_cpu(node_info->width);
+				if (qn->qosbox)
+					qn->qosbox->num_ports = le32_to_cpu(node_info->num_ports);
+				break;
+			}
+		}
+	}
+}
+
 int qcom_icc_rpmh_probe(struct platform_device *pdev)
 {
 	const struct qcom_icc_desc *desc;
@@ -514,6 +546,8 @@ int qcom_icc_rpmh_probe(struct platform_device *pdev)
 
 	for (i = 0; i < qp->num_bcms; i++)
 		qcom_icc_bcm_init(qp, qp->bcms[i], dev);
+
+	qcom_icc_init_topo_data(qp);
 
 	for (i = 0; i < num_nodes; i++) {
 		qn = qnodes[i];
