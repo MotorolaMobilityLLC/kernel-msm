@@ -21,6 +21,8 @@
 #define QPACE_READY()    (false)
 #endif
 
+#define OVERFLOW_THRESHOLD	1024
+
 /*
  * Support (1<<14)*4k=64MB of compression requests at the same time.
  * The mempool does not consume its member if they can get obtained
@@ -97,6 +99,38 @@ struct qpace_control comp_control = {
 	.output_queue = &comp_out_queue,
 	.dwork = __DELAYED_WORK_INITIALIZER(comp_control.dwork, signal_comp_work_available, 0),
 };
+
+static ssize_t sw_fallback_show(struct device *dev,
+				   struct device_attribute *attr,
+				   char *buf)
+{
+	struct zram *zram = dev_to_zram(dev);
+	const char *comp = zram->comp_algs[ZRAM_FALLBACK_COMP];
+	ssize_t sz;
+
+	comp = comp ? comp : "";
+	down_read(&zram->init_lock);
+	sz = zcomp_available_show(comp, buf, 0);
+	up_read(&zram->init_lock);
+	return sz;
+}
+
+static ssize_t sw_fallback_store(struct device *dev,
+				    struct device_attribute *attr,
+				    const char *buf,
+				    size_t len)
+{
+	struct zram *zram = dev_to_zram(dev);
+	int ret;
+
+	if (is_valid_qpace_algorithm(buf)) {
+		pr_err("Can't use HW compression for SW fallback.\n");
+		return -EINVAL;
+	}
+	ret = __comp_algorithm_store(zram, ZRAM_FALLBACK_COMP, buf);
+	return ret ? ret : len;
+}
+static DEVICE_ATTR_RW(sw_fallback);
 
 static long qpace_congestion_wait(unsigned long timeout)
 {
@@ -214,12 +248,21 @@ static inline int _zram_req_queue(struct qpace_control *qpace_ctl,
 	return 0;
 }
 
-static void _zram_req_queue_overflow_list_insert(struct qpace_control *qpace_ctl,
+static int _zram_req_queue_overflow_list_insert(struct qpace_control *qpace_ctl,
 						 struct qpace_request_meta *zmeta)
 {
+	struct zram *zram = zmeta->zram;
+	bool allow_swfallback = zram->comp_algs[ZRAM_FALLBACK_COMP] != NULL;
+
+	if ((qpace_ctl->overflow_list_count == OVERFLOW_THRESHOLD) &&
+	     allow_swfallback)
+		return -EINVAL;
+
 	lockdep_assert_held(&qpace_ctl->queue_overflow_list_lock);
 	list_add(&zmeta->list_node, &qpace_ctl->queue_overflow_list);
 	qpace_ctl->overflow_list_count++;
+
+	return 0;
 }
 
 static int qpace_queue_compress_wrapper(int tr_num, struct page *bio_page,
@@ -244,12 +287,12 @@ static int comp_request_submit(struct qpace_request_meta *zmeta)
 
 	if (ret) {
 		mutex_lock(&comp_control.queue_overflow_list_lock);
-		_zram_req_queue_overflow_list_insert(&comp_control, zmeta);
+		ret = _zram_req_queue_overflow_list_insert(&comp_control, zmeta);
 		mutex_unlock(&comp_control.queue_overflow_list_lock);
 	}
 	mutex_unlock(&comp_control.queue_lock);
 
-	return 0;
+	return ret;
 }
 
 static int enqueue_from_overflow_list(struct qpace_control *qpace_ctl)
@@ -361,6 +404,28 @@ done:
 	put_qpace_request_meta(zmeta);
 }
 
+static int zram_qpace_swfb(struct zram *zram, struct page *page,
+			   u32 index, struct bio *bio,
+			   unsigned long start_time)
+{
+	int ret;
+
+	ret = zram_write_page(zram, page, index);
+	if (ret) {
+		bio->bi_status = BLK_STS_IOERR;
+		goto done;
+	}
+
+	zram_slot_lock(zram, index);
+	zram_accessed(zram, index);
+	zram_slot_unlock(zram, index);
+
+done:
+	bio_end_io_acct(bio, start_time);
+	bio_endio(bio);
+	return ret;
+}
+
 static int zram_qpace(void *unused)
 {
 	int n_entries_consumed;
@@ -418,6 +483,7 @@ static int qpace_zram_submit_bio(struct zram *zram, struct bio *bio)
 	unsigned long start_time = bio_start_io_acct(bio);
 	struct bvec_iter iter = bio->bi_iter;
 	struct qpace_request_meta *zmeta;
+	bool allow_fallback = zram->comp_algs[ZRAM_FALLBACK_COMP] != NULL;
 	int ret = 0;
 
 	if (!QPACE_READY()) {
@@ -446,21 +512,24 @@ static int qpace_zram_submit_bio(struct zram *zram, struct bio *bio)
 		}
 
 		/*
+		 * zmeta stands for every page request! which has 1 max refcount
+		 * now. Use bio->__bi_remaining for bio refcount instead.
+		 */
+		bio_inc_remaining(bio);
+
+		/*
 		 * GFP_NOWAIT disallows use of the mempool waitqueue.
 		 * We have implemented exclusive waitqueue to precisely control
 		 * the number of tasks which need to be waken up.
 		 * mempool_alloc() also sets __GFP_NOMEMALLOC, so it will not
 		 * deplete low memory reserves if called from direct reclaim.
 		 */
-
-		while (!(zmeta = mempool_alloc(&zmeta_pool, GFP_NOWAIT)))
-			qpace_congestion_wait(HZ/10);
-
-		/*
-		 * zmeta stands for every page request! which has 1 max refcount
-		 * now. Use bio->__bi_remaining for bio refcount instead.
-		 */
-		bio_inc_remaining(bio);
+		if (!(zmeta = mempool_alloc(&zmeta_pool, GFP_NOWAIT))) {
+			if (allow_fallback)
+				goto sw_fallback;
+			while (!(zmeta = mempool_alloc(&zmeta_pool, GFP_NOWAIT)))
+				qpace_congestion_wait(HZ/10);
+		}
 
 		zmeta->zram = zram;
 		zmeta->bio = bio;
@@ -471,10 +540,22 @@ static int qpace_zram_submit_bio(struct zram *zram, struct bio *bio)
 
 		ret = comp_request_submit(zmeta);
 		if (ret) {
-			zram_qpace_req_err_handler(zmeta);
-			break;
+			if (allow_fallback) {
+				put_qpace_request_meta(zmeta);
+				goto sw_fallback;
+			} else {
+				zram_qpace_req_err_handler(zmeta);
+				break;
+			}
+		} else {
+			goto next;
 		}
-
+sw_fallback:
+		pr_debug("%s: Falling back to SW compession.\n", __func__);
+		ret = zram_qpace_swfb(zram, bv.bv_page, index, bio, start_time);
+		if (ret)
+			break;
+next:
 		bio_advance_iter_single(bio, &iter, bv.bv_len);
 	} while (iter.bi_size);
 
@@ -484,23 +565,68 @@ static int qpace_zram_submit_bio(struct zram *zram, struct bio *bio)
 	/* release original bio refcount */
 	bio_endio(bio);
 	return ret;
-
 }
 
-static int qpace_zram_urgent_decompress_wrapper(void *src, void *dst, unsigned int size,
-						struct zcomp_params *comp_param)
+static int qpace_zram_urgent_decompress_wrapper(struct zram *zram, struct page *page, u32 index)
 {
-	int ret = 0;
-	struct algorithm *algo = (struct algorithm *)comp_param->drv_data;
+	struct zcomp_strm *zstrm;
+	struct page *straddle_page;
+	unsigned long handle;
+	unsigned int size;
+	void *src, *dst;
+	int ret, prio;
+	struct zcomp_params *param;
+	struct algorithm *algo;
+
+	handle = zram_get_handle(zram, index);
+	size = zram_get_obj_size(zram, index);
+	prio = zram_get_priority(zram, index);
+
+	if (prio > ZRAM_FALLBACK_COMP) {
+		/*
+		 * CONFIG_ZRAM_MULTI_COMP is enabled and recompression
+		 * was used on this page.
+		 * Return to SW to carry out decompression accordingly.
+		 */
+		return -EAGAIN;
+	}
+
+	param = &zram->params[ZRAM_PRIMARY_COMP];
+
+	if (!param->drv_data)
+		return -EINVAL;
+
+	/*
+	 * If SW compression was used on this page,
+	 * Go straight to sw decompression if Qpace is using lzq or
+	 * if sw-lz4 was not used.
+	 */
+	if (prio == ZRAM_FALLBACK_COMP &&
+	    (param->level == LZQ_ALGORITHM ||
+	    (strcmp(zram->comp_algs[ZRAM_FALLBACK_COMP], "lz4") != 0)))
+			return -EAGAIN;
+
+	algo = (struct algorithm *)param->drv_data;
+	zstrm = zcomp_stream_get(zram->comps[ZRAM_PRIMARY_COMP]);
+	straddle_page = vmalloc_to_page(zstrm->local_copy);
+	src = zs_obj_read_begin(zram->mem_pool, handle, page_address(straddle_page));
+	dst = kmap_local_page(page);
 
 	pr_debug("%d: About to urgent-decomp: src: %p, dest: %p, size: %x!\n",
 		current->pid, src, dst, size);
 	ret = qpace_urgent_decompress(virt_to_phys(src), virt_to_phys(dst), size, algo);
+	kunmap_local(dst);
+	zs_obj_read_end(zram->mem_pool, handle, src);
+	zcomp_stream_put(zstrm);
 
 	if (ret > 0) {
 		pr_debug("Decompressed: src: %p, dest: %p, size: %x!\n",
 			src, dst, size);
 		ret = 0;
+	} else {
+		if (param->level == LZ4_ALGORITHM)
+			/* goto sw fallback. */
+			return -EAGAIN;
 	}
 
 	return ret;
@@ -539,6 +665,7 @@ free_pages:
 static int qpace_zram_init(struct zram *zram)
 {
 	static bool use_qpace = true;
+	bool sw_fallback_enabled = zram->comp_algs[ZRAM_FALLBACK_COMP] != NULL;
 	struct queue_limits *lim = &zram->disk->queue->limits;
 	int ret = 0;
 
@@ -557,6 +684,17 @@ static int qpace_zram_init(struct zram *zram)
 	if (PAGE_SIZE == SZ_16K) {
 		pr_err("16k not yet supported for Qpace. Continue with SW compression only.\n");
 		return 0;
+	}
+
+	if (sw_fallback_enabled) {
+		/*
+		 * Limit the value of qpace_pool_size to OVERFLOW_THRESHOLD +
+		 * DESCRIPTORS_PER_RING if sw_fallback is enabled.
+		 * Since compressions will fallback to SW after these many
+		 * requests are queued, there is no need having a pool size
+		 * larger than this.
+		 */
+		qpace_pool_size = OVERFLOW_THRESHOLD + DESCRIPTORS_PER_RING;
 	}
 
 	ret = mempool_init_kmalloc_pool(&zmeta_pool, qpace_pool_size,
