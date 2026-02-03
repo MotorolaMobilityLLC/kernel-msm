@@ -133,6 +133,10 @@ void qcom_iommu_set_fault_handler(struct iommu_domain *domain,
 				  iommu_fault_handler_t handler,
 				  void *token);
 
+int qcom_iommu_set_fault_handler_irq(struct iommu_domain *domain,
+				     fault_handler_irq_t handler_irq,
+				     void *token);
+
 int qcom_iommu_enable_s1_translation(struct iommu_domain *domain);
 
 int qcom_iommu_get_mappings_configuration(struct iommu_domain *domain);
