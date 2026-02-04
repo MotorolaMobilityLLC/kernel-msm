@@ -371,7 +371,8 @@ out:
 
 
 static void walt_rt_find_lowest_rq(void *unused, struct task_struct *sched_ctx,
-				   struct cpumask *lowest_mask, int ret, int *best_cpu)
+				   struct task_struct *exec_ctx, struct cpumask *lowest_mask,
+				   int ret, int *best_cpu)
 
 {
 	int packing_cpu = -1;
