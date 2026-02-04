@@ -568,11 +568,11 @@ static const struct geni_i3c_clk_settings geni_i3c_clk_map[] = {
 		.clk_freq_out = 5300 * HZ_PER_KHZ,
 		.clk_src_freq = 48000 * HZ_PER_KHZ,
 		.clk_div = 1,
-		.i2c_t_high_cnt = 32,
-		.i2c_t_low_cnt = 62,
+		.i2c_t_high_cnt = 13,
+		.i2c_t_low_cnt = 24,
 		.i3c_t_high_cnt = 3,
 		.i3c_t_cycle_cnt = 7,
-		.i2c_t_cycle_cnt = 125
+		.i2c_t_cycle_cnt = 48
 	},
 	{
 		.clk_freq_out = 8300 * HZ_PER_KHZ,
@@ -2066,6 +2066,27 @@ err_unmap:
 	return ret;
 }
 
+static int geni_i3c_check_cmd_wait_completion(struct geni_i3c_dev *gi3c, u8 cmd_id)
+{
+	unsigned long time_left;
+	int ret;
+
+	time_left = wait_for_completion_timeout(&gi3c->done, XFER_TIMEOUT);
+	if (!time_left)
+		gi3c->err = -ETIMEDOUT;
+
+	if (gi3c->err) {
+		ret = gi3c->err;
+		geni_i3c_dump_dbg_regs(gi3c, gi3c->se.base);
+		return ret;
+	}
+
+	if (cmd_id == I3C_CCC_ENTDAA)
+		geni_i3c_perform_daa(gi3c);
+
+	return 0;
+}
+
 static int geni_i3c_gpi_send_prep_cmd(struct geni_i3c_dev *gi3c,
 				      struct geni_i3c_xfer_ccc_params *ops_xfers,
 				      u8 dyn_addr, int num_xfers)
@@ -2076,7 +2097,6 @@ static int geni_i3c_gpi_send_prep_cmd(struct geni_i3c_dev *gi3c,
 	struct gpi_i3c_config peripheral = {};
 	struct i3c_ccc_cmd *cmd;
 	dma_addr_t tx_addr = 0, rx_addr = 0;
-	unsigned long time_left;
 	unsigned int op;
 	int i, ret = 0;
 	bool is_write;
@@ -2139,6 +2159,11 @@ static int geni_i3c_gpi_send_prep_cmd(struct geni_i3c_dev *gi3c,
 	for (i = 0; i < num_xfers; i++) {
 		cmd = &ops_xfers->ccc_cmds[i];
 		stall = (cmd->id == I3C_CCC_ENTDAA) || (i < (cmd->ndests - 1));
+		if (cmd->id == I3C_CCC_ENTDAA) {
+			peripheral.i2c_t_low_cnt = 44;
+			peripheral.i2c_t_high_cnt = 3;
+		}
+
 		is_write = !cmd->rnw;
 		len = cmd->dests[i].payload.len;
 		buf = (u8 *)cmd->dests[i].payload.data;
@@ -2222,18 +2247,9 @@ static int geni_i3c_gpi_send_prep_cmd(struct geni_i3c_dev *gi3c,
 			dma_async_issue_pending(gi3c->tx_c);
 		}
 
-		time_left = wait_for_completion_timeout(&gi3c->done, XFER_TIMEOUT);
-		if (!time_left)
-			gi3c->err = -ETIMEDOUT;
-
-		if (gi3c->err) {
-			ret = gi3c->err;
-			geni_i3c_dump_dbg_regs(gi3c, gi3c->se.base);
+		ret = geni_i3c_check_cmd_wait_completion(gi3c, cmd->id);
+		if (ret)
 			goto err;
-		}
-
-		if (cmd->id == I3C_CCC_ENTDAA)
-			geni_i3c_perform_daa(gi3c);
 	}
 
 	if (gi3c->err) {
@@ -2762,8 +2778,8 @@ static void qcom_geni_i3c_ibi_conf(struct geni_i3c_dev *gi3c)
 	gi3c->ibi.err = 0;
 	reinit_completion(&gi3c->ibi.done);
 	/* set the default configuration for 400Khz OD speed */
-	writel_relaxed(0x5fd74321, gi3c->ibi.ibi_base + IBI_SCL_OD_TYPE);
-	writel_relaxed(0x57, gi3c->ibi.ibi_base + IBI_SCL_PP_TIMING_CONFIG);
+	writel_relaxed(0x5fd74322, gi3c->ibi.ibi_base + IBI_SCL_OD_TYPE);
+	writel_relaxed(0x32, gi3c->ibi.ibi_base + IBI_SCL_PP_TIMING_CONFIG);
 
 	geni_i3c_enable_ibi_ctrl(gi3c, true);
 	geni_i3c_enable_ibi_irq(gi3c, true);
