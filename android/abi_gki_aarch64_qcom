@@ -1647,7 +1647,6 @@
   kernel_param_lock
   kernel_param_unlock
   kernel_power_off
-  kernel_read_file_from_path
   kernel_recvmsg
   kernel_restart
   kernel_sendmsg
@@ -2975,6 +2974,7 @@
   skb_complete_wifi_ack
   skb_copy
   skb_copy_bits
+  skb_copy_header
   skb_copy_datagram_from_iter
   skb_copy_datagram_iter
   skb_copy_expand
@@ -3233,6 +3233,7 @@
   sysfs_create_link
   sysfs_emit
   sysfs_emit_at
+  sysfs_file_change_owner
   __sysfs_match_string
   sysfs_notify
   sysfs_remove_bin_file
@@ -4097,3 +4098,4 @@
   zs_huge_class_size
   zs_malloc
   zs_pool_stats
+  read_comp_algo_dictionary
