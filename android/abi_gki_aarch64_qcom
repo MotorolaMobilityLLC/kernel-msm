@@ -759,6 +759,8 @@
   dma_buf_fd
   dma_buf_get
   dma_buf_get_flags
+  dma_buf_iter_begin
+  dma_buf_iter_next
   dma_buf_map_attachment
   dma_buf_map_attachment_unlocked
   dma_buf_put
