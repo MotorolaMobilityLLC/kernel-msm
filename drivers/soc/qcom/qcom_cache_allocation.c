@@ -38,6 +38,7 @@ enum {
 	APPS = 0,
 	GPU,
 	NSP,
+	CAMERA,
 	CLIENT_MAX,
 };
 
@@ -196,12 +197,13 @@ int lookup_table[GEAR_LVL_MAX][2] = {
 	{13, 6656}
 };
 
-struct slc_mon_ref client_ref[3];
+struct slc_mon_ref client_ref[CLIENT_MAX];
 
 static char *client[] = {
 	"cpu",
 	"gpu",
 	"nsp",
+	"camera",
 };
 
 static struct msc_query msc_queries[] = {
@@ -219,6 +221,11 @@ static struct msc_query msc_queries[] = {
 		.qcom_msc_id = {0, 0, 2},
 		.part_id = 0,
 		.client_id = 2,
+	},
+	[CAMERA] = {
+		.qcom_msc_id = {0, 0, 2},
+		.part_id = 0,
+		.client_id = 3,
 	},
 };
 
@@ -329,23 +336,26 @@ static void cpu_gpu_freq_update(struct cache_allocation *pdev)
 
 static int save_gear_for_client(struct cache_allocation *pdev)
 {
-	int ret = 0;
+	int i, ret = 0;
 
-	ret = msc_system_get_partition(SLC, &msc_queries[APPS],
-					&pdev->client_input_ext[APPS]);
-	if (ret < 0) {
-		pr_err("fail to get cpu cache partition, ret=%d\n", ret);
-		return ret;
-	}
-
-	ret = msc_system_get_partition(SLC, &msc_queries[GPU],
-					&pdev->client_input_ext[GPU]);
-	if (ret < 0) {
-		pr_err("fail to set gpu cache partition, ret=%d\n", ret);
-		return ret;
+	for (i = 0; i < CLIENT_MAX; i++) {
+		ret = msc_system_get_partition(SLC, &msc_queries[i],
+					&pdev->client_input_ext[i]);
+		if (ret < 0) {
+			pr_err("fail to get cpu cache partition, ret=%d, client=%d\n", ret, i);
+			return ret;
+		}
 	}
 
 	return ret;
+}
+
+static void restore_gear_for_client(struct cache_allocation *pdev)
+{
+	int i;
+
+	for (i = 0; i < CLIENT_MAX; i++)
+		pdev->client_input[i] = pdev->client_input_ext[i];
 }
 
 static int cache_allocation_configure(struct cache_allocation *pdev, int client_num)
@@ -595,10 +605,19 @@ static void platform_slc_monitor(struct cache_allocation *pdev)
 		msc_system_mon_stats_read(SLC, &msc_queries[i], &monitor_data);
 		pdev->slc_mon_value[i].curr->last_capture_time =
 					monitor_data.mon_stats.last_capture_time;
-		pdev->slc_mon_value[i].curr->num_cache_lines =
+		if (i != CAMERA) {
+			pdev->slc_mon_value[i].curr->num_cache_lines =
 					monitor_data.mon_stats.num_cache_lines;
-		pdev->slc_mon_value[i].curr->slc_fe_bytes = monitor_data.mon_stats.slc_fe_bytes;
-		pdev->slc_mon_value[i].curr->slc_be_bytes = monitor_data.mon_stats.slc_be_bytes;
+			pdev->slc_mon_value[i].curr->slc_fe_bytes =
+						monitor_data.mon_stats.slc_fe_bytes;
+			pdev->slc_mon_value[i].curr->slc_be_bytes =
+						monitor_data.mon_stats.slc_be_bytes;
+		} else {
+			pdev->slc_mon_value[i].curr->slc_fe_bytes =
+						monitor_data.mon_stats.slc_fe_bytes * 4;
+			pdev->slc_mon_value[i].curr->slc_be_bytes =
+						monitor_data.mon_stats.slc_be_bytes * 4;
+		}
 	}
 
 	for (i = 0; i < CLIENT_MAX; i++) {
@@ -628,49 +647,59 @@ static void fe_be_weight_gov(struct cache_allocation *pdev)
 	uint64_t client_cur_wgt[CLIENT_MAX];
 	uint64_t client_cal_size_kb[CLIENT_MAX];
 	int gear_lvl[CLIENT_MAX];
-	uint64_t sum_fe = 0, sum_be = 0, sum_bw = 0, ret = 0;
-	int i;
+	uint64_t sum_fe = 0, sum_be = 0, sum_bw = 0, client_total_bw = 0;
+	int i, ret;
+	bool config_changed = false;
 
 	platform_slc_monitor(pdev);
 	if (!pdev->win_active)
 		return;
 
-	for (i = 0; i < CLIENT_MAX; i++) {
+	for (i = 0; i < CAMERA; i++) {
 		sum_fe += client_ref[i].fe_mbps;
 		sum_be += client_ref[i].be_mbps;
 	}
 	sum_bw = sum_fe + sum_be;
 
 	for (i = 0; i < CLIENT_MAX; i++) {
-		client_bw_wgt[i] = (client_ref[i].fe_mbps + client_ref[i].be_mbps) * 1000 / sum_bw;
-		client_cur_wgt[i] = client_ref[i].cap_kb * 1000 / pdev->slc_size_kb;
-		client_cal_size_kb[i] = (pdev->wt_prop * client_bw_wgt[i] +
+		client_total_bw = client_ref[i].fe_mbps + client_ref[i].be_mbps;
+		if (i == CAMERA) {
+			client_bw_wgt[i] = client_total_bw * 1000 / (sum_bw + client_total_bw);
+			client_cal_size_kb[i] = client_bw_wgt[i] * pdev->slc_size_kb / 1000;
+			if (client_cal_size_kb[i] < pdev->slc_size_kb / 4)
+				gear_lvl[i] = 0;
+			else
+				gear_lvl[i] = 1;
+		} else {
+			client_bw_wgt[i] = client_total_bw * 1000 / sum_bw;
+			client_cur_wgt[i] = client_ref[i].cap_kb * 1000 / pdev->slc_size_kb;
+			client_cal_size_kb[i] = (pdev->wt_prop * client_bw_wgt[i] +
 						(100 - pdev->wt_prop) * client_cur_wgt[i]) *
 						pdev->slc_size_kb / (100 * 1000);
 
-		gear_lvl[i] = lookup_ceil(client_cal_size_kb[i]);
-		if (gear_lvl[i] < 0) {
-			pr_err("fail to lookup gear level.\n");
-			return;
+			gear_lvl[i] = lookup_ceil(client_cal_size_kb[i]);
+			if (gear_lvl[i] < 0) {
+				pr_err("fail to lookup gear level for client %d.\n", i);
+				return;
+			}
 		}
 
-		if (gear_lvl[i] != pdev->client_input[i])
+		if (gear_lvl[i] != pdev->client_input[i]) {
 			pdev->fe_be_weight_status[i] = 1;
-		else
+			config_changed = true;
+		} else
 			pdev->fe_be_weight_status[i] = 0;
 
+		trace_cache_alloc_bw_ratio(client_bw_wgt[i], client_cur_wgt[i],
+					client_cal_size_kb[i], pdev->wt_prop, gear_lvl[i]);
 		pdev->client_input[i] = gear_lvl[i];
 	}
 
-	for (i = 0; i < CLIENT_MAX; i++) {
-		if (pdev->fe_be_weight_status[i]) {
-			ret = cache_allocation_configure(pdev, CLIENT_MAX);
-			if (ret < 0)
-				WARN_ON(1);
-			return;
-		}
+	if (config_changed) {
+		ret = cache_allocation_configure(pdev, CLIENT_MAX);
+		if (ret < 0)
+			WARN_ON(1);
 	}
-
 }
 
 static void cache_allocation_gov_select(struct cache_allocation *pdev)
@@ -932,8 +961,7 @@ static ssize_t enable_monitor_store(struct device *dev,
 		pd->bw_mon_ratio_gov_flag = false;
 		pd->bw_mon_ratio_status = 0;
 		pd->fe_be_weight_gov_flag = false;
-		pd->client_input[APPS] = pd->client_input_ext[APPS];
-		pd->client_input[GPU] = pd->client_input_ext[GPU];
+		restore_gear_for_client(pd);
 		ret = cache_allocation_configure(pd, CLIENT_NUM_2);
 		mutex_unlock(&pd->lock);
 		if (ret < 0)
@@ -957,6 +985,22 @@ static ssize_t sampling_time_ms_show(struct device *dev,
 QCOM_CACHE_ALLOCATION_ATTR_STORE(sampling_time_ms);
 static DEVICE_ATTR_RW(sampling_time_ms);
 
+static struct attribute *cache_allocation_sysfs_attrs[] = {
+	&dev_attr_enable_monitor.attr,
+	&dev_attr_sampling_time_ms.attr,
+	&dev_attr_freq_mon_thresh.attr,
+	&dev_attr_win_count_config.attr,
+	&dev_attr_wt_proportion.attr,
+	&dev_attr_bw_mon_ratio_thresh.attr,
+	&dev_attr_current_governor.attr,
+	&dev_attr_available_governors.attr,
+	NULL,
+};
+
+static struct attribute_group cache_allocation_attribute_group = {
+	.attrs = cache_allocation_sysfs_attrs,
+};
+
 static void cache_allocation_monitor_work(struct work_struct *work)
 {
 	struct cache_allocation *pdev = container_of(work, struct cache_allocation,
@@ -965,84 +1009,13 @@ static void cache_allocation_monitor_work(struct work_struct *work)
 	cpu_gpu_freq_update(pdev);
 	cache_allocation_gov_select(pdev);
 	trace_cache_alloc_config_check(pdev->current_governor,
-		pdev->client_input[APPS], pdev->client_input[GPU], pdev->client_input[NSP]);
+					pdev->client_input, CLIENT_MAX);
 
 	mutex_lock(&pdev->lock);
 	pdev->running_flag = true;
 	mutex_unlock(&pdev->lock);
 
 	schedule_delayed_work(&pdev->work, msecs_to_jiffies(pdev->sampling_time_ms));
-}
-
-static int cache_allocation_init_sysfs(struct cache_allocation *pdev)
-{
-	int ret = 0;
-
-	ret = device_create_file(pdev->dev, &dev_attr_enable_monitor);
-	if (ret) {
-		dev_err(pdev->dev, "failed: create cache alloc enable monitor entry\n");
-		return ret;
-	}
-
-	ret = device_create_file(pdev->dev, &dev_attr_sampling_time_ms);
-	if (ret) {
-		dev_err(pdev->dev, "failed: create cache alloc sampling time entry\n");
-		goto fail_create_sampling_time_ms;
-	}
-
-	ret = device_create_file(pdev->dev, &dev_attr_freq_mon_thresh);
-	if (ret) {
-		dev_err(pdev->dev, "failed: create cache alloc freq_mon_thresh entry\n");
-		goto fail_create_freq_mon_thresh;
-	}
-
-	ret = device_create_file(pdev->dev, &dev_attr_win_count_config);
-	if (ret) {
-		dev_err(pdev->dev, "failed: create slc allocation win_count_config entry\n");
-		goto fail_create_bw_win_count;
-	}
-
-	ret = device_create_file(pdev->dev, &dev_attr_wt_proportion);
-	if (ret) {
-		dev_err(pdev->dev, "failed: create slc allocation wt_proportion entry\n");
-		goto fail_create_wt_proportion;
-	}
-
-	ret = device_create_file(pdev->dev, &dev_attr_bw_mon_ratio_thresh);
-	if (ret) {
-		dev_err(pdev->dev, "failed: create slc allocation bw_mon_ratio_thresh entry\n");
-		goto fail_create_bw_ratio;
-	}
-
-	ret = device_create_file(pdev->dev, &dev_attr_current_governor);
-	if (ret) {
-		dev_err(pdev->dev, "failed: create slc allocation current_governor entry\n");
-		goto fail_create_current_governor;
-	}
-
-	ret = device_create_file(pdev->dev, &dev_attr_available_governors);
-	if (ret) {
-		dev_err(pdev->dev, "failed: create slc allocation available_governors entry\n");
-		goto fail_create_cavailable_governors;
-	}
-
-	return 0;
-
-fail_create_cavailable_governors:
-	device_remove_file(pdev->dev, &dev_attr_current_governor);
-fail_create_current_governor:
-	device_remove_file(pdev->dev, &dev_attr_bw_mon_ratio_thresh);
-fail_create_bw_ratio:
-	device_remove_file(pdev->dev, &dev_attr_wt_proportion);
-fail_create_wt_proportion:
-	device_remove_file(pdev->dev, &dev_attr_win_count_config);
-fail_create_bw_win_count:
-	device_remove_file(pdev->dev, &dev_attr_freq_mon_thresh);
-fail_create_freq_mon_thresh:
-	device_remove_file(pdev->dev, &dev_attr_sampling_time_ms);
-fail_create_sampling_time_ms:
-	device_remove_file(pdev->dev, &dev_attr_enable_monitor);
-	return ret;
 }
 
 static int cache_allocation_probe(struct platform_device *pdev)
@@ -1195,9 +1168,12 @@ static int cache_allocation_probe(struct platform_device *pdev)
 	pd->client_input[GPU] = 0;
 	pd->client_input[NSP] = 0;
 
-	ret = cache_allocation_init_sysfs(pd);
-	if (ret)
+
+	ret = devm_device_add_group(pd->dev, &cache_allocation_attribute_group);
+	if (ret < 0) {
+		dev_err(pd->dev, "couldn't register sysfs group\n");
 		return ret;
+	}
 
 	mutex_init(&pd->lock);
 	INIT_DELAYED_WORK(&pd->work, cache_allocation_monitor_work);
@@ -1211,14 +1187,6 @@ static void cache_allocation_remove(struct platform_device *pdev)
 	struct cache_allocation *pd = platform_get_drvdata(pdev);
 
 	cancel_delayed_work_sync(&pd->work);
-	device_remove_file(pd->dev, &dev_attr_enable_monitor);
-	device_remove_file(pd->dev, &dev_attr_sampling_time_ms);
-	device_remove_file(pd->dev, &dev_attr_freq_mon_thresh);
-	device_remove_file(pd->dev, &dev_attr_win_count_config);
-	device_remove_file(pd->dev, &dev_attr_wt_proportion);
-	device_remove_file(pd->dev, &dev_attr_bw_mon_ratio_thresh);
-	device_remove_file(pd->dev, &dev_attr_current_governor);
-	device_remove_file(pd->dev, &dev_attr_available_governors);
 }
 
 static struct freq_mon_config canoe_cpu_gpu_freq_cfg[] = {
