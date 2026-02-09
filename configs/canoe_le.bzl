@@ -2,7 +2,7 @@ canoe_le_config = {
     # keep sorted
     "CONFIG_ARCH_ALOR": "y",
     "CONFIG_ARCH_CANOE": "y",
-    "CONFIG_ARCH_CHORA": "y",
+    "CONFIG_ARCH_CHORA": "n",
     "CONFIG_ARM_QCOM_CPUFREQ_NVMEM": "n",
     "CONFIG_ARM_SMMU": "m",
     "CONFIG_ARM_SMMU_DISABLE_BYPASS_BY_DEFAULT": "y",
@@ -136,7 +136,7 @@ canoe_le_config = {
     "CONFIG_PHY_QCOM_UFS_V4_CANOE": "m",
     "CONFIG_PINCTRL_ALOR": "m",
     "CONFIG_PINCTRL_CANOE": "m",
-    "CONFIG_PINCTRL_CHORA": "m",
+    "CONFIG_PINCTRL_CHORA": "n",
     "CONFIG_PINCTRL_MSM": "m",
     "CONFIG_PINCTRL_QCOM_SPMI_PMIC": "m",
     "CONFIG_PLFXLC": "n",
