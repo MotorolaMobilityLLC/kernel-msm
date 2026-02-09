@@ -209,6 +209,9 @@ static int eusb2_repeater_init(struct phy *phy)
 	if (!of_property_read_u8(np, "qcom,tune-res-fsdif", &val))
 		regmap_write(regmap, base + EUSB2_TUNE_RES_FSDIF, val);
 
+	if (!of_property_read_u8(np, "qcom,tune-squelch", &val))
+		regmap_write(regmap, base + EUSB2_TUNE_SQUELCH_U, val);
+
 	/* Override registers from debugfs values */
 	if (rptr->eusb_hs_comp_current <= 0x3)
 		regmap_write(regmap, base + EUSB2_TUNE_EUSB_HS_COMP_CUR,
