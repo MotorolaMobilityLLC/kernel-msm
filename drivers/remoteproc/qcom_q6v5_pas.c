@@ -1321,7 +1321,6 @@ static int adsp_attach(struct rproc *rproc)
 
 	if (adsp->q6v5.early_boot) {
 		timer_setup(&adsp->boot_timer, read_early_boot_register, 0);
-		init_completion(&adsp->q6v5.subsys_booted);
 
 		read_early_boot_register(&(adsp->boot_timer));
 
@@ -1924,20 +1923,6 @@ static int adsp_probe(struct platform_device *pdev)
 	}
 
 	qcom_add_ssr_subdev(rproc, &adsp->ssr_subdev, desc->ssr_name);
-
-	/*
-	 * Read back the smp2p slave bits to check if the Subsystem has been
-	 * brought out of reset by another entitiy before kernel entry
-	 */
-	if (adsp->q6v5.early_boot) {
-		adsp->rproc->state = RPROC_DETACHED;
-		ret = ping_subsystem_init(&adsp->q6v5, pdev);
-		if (ret) {
-			dev_err(&pdev->dev, "Unable to find ping/pong bits\n");
-			qcom_remove_sysmon_subdev(adsp->sysmon);
-			return ret;
-		}
-	}
 
 	ret = rproc_add(rproc);
 	if (ret)
