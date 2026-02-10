@@ -76,11 +76,13 @@ def register_modules(registry):
             "drivers/hwtracing/coresight/coresight-self-hosted-trace.h",
             "drivers/hwtracing/coresight/coresight-syscfg.h",
             "drivers/hwtracing/coresight/coresight-trace-id.h",
+            "drivers/hwtracing/coresight/coresight-qmi.h",
         ],
         deps = [
             # do not sort
             "drivers/hwtracing/coresight/coresight-csr",
             "drivers/hwtracing/coresight/coresight",
+            "drivers/hwtracing/coresight/coresight-qmi",
         ],
     )
 
