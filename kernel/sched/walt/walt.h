@@ -792,6 +792,20 @@ static inline bool walt_pipeline_low_latency_task(struct task_struct *p)
 	return wts->low_latency & WALT_LOW_LATENCY_BIT_MASK;
 }
 
+/*
+ * TODO: Need to check low_latency flag in addition as old pipeline
+ * tasks are left with valid pipeline_cpus
+ */
+static inline bool is_pipeline_task(struct task_struct *p)
+{
+	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
+
+	return (walt_pipeline_low_latency_task(p) && (wts->pipeline_cpu != -1));
+}
+
+#define is_pipeline_special_task(p) \
+	((p) == (pipeline_special_task))
+
 static inline unsigned int walt_get_idle_exit_latency(struct rq *rq)
 {
 	struct cpuidle_state *idle = idle_get_state(rq);
