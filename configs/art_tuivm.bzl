@@ -98,4 +98,5 @@ art_tuivm_config = {
     "CONFIG_ZSMALLOC_NO_ZONE_NORMAL": "y",
     "CONFIG_ZSMALLOC_STAT": "n",
     "CONFIG_QCOM_SDEI": "m",
+    "CONFIG_GUNYAH_CRASH_CLEANER": "m",
 }
