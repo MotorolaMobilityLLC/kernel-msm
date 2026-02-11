@@ -550,8 +550,11 @@ static struct config_group *cpu_mpam_make_group(
 	partition->monitor_id = INT_MAX;
 
 	partition->val = kcalloc(mpam_msc_cnt, sizeof(struct mpam_config_val), GFP_KERNEL);
-	if (!partition->val)
+	if (!partition->val) {
+		bitmap_clear(part_id_free_bitmap, part_id, 1);
+		kfree(partition);
 		return ERR_PTR(-ENOMEM);
+	}
 
 	for (i = 0; i < mpam_msc_cnt; i++)
 		memcpy(&(partition->val[i]), &mpam_default_val[i], sizeof(struct mpam_config_val));
