@@ -157,6 +157,16 @@ def define_common_upstream_files():
         cmd = "patch --follow-symlinks -o $@ -i $(execpath :drivers/block/zram/zram_drv_header.diff) $(execpath //common:drivers/block/zram/zram_drv.h)",
     )
 
+    native.genrule(
+        name = "patched-mm/zsmalloc.c",
+        srcs = [
+            "//common:mm/zsmalloc.c",
+            ":mm/zsmalloc.diff",
+        ],
+        outs = ["mm/qti_zsmalloc.c"],
+        cmd = "patch --follow-symlinks -o $@ -i $(execpath :mm/zsmalloc.diff) $(execpath //common:mm/zsmalloc.c)",
+    )
+
 def _unpack_archive_impl(ctx):
     archive = ctx.file.archive
     unpack_dir = ctx.actions.declare_directory(ctx.label.name)
