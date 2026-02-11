@@ -14,11 +14,22 @@
 #include <linux/gunyah/gh_common.h>
 
 #include "drivers/virt/gunyah/rsc_mgr.h"
+#include <linux/gunyah/gh_rm_polling.h>
 
 extern bool gh_rm_core_initialized;
 extern struct gunyah_rm *rm;
 
-#define gh_rm_call gunyah_rm_call
+static inline int gh_rm_call(struct gunyah_rm *rm, u32 message_id,
+			     const void *req_buf, size_t req_buf_size,
+			     void **resp_buf, size_t *resp_buf_size)
+{
+	if (gh_rm_polling_is_enabled())
+		return gh_rm_polling_call(rm, message_id, req_buf, req_buf_size,
+					  resp_buf, resp_buf_size);
+
+	return gunyah_rm_call(rm, message_id, req_buf, req_buf_size, resp_buf,
+			      resp_buf_size);
+}
 
 /* Resource Manager Header */
 struct gh_rm_rpc_hdr {

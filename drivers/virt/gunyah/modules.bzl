@@ -145,6 +145,7 @@ def register_modules(registry):
             "drivers/virt/gunyah/gh_rm_drv_private.h",
             "drivers/virt/gunyah/rsc_mgr.h",
             "drivers/virt/gunyah/gh_rm_iface.c",
+            "drivers/virt/gunyah/gh_rm_polling.c",
         ],
         deps = [
             # do not sort
@@ -153,6 +154,7 @@ def register_modules(registry):
             "drivers/virt/gunyah/gunyah_rsc_mgr",
             "arch/arm64/gunyah/gh_arm_drv",
             "drivers/virt/gunyah/gunyah_qtvm",
+            "arch/arm64/gunyah/gunyah_hypercall",
         ],
     )
 

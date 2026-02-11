@@ -13,6 +13,7 @@
 
 #include <linux/gunyah/gh_msgq.h>
 #include <linux/gunyah/gh_common.h>
+#include <linux/gunyah/gh_rm_polling.h>
 #include <linux/mm.h>
 
 #define CREATE_TRACE_POINTS
@@ -1640,7 +1641,10 @@ static void *gh_rm_alloc_mem_request_buf(u32 fn_id, size_t n_acl_entries,
 				     attr_entries[n_mem_attr_entries]);
 	req_payload_size += req_acl_size + req_sgl_size + req_mem_attr_size;
 
-	req_buf = kzalloc(req_payload_size, GFP_KERNEL);
+	if (gh_rm_polling_is_enabled())
+		req_buf = kzalloc(req_payload_size, GFP_ATOMIC);
+	else
+		req_buf = kzalloc(req_payload_size, GFP_KERNEL);
 	if (!req_buf)
 		return ERR_PTR(-ENOMEM);
 
@@ -2558,7 +2562,11 @@ int gh_rm_mem_notify(gh_memparcel_handle_t handle, u8 flags,
 	}
 
 	req_payload_size = sizeof(*req_payload_hdr) + req_vmid_desc_size;
-	req_buf = kzalloc(req_payload_size, GFP_KERNEL);
+	if (gh_rm_polling_is_enabled())
+		req_buf = kzalloc(req_payload_size, GFP_ATOMIC);
+	else
+		req_buf = kzalloc(req_payload_size, GFP_KERNEL);
+
 	if (!req_buf)
 		return -ENOMEM;
 
