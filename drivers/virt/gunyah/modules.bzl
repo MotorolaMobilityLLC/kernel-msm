@@ -269,6 +269,22 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/virt/gunyah/gh_pvmfw_reclaim",
+        out = "gh_pvmfw_reclaim.ko",
+        config = "CONFIG_GH_PVMFW_MEM_RECLAIM",
+        srcs = [
+            # do not sort
+            "drivers/virt/gunyah/gh_pvmfw_reclaim.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/virt/gunyah/gh_mem_notifier",
+            "drivers/virt/gunyah/gh_rm_drv",
+            "drivers/virt/gunyah/gunyah_rsc_mgr",
+        ],
+    )
+
+    registry.register(
         name = "drivers/virt/gunyah/gunyah_trace",
         out = "gunyah_trace.ko",
         config = "CONFIG_GUNYAH_TRACE",
