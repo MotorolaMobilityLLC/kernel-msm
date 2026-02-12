@@ -2173,7 +2173,7 @@ static struct device_node *qcom_glink_match_channel(struct device_node *node,
 
 static ssize_t qcom_glink_get_mtu(struct rpmsg_endpoint *ept)
 {
-	return SSIZE_MAX;
+	return INT_MAX;
 }
 
 static const struct rpmsg_device_ops glink_device_ops = {
