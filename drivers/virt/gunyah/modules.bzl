@@ -441,3 +441,18 @@ def register_modules(registry):
             "drivers/remoteproc/rproc_qcom_common",
         ],
     )
+
+    registry.register(
+        name = "drivers/virt/gunyah/gunyah_crash_cleaner",
+        out = "gunyah_crash_cleaner.ko",
+        config = "CONFIG_GUNYAH_CRASH_CLEANER",
+        srcs = [
+            # do not sort
+            "drivers/virt/gunyah/gunyah_crash_cleaner.c",
+            "drivers/virt/gunyah/hcall_crash_cleaner.h",
+        ],
+        deps = [
+            # do not sort
+            "drivers/virt/gunyah/gh_rm_drv",
+        ],
+    )
