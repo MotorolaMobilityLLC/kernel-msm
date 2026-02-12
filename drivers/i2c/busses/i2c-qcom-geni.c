@@ -1313,6 +1313,105 @@ static int geni_i2c_proto_and_mode_check(struct geni_i2c_dev *gi2c,
 	return 0;
 }
 
+/**
+ * geni_i2c_init_hw_resources() - Initialize hardware resources for I2C
+ * @gi2c: I2C device structure
+ * @desc: I2C device descriptor
+ *
+ * This function handles ICC setup, clock management, SE resource
+ * initialization, and transfer mode detection. It's extracted from
+ * geni_i2c_probe() to reduce cyclomatic complexity and improve
+ * maintainability.
+ *
+ * Return: 0 on success, negative error code on failure
+ */
+static int geni_i2c_init_hw_resources(struct geni_i2c_dev *gi2c,
+				      const struct geni_i2c_desc *desc)
+{
+	struct device *dev = gi2c->se.dev;
+	int ret;
+
+	ret = geni_icc_get(&gi2c->se, desc ? desc->icc_ddr : "qup-memory");
+	if (ret) {
+		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to get ICC paths\n");
+		return ret;
+	}
+
+	/*
+	 * Set the bus quota for core and cpu to a reasonable value for
+	 * register access.
+	 * Set quota for DDR based on bus speed.
+	 */
+	if (of_property_read_bool(dev->of_node, "qcom,high-perf"))
+		gi2c->se.icc_paths[GENI_TO_CORE].avg_bw = 200000;
+	else
+		gi2c->se.icc_paths[GENI_TO_CORE].avg_bw = GENI_DEFAULT_BW;
+
+	gi2c->se.icc_paths[CPU_TO_GENI].avg_bw = GENI_DEFAULT_BW;
+	if (!desc || desc->icc_ddr)
+		gi2c->se.icc_paths[GENI_TO_DDR].avg_bw = Bps_to_icc(gi2c->clk_freq_out);
+
+	ret = geni_icc_set_bw(&gi2c->se);
+	if (ret) {
+		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to set ICC bandwidth\n");
+		goto err_icc;
+	}
+
+	ret = clk_prepare_enable(gi2c->core_clk);
+	if (ret) {
+		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to enable core clock\n");
+		goto err_icc;
+	}
+
+	ret = geni_se_resources_on(&gi2c->se);
+	if (ret) {
+		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to turn on SE resources\n");
+		dev_err_probe(dev, ret, "Error turning on resources\n");
+		goto err_clk;
+	}
+
+	ret = geni_i2c_proto_and_mode_check(gi2c, desc);
+	if (ret)
+		goto err_resources;
+
+	clk_disable_unprepare(gi2c->core_clk);
+
+	if (!gi2c->shared_se) {
+		ret = geni_se_resources_off(&gi2c->se);
+		if (ret) {
+			I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to turn off SE resources\n");
+			dev_err_probe(dev, ret, "Error turning off resources\n");
+			release_gpi_dma(gi2c);
+			goto err_icc;
+		}
+	} else {
+		geni_se_clks_off(&gi2c->se);
+	}
+
+	ret = geni_icc_disable(&gi2c->se);
+	if (ret) {
+		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to disable ICC\n");
+		release_gpi_dma(gi2c);
+		goto err_icc;
+	}
+
+	return 0;
+
+err_resources:
+	if (!gi2c->shared_se)
+		geni_se_resources_off(&gi2c->se);
+	else
+		geni_se_clks_off(&gi2c->se);
+
+err_clk:
+	clk_disable_unprepare(gi2c->core_clk);
+
+err_icc:
+	geni_icc_disable(&gi2c->se);
+
+	return ret;
+}
+
 static int geni_i2c_probe(struct platform_device *pdev)
 {
 	struct geni_i2c_dev *gi2c;
@@ -1400,65 +1499,10 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	gi2c->adap.dev.of_node = dev->of_node;
 	strscpy(gi2c->adap.name, "Geni-I2C", sizeof(gi2c->adap.name));
 
-	ret = geni_icc_get(&gi2c->se, desc ? desc->icc_ddr : "qup-memory");
+	ret = geni_i2c_init_hw_resources(gi2c, desc);
 	if (ret) {
-		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to get ICC paths\n");
+		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to initialize hardware resources\n");
 		return ret;
-	}
-	/*
-	 * Set the bus quota for core and cpu to a reasonable value for
-	 * register access.
-	 * Set quota for DDR based on bus speed.
-	 */
-	if (of_property_read_bool(pdev->dev.of_node, "qcom,high-perf"))
-		gi2c->se.icc_paths[GENI_TO_CORE].avg_bw = 200000;
-	else
-		gi2c->se.icc_paths[GENI_TO_CORE].avg_bw = GENI_DEFAULT_BW;
-
-	gi2c->se.icc_paths[CPU_TO_GENI].avg_bw = GENI_DEFAULT_BW;
-	if (!desc || desc->icc_ddr)
-		gi2c->se.icc_paths[GENI_TO_DDR].avg_bw = Bps_to_icc(gi2c->clk_freq_out);
-
-	ret = geni_icc_set_bw(&gi2c->se);
-	if (ret) {
-		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to set ICC bandwidth\n");
-		return ret;
-	}
-
-	ret = clk_prepare_enable(gi2c->core_clk);
-	if (ret) {
-		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to enable core clock\n");
-		return ret;
-	}
-
-	ret = geni_se_resources_on(&gi2c->se);
-	if (ret) {
-		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to turn on SE resources\n");
-		dev_err_probe(dev, ret, "Error turning on resources\n");
-		goto err_clk;
-	}
-
-	ret = geni_i2c_proto_and_mode_check(gi2c, desc);
-	if (ret)
-		goto err_resources;
-
-	clk_disable_unprepare(gi2c->core_clk);
-
-	if (!gi2c->shared_se) {
-		ret = geni_se_resources_off(&gi2c->se);
-		if (ret) {
-			I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to turn off SE resources\n");
-			dev_err_probe(dev, ret, "Error turning off resources\n");
-			goto err_dma;
-		}
-	} else {
-		geni_se_clks_off(&gi2c->se);
-	}
-
-	ret = geni_icc_disable(&gi2c->se);
-	if (ret) {
-		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to disable ICC\n");
-		goto err_dma;
 	}
 
 	gi2c->suspended = 1;
@@ -1484,20 +1528,8 @@ static int geni_i2c_probe(struct platform_device *pdev)
 
 	return ret;
 
-err_resources:
-	if (!gi2c->shared_se)
-		geni_se_resources_off(&gi2c->se);
-	else
-		geni_se_clks_off(&gi2c->se);
-
-err_clk:
-	clk_disable_unprepare(gi2c->core_clk);
-
-	return ret;
-
 err_dma:
 	release_gpi_dma(gi2c);
-
 	return ret;
 }
 
