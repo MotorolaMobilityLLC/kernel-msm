@@ -10,7 +10,7 @@
 
 /* QCOM UFS PHY control registers */
 #define COM_BASE	0x000
-#define COM_SIZE	0x4000
+#define COM_SIZE	0x304
 #define PHY_BASE	0x400
 #define PHY_SIZE        0x2F8
 #define PCS2_BASE	0x800
