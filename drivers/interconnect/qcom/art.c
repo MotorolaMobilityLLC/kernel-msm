@@ -657,7 +657,7 @@ static struct qcom_icc_qosbox qnm_qpace_qos = {
 	.config = &(struct qos_config) {
 		.prio = 0,
 		.urg_fwd = 1,
-		.prio_fwd_disable = 0,
+		.prio_fwd_disable = 1,
 	},
 };
 
@@ -1044,7 +1044,7 @@ static struct qcom_icc_qosbox xm_pcie_g4x1_qos = {
 	.num_ports = 1,
 	.offsets = { 0xd000 },
 	.config = &(struct qos_config) {
-		.prio = 3,
+		.prio = 2,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -1149,8 +1149,8 @@ static struct qcom_icc_qosbox qnm_aggre_noc_qos = {
 	.num_ports = 1,
 	.offsets = { 0x20000 },
 	.config = &(struct qos_config) {
-		.prio = 0,
-		.urg_fwd = 0,
+		.prio = 2,
+		.urg_fwd = 1,
 		.prio_fwd_disable = 0,
 	},
 };
