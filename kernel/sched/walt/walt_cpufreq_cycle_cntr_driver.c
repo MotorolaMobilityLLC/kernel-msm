@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2023-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 #include <linux/init.h>
 #include <linux/kernel.h>
@@ -36,7 +36,7 @@ struct walt_cpufreq_data {
 
 static struct walt_cpufreq_data cpufreq_data[MAX_CLUSTERS];
 
-u64 walt_cpufreq_get_cpu_cycle_counter(int cpu, u64 wc)
+static u64 walt_cpufreq_get_cpu_cycle_counter(int cpu, u64 wc)
 {
 	const struct walt_cpufreq_soc_data *soc_data;
 	struct cpufreq_counter *cpu_counter;

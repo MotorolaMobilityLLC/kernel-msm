@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2023-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 #include <linux/init.h>
 #include <linux/kernel.h>
@@ -25,7 +25,7 @@ struct walt_ncc_data {
 
 static struct walt_ncc_data ncc_data[MAX_CLUSTERS];
 
-u64 walt_get_ncc_gclk_cycle_counter(int cpu, u64 wc)
+static u64 walt_get_ncc_gclk_cycle_counter(int cpu, u64 wc)
 {
 	struct gclk_counter *ncc_counter;
 	struct walt_ncc_data *data;

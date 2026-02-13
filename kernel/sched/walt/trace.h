@@ -23,6 +23,7 @@ struct walt_related_thread_group;
 struct votable;
 
 extern const char *task_event_names[];
+const char *__window_print(struct trace_seq *p, const u32 *buf, int buf_len);
 
 TRACE_EVENT(sched_update_pred_demand,
 
