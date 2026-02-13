@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2013-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/err.h>
@@ -31,25 +31,12 @@
 static unsigned long(attrs);
 
 static struct qmi_handle *mem_share_svc_handle;
-static uint64_t bootup_request;
 
 /* Memshare Driver Structure */
 struct memshare_driver {
 	struct device *dev;
 	struct mutex mem_share;
-	struct mutex mem_free;
 	struct work_struct memshare_init_work;
-};
-
-struct memshare_child {
-	int client_id;
-	uint32_t dynamic_size;
-	struct device *dev;
-	struct qcom_glink_mem_entry *mem_entry;
-	struct attribute_group client_attr_grp;
-	struct kobject *client_kobject;
-	struct kobject kobject_member;
-	const char *client_name;
 };
 
 static struct memshare_driver *memsh_drv;
@@ -139,18 +126,46 @@ static void initialize_client(void)
 		memblock[i].peripheral = -1;
 		memblock[i].sequence_id = -1;
 		memblock[i].memory_type = MEMORY_CMA;
-		memblock[i].free_memory = 0;
 		memblock[i].hyp_mapping = 0;
+		memblock[i].ops = NULL;
+		memblock[i].sid = 0;
 	}
 }
 
-static int modem_notifier_cb(struct notifier_block *this, unsigned long code,
-					void *_cmd)
+static void unshared_hyp_mapping(int index)
 {
-	u64 source_vmids = 0;
-	int i, j, ret, size = 0;
 	struct qcom_scm_vmperm dest_vmids[] = {{QCOM_SCM_VMID_HLOS},
-					       {PERM_READ|PERM_WRITE|PERM_EXEC}};
+						{PERM_READ|PERM_WRITE|PERM_EXEC}};
+	struct memshare_hyp_mapping *source;
+	u64 source_vmids = 0;
+	int i, ret;
+
+	dev_dbg(memsh_drv->dev,
+		"memshare: hypervisor unmapping for client_id: %d - size: %d\n",
+		memblock[index].client_id, memblock[index].size);
+
+	source = &memblock[index].hyp_map_info;
+	for (i = 0; i < source->num_vmids; i++)
+		source_vmids |= BIT(source->vmids[i]);
+
+	ret = qcom_scm_assign_mem(memblock[index].phy_addr, memblock[index].size,
+			      &source_vmids, dest_vmids, 1);
+	if (ret && memblock[index].hyp_mapping == 1) {
+		/*
+		 * This is an error case as hyp mapping was successful
+		 * earlier but during unmap it lead to failure.
+		 */
+		dev_err(memsh_drv->dev,
+			"memshare: failed to unmap the region for client id:%d\n",
+			memblock[index].client_id);
+	} else {
+		memblock[index].hyp_mapping = 0;
+	}
+}
+
+static int ssr_handler(char *name, uint32_t peripheral, unsigned long code)
+{
+	int i, size = 0;
 	struct memshare_child *client_node = NULL;
 
 	mutex_lock(&memsh_drv->mem_share);
@@ -158,103 +173,87 @@ static int modem_notifier_cb(struct notifier_block *this, unsigned long code,
 	switch (code) {
 
 	case QCOM_SSR_BEFORE_SHUTDOWN:
-		trace_rproc_qcom_event("modem", "QCOM_SSR_BEFORE_SHUTDOWN", "modem_notifier-enter");
-		bootup_request++;
+		trace_rproc_qcom_event(name, "QCOM_SSR_BEFORE_SHUTDOWN", "ssr_notifier-enter");
 		dev_info(memsh_drv->dev,
-		"memshare: QCOM_SSR_BEFORE_SHUTDOWN: bootup_request:%llu\n", bootup_request);
-		for (i = 0; i < MAX_CLIENTS; i++)
+			"memshare: QCOM_SSR_BEFORE_SHUTDOWN: proc_id: %d\n", peripheral);
+		for (i = 0; i < MAX_CLIENTS; i++) {
+			if (memblock[i].peripheral != peripheral)
+				continue;
 			memblock[i].alloc_request = 0;
+		}
 		break;
 
 	case QCOM_SSR_AFTER_SHUTDOWN:
-		trace_rproc_qcom_event("modem", "QCOM_SSR_AFTER_SHUTDOWN", "modem_notifier-enter");
+		trace_rproc_qcom_event(name, "QCOM_SSR_AFTER_SHUTDOWN", "ssr_notifier-enter");
 		break;
 
 	case QCOM_SSR_BEFORE_POWERUP:
-		trace_rproc_qcom_event("modem", "QCOM_SSR_BEFORE_POWERUP", "modem_notifier-enter");
+		trace_rproc_qcom_event(name, "QCOM_SSR_BEFORE_POWERUP", "ssr_notifier-enter");
 		break;
 
 	case QCOM_SSR_AFTER_POWERUP:
-		trace_rproc_qcom_event("modem", "QCOM_SSR_AFTER_POWERUP", "modem_notifier-enter");
-		dev_info(memsh_drv->dev, "memshare: QCOM_SSR_AFTER_POWERUP: Modem has booted up\n");
+		trace_rproc_qcom_event(name, "QCOM_SSR_AFTER_POWERUP", "ssr_notifier-enter");
+		dev_info(memsh_drv->dev,
+			"memshare: QCOM_SSR_AFTER_POWERUP: booted up for proc_id: %d\n",
+			peripheral);
 		for (i = 0; i < MAX_CLIENTS; i++) {
+			if (memblock[i].peripheral != peripheral)
+				continue;
+
+			if (memblock[i].guarantee || memblock[i].client_request ||
+			    !memblock[i].allotted)
+				continue;
+
+			dev_dbg(memsh_drv->dev,
+				"memshare: free_memory for proc_id: %d client id: %d\n",
+				peripheral, memblock[i].client_id);
+
 			client_node = memsh_child[i];
 			size = memblock[i].size;
-			if (memblock[i].free_memory > 0 &&
-					bootup_request >= 2) {
-				memblock[i].free_memory -= 1;
-				dev_dbg(memsh_drv->dev, "memshare: free_memory count: %d for client id: %d\n",
-					memblock[i].free_memory,
-					memblock[i].client_id);
+
+			if (memblock[i].ops->free)
+				memblock[i].ops->free(i);
+			if (memblock[i].guard_band) {
+			/*
+			 *	Check if the client required guard band
+			 *	support so the memory region of client's
+			 *	size + guard bytes of 4K can be freed.
+			 */
+				size += MEMSHARE_GUARD_BYTES;
 			}
-
-			if (memblock[i].free_memory == 0 &&
-				memblock[i].peripheral ==
-				DHMS_MEM_PROC_MPSS_V01 &&
-				!memblock[i].guarantee &&
-				!memblock[i].client_request &&
-				memblock[i].allotted &&
-				!memblock[i].alloc_request) {
-				dev_info(memsh_drv->dev,
-					"memshare: hypervisor unmapping for allocated memory with client id: %d\n",
-					memblock[i].client_id);
-				if (memblock[i].hyp_mapping) {
-					struct memshare_hyp_mapping *source;
-
-					source = &memblock[i].hyp_map_info;
-					for (j = 0; j < source->num_vmids; j++)
-						source_vmids |= BIT(source->vmids[j]);
-
-					ret = qcom_scm_assign_mem(
-							memblock[i].phy_addr,
-							memblock[i].size,
-							&source_vmids,
-							dest_vmids, 1);
-					if (ret &&
-						memblock[i].hyp_mapping == 1) {
-						/*
-						 * This is an error case as hyp
-						 * mapping was successful
-						 * earlier but during unmap
-						 * it lead to failure.
-						 */
-						dev_err(memsh_drv->dev,
-							"memshare: failed to hypervisor unmap the memory region for client id: %d\n",
-							memblock[i].client_id);
-					} else {
-						memblock[i].hyp_mapping = 0;
-					}
-				}
-				if (memblock[i].guard_band) {
-				/*
-				 *	Check if the client required guard band
-				 *	support so the memory region of client's
-				 *	size + guard bytes of 4K can be freed.
-				 */
-					size += MEMSHARE_GUARD_BYTES;
-				}
-				dma_free_attrs(client_node->dev,
-					size, memblock[i].virtual_addr,
-					memblock[i].phy_addr,
-					attrs);
-				free_client(i);
-			}
+			dma_free_attrs(client_node->dev,
+				size, memblock[i].virtual_addr,
+				memblock[i].phy_addr,
+				attrs);
+			free_client(i);
 		}
-		bootup_request++;
 		break;
-
 	default:
 		break;
 	}
 	mutex_unlock(&memsh_drv->mem_share);
 	dev_info(memsh_drv->dev, "memshare: notifier_cb processed for code: %lu\n", code);
 
-	trace_rproc_qcom_event("modem", "modem_notifier", "exit");
+	trace_rproc_qcom_event(name, "ssr_notifier", "exit");
 	return NOTIFY_DONE;
 }
 
-static struct notifier_block nb = {
+static int modem_notifier_cb(struct notifier_block *nb, unsigned long code, void *data)
+{
+	return ssr_handler("modem", DHMS_MEM_PROC_MPSS_V01, code);
+}
+
+static struct notifier_block modem_nb = {
 	.notifier_call = modem_notifier_cb,
+};
+
+static int lpass_notifier_cb(struct notifier_block *nb, unsigned long code, void *data)
+{
+	return ssr_handler("lpass", DHMS_MEM_PROC_ADSP_V01, code);
+}
+
+static struct notifier_block lpass_nb = {
+	.notifier_call = lpass_notifier_cb,
 };
 
 static void shared_hyp_mapping(int index)
@@ -326,11 +325,12 @@ static void handle_alloc_generic_req(struct qmi_handle *handle,
 	}
 
 	for (i = 0; i < num_clients; i++) {
-		if (memsh_child[i]->client_id == alloc_req->client_id) {
+		if (memsh_child[i]->peripheral == alloc_req->proc_id &&
+		    memsh_child[i]->client_id == alloc_req->client_id) {
 			client_node = memsh_child[i];
 			dev_dbg(memsh_drv->dev,
-				"memshare_alloc: found client with client_id: %d, index: %d\n",
-				alloc_req->client_id, index);
+				"memshare_alloc: found client with client_id: %d, proc_id: %d, index: %d\n",
+				alloc_req->client_id, alloc_req->proc_id, index);
 			break;
 		}
 	}
@@ -369,10 +369,12 @@ static void handle_alloc_generic_req(struct qmi_handle *handle,
 			resp = 1;
 		}
 		if (!resp) {
-			memblock[index].free_memory += 1;
 			memblock[index].allotted = 1;
 			memblock[index].size = alloc_req->num_bytes;
 			memblock[index].peripheral = alloc_req->proc_id;
+
+			if (memblock[index].ops->alloc)
+				memblock[index].ops->alloc(index);
 		}
 	}
 
@@ -382,21 +384,11 @@ static void handle_alloc_generic_req(struct qmi_handle *handle,
 		client_node->mem_entry = qcom_glink_mem_entry_init(client_node->dev,
 				mb->virtual_addr, mb->phy_addr, mb->size, mb->phy_addr);
 	}
-	dev_dbg(memsh_drv->dev,
-		"memshare_alloc: free memory count for client id: %d = %d\n",
-		memblock[index].client_id, memblock[index].free_memory);
 
 	memblock[index].sequence_id = alloc_req->sequence_id;
 	memblock[index].alloc_request = 1;
 
 	fill_alloc_response(alloc_resp, index, &resp);
-	/*
-	 * Perform the Hypervisor mapping in order to avoid XPU viloation
-	 * to the allocated region for Modem Clients
-	 */
-	if (!memblock[index].hyp_mapping &&
-		memblock[index].allotted)
-		shared_hyp_mapping(index);
 	mutex_unlock(&memsh_drv->mem_share);
 	dev_info(memsh_drv->dev,
 		"memshare_alloc: client_id: %d, alloc_resp.num_bytes: %d, alloc_resp.resp.result: %lx\n",
@@ -421,16 +413,13 @@ resp_send:
 static void handle_free_generic_req(struct qmi_handle *handle,
 	struct sockaddr_qrtr *sq, struct qmi_txn *txn, const void *decoded_msg)
 {
-	u64 source_vmids = 0;
 	struct mem_free_generic_req_msg_v01 *free_req;
 	struct mem_free_generic_resp_msg_v01 free_resp;
 	struct memshare_child *client_node = NULL;
-	int rc, flag = 0, ret = 0, size = 0, i, j;
+	int rc, flag = 0, size = 0, i;
 	int index = DHMS_MEM_CLIENT_INVALID;
-	struct qcom_scm_vmperm dest_vmids[] = {{QCOM_SCM_VMID_HLOS},
-						{PERM_READ|PERM_WRITE|PERM_EXEC}};
 
-	mutex_lock(&memsh_drv->mem_free);
+	mutex_lock(&memsh_drv->mem_share);
 	free_req = (struct mem_free_generic_req_msg_v01 *)decoded_msg;
 	memset(&free_resp, 0, sizeof(free_resp));
 	free_resp.resp.error = QMI_ERR_INTERNAL_V01;
@@ -447,11 +436,13 @@ static void handle_free_generic_req(struct qmi_handle *handle,
 	}
 
 	for (i = 0; i < num_clients; i++) {
-		if (memsh_child[i]->client_id == free_req->client_id) {
+
+		if (memsh_child[i]->peripheral == free_req->proc_id &&
+		    memsh_child[i]->client_id == free_req->client_id) {
 			client_node = memsh_child[i];
 			dev_info(memsh_drv->dev,
-				"memshare_free: found client with client_id: %d, index: %d\n",
-				free_req->client_id, index);
+				"memshare_free: found client with client_id: %d, proc_id: %d, index: %d\n",
+				free_req->client_id, free_req->proc_id, index);
 			break;
 		}
 	}
@@ -459,7 +450,7 @@ static void handle_free_generic_req(struct qmi_handle *handle,
 	if (!client_node) {
 		dev_err(memsh_drv->dev,
 			"memshare_free: No valid client node found\n");
-		mutex_unlock(&memsh_drv->mem_free);
+		mutex_unlock(&memsh_drv->mem_share);
 		goto resp_fill;
 	}
 
@@ -471,28 +462,8 @@ static void handle_free_generic_req(struct qmi_handle *handle,
 	if (!flag && !memblock[index].guarantee &&
 				!memblock[index].client_request &&
 				memblock[index].allotted) {
-		struct memshare_hyp_mapping *source;
-
-		dev_dbg(memsh_drv->dev,
-			"memshare_free: hypervisor unmapping for free_req->client_id: %d - size: %d\n",
-			free_req->client_id, memblock[index].size);
-
-		source = &memblock[index].hyp_map_info;
-		for (j = 0; j < source->num_vmids; j++)
-			source_vmids |= BIT(source->vmids[j]);
-
-		ret = qcom_scm_assign_mem(memblock[index].phy_addr, memblock[index].size,
-				      &source_vmids,
-				      dest_vmids, 1);
-		if (ret && memblock[index].hyp_mapping == 1) {
-		/*
-		 * This is an error case as hyp mapping was successful
-		 * earlier but during unmap it lead to failure.
-		 */
-			dev_err(memsh_drv->dev,
-				"memshare_free: failed to unmap the region for client id:%d\n",
-				index);
-		}
+		if (memblock[i].ops->free)
+			memblock[i].ops->free(i);
 		size = memblock[index].size;
 		if (memblock[index].guard_band) {
 		/*
@@ -521,7 +492,7 @@ static void handle_free_generic_req(struct qmi_handle *handle,
 		free_resp.resp.error = QMI_ERR_NONE_V01;
 	}
 
-	mutex_unlock(&memsh_drv->mem_free);
+	mutex_unlock(&memsh_drv->mem_share);
 
 resp_fill:
 	rc = qmi_send_response(mem_share_svc_handle, sq, txn,
@@ -773,6 +744,111 @@ static const struct attribute_group memshare_attribute_group = {
 	.attrs = memshare_attributes,
 };
 
+static int memshare_s1_nested_init(struct memshare_child *client, int index)
+{
+	struct of_phandle_args args;
+	struct device *dev;
+	int rc;
+
+	dev = client->dev;
+
+	rc = of_parse_phandle_with_args(dev->of_node, "iommus", "#iommu-cells",
+					0, &args);
+	if (rc < 0) {
+		dev_err(dev, "memshare: Failure to get SID, rc %d\n", rc);
+		return rc;
+	}
+	memblock[index].sid = args.args[0] & MEMSHARE_S1_SID_MASK;
+
+	return 0;
+}
+
+static int memshare_s1_nested_alloc(int index)
+{
+	memblock[index].phy_addr = MEMSHARE_S1_IOVA_TO_IOVASID(memblock[index].phy_addr,
+								  (uint64_t)memblock[index].sid);
+	return 0;
+}
+
+static void memshare_s1_nested_free(int index)
+{
+	memblock[index].phy_addr = MEMSHARE_S1_IOVASID_TO_IOVA(memblock[index].phy_addr);
+}
+
+static const struct memshare_ops s1_nested_ops = {
+	.init = memshare_s1_nested_init,
+	.alloc = memshare_s1_nested_alloc,
+	.free = memshare_s1_nested_free,
+};
+
+static const struct memshare_data s1_nested_data = {
+	.ops = &s1_nested_ops,
+};
+
+static int memshare_xpu_init(struct memshare_child *client, int index)
+{
+	struct device_node *mem_node;
+	struct device *dev;
+	uint32_t size;
+	int rc;
+
+	dev = client->dev;
+	size = memblock[index].init_size;
+
+	/* If the shared property is set, allow access from both HLOS and peripheral */
+	if (of_property_read_bool(dev->of_node, "qcom,shared")) {
+		memblock[index].hyp_map_info.num_vmids = 2;
+		memblock[index].hyp_map_info.vmids[0] = VMID_HLOS;
+		memblock[index].hyp_map_info.vmids[1] = VMID_MSS_MSA;
+		memblock[index].hyp_map_info.perms[0] = PERM_READ | PERM_WRITE;
+		memblock[index].hyp_map_info.perms[1] = PERM_READ | PERM_WRITE;
+	} else {
+		memblock[index].hyp_map_info.num_vmids = 1;
+		memblock[index].hyp_map_info.vmids[0] = VMID_MSS_MSA;
+		memblock[index].hyp_map_info.perms[0] = PERM_READ | PERM_WRITE;
+	}
+
+	mem_node = of_parse_phandle(dev->of_node, "memory-region", 0);
+	of_node_put(mem_node);
+	if (mem_node) {
+		rc = of_reserved_mem_device_init(dev);
+		if (rc) {
+			dev_err(dev, "memshare: Failed to initialize memory region rc: %d\n",
+				rc);
+			return rc;
+		}
+		dev_info(dev, "memshare: Memory allocation from shared DMA pool\n");
+	} else {
+		dev_info(dev, "memshare: Continuing with allocation from CMA\n");
+	}
+
+	return 0;
+}
+
+static int memshare_xpu_alloc(int index)
+{
+	if (!memblock[index].hyp_mapping)
+		shared_hyp_mapping(index);
+
+	return 0;
+}
+
+static void memshare_xpu_free(int index)
+{
+	if (memblock[index].hyp_mapping)
+		unshared_hyp_mapping(index);
+}
+
+static const struct memshare_ops xpu_ops = {
+	.init = memshare_xpu_init,
+	.alloc = memshare_xpu_alloc,
+	.free = memshare_xpu_free,
+};
+
+static const struct memshare_data xpu_data = {
+	.ops = &xpu_ops,
+};
+
 static int memshare_child_probe(struct platform_device *pdev)
 {
 	int rc;
@@ -782,6 +858,11 @@ static int memshare_child_probe(struct platform_device *pdev)
 	char kobject_name[SYSFS_NAME_LEN];
 	struct memshare_child *drv;
 	struct device_node *mem_node;
+	const struct memshare_data *memshare_data;
+
+	memshare_data = of_device_get_match_data(&pdev->dev);
+	if (!memshare_data)
+		return -EINVAL;
 
 	drv = devm_kzalloc(&pdev->dev, sizeof(struct memshare_child),
 							GFP_KERNEL);
@@ -820,20 +901,6 @@ static int memshare_child_probe(struct platform_device *pdev)
 							pdev->dev.of_node,
 							"qcom,guard-band");
 
-	/* If the shared property is set, allow access from both HLOS and peripheral */
-	if (of_property_read_bool(pdev->dev.of_node, "qcom,shared")) {
-		memblock[num_clients].hyp_map_info.num_vmids = 2;
-		memblock[num_clients].hyp_map_info.vmids[0] = VMID_HLOS;
-		memblock[num_clients].hyp_map_info.vmids[1] = VMID_MSS_MSA;
-		memblock[num_clients].hyp_map_info.perms[0] = PERM_READ | PERM_WRITE;
-		memblock[num_clients].hyp_map_info.perms[1] = PERM_READ | PERM_WRITE;
-
-	} else {
-		memblock[num_clients].hyp_map_info.num_vmids = 1;
-		memblock[num_clients].hyp_map_info.vmids[0] = VMID_MSS_MSA;
-		memblock[num_clients].hyp_map_info.perms[0] = PERM_READ | PERM_WRITE;
-	}
-
 	rc = of_property_read_string(pdev->dev.of_node, "label",
 						&name);
 	if (rc) {
@@ -842,29 +909,27 @@ static int memshare_child_probe(struct platform_device *pdev)
 		return rc;
 	}
 
-	if (strcmp(name, "modem") == 0)
+	if (strcmp(name, "modem") == 0) {
 		memblock[num_clients].peripheral = DHMS_MEM_PROC_MPSS_V01;
-	else if (strcmp(name, "adsp") == 0)
+		drv->peripheral = DHMS_MEM_PROC_MPSS_V01;
+	} else if (strcmp(name, "adsp") == 0) {
 		memblock[num_clients].peripheral = DHMS_MEM_PROC_ADSP_V01;
-	else if (strcmp(name, "wcnss") == 0)
+		drv->peripheral = DHMS_MEM_PROC_ADSP_V01;
+	} else if (strcmp(name, "wcnss") == 0) {
 		memblock[num_clients].peripheral = DHMS_MEM_PROC_WCNSS_V01;
+		drv->peripheral = DHMS_MEM_PROC_WCNSS_V01;
+	}
 
 	memblock[num_clients].init_size = size;
 	memblock[num_clients].client_id = client_id;
 	drv->client_id = client_id;
 
-	mem_node = of_parse_phandle(pdev->dev.of_node, "memory-region", 0);
-	of_node_put(mem_node);
-	if (mem_node) {
-		rc = of_reserved_mem_device_init(&pdev->dev);
-		if (rc) {
-			dev_err(&pdev->dev, "memshare: Failed to initialize memory region rc: %d\n",
-				rc);
+	memblock[num_clients].ops = memshare_data->ops;
+
+	if (memblock[num_clients].ops->init) {
+		rc = memblock[num_clients].ops->init(drv, num_clients);
+		if (rc)
 			return rc;
-		}
-		dev_info(&pdev->dev, "memshare: Memory allocation from shared DMA pool\n");
-	} else {
-		dev_info(&pdev->dev, "memshare: Continuing with allocation from CMA\n");
 	}
 
 	/*
@@ -889,7 +954,9 @@ static int memshare_child_probe(struct platform_device *pdev)
 		}
 		memblock[num_clients].size = size;
 		memblock[num_clients].allotted = 1;
-		shared_hyp_mapping(num_clients);
+
+		if (memblock[num_clients].ops->alloc)
+			memblock[num_clients].ops->alloc(num_clients);
 	}
 
 	drv->client_attr_grp = memshare_attribute_group;
@@ -936,8 +1003,8 @@ static int memshare_probe(struct platform_device *pdev)
 	struct memshare_driver *drv;
 	struct device *dev = &pdev->dev;
 
-	if (of_device_is_compatible(dev->of_node,
-					"qcom,memshare-peripheral"))
+	if (of_device_is_compatible(dev->of_node, "qcom,memshare-peripheral") ||
+	    of_device_is_compatible(dev->of_node, "qcom,memshare-peripheral-s1"))
 		return memshare_child_probe(pdev);
 
 	drv = devm_kzalloc(&pdev->dev, sizeof(struct memshare_driver),
@@ -950,7 +1017,6 @@ static int memshare_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, memsh_drv);
 
 	/* Memory allocation has been done successfully */
-	mutex_init(&drv->mem_free);
 	mutex_init(&drv->mem_share);
 
 	INIT_WORK(&drv->memshare_init_work, memshare_init_worker);
@@ -968,7 +1034,8 @@ static int memshare_probe(struct platform_device *pdev)
 		return rc;
 	}
 
-	qcom_register_ssr_notifier("modem", &nb);
+	qcom_register_ssr_notifier("modem", &modem_nb);
+	qcom_register_ssr_notifier("lpass", &lpass_nb);
 	dev_dbg(memsh_drv->dev, "memshare: Memshare inited\n");
 
 	return 0;
@@ -1000,7 +1067,8 @@ static void memshare_remove(struct platform_device *pdev)
 
 static const struct of_device_id memshare_match_table[] = {
 	{ .compatible = "qcom,memshare", },
-	{ .compatible = "qcom,memshare-peripheral", },
+	{ .compatible = "qcom,memshare-peripheral", .data = &xpu_data},
+	{ .compatible = "qcom,memshare-peripheral-s1", .data = &s1_nested_data},
 	{}
 };
 
