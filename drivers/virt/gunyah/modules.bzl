@@ -265,6 +265,7 @@ def register_modules(registry):
             "arch/arm64/gunyah/gh_arm_drv",
             "drivers/virt/gunyah/gunyah_rsc_mgr",
             "arch/arm64/gunyah/gunyah_hypercall",
+            "drivers/virt/gunyah/gh_dbl",
         ],
     )
 

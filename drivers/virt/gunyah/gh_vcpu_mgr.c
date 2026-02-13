@@ -10,11 +10,13 @@
 #include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/mutex.h>
+#include <linux/workqueue.h>
 
 #include <linux/gunyah.h>
 #include <linux/gunyah/gh_errno.h>
 #include <linux/gunyah/gh_rm_drv.h>
 #include <linux/gunyah/gh_vm.h>
+#include <linux/gunyah/gh_dbl.h>
 #include <trace/hooks/gunyah.h>
 #include "gh_vcpu_mgr.h"
 
@@ -39,6 +41,8 @@ struct gh_proxy_vm {
 	bool is_vcpu_info_populated;
 	bool is_active;
 	gh_capid_t wdog_cap_id;
+	u8 vm_status;
+	struct delayed_work vm_stop_work;
 };
 
 static bool trustvm_keep_running = true;
@@ -47,6 +51,9 @@ static bool oemvm_keep_running = true;
 static struct gh_proxy_vm *gh_vms;
 static bool init_done;
 static DEFINE_MUTEX(gh_vm_mutex);
+static void *tui_sdei_dbl_tx;
+
+static void gh_vm_stop_work(struct work_struct *work);
 
 static inline bool is_vm_supports_proxy(gh_vmid_t gh_vmid)
 {
@@ -96,6 +103,7 @@ static inline void gh_reset_vm(struct gh_proxy_vm *vm)
 	vm->vcpu_count = 0;
 	vm->is_vcpu_info_populated = false;
 	vm->is_active = false;
+	vm->vm_status = GH_RM_VM_STATUS_NO_STATE;
 }
 
 static void gh_init_vms(void)
@@ -107,6 +115,7 @@ static void gh_init_vms(void)
 		vm = &gh_vms[i];
 		gh_reset_vm(vm);
 		xa_init(&vm->vcpus);
+		INIT_DELAYED_WORK(&vm->vm_stop_work, gh_vm_stop_work);
 	}
 }
 
@@ -570,6 +579,35 @@ static int __maybe_unused gh_vcpu_kthread(void *data)
 	return ret;
 }
 
+static void gh_vm_stop_work(struct work_struct *work)
+{
+	struct gh_proxy_vm *vm =
+		container_of(to_delayed_work(work),
+			     struct gh_proxy_vm, vm_stop_work);
+	gh_dbl_flags_t dbl_mask = 1;
+	u8 status;
+	int ret;
+
+	mutex_lock(&gh_vm_mutex);
+	status = vm->vm_status;
+	if (status != GH_RM_VM_STATUS_RUNNING) {
+		mutex_unlock(&gh_vm_mutex);
+		return;
+	}
+	mutex_unlock(&gh_vm_mutex);
+
+	if (IS_ERR_OR_NULL(tui_sdei_dbl_tx))
+		return;
+
+	pr_err("VM%d did not exit gracefully, sending SDEI to shutdown\n",
+	       vm->id);
+
+	ret = gh_dbl_send(tui_sdei_dbl_tx, &dbl_mask, GH_DBL_NONBLOCK);
+	if (ret)
+		pr_err("Failed to send doorbell: %d\n", ret);
+
+}
+
 static void android_rvh_gh_before_vcpu_release(void *unused, u16 vmid,
 					       struct gunyah_vcpu *vcpu)
 {
@@ -633,6 +671,9 @@ static void android_rvh_gh_before_vm_release(void *unused, u16 vmid,
 		return;
 
 	ghd_rm_vm_stop(vmid, GH_VM_STOP_SHUTDOWN, 0);
+
+	mod_delayed_work(system_wq, &vm->vm_stop_work,
+			 msecs_to_jiffies(20000));
 }
 
 static void gh_register_hooks(void)
@@ -642,6 +683,45 @@ static void gh_register_hooks(void)
 	register_trace_android_rvh_gh_vcpu_release(android_rvh_gh_before_vcpu_release, NULL);
 	register_trace_android_rvh_gh_vm_release(android_rvh_gh_before_vm_release, NULL);
 }
+
+static int gh_vcpu_mgr_rm_notifier(struct notifier_block *nb,
+				   unsigned long cmd, void *data)
+{
+	struct gh_rm_notif_vm_status_payload *vm_status_payload;
+	struct gh_proxy_vm *vm;
+	gh_vmid_t vmid;
+
+	if (cmd != GH_RM_NOTIF_VM_STATUS)
+		return NOTIFY_DONE;
+
+	vm_status_payload = (struct gh_rm_notif_vm_status_payload *)data;
+	vmid = vm_status_payload->vmid;
+
+	if (!is_vm_supports_proxy(vmid))
+		return NOTIFY_DONE;
+
+	mutex_lock(&gh_vm_mutex);
+	vm = gh_get_vm(vmid);
+	if (!vm) {
+		mutex_unlock(&gh_vm_mutex);
+		return NOTIFY_DONE;
+	}
+
+	vm->vm_status = vm_status_payload->vm_status;
+
+	pr_info("VM%d status changed: vm_status=%u\n", vmid, vm->vm_status);
+
+	if (vm->vm_status == GH_RM_VM_STATUS_EXITED)
+		cancel_delayed_work(&vm->vm_stop_work);
+
+	mutex_unlock(&gh_vm_mutex);
+
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block gh_vcpu_mgr_rm_nb = {
+	.notifier_call = gh_vcpu_mgr_rm_notifier,
+};
 
 int gh_vcpu_mgr_init(void)
 {
@@ -659,9 +739,25 @@ int gh_vcpu_mgr_init(void)
 
 	gh_init_vms();
 	gh_register_hooks();
+
+	ret = gh_rm_register_notifier(&gh_vcpu_mgr_rm_nb);
+	if (ret) {
+		pr_err("Failed to register RM notifier: %d\n", ret);
+		goto free_gh_vms;
+	}
+
+	tui_sdei_dbl_tx = gh_dbl_tx_register(GH_DBL_TUI_SDEI);
+	if (IS_ERR(tui_sdei_dbl_tx)) {
+		pr_err("Failed to register TUI SDEI doorbell: %ld\n",
+		       PTR_ERR(tui_sdei_dbl_tx));
+		goto unregister_notifier;
+	}
+
 	init_done = true;
 	return 0;
 
+unregister_notifier:
+	gh_rm_unregister_notifier(&gh_vcpu_mgr_rm_nb);
 free_gh_vms:
 	kfree(gh_vms);
 err:
@@ -674,8 +770,14 @@ void gh_vcpu_mgr_exit(void)
 	struct gh_proxy_vm *vm;
 	int i;
 
+	gh_rm_unregister_notifier(&gh_vcpu_mgr_rm_nb);
+
+	if (!IS_ERR_OR_NULL(tui_sdei_dbl_tx))
+		gh_dbl_tx_unregister(tui_sdei_dbl_tx);
+
 	for (i = 0; i < GH_VM_MAX; i++) {
 		vm = &gh_vms[i];
+		cancel_delayed_work_sync(&vm->vm_stop_work);
 		xa_destroy(&vm->vcpus);
 	}
 
