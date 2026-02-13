@@ -31,6 +31,17 @@ def define_16k_alias(
         actual = "modules-lists/modules.vendor_blocklist.msm.{}".format(msm_target),
     )
 
+def define_16k_dt_alias(msm_target, variant):
+    native.alias(
+        name = "{}16k_{}_dtb_image".format(msm_target, variant),
+        actual = "{}_{}_dtb_image".format(msm_target, variant),
+    )
+
+    native.alias(
+        name = "{}16k_{}_dtbo_image".format(msm_target, variant),
+        actual = "{}_{}_dtbo_image".format(msm_target, variant),
+    )
+
 def define_typical_16k_android_build(
         name,
         perf_config,
@@ -38,7 +49,6 @@ def define_typical_16k_android_build(
         perf_kwargs = None,
         consolidate_kwargs = None,
         consolidate_build_img_opts = None,
-        perf_build_img_opts = None,
         **kwargs):
     """Define a typical Android build target.
 
@@ -70,15 +80,12 @@ def define_typical_16k_android_build(
             "perf": {
                 "config_fragment": perf_config,
                 "base_kernel": "//common:kernel_aarch64_16k",
-                "build_img_opts": perf_build_img_opts,
             } | perf_kwargs,
             "consolidate": {
                 "config_fragment": consolidate_config,
                 "base_kernel": "//soc-repo:kernel_aarch64_consolidate_16k",
-                "build_img_opts": consolidate_build_img_opts,
             } | consolidate_kwargs,
         },
-        dtb_target = name,
         page_size = "16k",
         **kwargs
     )

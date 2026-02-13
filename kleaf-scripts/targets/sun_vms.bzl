@@ -1,59 +1,77 @@
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
-load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
-load("//build:msm_kernel_extensions.bzl", "define_combined_vm_image", "define_extras", "get_dtb_list")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files", "strip_prefix")
+load("//build:msm_kernel_extensions.bzl", "define_combined_vm_image", "define_extras")
+load("//soc-repo:kleaf-scripts/msm_common.bzl", "get_actual_kernel", "get_out_dir")
+load(":configs/sun_tuivm.bzl", "sun_tuivm_config")
+load(":configs/sun_tuivm_debug.bzl", "sun_tuivm_debug_config")
+load(":kleaf-scripts/dtbs.bzl", "define_qcom_dtbs")
 load(":kleaf-scripts/image_opts.bzl", "vm_image_opts")
-load(":kleaf-scripts/msm_common.bzl", "get_out_dir")
 load(":kleaf-scripts/msm_dtc.bzl", "define_dtc_dist")
-load(":kleaf-scripts/vm_build.bzl", "define_vm_images_extraction")
-load(":target_variants.bzl", "vm_types", "vm_variants")
+load(":kleaf-scripts/vm_build.bzl", "define_typical_vm_build", "define_vm_images_extraction")
+load(":target_variants.bzl", "vm_variants")
 
-target_name = "sun-vms"
+vm_target = "sun-vms"
+psuedo_target = "sun-tuivm"
 
-def define_sun_vms(vm_image_opts = vm_image_opts()):
-    base_target = "sun-tuivm"
+def define_sun_vms():
+    opts = vm_image_opts()
     for variant in vm_variants:
-        base_tv = "{}_{}".format(base_target, variant)
-
-        if variant == "debug-defconfig":
-            base_kernel = "kernel_aarch64_qtvm_debug"
-        else:
-            base_kernel = "kernel_aarch64_qtvm"
-
-        archive_targets = ["{}_unstripped_modules_tar".format(base_tv)]
-
-        pkg_files(
-            name = "{}_{}_dtbs".format(base_target, variant),
-            srcs = ["{}_{}_dtb_build".format(base_target, variant)],
-            strip_prefix = strip_prefix.files_only(),
+        base_kernel = get_actual_kernel("{}_{}_base_kernel".format(psuedo_target, variant))
+        name = "{}_{}".format(vm_target, variant)
+        define_combined_vm_image(vm_target, variant, opts.vm_size_ext4)
+        vm_images_files = define_vm_images_extraction(target_name = vm_target, variant = variant)
+        define_qcom_dtbs(
+            stem = name,
+            target = vm_target,
         )
+        vm_dtbs = ["//qcom/opensource/devicetree:{}_dt_files".format(vm_target)]
 
-        pkg_files(
-            name = "{}_{}_um_files".format(target_name, variant),
-            srcs = archive_targets,
-            strip_prefix = strip_prefix.files_only(),
-        )
-
-        # Produce combo outputs and extract vm-images directory for install
-        define_combined_vm_image(target_name, variant, vm_image_opts.vm_size_ext4)
-        vm_images_files = define_vm_images_extraction(target_name = target_name, variant = variant)
-
-        pkg_install(
-            name = "{}_{}_dist".format(target_name, variant),
-            srcs = [
-                base_tv + "_vm_dist_files",
-                "{}_{}_um_files".format(target_name, variant),
-                "{}_files".format(base_kernel),
-                "{}_{}_dtbs".format(base_target, variant),
-                vm_images_files,
+        native.genrule(
+            name = "{}_qtvm_dtbo".format(name),
+            srcs = [":{}_dtbo_image".format(name)],
+            outs = ["{}/qtvm_dtbo.img".format(name)],
+            tools = [
+                "//prebuilts/kernel-build-tools:avbtool",
+                "@avb_test//:data/testkey_rsa4096.pem",
             ],
-            destdir = "{}/dist".format(get_out_dir(target_name, variant)),
+            cmd = """
+set -e
+mkdir -p $(RULEDIR)/{name}
+cp $(SRCS) $(OUTS)
+$(location //prebuilts/kernel-build-tools:avbtool) add_hash_footer \\
+  --image $(OUTS) \\
+  --partition_name qtvm_dtbo \\
+  --partition_size 5242880 \\
+  --key $(location @avb_test//:data/testkey_rsa4096.pem)
+""".format(name = name),
         )
-
+        pkg_files(
+            name = name + "_vm_dist_files",
+            srcs = [
+                "{}_qtvm_dtbo".format(name),
+                "{}_dtb_image".format(name),
+                ":{}_{}_unstripped_modules_tar".format(psuedo_target, variant),
+                "{}_files".format(base_kernel),
+                "{}_{}_combined_config".format(psuedo_target, variant),
+                "{}_{}_merge_msm_uapi_headers".format(psuedo_target, variant),
+            ],
+            strip_prefix = strip_prefix.files_only(),
+            visibility = ["//visibility:private"],
+        )
         pkg_install(
-            name = "{}_{}_host_dist".format(target_name, variant),
-            srcs = [":{}_{}_vm_host_files".format(base_target, variant)],
-            destdir = "{}/host".format(get_out_dir(target_name, variant)),
+            name = "{}_dist".format(name),
+            srcs = [
+                       ":{}_vm_dist_files".format(name),
+                   ] + vm_dtbs +
+                   [":{}_{}_m_files".format(psuedo_target, variant)] +
+                   ["{}_dist_extra_files".format(base_kernel)] +
+                   ["{}_{}_vm_images_files".format(psuedo_target, variant)],
+            destdir = "out/msm-kernel-{}/dist".format(name),
         )
-
-        define_dtc_dist("{}_{}".format(target_name, variant), target_name, variant)
-        define_extras(base_tv, kbuild_config = base_kernel, alias = "{}_{}".format(target_name, variant))
+        pkg_install(
+            name = "{}_{}_host_dist".format(vm_target, variant),
+            srcs = [":{}_{}_vm_host_files".format(psuedo_target, variant)],
+            destdir = "{}/host".format(get_out_dir(vm_target, variant)),
+        )
+        define_dtc_dist("{}_{}".format(vm_target, variant), vm_target, variant)
+        define_extras("{}_{}".format(psuedo_target, variant), alias = "{}_{}".format(vm_target, variant))

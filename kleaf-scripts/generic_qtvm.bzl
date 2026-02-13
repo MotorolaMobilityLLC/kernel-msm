@@ -116,9 +116,7 @@ def define_qc_core_kernel(name, defconfig, defconfig_fragments = None):
     )
     pkg_files(
         name = "{}_files".format(name),
-        srcs = ["{}/certs/signing_key.x509".format(name)] +
-               ["{}/gen_init_cpio".format(name)] +
-               ["{}/scripts/sign-file".format(name)] +
+        srcs = ["{}".format(name)] +
                ["verity_key"] +
                ["signing_key"],
         attributes = pkg_attributes(mode = "0755"),
