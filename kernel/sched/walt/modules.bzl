@@ -57,6 +57,7 @@ def register_modules(registry):
                 ],
             },
         },
+        copts = ["-DWALT_UNMET_DEPENDENCY"],
         deps = [
             # do not sort
             "drivers/soc/qcom/socinfo",
