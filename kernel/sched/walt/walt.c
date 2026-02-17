@@ -691,7 +691,7 @@ should_apply_suh_freq_boost(struct walt_sched_cluster *cluster)
 }
 
 static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason,
-		bool trace, u64 *non_boosted_load)
+		bool trace, unsigned long *non_boosted_load)
 {
 	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
 	struct walt_sched_cluster *cluster = wrq->cluster;
@@ -746,9 +746,9 @@ static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason,
 		*reason = CPUFREQ_REASON_SUH_BIT;
 	}
 
-	*non_boosted_load = load;
+	*non_boosted_load = scale_time_to_util(load);
 	if (sysctl_walt_feat(WALT_FEAT_TOPAPP_BASED_HISPEED))
-		*non_boosted_load = wrq->grp_time.prev_runnable_sum;
+		*non_boosted_load = scale_time_to_util(wrq->grp_time.prev_runnable_sum);
 
 	if (wrq->ed_task) {
 		load = mult_frac(load, 100 + sysctl_ed_boost_pct, 100);
@@ -773,7 +773,8 @@ static bool rtgb_active;
 static inline unsigned long
 __cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *reason, bool trace)
 {
-	u64 util, non_boosted_load;
+	u64 util;
+	unsigned long non_boosted_load;
 	struct rq *rq = cpu_rq(cpu);
 	struct walt_sched_cluster *cluster = cpu_cluster(cpu);
 	unsigned long capacity = cluster_in_smart_lrpb(cluster) ?

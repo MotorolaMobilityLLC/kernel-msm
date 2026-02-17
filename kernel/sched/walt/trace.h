@@ -447,7 +447,7 @@ TRACE_EVENT(sched_set_boost,
 TRACE_EVENT(sched_load_to_gov,
 
 	TP_PROTO(struct rq *rq, u64 aggr_grp_load, u32 tt_load,
-		int freq_aggr, u64 nbl, u64 load, int policy,
+		int freq_aggr, u16 nbl, u64 load, int policy,
 		bool big_task_rotation,
 		unsigned int user_hint,
 		struct walt_rq *wrq,
@@ -467,7 +467,7 @@ TRACE_EVENT(sched_load_to_gov,
 		__field(u64,	nt_ps)
 		__field(u64,	grp_nt_ps)
 		__field(u64,	pl)
-		__field(u64,	nbl)
+		__field(u16,	nbl)
 		__field(u64,	load)
 		__field(bool,	big_task_rotation)
 		__field(unsigned int, user_hint)
@@ -496,7 +496,7 @@ TRACE_EVENT(sched_load_to_gov,
 		__entry->util		= scale_time_to_util(load);
 	),
 
-	TP_printk("cpu=%d policy=%d ed_task_pid=%d aggr_grp_load=%llu freq_aggr=%d tt_load=%llu rq_ps=%llu grp_rq_ps=%llu nt_ps=%llu grp_nt_ps=%llu pl=%llu nbl=%llu load=%llu big_task_rotation=%d user_hint=%u reasons=0x%x util=%llu",
+	TP_printk("cpu=%d policy=%d ed_task_pid=%d aggr_grp_load=%llu freq_aggr=%d tt_load=%llu rq_ps=%llu grp_rq_ps=%llu nt_ps=%llu grp_nt_ps=%llu pl=%llu nbl=%u load=%llu big_task_rotation=%d user_hint=%u reasons=0x%x util=%llu",
 		__entry->cpu, __entry->policy, __entry->ed_task_pid,
 		__entry->aggr_grp_load, __entry->freq_aggr,
 		__entry->tt_load, __entry->rq_ps, __entry->grp_rq_ps,
