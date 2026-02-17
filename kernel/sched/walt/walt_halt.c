@@ -476,37 +476,27 @@ static void android_rvh_get_nohz_timer_target(void *unused, int *cpu, bool *done
 {
 	int i, default_cpu = -1;
 	struct sched_domain *sd;
+	cpumask_t restricted_cpus;
 	cpumask_t active_unhalted;
 
 	*done = true;
-	cpumask_andnot(&active_unhalted, cpu_active_mask, cpu_halt_mask);
 
-	if (housekeeping_cpu(*cpu, HK_TYPE_TIMER) && !cpu_halted(*cpu)) {
+	cpumask_or(&restricted_cpus, cpu_halt_mask, cpu_partial_halt_mask);
+	if (housekeeping_cpu(*cpu, HK_TYPE_TIMER) &&
+				!cpumask_test_cpu(*cpu, &restricted_cpus)) {
 		if (!available_idle_cpu(*cpu))
 			return;
 		default_cpu = *cpu;
 	}
 
 	/*
-	 * find first cpu halted by core control and try to avoid
-	 * affecting externally halted cpus.
+	 * If all active CPUs are restricted (partial/full halt), fall back to the
+	 * first active CPU regardless of halt state.
 	 */
-	if (!cpumask_weight(&active_unhalted)) {
-		cpumask_t tmp_pause, tmp_part_pause, tmp_halt, *tmp;
-
-		cpumask_and(&tmp_part_pause, cpu_active_mask, &cpus_part_paused_by_us);
-		cpumask_and(&tmp_pause, cpu_active_mask, &cpus_paused_by_us);
-		cpumask_and(&tmp_halt, cpu_active_mask, cpu_halt_mask);
-		tmp = cpumask_weight(&tmp_part_pause) ? &tmp_part_pause :
-			cpumask_weight(&tmp_pause) ? &tmp_pause : &tmp_halt;
-
-		for_each_cpu(i, tmp) {
-			if ((*cpu == i) && cpumask_weight(tmp) > 1)
-				continue;
-
-			*cpu = i;
-			return;
-		}
+	cpumask_andnot(&active_unhalted, cpu_active_mask, &restricted_cpus);
+	if (cpumask_empty(&active_unhalted)) {
+		*cpu = cpumask_first(cpu_active_mask);
+		return;
 	}
 
 	rcu_read_lock();
@@ -516,7 +506,8 @@ static void android_rvh_get_nohz_timer_target(void *unused, int *cpu, bool *done
 			if (*cpu == i)
 				continue;
 
-			if (!available_idle_cpu(i) && !cpu_halted(i)) {
+			if (!available_idle_cpu(i) &&
+					!cpumask_test_cpu(i, &restricted_cpus)) {
 				*cpu = i;
 				goto unlock;
 			}
