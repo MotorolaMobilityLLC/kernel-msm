@@ -400,6 +400,7 @@ unlock:
 }
 
 struct task_struct *pipeline_special_task;
+EXPORT_SYMBOL_GPL(pipeline_special_task);
 static int sched_pipeline_special_handler(const struct ctl_table *table,
 					   int write, void __user *buffer, size_t *lenp,
 					   loff_t *ppos)
