@@ -32,7 +32,7 @@ def vm_image_opts(
         cmdline_cpio_offset = 0x2400000,
         metadata_offset = 0x0,
         metadata_size = 8192,
-        vm_size_ext4 = 270000000,
+        vm_size_ext4 = 479715200,
         dummy_img_size = 4096):
     return struct(
         preferred_usespace = preferred_usespace,
