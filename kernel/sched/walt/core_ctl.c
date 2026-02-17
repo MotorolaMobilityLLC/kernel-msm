@@ -1643,8 +1643,7 @@ unlock:
 }
 
 static int __try_to_resume(struct cluster_data *cluster, unsigned int need,
-			   bool force, struct cpumask *unpause_cpus,
-			   struct cpumask *part_unpause_cpus)
+			   bool force, struct cpumask *unpause_cpus)
 {
 	struct cpu_data *c, *tmp;
 	unsigned long flags;
@@ -1694,13 +1693,13 @@ static void try_to_resume(struct cluster_data *cluster, unsigned int need,
 	 * count.
 	 */
 	nr_pending = __try_to_resume(cluster, need, force_use_non_preferred,
-				     unpause_cpus, part_unpause_cpus);
+				     unpause_cpus);
 
 	if (cluster->active_cpus + nr_pending == need)
 		return;
 
 	force_use_non_preferred = true;
-	__try_to_resume(cluster, need, force_use_non_preferred, unpause_cpus, part_unpause_cpus);
+	__try_to_resume(cluster, need, force_use_non_preferred, unpause_cpus);
 
 	try_to_partial_resume(cluster, unpause_cpus, part_unpause_cpus);
 }
