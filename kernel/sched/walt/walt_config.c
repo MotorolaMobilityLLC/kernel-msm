@@ -122,7 +122,7 @@ void walt_config(void)
 		return;
 
 	if (!strcmp(name, "ART") || !strcmp(name, "ARTP") || !strcmp(name, "ARTL")
-			|| !strcmp(name, "ARTH")) {
+			|| !strcmp(name, "ARTH") || !strcmp(name, "PEBBLE")) {
 		sysctl_sched_suppress_region2		= 1;
 		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_TOPAPP_BIT);
 		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_FG_BIT);
@@ -483,7 +483,7 @@ void early_walt_config(void)
 		soc_cluster_freq_table[1][30] = 9099;
 		soc_cluster_freq_table[1][31] = 9502;
 	} else if (!strcmp(name, "ART") || !strcmp(name, "ARTP") || !strcmp(name, "ARTL")
-			|| !strcmp(name, "ARTH")) {
+			|| !strcmp(name, "ARTH") || !strcmp(name, "PEBBLE")) {
 		soc_cluster_freq_table_size[0] = 35;
 		soc_cluster_freq_table_size[1] = 38;
 		soc_cluster_freq_table_size[2] = 40;
