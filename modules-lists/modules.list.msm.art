@@ -3,6 +3,7 @@
 arm_smmu.ko
 gic_intr_routing.ko
 llcc-qcom.ko
+cpu_phys_log_map.ko
 cambistmclkcc-art.ko
 camcc-art.ko
 clk-dummy.ko
