@@ -496,7 +496,8 @@ static int sched_ravg_window_handler(const struct ctl_table *table,
 	if (ret || !write || (val == sysctl_sched_ravg_window_nr_ticks))
 		goto unlock;
 
-	if (val != 2 && val != 3 && val != 4 && val != 5 && val != 8) {
+	if (val != 2 && val != 3 && val != 4 && val != 5 && val != 8 && val != 16 && val != 32 &&
+	    val != 64) {
 		ret = -EINVAL;
 		goto unlock;
 	}

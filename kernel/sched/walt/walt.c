@@ -2744,6 +2744,11 @@ update_task_rq_cpu_cycles(struct task_struct *p, struct rq *rq, int event,
 			WALT_PANIC((s64)time_delta < 0);
 		}
 
+		/*
+		 * Ensure the numerator stays within u64 limits. Since cycles_delta and time_delta
+		 * can grow with the window size, it's recommended to keep the window at or below
+		 * 256 milliseconds to avoid potential overflows in the multiplication.
+		 */
 		wrq->task_exec_scale = DIV64_U64_ROUNDUP(cycles_delta *
 				arch_scale_cpu_capacity(cpu),
 				time_delta *
