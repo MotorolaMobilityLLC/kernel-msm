@@ -31,6 +31,9 @@ enum spi_transfer_cmd {
  * @cs: chip select toggle
  * @set_config: set peripheral config
  * @rx_len: receive length for buffer
+ * @first_xfer: First transfer from set of transfers
+ * @last_xfer: Last transfer from set of transfers
+ * @is_le_vm: SPI used from VM
  */
 struct gpi_spi_config {
 	u8 set_config;
@@ -45,6 +48,9 @@ struct gpi_spi_config {
 	u32 clk_src;
 	enum spi_transfer_cmd cmd;
 	u32 rx_len;
+	bool first_xfer;
+	bool last_xfer;
+	bool is_le_vm;
 };
 
 enum i2c_op {
