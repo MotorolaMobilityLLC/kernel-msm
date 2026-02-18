@@ -3159,13 +3159,8 @@ static int geni_i3c_runtime_suspend(struct device *dev)
 	} else {
 		disable_irq(gi3c->irq);
 	}
-
 	geni_se_resources_off(&gi3c->se);
-	ret = geni_icc_disable(&gi3c->se);
-	if (ret)
-		dev_err(gi3c->se.dev, "icc_disable failed ret:%d\n", ret);
-
-	return ret;
+	return 0;
 }
 
 static int geni_i3c_wait_for_hotjoin(struct geni_i3c_dev *gi3c)
@@ -3191,22 +3186,15 @@ static int geni_i3c_runtime_resume(struct device *dev)
 	int ret;
 	struct geni_i3c_dev *gi3c = dev_get_drvdata(dev);
 
-	ret = geni_icc_enable(&gi3c->se);
-	if (ret) {
-		dev_err(gi3c->se.dev, "icc_enable failed ret:%d\n", ret);
-		return ret;
-	}
-
 	ret = geni_se_resources_on(&gi3c->se);
 	if (ret)
-		goto out;
+		return ret;
 
 	if (gi3c->gpi_mode) {
 		ret = geni_i3c_gpi_pause_resume(gi3c, false);
 		if (ret) {
-			geni_se_resources_off(&gi3c->se);
 			dev_err(gi3c->se.dev, "failed runtime resume, ret:%d\n", ret);
-			goto out;
+			return ret;
 		}
 	} else {
 		enable_irq(gi3c->irq);
@@ -3216,11 +3204,6 @@ static int geni_i3c_runtime_resume(struct device *dev)
 		geni_i3c_wait_for_hotjoin(gi3c);
 
 	return 0;
-
-out:
-	geni_icc_disable(&gi3c->se);
-
-	return ret;
 }
 
 static const struct dev_pm_ops geni_i3c_pm_ops = {
