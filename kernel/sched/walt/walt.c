@@ -57,6 +57,7 @@ DEFINE_PER_CPU(int, cpus_taken_refcount);
 cpumask_t walt_enforce_high_irq_cpu_mask = { CPU_BITS_NONE };
 DEFINE_SPINLOCK(enforce_high_irq_cpu_lock);
 DEFINE_PER_CPU(int, enforce_high_irq_cpus_refcount);
+cpumask_t nonpreferred_cpu_mask = { CPU_BITS_NONE };
 
 DEFINE_PER_CPU(struct walt_rq, walt_rq);
 unsigned int sysctl_sched_user_hint;

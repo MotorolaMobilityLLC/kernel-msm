@@ -606,6 +606,7 @@ extern unsigned int sysctl_sched_sbt_enable;
 extern unsigned int sysctl_sched_sbt_delay_windows;
 
 extern cpumask_t cpus_for_pipeline;
+extern cpumask_t nonpreferred_cpu_mask;
 extern unsigned int pipeline_swap_util_th;
 extern bool single_cluster_pipeline;
 
