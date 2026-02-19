@@ -106,6 +106,8 @@ art_perf_config = {
     "CONFIG_MHI_SATELLITE": "m",
     "CONFIG_MHI_UCI": "m",
     "CONFIG_MINIDUMP_MAX_ENTRIES": "200",
+    "CONFIG_MMC_CQHCI": "m",
+    "CONFIG_MMC_SDHCI_MSM": "m",
     "CONFIG_MSM_BOOT_STATS": "m",
     "CONFIG_MSM_PERFORMANCE": "m",
     "CONFIG_MSM_QMP": "m",
