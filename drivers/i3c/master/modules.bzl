@@ -39,6 +39,5 @@ def register_modules(registry):
         deps = [
             # do not sort
             "drivers/dma/qcom/gpi",
-            "drivers/pinctrl/qcom/pinctrl-msm",
         ],
     )
