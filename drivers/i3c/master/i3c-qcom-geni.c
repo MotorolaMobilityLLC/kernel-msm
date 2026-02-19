@@ -2852,6 +2852,7 @@ static int setup_gpi_dma(struct geni_i3c_dev *gi3c)
 	if (IS_ERR(gi3c->tx_c)) {
 		ret = dev_err_probe(gi3c->se.dev, PTR_ERR(gi3c->tx_c),
 				    "Failed to get tx DMA ch\n");
+		gi3c->tx_c = NULL;
 		goto err_tx;
 	}
 
@@ -2859,6 +2860,7 @@ static int setup_gpi_dma(struct geni_i3c_dev *gi3c)
 	if (IS_ERR(gi3c->rx_c)) {
 		ret = dev_err_probe(gi3c->se.dev, PTR_ERR(gi3c->rx_c),
 				    "Failed to get rx DMA ch\n");
+		gi3c->rx_c = NULL;
 		goto err_rx;
 	}
 
@@ -3057,6 +3059,7 @@ static int geni_i3c_probe(struct platform_device *pdev)
 		if (ret) {
 			dev_err(gi3c->se.dev, "Failed to setup GPI DMA mode:%d ret\n", ret);
 			geni_se_resources_off(&gi3c->se);
+			goto err_dma;
 		}
 
 		dev_dbg(gi3c->se.dev, "Using GPI DMA mode for I3C\n");
