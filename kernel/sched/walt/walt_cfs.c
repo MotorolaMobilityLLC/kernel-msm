@@ -432,6 +432,7 @@ retry:
 		int target_cpu_cluster = -1;
 		bool best_is_pipeline = false;
 		bool best_is_nonpreferred = false;
+		u64 best_avg_irqload = ULLONG_MAX;
 		int this_cluster_id = cpu_cluster(
 				cpumask_first(&cpu_array[order_index][cluster]))->id;
 
@@ -507,7 +508,8 @@ retry:
 			 *
 			 * Tie-breaking when exit latency is equal:
 			 * - Bias to prev_cpu: keep the current best if it is prev_cpu.
-			 * - Otherwise, prefer lower cumulative utilization (util_cuml).
+			 * - Otherwise, strictly prefer lower avg_irqload; if avg_irqload ties,
+			 *   prefer lower cumulative utilization (util_cuml).
 			 *
 			 * The following code path is used by non latency
 			 * sensitive tasks if IDLE CPUs are available. If at
@@ -558,15 +560,18 @@ retry:
 					continue;
 
 				if (min_exit_latency == cand_exit_latency &&
-					(best_idle_cpu_cluster == prev_cpu ||
-					(cand_cpu != prev_cpu &&
-					cand_util_cuml > best_idle_cuml_util)))
+						(best_idle_cpu_cluster == prev_cpu ||
+						 (cand_cpu != prev_cpu &&
+						  (wrq->avg_irqload > best_avg_irqload ||
+						   (wrq->avg_irqload == best_avg_irqload &&
+						    cand_util_cuml > best_idle_cuml_util)))))
 					continue;
 
 set_best_idle:
 				min_exit_latency = cand_exit_latency;
 				best_idle_cuml_util = cand_util_cuml;
 				best_idle_cpu_cluster = cand_cpu;
+				best_avg_irqload = wrq->avg_irqload;
 				best_is_pipeline = cand_is_pipeline;
 				best_is_nonpreferred = cand_is_nonpreferred;
 				continue;
