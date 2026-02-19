@@ -565,6 +565,7 @@ static const struct of_device_id qcom_pdm_domains[] __maybe_unused = {
 	{ .compatible = "qcom,sm8550", .data = sm8550_domains, },
 	{ .compatible = "qcom,sm8650", .data = sm8550_domains, },
 	{ .compatible = "qcom,art", .data = art_domains, },
+	{ .compatible = "qcom,pebble", .data = art_domains, },
 	{},
 };
 

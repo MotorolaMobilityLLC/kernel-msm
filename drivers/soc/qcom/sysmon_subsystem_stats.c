@@ -34,6 +34,7 @@ static struct subsystem_stats g_subsystem_stats;
 #define SYS_CLK_TICKS_PER_SEC			19200000
 #define DSPPMSTATS_NUMPD				5
 #define HMX_HVX_PMU_EVENTS_NA			0xFFFF
+#define HLX_PMU_EVENTS_NA				0xFFFF
 
 #define SYSMON_POWER_STATS_MAX_CLK_LEVELS_16 16
 
@@ -244,6 +245,7 @@ struct sysmon_smem_stats {
 	struct dentry *debugfs_master_cdsp_stats;
 	u32 *hmx_util;
 	u32 *hvx_util;
+	u32 *hlx_util;
 };
 
 enum feature_id {
@@ -254,7 +256,8 @@ enum feature_id {
 	SYSMON_HVX_UTIL_FEATUREID = 5,
 	SYSMON_RUNNING_STATS_FEATUREID = 6,
 	SYSMON_HMX_POWER_STATS_FEATUREID = 7,
-	SYSMON_DDR_POWER_STATS_FEATUREID = 8
+	SYSMON_DDR_POWER_STATS_FEATUREID = 8,
+	SYSMON_HLX_UTIL_FEATUREID = 9
 };
 
 struct sysmon_smem_q6_load_stats {
@@ -271,6 +274,12 @@ struct sysmon_smem_hvx_stats {
 
 struct sysmon_smem_hmx_stats {
 	u32 hmx_util_avg;
+	u32 Last_update_time_load_lsb;
+	u32 Last_update_time_load_msb;
+};
+
+struct sysmon_smem_hlx_stats {
+	u32 hlx_util_avg;
 	u32 Last_update_time_load_lsb;
 	u32 Last_update_time_load_msb;
 };
@@ -411,6 +420,170 @@ static int add_delta_time(
 	return 0;
 }
 
+/*Power Stats helper function*/
+static void handle_power_stats_feature(
+	void *smem_pointer, int size_of_u32,
+	enum dsp_id_t dsp_id,
+	size_t *size
+)
+{
+	if (!IS_ERR_OR_NULL(smem_pointer + size_of_u32)) {
+		if (dsp_id == ADSP)
+			g_sysmon_stats.sysmon_power_stats_adsp =
+			(struct sysmon_smem_power_stats_extended *)
+			(smem_pointer);
+		else if (dsp_id == CDSP)
+			g_sysmon_stats.sysmon_power_stats_cdsp =
+			(struct sysmon_smem_power_stats_extended *)
+			(smem_pointer);
+		else if (dsp_id == SLPI)
+			g_sysmon_stats.sysmon_power_stats_slpi =
+			(struct sysmon_smem_power_stats_extended *)
+			(smem_pointer);
+		else
+			pr_err("%s: subsystem not found %d\n",
+				__func__, SYSMON_POWER_STATS_FEATUREID);
+	} else {
+		pr_err("%s: Failed to fetch %d feature pointer\n",
+			__func__, SYSMON_POWER_STATS_FEATUREID);
+		*size = 0;
+	}
+}
+
+/*Q6 Event helper function*/
+static void handle_q6_event_feature(
+	void *smem_pointer, int size_of_u32,
+	enum dsp_id_t dsp_id, size_t *size
+)
+{
+	if (!IS_ERR_OR_NULL(smem_pointer + size_of_u32)) {
+		if (dsp_id == ADSP)
+			g_sysmon_stats.sysmon_event_stats_adsp =
+			(struct sysmon_smem_q6_event_stats_extended *)
+			(smem_pointer);
+		else if (dsp_id == CDSP)
+			g_sysmon_stats.sysmon_event_stats_cdsp =
+			(struct sysmon_smem_q6_event_stats_extended *)
+			(smem_pointer);
+		else if (dsp_id == SLPI)
+			g_sysmon_stats.sysmon_event_stats_slpi =
+			(struct sysmon_smem_q6_event_stats_extended *)
+			(smem_pointer);
+		else
+			pr_err("%s:subsystem not found %d\n",
+			__func__, SYSMONSTATS_Q6_EVENT_FEATUREID);
+	} else {
+		pr_err("%s: Failed to fetch %d feature pointer\n",
+			__func__, SYSMONSTATS_Q6_EVENT_FEATUREID);
+		*size = 0;
+	}
+}
+
+/*Q6 Load helper function*/
+static void handle_q6_load_feature(
+	void *smem_pointer, int size_of_u32,
+	enum dsp_id_t dsp_id, size_t *size
+)
+{
+	if (!IS_ERR_OR_NULL(smem_pointer + size_of_u32)) {
+		if (dsp_id == ADSP)
+			g_sysmon_stats.q6_avg_load_adsp =
+			(u32 *)(smem_pointer + size_of_u32);
+		else if (dsp_id == CDSP)
+			g_sysmon_stats.q6_avg_load_cdsp =
+			(u32 *)(smem_pointer + size_of_u32);
+		else if (dsp_id == SLPI)
+			g_sysmon_stats.q6_avg_load_slpi =
+			(u32 *)(smem_pointer + size_of_u32);
+		else
+			pr_err("%s:subsystem not found %d\n",
+				__func__, SYSMONSTATS_Q6_LOAD_FEATUREID);
+	} else {
+		pr_err("%s: Failed to fetch %d feature pointer\n",
+			__func__, SYSMONSTATS_Q6_LOAD_FEATUREID);
+		*size = 0;
+	}
+}
+
+/*HMX Util helper function*/
+static void handle_hmx_util_feature(
+	void *smem_pointer, int size_of_u32,
+	enum dsp_id_t dsp_id, size_t *size
+)
+{
+	if (!IS_ERR_OR_NULL(smem_pointer + size_of_u32)) {
+		if (dsp_id == CDSP) {
+			g_sysmon_stats.hmx_util =
+			(u32 *)(smem_pointer + size_of_u32);
+		} else
+			pr_err("%s:subsystem not supported %d\n",
+				__func__, SYSMON_HMX_UTIL_FEATUREID);
+	} else {
+		pr_err("%s: Failed to fetch %d feature pointer\n",
+			__func__, SYSMON_HMX_UTIL_FEATUREID);
+		*size = 0;
+	}
+}
+
+/*HVX Util helper function*/
+static void handle_hvx_util_feature(
+	void *smem_pointer, int size_of_u32,
+	enum dsp_id_t dsp_id, size_t *size
+)
+{
+	if (!IS_ERR_OR_NULL(smem_pointer + size_of_u32)) {
+		if (dsp_id == CDSP) {
+			g_sysmon_stats.hvx_util =
+			(u32 *)(smem_pointer + size_of_u32);
+		} else
+			pr_err("%s:subsystem not supported %d\n",
+				__func__, SYSMON_HVX_UTIL_FEATUREID);
+	} else {
+		pr_err("%s: Failed to fetch %d feature pointer\n",
+			__func__, SYSMON_HVX_UTIL_FEATUREID);
+		*size = 0;
+	}
+}
+
+/*HLX Util helper function*/
+static void handle_hlx_util_feature(
+	void *smem_pointer, int size_of_u32,
+	enum dsp_id_t dsp_id, size_t *size
+)
+{
+	if (!IS_ERR_OR_NULL(smem_pointer + size_of_u32)) {
+		if (dsp_id == CDSP) {
+			g_sysmon_stats.hlx_util =
+			(u32 *)(smem_pointer + size_of_u32);
+		} else
+			pr_err("%s:subsystem not supported %d\n",
+				__func__, SYSMON_HLX_UTIL_FEATUREID);
+	} else {
+		pr_err("%s: Failed to fetch %d feature pointer\n",
+			__func__, SYSMON_HLX_UTIL_FEATUREID);
+		*size = 0;
+	}
+}
+
+/*DDR Stats helper function*/
+static void handle_ddr_stats_feature(
+	void *smem_pointer, enum dsp_id_t dsp_id,
+	size_t *size
+)
+{
+	if (!IS_ERR_OR_NULL(smem_pointer)) {
+		if (dsp_id == CDSP) {
+			g_sysmon_stats.sysmon_ddr_stats = smem_pointer;
+		} else
+			pr_err("%s:subsystem not supported %d stats\n",
+				__func__, SYSMON_DDR_POWER_STATS_FEATUREID);
+	} else {
+		pr_err("%s: Failed to fetch %d feature pointer\n",
+			__func__, SYSMON_DDR_POWER_STATS_FEATUREID);
+		*size = 0;
+	}
+}
+
 /*Updates SMEM pointers for all the sysmon Master stats*/
 static void update_sysmon_smem_pointers(void *smem_pointer, enum dsp_id_t dsp_id, size_t size)
 {
@@ -425,111 +598,25 @@ static void update_sysmon_smem_pointers(void *smem_pointer, enum dsp_id_t dsp_id
 	while ((size > 0) && (size >= size_rcvd)) {
 		switch (feature) {
 		case SYSMON_POWER_STATS_FEATUREID:
-			if (!IS_ERR_OR_NULL(smem_pointer + size_of_u32)) {
-				if (dsp_id == ADSP)
-					g_sysmon_stats.sysmon_power_stats_adsp =
-					(struct sysmon_smem_power_stats_extended *)
-					(smem_pointer);
-				else if (dsp_id == CDSP)
-					g_sysmon_stats.sysmon_power_stats_cdsp =
-					(struct sysmon_smem_power_stats_extended *)
-					(smem_pointer);
-				else if (dsp_id == SLPI)
-					g_sysmon_stats.sysmon_power_stats_slpi =
-					(struct sysmon_smem_power_stats_extended *)
-					(smem_pointer);
-				else
-					pr_err("%s: subsystem not found %d\n",
-						__func__, SYSMON_POWER_STATS_FEATUREID);
-			} else {
-				pr_err("%s: Failed to fetch %d feature pointer\n",
-					__func__, SYSMON_POWER_STATS_FEATUREID);
-				size = 0;
-			}
+			handle_power_stats_feature(smem_pointer, size_of_u32, dsp_id, &size);
 		break;
 		case SYSMONSTATS_Q6_EVENT_FEATUREID:
-			if (!IS_ERR_OR_NULL(smem_pointer + size_of_u32)) {
-				if (dsp_id == ADSP)
-					g_sysmon_stats.sysmon_event_stats_adsp =
-					(struct sysmon_smem_q6_event_stats_extended *)
-					(smem_pointer);
-				else if (dsp_id == CDSP)
-					g_sysmon_stats.sysmon_event_stats_cdsp =
-					(struct sysmon_smem_q6_event_stats_extended *)
-					(smem_pointer);
-				else if (dsp_id == SLPI)
-					g_sysmon_stats.sysmon_event_stats_slpi =
-					(struct sysmon_smem_q6_event_stats_extended *)
-					(smem_pointer);
-				else
-					pr_err("%s:subsystem not found %d\n",
-					__func__, SYSMONSTATS_Q6_EVENT_FEATUREID);
-			} else {
-				pr_err("%s: Failed to fetch %d feature pointer\n",
-					__func__, SYSMONSTATS_Q6_EVENT_FEATUREID);
-				size = 0;
-			}
+			handle_q6_event_feature(smem_pointer, size_of_u32, dsp_id, &size);
 		break;
 		case SYSMONSTATS_Q6_LOAD_FEATUREID:
-			if (!IS_ERR_OR_NULL(smem_pointer + size_of_u32)) {
-				if (dsp_id == ADSP)
-					g_sysmon_stats.q6_avg_load_adsp =
-					(u32 *)(smem_pointer + size_of_u32);
-				else if (dsp_id == CDSP)
-					g_sysmon_stats.q6_avg_load_cdsp =
-					(u32 *)(smem_pointer + size_of_u32);
-				else if (dsp_id == SLPI)
-					g_sysmon_stats.q6_avg_load_slpi =
-					(u32 *)(smem_pointer + size_of_u32);
-				else
-					pr_err("%s:subsystem not found %d\n",
-						__func__, SYSMONSTATS_Q6_LOAD_FEATUREID);
-			} else {
-				pr_err("%s: Failed to fetch %d feature pointer\n",
-					__func__, SYSMONSTATS_Q6_LOAD_FEATUREID);
-				size = 0;
-			}
+			handle_q6_load_feature(smem_pointer, size_of_u32, dsp_id, &size);
 		break;
 		case SYSMON_HMX_UTIL_FEATUREID:
-			if (!IS_ERR_OR_NULL(smem_pointer + size_of_u32)) {
-				if (dsp_id == CDSP) {
-					g_sysmon_stats.hmx_util =
-							(u32 *)(smem_pointer + size_of_u32);
-				} else
-					pr_err("%s:subsystem not supported %d\n",
-						__func__, SYSMON_HMX_UTIL_FEATUREID);
-			} else {
-				pr_err("%s: Failed to fetch %d feature pointer\n",
-					__func__, SYSMON_HMX_UTIL_FEATUREID);
-				size = 0;
-			}
+			handle_hmx_util_feature(smem_pointer, size_of_u32, dsp_id, &size);
 		break;
 		case SYSMON_HVX_UTIL_FEATUREID:
-			if (!IS_ERR_OR_NULL(smem_pointer + size_of_u32)) {
-				if (dsp_id == CDSP) {
-					g_sysmon_stats.hvx_util =
-							(u32 *)(smem_pointer + size_of_u32);
-				} else
-					pr_err("%s:subsystem not supported %d\n",
-						__func__, SYSMON_HVX_UTIL_FEATUREID);
-			} else {
-				pr_err("%s: Failed to fetch %d feature pointer\n",
-					__func__, SYSMON_HVX_UTIL_FEATUREID);
-				size = 0;
-			}
+			handle_hvx_util_feature(smem_pointer, size_of_u32, dsp_id, &size);
+		break;
+		case SYSMON_HLX_UTIL_FEATUREID:
+			handle_hlx_util_feature(smem_pointer, size_of_u32, dsp_id, &size);
 		break;
 		case SYSMON_DDR_POWER_STATS_FEATUREID:
-			if (!IS_ERR_OR_NULL(smem_pointer)) {
-				if (dsp_id == CDSP) {
-					g_sysmon_stats.sysmon_ddr_stats = smem_pointer;
-				} else
-					pr_err("%s:subsystem not supported %d stats\n",
-						__func__, SYSMON_DDR_POWER_STATS_FEATUREID);
-			} else {
-				pr_err("%s: Failed to fetch %d feature pointer\n",
-					__func__, SYSMON_DDR_POWER_STATS_FEATUREID);
-				size = 0;
-			}
+			handle_ddr_stats_feature(smem_pointer, dsp_id, &size);
 		break;
 		default:
 			pr_err("%s: Requested feature not found, Feature:%u\n",
@@ -706,6 +793,13 @@ static void sysmon_smem_init_cdsp(void)
 		g_sysmon_stats.smem_init_cdsp_v2 = false;
 	}
 
+	if (IS_ERR_OR_NULL(g_sysmon_stats.hlx_util)) {
+
+		pr_err("%s:Failed to get stats from SMEM for CDSP:\n"
+				"hlx_util: %lx\n",
+				__func__, PTR_ERR(g_sysmon_stats.hlx_util));
+		g_sysmon_stats.smem_init_cdsp_v2 = false;
+	}
 }
 static void sysmon_smem_init_slpi(void)
 {
@@ -830,6 +924,67 @@ int sysmon_stats_query_hmx_utlization(u32 *hmx_util)
 	return ret;
 }
 EXPORT_SYMBOL_GPL(sysmon_stats_query_hmx_utlization);
+
+/**
+ * sysmon_read_hlx_util() - Checks for CDSP power collapse
+ * and resets the HLX utilization to zero if dsp is power collapsed.
+ */
+static u32 sysmon_read_hlx_util(void)
+{
+	struct sysmon_smem_hlx_stats sysmon_hlx_util;
+	u64 curr_timestamp = __arch_counter_get_cntvct();
+	u64 last_hlx_update_at = 0;
+
+	memcpy(&sysmon_hlx_util,
+		g_sysmon_stats.hlx_util,
+		sizeof(struct sysmon_smem_hlx_stats));
+
+	last_hlx_update_at =
+		(u64) (((u64)sysmon_hlx_util.Last_update_time_load_msb << 32)|
+				sysmon_hlx_util.Last_update_time_load_lsb);
+
+	if ((curr_timestamp > last_hlx_update_at) &&
+		((curr_timestamp - last_hlx_update_at) / SYS_CLK_TICKS_PER_MS) > 100) {
+		sysmon_hlx_util.hlx_util_avg = 0;
+	}
+
+	if (sysmon_hlx_util.hlx_util_avg == HLX_PMU_EVENTS_NA)
+		pr_err("HLX PMU not registered, user ovveride pmu counter\n");
+
+	return sysmon_hlx_util.hlx_util_avg;
+}
+/**
+ * sysmon_stats_query_hlx_utlization() - * API to query
+ * CDSP hlx utlization.On success, returns HLX utilization
+ * in the hlx_util parameter.
+ * @arg1: u32 pointer to HLX utilization in percentage.
+ * @return: SUCCESS (0) if Query is successful
+ *        FAILURE (Non-zero) if Query could not be processed, refer error codes.
+ */
+int sysmon_stats_query_hlx_utilization(u32 *hlx_util)
+{
+	u32 hlx_utilization = 0;
+	int ret = 0;
+
+	if (!g_sysmon_stats.smem_init_cdsp_v2)
+		sysmon_smem_init_cdsp();
+
+	if (!IS_ERR_OR_NULL(g_sysmon_stats.hlx_util)) {
+		hlx_utilization = sysmon_read_hlx_util();
+
+		if (hlx_utilization == HLX_PMU_EVENTS_NA) {
+			hlx_utilization = 0;
+			ret = DSP_PMU_COUNTER_NA;
+		}
+
+		memcpy(hlx_util, &hlx_utilization, sizeof(u32));
+	} else
+		return -ENOKEY;
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(sysmon_stats_query_hlx_utilization);
+
 /**
  * sysmon_read_hvx_util() - Checks for CDSP power collapse
  * and resets the HVX utilization to zero if dsp is power collapsed.
@@ -1755,6 +1910,25 @@ static long dsp_utilization_stats_ioctl(struct file *file, unsigned int ioctl_nu
 
 		if (copy_to_user((u32 __user *)ioctl_params, &util, sizeof(u32))) {
 			pr_err("copy_to_user failed in HMX Utilization data read\n");
+			return -EFAULT;
+		}
+
+		break;
+	case HLX_UTILIZATION_QUERY:
+		retVal = sysmon_stats_query_hlx_utilization(&util);
+		if (retVal) {
+			pr_err("sysmon_stats_query_hlx_utlization failed with return value: %d\n",
+					retVal);
+			return retVal;
+		}
+
+		if (!access_ok((u32 __user *)ioctl_params, sizeof(u32))) {
+			pr_err("User-space pointer is not accessible\n");
+			return -EFAULT;
+		}
+
+		if (copy_to_user((u32 __user *)ioctl_params, &util, sizeof(u32))) {
+			pr_err("copy_to_user failed in HLX Utilization data read\n");
 			return -EFAULT;
 		}
 

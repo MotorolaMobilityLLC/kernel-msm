@@ -119,9 +119,19 @@ def define_qc_core_kernel(name, defconfig, defconfig_fragments = None):
         srcs = ["{}/certs/signing_key.x509".format(name)] +
                ["{}/gen_init_cpio".format(name)] +
                ["{}/scripts/sign-file".format(name)] +
-               ["{}/vmlinux.symvers".format(name)] +
                ["verity_key"] +
                ["signing_key"],
+        attributes = pkg_attributes(mode = "0755"),
+        strip_prefix = strip_prefix.files_only(),
+    )
+
+    # Extra kernel outputs for single VM target distribution
+    pkg_files(
+        name = "{}_dist_extra_files".format(name),
+        srcs = [
+            "{}/vmlinux".format(name),
+            "{}/vmlinux.symvers".format(name),
+        ],
         attributes = pkg_attributes(mode = "0755"),
         strip_prefix = strip_prefix.files_only(),
     )

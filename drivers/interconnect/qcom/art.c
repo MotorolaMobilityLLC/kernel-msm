@@ -3535,6 +3535,20 @@ static int qnoc_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(&pdev->dev, ret, "failed to register ICC provider\n");
 
+	/*
+	 * The llcc_mc node width is 4 bytes for LP5 and 6 bytes for LP6.
+	 * The nodes default to 4, so we need to override them when LP6 is detected.
+	 * We can detect LP6 based on the overall MC0 BCM width (4 channels * 6 bytes = 24).
+	 */
+	if (bcm_mc0.aux_data.width == 24) {
+		llcc_mc.buswidth = 6;
+		llcc_mc_cam_ife_0.buswidth = 6;
+		llcc_mc_cam_ife_1.buswidth = 6;
+		llcc_mc_cam_ife_2.buswidth = 6;
+		llcc_mc_pcie_crm_hw_0.buswidth = 6;
+		llcc_mc_pcie_crm_hw_1.buswidth = 6;
+	}
+
 	dev_info(&pdev->dev, "Registered ICC provider\n");
 
 	return ret;

@@ -7,7 +7,6 @@ def register_modules(registry):
             # do not sort
             "drivers/mmc/host/cqhci-core.c",
             "drivers/mmc/host/cqhci-crypto.h",
-            "drivers/mmc/host/cqhci-crypto-qti.h",
             "drivers/mmc/host/cqhci.h",
         ],
         conditional_srcs = {
@@ -15,12 +14,6 @@ def register_modules(registry):
                 True: [
                     # do not sort
                     "drivers/mmc/host/cqhci-crypto.c",
-                ],
-            },
-            "CONFIG_MMC_CRYPTO_QTI": {
-                True: [
-                    # do not sort
-                    "drivers/mmc/host/cqhci-crypto-qti.c",
                 ],
             },
         },

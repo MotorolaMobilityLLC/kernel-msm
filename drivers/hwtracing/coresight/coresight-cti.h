@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (c) 2018 Linaro Limited, All rights reserved.
- * Copyright (c) 2024-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  * Author: Mike Leach <mike.leach@linaro.org>
  */
 
@@ -202,6 +202,8 @@ struct cti_pctrl {
  * @node:	List entry of this device in the list of CTI devices.
  * @csdev_release: release function for underlying coresight_device.
  * @atclk:	optional clock for the core parts of the CTI.
+ * @pclk:	APB clock to access QDSS register if present, otherwise NULL.
+ * @cti_id: base address of CTI to communicate with QECP
  */
 struct cti_drvdata {
 	void __iomem *base;
@@ -215,6 +217,8 @@ struct cti_drvdata {
 	struct cti_pctrl		*gpio_trigin;
 	struct cti_pctrl		*gpio_trigout;
 	struct clk			*atclk;
+	struct clk			*pclk;
+	u64					cti_id;
 };
 
 /*
@@ -256,6 +260,7 @@ int cti_disable(struct coresight_device *csdev, void *data);
 void cti_trigin_gpio_disable(struct cti_drvdata *drvdata);
 void cti_trigout_gpio_disable(struct cti_drvdata *drvdata);
 void cti_write_all_hw_regs(struct cti_drvdata *drvdata);
+void cti_qmi_write_all_hw_regs(struct cti_drvdata *drvdata);
 void cti_write_intack(struct device *dev, u32 ackval);
 void cti_write_single_reg(struct cti_drvdata *drvdata, int offset, u32 value);
 int cti_channel_trig_op(struct device *dev, enum cti_chan_op op,

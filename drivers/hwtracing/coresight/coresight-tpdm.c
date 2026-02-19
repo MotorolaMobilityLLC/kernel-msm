@@ -23,7 +23,9 @@
 #include "coresight-common.h"
 #include "coresight-tpda.h"
 #include "coresight-tpdm.h"
+#include "coresight-trace-id.h"
 #include "coresight-trace-noc.h"
+#include "coresight-qmi.h"
 
 DEFINE_CORESIGHT_DEVLIST(tpdm_devs, "tpdm");
 
@@ -570,8 +572,13 @@ static int tpdm_datasets_setup(struct tpdm_drvdata *drvdata)
 	u32 pidr;
 
 	/*  Get the datasets present on the TPDM. */
-	pidr = readl_relaxed(drvdata->base + CORESIGHT_PERIPHIDR0);
-	drvdata->datasets |= pidr & GENMASK(TPDM_DATASETS - 1, 0);
+	if (drvdata->trace_source_id) {
+		drvdata->datasets =
+			coresight_qmi_tpdm_get_supported_dataset(drvdata->trace_source_id);
+	} else {
+		pidr = readl_relaxed(drvdata->base + CORESIGHT_PERIPHIDR0);
+		drvdata->datasets |= pidr & GENMASK(TPDM_DATASETS - 1, 0);
+	}
 
 	if (tpdm_has_dsb_dataset(drvdata) && (!drvdata->dsb)) {
 		drvdata->dsb = devm_kzalloc(drvdata->dev,
@@ -647,16 +654,30 @@ static ssize_t integration_test_store(struct device *dev,
 	if (coresight_get_mode(drvdata->csdev) != CS_MODE_SYSFS)
 		return -EINVAL;
 
-	CS_UNLOCK(drvdata->base);
-	writel_relaxed(0x1, drvdata->base + TPDM_ITCNTRL);
-	for (i = 1; i < INTEGRATION_TEST_CYCLE; i++) {
-		writel_relaxed(ATBCNTRL_VAL_32_CMB, drvdata->base +  TPDM_ITATBCNTRL);
-		writel_relaxed(ATBCNTRL_VAL_64_CMB, drvdata->base + TPDM_ITATBCNTRL);
-		writel_relaxed(ATBCNTRL_VAL_64, drvdata->base + TPDM_ITATBCNTRL);
-		writel_relaxed(ATBCNTRL_VAL_32, drvdata->base + TPDM_ITATBCNTRL);
+	if (!drvdata->trace_source_id) {
+		CS_UNLOCK(drvdata->base);
+		writel_relaxed(0x1, drvdata->base + TPDM_ITCNTRL);
+		for (i = 1; i < INTEGRATION_TEST_CYCLE; i++) {
+			writel_relaxed(ATBCNTRL_VAL_32_CMB, drvdata->base +  TPDM_ITATBCNTRL);
+			writel_relaxed(ATBCNTRL_VAL_64_CMB, drvdata->base + TPDM_ITATBCNTRL);
+			writel_relaxed(ATBCNTRL_VAL_64, drvdata->base + TPDM_ITATBCNTRL);
+			writel_relaxed(ATBCNTRL_VAL_32, drvdata->base + TPDM_ITATBCNTRL);
+		}
+		writel_relaxed(0, drvdata->base + TPDM_ITCNTRL);
+		CS_LOCK(drvdata->base);
+	} else {
+		for (i = 1; i < INTEGRATION_TEST_CYCLE; i++) {
+			coresight_qmi_tpdm_integration_test(drvdata->trace_source_id, 1,
+							ATBCNTRL_VAL_32_CMB);
+			coresight_qmi_tpdm_integration_test(drvdata->trace_source_id, 1,
+							ATBCNTRL_VAL_64_CMB);
+			coresight_qmi_tpdm_integration_test(drvdata->trace_source_id, 1,
+							ATBCNTRL_VAL_64);
+			coresight_qmi_tpdm_integration_test(drvdata->trace_source_id, 1,
+							ATBCNTRL_VAL_32);
+		}
 	}
-	writel_relaxed(0, drvdata->base + TPDM_ITCNTRL);
-	CS_LOCK(drvdata->base);
+
 	return size;
 }
 static DEVICE_ATTR_WO(integration_test);
@@ -1524,6 +1545,9 @@ static int tpdm_runtime_suspend(struct device *dev)
 	if (drvdata && !IS_ERR(drvdata->atclk))
 		clk_disable_unprepare(drvdata->atclk);
 
+	if (drvdata && !IS_ERR(drvdata->pclk))
+		clk_disable_unprepare(drvdata->pclk);
+
 	return 0;
 }
 
@@ -1533,6 +1557,9 @@ static int tpdm_runtime_resume(struct device *dev)
 
 	if (drvdata && !IS_ERR(drvdata->atclk))
 		clk_prepare_enable(drvdata->atclk);
+
+	if (drvdata && !IS_ERR(drvdata->pclk))
+		clk_prepare_enable(drvdata->pclk);
 
 	return 0;
 }
@@ -1572,6 +1599,177 @@ static struct amba_driver tpdm_driver = {
 	.remove		= tpdm_remove,
 };
 
+static int tpdm_qdcp_enable_dsb(struct tpdm_drvdata *drvdata)
+{
+	int ret, i;
+
+	if (!tpdm_has_dsb_dataset(drvdata))
+		return 0;
+
+	for (i = 0; i < TPDM_DSB_MAX_EDCR; i++) {
+		ret = coresight_qmi_tpdm_set_reg(drvdata->trace_source_id, i,
+				CORESIGHT_QDCP_DSB_EDCR_V01, drvdata->dsb->edge_ctrl[i]);
+		if (ret)
+			return ret;
+	}
+
+	for (i = 0; i < TPDM_DSB_MAX_EDCMR; i++) {
+		ret = coresight_qmi_tpdm_set_reg(drvdata->trace_source_id, i,
+				CORESIGHT_QDCP_DSB_EDCMR_V01, drvdata->dsb->edge_ctrl_mask[i]);
+		if (ret)
+			return ret;
+	}
+
+	for (i = 0; i < TPDM_DSB_MAX_PATT; i++) {
+		ret = coresight_qmi_tpdm_set_reg(drvdata->trace_source_id, i,
+				CORESIGHT_QDCP_DSB_TS_PATT_VAL_V01, drvdata->dsb->patt_val[i]);
+		if (ret)
+			return ret;
+
+		ret = coresight_qmi_tpdm_set_reg(drvdata->trace_source_id, i,
+				CORESIGHT_QDCP_DSB_TS_PATT_MASK_V01, drvdata->dsb->patt_mask[i]);
+		if (ret)
+			return ret;
+
+		ret = coresight_qmi_tpdm_set_reg(drvdata->trace_source_id, i,
+				CORESIGHT_QDCP_DSB_TRIG_PATT_VAL_V01, drvdata->dsb->trig_patt[i]);
+		if (ret)
+			return ret;
+
+		ret = coresight_qmi_tpdm_set_reg(drvdata->trace_source_id, i,
+				CORESIGHT_QDCP_DSB_TRIG_PATT_MASK_V01,
+				drvdata->dsb->trig_patt_mask[i]);
+		if (ret)
+			return ret;
+	}
+
+	for (i = 0; i < drvdata->dsb_msr_num; i++) {
+		ret = coresight_qmi_tpdm_set_reg(drvdata->trace_source_id, i,
+				CORESIGHT_QDCP_DSB_MSR_V01, drvdata->dsb->msr[i]);
+		if (ret)
+			return ret;
+	}
+
+	ret = coresight_qmi_tpdm_set_dsb_param(drvdata->trace_source_id,
+					CORESIGHT_QDCP_TP_DSB_MODE_V01, drvdata->dsb->mode);
+	if (ret)
+		return ret;
+
+	ret = coresight_qmi_tpdm_set_dsb_param(drvdata->trace_source_id,
+			CORESIGHT_QDCP_TP_DSB_TS_PATT_MATCH_V01, drvdata->dsb->patt_ts ? 1 : 0);
+	if (ret)
+		return ret;
+
+	ret = coresight_qmi_tpdm_set_dsb_param(drvdata->trace_source_id,
+			CORESIGHT_QDCP_TP_DSB_TS_EXT_TRIGGER_V01, drvdata->dsb->trig_ts ? 1 : 0);
+	if (ret)
+		return ret;
+
+	ret = coresight_qmi_tpdm_enable_dataset(drvdata->trace_source_id, TPDM_PIDR0_DS_DSB);
+	if (ret)
+		return ret;
+
+	return 0;
+}
+
+static void tpdm_qdcp_disable_dsb(struct tpdm_drvdata *drvdata)
+{
+	if (!tpdm_has_dsb_dataset(drvdata))
+		return;
+
+	coresight_qmi_tpdm_disable_dataset(drvdata->trace_source_id, TPDM_PIDR0_DS_DSB);
+}
+
+static int tpdm_qdcp_enable_cmb(struct tpdm_drvdata *drvdata)
+{
+	int ret, i;
+
+	if (!(tpdm_has_cmb_dataset(drvdata) ||
+		tpdm_has_mcmb_dataset(drvdata)))
+		return 0;
+
+	/* Configure pattern registers */
+
+	for (i = 0; i < TPDM_CMB_MAX_PATT; i++) {
+		ret = coresight_qmi_tpdm_set_reg(drvdata->trace_source_id, i,
+				CORESIGHT_QDCP_CMB_TS_PATT_VAL_V01, drvdata->cmb->patt_val[i]);
+		if (ret)
+			return ret;
+
+		ret = coresight_qmi_tpdm_set_reg(drvdata->trace_source_id, i,
+				CORESIGHT_QDCP_CMB_TS_PATT_MASK_V01, drvdata->cmb->patt_mask[i]);
+		if (ret)
+			return ret;
+
+		ret = coresight_qmi_tpdm_set_reg(drvdata->trace_source_id, i,
+				CORESIGHT_QDCP_CMB_TRIG_PATT_VAL_V01, drvdata->cmb->trig_patt[i]);
+		if (ret)
+			return ret;
+
+		ret = coresight_qmi_tpdm_set_reg(drvdata->trace_source_id, i,
+				CORESIGHT_QDCP_CMB_TRIG_PATT_MASK_V01,
+				drvdata->cmb->trig_patt_mask[i]);
+		if (ret)
+			return ret;
+	}
+
+	for (i = 0; i < drvdata->cmb_msr_num; i++) {
+		ret = coresight_qmi_tpdm_set_reg(drvdata->trace_source_id, i,
+				CORESIGHT_QDCP_CMB_MSR_V01, drvdata->cmb->msr[i]);
+		if (ret)
+			return ret;
+	}
+
+	ret = coresight_qmi_tpdm_set_cmb_param(drvdata->trace_source_id,
+			CORESIGHT_QDCP_TP_CMB_MODE_V01, drvdata->cmb->trace_mode);
+	if (ret)
+		return ret;
+
+	ret = coresight_qmi_tpdm_set_cmb_param(drvdata->trace_source_id,
+			CORESIGHT_QDCP_TP_CMB_TS_PATT_MATCH_V01, drvdata->cmb->patt_ts ? 1 : 0);
+	if (ret)
+		return ret;
+
+	ret = coresight_qmi_tpdm_set_cmb_param(drvdata->trace_source_id,
+			CORESIGHT_QDCP_TP_CMB_TS_EXT_TRIGGER_V01, drvdata->cmb->trig_ts ? 1 : 0);
+	if (ret)
+		return ret;
+
+	ret = coresight_qmi_tpdm_set_cmb_param(drvdata->trace_source_id,
+			CORESIGHT_QDCP_TP_CMB_TS_ALL_V01, drvdata->cmb->ts_all ? 1 : 0);
+	if (ret)
+		return ret;
+
+	if (tpdm_has_mcmb_dataset(drvdata)) {
+		ret = coresight_qmi_tpdm_set_cmb_param(drvdata->trace_source_id,
+			CORESIGHT_QDCP_TP_MCMB_CA_XTRIG_LNSEL_V01,
+			drvdata->cmb->mcmb->mcmb_trig_lane);
+		if (ret)
+			return ret;
+
+		ret = coresight_qmi_tpdm_set_cmb_param(drvdata->trace_source_id,
+			CORESIGHT_QDCP_TP_MCMB_LANES_SELECT_V01,
+			drvdata->cmb->mcmb->mcmb_lane_select);
+		if (ret)
+			return ret;
+	}
+
+	ret = coresight_qmi_tpdm_enable_dataset(drvdata->trace_source_id, TPDM_PIDR0_DS_CMB);
+	if (ret)
+		return ret;
+
+	return 0;
+}
+
+static void tpdm_qdcp_disable_cmb(struct tpdm_drvdata *drvdata)
+{
+	if (!(tpdm_has_cmb_dataset(drvdata) ||
+		tpdm_has_mcmb_dataset(drvdata)))
+		return;
+
+	coresight_qmi_tpdm_disable_dataset(drvdata->trace_source_id, TPDM_PIDR0_DS_CMB);
+}
+
 static int static_tpdm_enable(struct coresight_device *csdev,
 			       struct perf_event *event, enum cs_mode mode)
 {
@@ -1590,11 +1788,53 @@ static int static_tpdm_enable(struct coresight_device *csdev,
 		return ret;
 
 	drvdata->traceid = ret;
-	coresight_csr_set_etr_atid(csdev, drvdata->traceid, true, NULL);
 
-	dev_info(drvdata->dev, "TPDM tracing enabled\n");
+	if (drvdata->trace_source_id) {
+		pm_runtime_get_sync(drvdata->dev);
+		mutex_lock(&drvdata->mutex);
+		ret = coresight_qmi_qdcp_set_atid(CORESIGHT_QDCP_TRACE_SOURCE_TP_V01,
+			drvdata->trace_source_id, &drvdata->traceid, 1);
+		if (ret) {
+			mutex_unlock(&drvdata->mutex);
+			goto out;
+		}
+
+		if (drvdata->qdcp_static) {
+			ret = coresight_qmi_trace_path_set(CORESIGHT_QDCP_TRACE_SOURCE_TP_V01,
+					drvdata->trace_source_id, CORESIGHT_QDCP_STATE_ENABLED_V01);
+			if (ret) {
+				mutex_unlock(&drvdata->mutex);
+				goto out;
+			}
+		} else {
+			ret = tpdm_qdcp_enable_dsb(drvdata);
+			if (ret) {
+				mutex_unlock(&drvdata->mutex);
+				goto out;
+			}
+
+			ret = tpdm_qdcp_enable_cmb(drvdata);
+			if (ret) {
+				mutex_unlock(&drvdata->mutex);
+				goto out;
+			}
+
+			ret = coresight_qmi_tpdm_enable(drvdata->trace_source_id);
+			if (ret) {
+				mutex_unlock(&drvdata->mutex);
+				goto out;
+			}
+		}
+		mutex_unlock(&drvdata->mutex);
+	} else
+		coresight_csr_set_etr_atid(csdev, drvdata->traceid, true, NULL);
+
+	dev_info(drvdata->dev, "Static TPDM tracing enabled\n");
 
 	return 0;
+out:
+	pm_runtime_put_sync(drvdata->dev);
+	return ret;
 }
 
 static void static_tpdm_disable(struct coresight_device *csdev,
@@ -1609,11 +1849,26 @@ static void static_tpdm_disable(struct coresight_device *csdev,
 		return;
 	}
 
+	mutex_lock(&drvdata->mutex);
+	if (drvdata->trace_source_id) {
+		if (drvdata->qdcp_static)
+			coresight_qmi_trace_path_set(CORESIGHT_QDCP_TRACE_SOURCE_TP_V01,
+				drvdata->trace_source_id, CORESIGHT_QDCP_STATE_DISABLED_V01);
+		else {
+			tpdm_qdcp_disable_dsb(drvdata);
+			tpdm_qdcp_disable_cmb(drvdata);
+			coresight_qmi_tpdm_disable(drvdata->trace_source_id);
+		}
+		pm_runtime_put_sync(drvdata->dev);
+	}
+	mutex_unlock(&drvdata->mutex);
+
 	coresight_set_mode(csdev, CS_MODE_DISABLED);
-	coresight_csr_set_etr_atid(csdev, drvdata->traceid, false, NULL);
+	if (!drvdata->trace_source_id)
+		coresight_csr_set_etr_atid(csdev, drvdata->traceid, false, NULL);
 	drvdata->traceid = 0;
 
-	dev_info(drvdata->dev, "TPDM tracing disabled\n");
+	dev_info(drvdata->dev, "Static TPDM tracing disabled\n");
 }
 
 static const struct coresight_ops_source static_tpdm_source_ops = {
@@ -1645,16 +1900,11 @@ static int static_tpdm_probe(struct platform_device *pdev)
 	struct coresight_platform_data *pdata;
 	struct tpdm_drvdata *drvdata;
 	struct coresight_desc desc = { 0 };
+	int ret = 0;
 
 	desc.name = coresight_alloc_device_name(&tpdm_devs, dev);
 	if (!desc.name)
 		return -ENOMEM;
-
-	desc.type = CORESIGHT_DEV_TYPE_SOURCE;
-	desc.subtype.source_subtype =
-				CORESIGHT_DEV_SUBTYPE_SOURCE_TPDM;
-	desc.ops = &static_tpdm_cs_ops;
-	desc.groups = static_tpdm_attr_grps;
 
 	pdata = coresight_get_platform_data(dev);
 	if (IS_ERR(pdata))
@@ -1668,17 +1918,67 @@ static int static_tpdm_probe(struct platform_device *pdev)
 	drvdata->dev = &pdev->dev;
 	platform_set_drvdata(pdev, drvdata);
 
+	pm_runtime_get_noresume(dev);
+	pm_runtime_set_active(dev);
+	pm_runtime_enable(dev);
+	drvdata->pclk = coresight_get_enable_apb_pclk(dev);
+	if (IS_ERR(drvdata->pclk)) {
+		ret = -ENODEV;
+		goto out;
+	}
+
+	if (fwnode_device_is_compatible(dev->fwnode, "qcom,coresight-tpdm-qdcp")) {
+		if (!is_qdcp_service_connected()) {
+			ret = -EPROBE_DEFER;
+			goto out;
+		}
+
+		ret = fwnode_property_read_u64(dev->fwnode, "qcom,trace-source-id",
+					&drvdata->trace_source_id);
+		if (ret)
+			goto out;
+
+		drvdata->qdcp_static = of_property_read_bool(dev->of_node, "qcom,qdcp-static-tpdm");
+		if (!drvdata->qdcp_static) {
+			ret = tpdm_datasets_setup(drvdata);
+			if (ret)
+				goto out;
+
+			if (drvdata && tpdm_has_dsb_dataset(drvdata))
+				of_property_read_u32(drvdata->dev->of_node,
+					"qcom,dsb-msrs-num", &drvdata->dsb_msr_num);
+
+			if (drvdata && tpdm_has_cmb_dataset(drvdata))
+				of_property_read_u32(drvdata->dev->of_node,
+					"qcom,cmb-msrs-num", &drvdata->cmb_msr_num);
+		}
+
+	}
+	mutex_init(&drvdata->mutex);
 	desc.pdata = pdev->dev.platform_data;
 	desc.dev = &pdev->dev;
+	desc.type = CORESIGHT_DEV_TYPE_SOURCE;
+	desc.subtype.source_subtype =
+				CORESIGHT_DEV_SUBTYPE_SOURCE_TPDM;
+	desc.ops = &static_tpdm_cs_ops;
+	if (drvdata->trace_source_id && !drvdata->qdcp_static)
+		desc.groups = tpdm_attr_grps;
+	else
+		desc.groups = static_tpdm_attr_grps;
 	drvdata->csdev = coresight_register(&desc);
-	if (IS_ERR(drvdata->csdev))
-		return PTR_ERR(drvdata->csdev);
-
-	pm_runtime_enable(dev);
+	if (IS_ERR(drvdata->csdev)) {
+		ret = PTR_ERR(drvdata->csdev);
+		goto out;
+	}
 
 	dev_info(dev, "static tpdm initialized\n");
 
-	return 0;
+out:
+	pm_runtime_put_sync(dev);
+	if (ret)
+		pm_runtime_disable(dev);
+
+	return ret;
 }
 
 static void static_tpdm_remove(struct platform_device *pdev)
@@ -1693,6 +1993,7 @@ static void static_tpdm_remove(struct platform_device *pdev)
 
 static const struct of_device_id static_tpdm_match[] = {
 	{.compatible = "qcom,coresight-static-tpdm"},
+	{.compatible = "qcom,coresight-tpdm-qdcp"},
 	{}
 };
 
@@ -1706,6 +2007,7 @@ static struct platform_driver static_tpdm_driver = {
 		/* THIS_MODULE is taken care of by platform_driver_register() */
 		.of_match_table = static_tpdm_match,
 		.suppress_bind_attrs = true,
+		.pm			= &tpdm_dev_pm_ops,
 	},
 };
 

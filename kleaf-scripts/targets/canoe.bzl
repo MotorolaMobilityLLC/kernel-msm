@@ -1,10 +1,11 @@
+load("//build:msm_kernel_extensions.bzl", "define_bootsys_image")
 load("//build/kernel/kleaf:kernel.bzl", "kernel_abi", "kernel_module_group")
 load(":configs/canoe_consolidate.bzl", "canoe_consolidate_config")
 load(":configs/canoe_perf.bzl", "canoe_perf_config")
 load(":configs/canoe_tuivm.bzl", "canoe_tuivm_config")
 load(":configs/canoe_tuivm_debug.bzl", "canoe_tuivm_debug_config")
 load(":kleaf-scripts/android_build.bzl", "define_typical_abl", "define_typical_android_build")
-load(":kleaf-scripts/image_opts.bzl", "boot_image_opts")
+load(":kleaf-scripts/image_opts.bzl", "boot_image_opts", "vm_image_opts")
 load(":kleaf-scripts/vm_build.bzl", "define_typical_vm_build")
 load(":target_variants.bzl", "la_variants")
 
@@ -88,6 +89,12 @@ def define_canoe_tuivm():
         },
     )
 
+    # vm_images generation and extraction is done in define_vm_build(); no extra alias needed
+    # Additionally generate and install tuivm-only vm-bootsys.img
+    _vm_opts = vm_image_opts()
+    for _v in ["debug-defconfig", "defconfig"]:
+        define_bootsys_image("canoe-tuivm", _v, _vm_opts.vm_size_ext4, "tuivm")
+
 def define_canoe_oemvm():
     define_typical_vm_build(
         name = "canoe-oemvm",
@@ -96,3 +103,8 @@ def define_canoe_oemvm():
         dtb_target = "canoe-oemvm",
         # Do not set config_path because it conflicts with canoe-tuivm
     )
+
+    # Additionally generate and install oemvm-only vm-bootsys.img
+    _vm_opts = vm_image_opts()
+    for _v in ["debug-defconfig", "defconfig"]:
+        define_bootsys_image("canoe-oemvm", _v, _vm_opts.vm_size_ext4, "oemvm")

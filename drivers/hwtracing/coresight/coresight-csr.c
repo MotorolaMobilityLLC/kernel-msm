@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2012-2013, 2015-2017, 2019-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/kernel.h>
@@ -19,18 +19,19 @@
 
 #include "coresight-priv.h"
 #include "coresight-common.h"
+#include "coresight-qmi.h"
 
-#define csr_writel(drvdata, val, off)	__raw_writel((val), drvdata->base + off)
-#define csr_readl(drvdata, off)		__raw_readl(drvdata->base + off)
+#define csr_writel(drvdata, val, off)	csr_reg_write(drvdata, off, val)
+#define csr_readl(drvdata, off)		csr_reg_read(drvdata, off)
 
 #define CSR_LOCK(drvdata)						\
 do {									\
 	mb(); /* ensure configuration take effect before we lock it */	\
-	csr_writel(drvdata, 0x0, CORESIGHT_LAR);			\
+	__raw_writel(0x0, drvdata->base + CORESIGHT_LAR);	\
 } while (0)
 #define CSR_UNLOCK(drvdata)						\
 do {									\
-	csr_writel(drvdata, CORESIGHT_UNLOCK, CORESIGHT_LAR);		\
+	__raw_writel(CORESIGHT_UNLOCK, drvdata->base + CORESIGHT_LAR);	\
 	mb(); /* ensure unlock take effect before we configure */	\
 } while (0)
 
@@ -133,6 +134,7 @@ struct csr_drvdata {
 	struct coresight_csr		csr;
 	struct clk		*clk;
 	spinlock_t		spin_lock;
+	struct mutex	mutex;
 	bool			usb_bam_support;
 	bool			perflsheot_set_support;
 	bool			hwctrl_set_support;
@@ -141,6 +143,7 @@ struct csr_drvdata {
 	bool			enable_flush;
 	bool			msr_support;
 	uint32_t		atid_offset;
+	u64				csr_id;
 };
 
 DEFINE_CORESIGHT_DEVLIST(csr_devs, "csr");
@@ -150,24 +153,42 @@ static DEFINE_SPINLOCK(csr_spinlock);
 
 #define to_csr_drvdata(c) container_of(c, struct csr_drvdata, csr)
 
+static void csr_reg_write(struct csr_drvdata *drvdata, u32 offset, u32 value)
+{
+	if (drvdata->csr_id)
+		coresight_qmi_csr_set_reg(drvdata->csr_id, offset, value);
+	else {
+		CSR_UNLOCK(drvdata);
+		__raw_writel((value), drvdata->base + offset);
+		CSR_LOCK(drvdata);
+	}
+}
+
+static u32 csr_reg_read(struct csr_drvdata *drvdata, u32 offset)
+{
+	u32 value;
+
+	if (drvdata->csr_id)
+		coresight_qmi_csr_get_reg(drvdata->csr_id, offset, &value);
+	else
+		value = __raw_readl(drvdata->base + offset);
+
+	return value;
+}
+
 static void msm_qdss_csr_config_flush_period(struct csr_drvdata *drvdata)
 {
 	uint32_t usbflshctrl;
 
-	CSR_UNLOCK(drvdata);
-
 	usbflshctrl = csr_readl(drvdata, CSR_USBFLSHCTRL);
 	usbflshctrl = (usbflshctrl & ~0x3FFFC) | (drvdata->flushperiod << 2);
 	csr_writel(drvdata, usbflshctrl, CSR_USBFLSHCTRL);
-
-	CSR_LOCK(drvdata);
 }
 
 void msm_qdss_csr_enable_bam_to_usb(struct coresight_csr *csr)
 {
 	struct csr_drvdata *drvdata;
 	uint32_t usbbamctrl;
-	unsigned long flags;
 
 	if (csr == NULL)
 		return;
@@ -176,8 +197,7 @@ void msm_qdss_csr_enable_bam_to_usb(struct coresight_csr *csr)
 	if (IS_ERR_OR_NULL(drvdata) || !drvdata->usb_bam_support)
 		return;
 
-	spin_lock_irqsave(&drvdata->spin_lock, flags);
-	CSR_UNLOCK(drvdata);
+	mutex_lock(&drvdata->mutex);
 
 	usbbamctrl = csr_readl(drvdata, CSR_USBBAMCTRL);
 	usbbamctrl = (usbbamctrl & ~0x3) | drvdata->blksize;
@@ -186,8 +206,7 @@ void msm_qdss_csr_enable_bam_to_usb(struct coresight_csr *csr)
 	usbbamctrl |= 0x4;
 	csr_writel(drvdata, usbbamctrl, CSR_USBBAMCTRL);
 
-	CSR_LOCK(drvdata);
-	spin_unlock_irqrestore(&drvdata->spin_lock, flags);
+	mutex_unlock(&drvdata->mutex);
 }
 EXPORT_SYMBOL(msm_qdss_csr_enable_bam_to_usb);
 
@@ -195,7 +214,6 @@ void msm_qdss_csr_enable_flush(struct coresight_csr *csr)
 {
 	struct csr_drvdata *drvdata;
 	uint32_t usbflshctrl;
-	unsigned long flags;
 
 	if (csr == NULL)
 		return;
@@ -204,11 +222,9 @@ void msm_qdss_csr_enable_flush(struct coresight_csr *csr)
 	if (IS_ERR_OR_NULL(drvdata) || !drvdata->usb_bam_support)
 		return;
 
-	spin_lock_irqsave(&drvdata->spin_lock, flags);
+	mutex_lock(&drvdata->mutex);
 
 	msm_qdss_csr_config_flush_period(drvdata);
-
-	CSR_UNLOCK(drvdata);
 
 	usbflshctrl = csr_readl(drvdata, CSR_USBFLSHCTRL);
 	usbflshctrl |= 0x2;
@@ -216,18 +232,15 @@ void msm_qdss_csr_enable_flush(struct coresight_csr *csr)
 		usbflshctrl |= PERFLSHEOT_BIT;
 	csr_writel(drvdata, usbflshctrl, CSR_USBFLSHCTRL);
 
-	CSR_LOCK(drvdata);
 	drvdata->enable_flush = true;
-	spin_unlock_irqrestore(&drvdata->spin_lock, flags);
+	mutex_unlock(&drvdata->mutex);
 }
 EXPORT_SYMBOL(msm_qdss_csr_enable_flush);
-
 
 void msm_qdss_csr_disable_bam_to_usb(struct coresight_csr *csr)
 {
 	struct csr_drvdata *drvdata;
 	uint32_t usbbamctrl;
-	unsigned long flags;
 
 	if (csr == NULL)
 		return;
@@ -236,15 +249,13 @@ void msm_qdss_csr_disable_bam_to_usb(struct coresight_csr *csr)
 	if (IS_ERR_OR_NULL(drvdata) || !drvdata->usb_bam_support)
 		return;
 
-	spin_lock_irqsave(&drvdata->spin_lock, flags);
-	CSR_UNLOCK(drvdata);
+	mutex_lock(&drvdata->mutex);
 
 	usbbamctrl = csr_readl(drvdata, CSR_USBBAMCTRL);
 	usbbamctrl &= (~0x4);
 	csr_writel(drvdata, usbbamctrl, CSR_USBBAMCTRL);
 
-	CSR_LOCK(drvdata);
-	spin_unlock_irqrestore(&drvdata->spin_lock, flags);
+	mutex_unlock(&drvdata->mutex);
 }
 EXPORT_SYMBOL(msm_qdss_csr_disable_bam_to_usb);
 
@@ -252,7 +263,6 @@ void msm_qdss_csr_disable_flush(struct coresight_csr *csr)
 {
 	struct csr_drvdata *drvdata;
 	uint32_t usbflshctrl;
-	unsigned long flags;
 
 	if (csr == NULL)
 		return;
@@ -261,8 +271,7 @@ void msm_qdss_csr_disable_flush(struct coresight_csr *csr)
 	if (IS_ERR_OR_NULL(drvdata) || !drvdata->usb_bam_support)
 		return;
 
-	spin_lock_irqsave(&drvdata->spin_lock, flags);
-	CSR_UNLOCK(drvdata);
+	mutex_lock(&drvdata->mutex);
 
 	usbflshctrl = csr_readl(drvdata, CSR_USBFLSHCTRL);
 	usbflshctrl &= ~0x2;
@@ -270,16 +279,14 @@ void msm_qdss_csr_disable_flush(struct coresight_csr *csr)
 		usbflshctrl &= ~PERFLSHEOT_BIT;
 	csr_writel(drvdata, usbflshctrl, CSR_USBFLSHCTRL);
 
-	CSR_LOCK(drvdata);
 	drvdata->enable_flush = false;
-	spin_unlock_irqrestore(&drvdata->spin_lock, flags);
+	mutex_unlock(&drvdata->mutex);
 }
 EXPORT_SYMBOL(msm_qdss_csr_disable_flush);
 
 void msm_qdss_csr_enable_eth(struct coresight_csr *csr)
 {
 	struct csr_drvdata *drvdata;
-	unsigned long flags;
 
 	if (csr == NULL)
 		return;
@@ -288,19 +295,16 @@ void msm_qdss_csr_enable_eth(struct coresight_csr *csr)
 	if (IS_ERR_OR_NULL(drvdata))
 		return;
 
-	spin_lock_irqsave(&drvdata->spin_lock, flags);
-	CSR_UNLOCK(drvdata);
+	mutex_lock(&drvdata->mutex);
 	csr_writel(drvdata, CSR_ARADDR_EXT_VAL, CSR_ARADDR_EXT);
 	csr_writel(drvdata, CSR_AWADDR_EXT_VAL, CSR_AWADDR_EXT);
-	CSR_LOCK(drvdata);
-	spin_unlock_irqrestore(&drvdata->spin_lock, flags);
+	mutex_unlock(&drvdata->mutex);
 }
 EXPORT_SYMBOL(msm_qdss_csr_enable_eth);
 
 void msm_qdss_csr_disable_eth(struct coresight_csr *csr)
 {
 	struct csr_drvdata *drvdata;
-	unsigned long flags;
 
 	if (csr == NULL)
 		return;
@@ -309,12 +313,10 @@ void msm_qdss_csr_disable_eth(struct coresight_csr *csr)
 	if (IS_ERR_OR_NULL(drvdata))
 		return;
 
-	spin_lock_irqsave(&drvdata->spin_lock, flags);
-	CSR_UNLOCK(drvdata);
+	mutex_lock(&drvdata->mutex);
 	csr_writel(drvdata, 0, CSR_ARADDR_EXT);
 	csr_writel(drvdata, 0, CSR_AWADDR_EXT);
-	CSR_LOCK(drvdata);
-	spin_unlock_irqrestore(&drvdata->spin_lock, flags);
+	mutex_unlock(&drvdata->mutex);
 }
 EXPORT_SYMBOL(msm_qdss_csr_disable_eth);
 
@@ -323,7 +325,6 @@ int coresight_csr_hwctrl_set(struct coresight_csr *csr, uint64_t addr,
 {
 	struct csr_drvdata *drvdata;
 	int ret = 0;
-	unsigned long flags;
 
 	if (csr == NULL)
 		return -EINVAL;
@@ -332,8 +333,7 @@ int coresight_csr_hwctrl_set(struct coresight_csr *csr, uint64_t addr,
 	if (IS_ERR_OR_NULL(drvdata) || !drvdata->hwctrl_set_support)
 		return -EINVAL;
 
-	spin_lock_irqsave(&drvdata->spin_lock, flags);
-	CSR_UNLOCK(drvdata);
+	mutex_lock(&drvdata->mutex);
 
 	if (addr == (drvdata->pbase + CSR_STMEXTHWCTRL0))
 		csr_writel(drvdata, val, CSR_STMEXTHWCTRL0);
@@ -346,8 +346,7 @@ int coresight_csr_hwctrl_set(struct coresight_csr *csr, uint64_t addr,
 	else
 		ret = -EINVAL;
 
-	CSR_LOCK(drvdata);
-	spin_unlock_irqrestore(&drvdata->spin_lock, flags);
+	mutex_unlock(&drvdata->mutex);
 	return ret;
 }
 EXPORT_SYMBOL(coresight_csr_hwctrl_set);
@@ -355,7 +354,6 @@ EXPORT_SYMBOL(coresight_csr_hwctrl_set);
 void coresight_csr_set_byte_cntr(struct coresight_csr *csr, int irqctrl_offset, uint32_t count)
 {
 	struct csr_drvdata *drvdata;
-	unsigned long flags;
 
 	if (csr == NULL)
 		return;
@@ -364,16 +362,14 @@ void coresight_csr_set_byte_cntr(struct coresight_csr *csr, int irqctrl_offset, 
 	if (IS_ERR_OR_NULL(drvdata) || !drvdata->set_byte_cntr_support)
 		return;
 
-	spin_lock_irqsave(&drvdata->spin_lock, flags);
-	CSR_UNLOCK(drvdata);
+	mutex_lock(&drvdata->mutex);
 
 	csr_writel(drvdata, count, irqctrl_offset);
 
 	/* make sure byte count value is written */
 	mb();
 
-	CSR_LOCK(drvdata);
-	spin_unlock_irqrestore(&drvdata->spin_lock, flags);
+	mutex_unlock(&drvdata->mutex);
 }
 EXPORT_SYMBOL(coresight_csr_set_byte_cntr);
 
@@ -404,17 +400,16 @@ static int __coresight_csr_set_etr_atid(struct coresight_csr *csr,
 	bit = CSR_ATID_REG_BIT(atid);
 	if (reg_offset - atid_offset > CSR_ATID_REG_SIZE
 		|| bit >= CSR_MAX_ATID) {
-		CSR_LOCK(drvdata);
 		spin_unlock_irqrestore(&drvdata->spin_lock, flags);
 		return -EINVAL;
 	}
 
-	val = csr_readl(drvdata, reg_offset);
+	val = __raw_readl(drvdata->base + reg_offset);
 	if (enable)
 		val = val | BIT(bit);
 	else
 		val = val & ~BIT(bit);
-	csr_writel(drvdata, val, reg_offset);
+	__raw_writel(val, drvdata->base + reg_offset);
 
 	CSR_LOCK(drvdata);
 	spin_unlock_irqrestore(&drvdata->spin_lock, flags);
@@ -434,6 +429,11 @@ static int of_coresight_get_csr_atid_offset(struct coresight_device *csdev,
 					"csr-atid-offset", atid_offset);
 }
 
+/*
+ * When QECP is available, for sysfs path, atid filter register will be set
+ * by QECP driver, this function will be only called in perf path as qdcp API
+ * is not involved in perf path.
+ */
 int coresight_csr_set_etr_atid(struct coresight_device *csdev, int atid, bool enable,
 		struct list_head *path)
 {
@@ -506,7 +506,6 @@ static ssize_t timestamp_show(struct device *dev,
 	uint64_t time_tick = 0;
 	uint32_t val, time_val0, time_val1;
 	int ret;
-	unsigned long flags;
 
 	struct csr_drvdata *drvdata = dev_get_drvdata(dev->parent);
 
@@ -519,8 +518,7 @@ static ssize_t timestamp_show(struct device *dev,
 	if (ret)
 		return ret;
 
-	spin_lock_irqsave(&drvdata->spin_lock, flags);
-	CSR_UNLOCK(drvdata);
+	mutex_lock(&drvdata->mutex);
 
 	val = csr_readl(drvdata, CSR_TIMESTAMPCTRL);
 
@@ -533,8 +531,7 @@ static ssize_t timestamp_show(struct device *dev,
 	time_val0 = csr_readl(drvdata, CSR_QDSSTIMEVAL0);
 	time_val1 = csr_readl(drvdata, CSR_QDSSTIMEVAL1);
 
-	CSR_LOCK(drvdata);
-	spin_unlock_irqrestore(&drvdata->spin_lock, flags);
+	mutex_unlock(&drvdata->mutex);
 
 	clk_disable_unprepare(drvdata->clk);
 
@@ -554,7 +551,6 @@ static ssize_t timestamp_ctrl_store(struct device *dev,
 {
 	uint32_t val;
 	int ret;
-	unsigned long flags;
 	struct csr_drvdata *drvdata = dev_get_drvdata(dev->parent);
 
 	if (IS_ERR_OR_NULL(drvdata) || !drvdata->timestamp_support) {
@@ -570,11 +566,9 @@ static ssize_t timestamp_ctrl_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	spin_lock_irqsave(&drvdata->spin_lock, flags);
-	CSR_UNLOCK(drvdata);
+	mutex_lock(&drvdata->mutex);
 	csr_writel(drvdata, val, CSR_TIMESTAMPCTRL);
-	CSR_LOCK(drvdata);
-	spin_unlock_irqrestore(&drvdata->spin_lock, flags);
+	mutex_unlock(&drvdata->mutex);
 	clk_disable_unprepare(drvdata->clk);
 	return size;
 }
@@ -605,7 +599,6 @@ static ssize_t msr_store(struct device *dev,
 {
 	uint32_t offset, val, rval;
 	int nval, ret;
-	unsigned long flags;
 	struct csr_drvdata *drvdata = dev_get_drvdata(dev->parent);
 
 	if (IS_ERR_OR_NULL(drvdata) || !drvdata->msr_support ||
@@ -625,15 +618,13 @@ static ssize_t msr_store(struct device *dev,
 		atomic_inc(drvdata->msr_refcnt);
 	}
 
-	spin_lock_irqsave(&drvdata->spin_lock, flags);
-	CSR_UNLOCK(drvdata);
+	mutex_lock(&drvdata->mutex);
 	rval = csr_readl(drvdata, drvdata->msr_start + offset * 4);
 	val |= rval;
 	csr_writel(drvdata, val, drvdata->msr_start + offset * 4);
 	rval = csr_readl(drvdata, drvdata->msr_start + offset * 4);
 	drvdata->msr[offset] = rval;
-	CSR_LOCK(drvdata);
-	spin_unlock_irqrestore(&drvdata->spin_lock, flags);
+	mutex_unlock(&drvdata->mutex);
 	return size;
 }
 
@@ -644,7 +635,7 @@ static ssize_t msr_reset_store(struct device *dev,
 				 const char *buf,
 				 size_t size)
 {
-	unsigned long flags, val;
+	unsigned long val;
 	int i;
 	struct csr_drvdata *drvdata = dev_get_drvdata(dev->parent);
 
@@ -659,14 +650,12 @@ static ssize_t msr_reset_store(struct device *dev,
 		return -EINVAL;
 
 	atomic_set(drvdata->msr_refcnt, 0);
-	spin_lock_irqsave(&drvdata->spin_lock, flags);
-	CSR_UNLOCK(drvdata);
+	mutex_lock(&drvdata->mutex);
 	for (i = 0; i < MSR_NUM; i++) {
 		csr_writel(drvdata, 0, drvdata->msr_start + i * 4);
 		drvdata->msr[i] = 0;
 	}
-	CSR_LOCK(drvdata);
-	spin_unlock_irqrestore(&drvdata->spin_lock, flags);
+	mutex_unlock(&drvdata->mutex);
 	clk_disable_unprepare(drvdata->clk);
 	return size;
 }
@@ -692,7 +681,6 @@ static ssize_t flushperiod_store(struct device *dev,
 				const char *buf,
 				size_t size)
 {
-	unsigned long flags;
 	unsigned long val;
 	struct csr_drvdata *drvdata = dev_get_drvdata(dev->parent);
 
@@ -701,10 +689,10 @@ static ssize_t flushperiod_store(struct device *dev,
 		return -EINVAL;
 	}
 
-	spin_lock_irqsave(&drvdata->spin_lock, flags);
+	mutex_lock(&drvdata->mutex);
 
 	if (kstrtoul(buf, 0, &val) || val > 0xffff) {
-		spin_unlock_irqrestore(&drvdata->spin_lock, flags);
+		mutex_unlock(&drvdata->mutex);
 		return -EINVAL;
 	}
 
@@ -717,7 +705,7 @@ static ssize_t flushperiod_store(struct device *dev,
 		msm_qdss_csr_config_flush_period(drvdata);
 
 out:
-	spin_unlock_irqrestore(&drvdata->spin_lock, flags);
+	mutex_unlock(&drvdata->mutex);
 	return size;
 }
 
@@ -741,7 +729,7 @@ static ssize_t hbeat_val0_store(struct device *dev,
 				 size_t size)
 {
 	struct csr_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	unsigned long val, flags;
+	unsigned long val;
 	u32 val_lo, val_hi;
 	int ret;
 
@@ -755,17 +743,15 @@ static ssize_t hbeat_val0_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	spin_lock_irqsave(&drvdata->spin_lock, flags);
+	mutex_lock(&drvdata->mutex);
 
 	drvdata->hbeat_val0 = val;
 	val_lo = val & 0xFFFFFFFF;
 	val_hi = val >> 32;
 
-	CSR_UNLOCK(drvdata);
 	csr_writel(drvdata, val_lo, CSR_TS_HBEAT_VAL0_LO);
 	csr_writel(drvdata, val_hi, CSR_TS_HBEAT_VAL0_HI);
-	CSR_LOCK(drvdata);
-	spin_unlock_irqrestore(&drvdata->spin_lock, flags);
+	mutex_unlock(&drvdata->mutex);
 	clk_disable_unprepare(drvdata->clk);
 	return size;
 }
@@ -789,7 +775,7 @@ static ssize_t hbeat_val1_store(struct device *dev,
 				 size_t size)
 {
 	struct csr_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	unsigned long val, flags;
+	unsigned long val;
 	u32 val_lo, val_hi;
 	int ret;
 
@@ -803,17 +789,15 @@ static ssize_t hbeat_val1_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	spin_lock_irqsave(&drvdata->spin_lock, flags);
+	mutex_lock(&drvdata->mutex);
 
 	drvdata->hbeat_val1 = val;
 	val_lo = val & 0xFFFFFFFF;
 	val_hi = val >> 32;
 
-	CSR_UNLOCK(drvdata);
 	csr_writel(drvdata, val_lo, CSR_TS_HBEAT_VAL1_LO);
 	csr_writel(drvdata, val_hi, CSR_TS_HBEAT_VAL1_HI);
-	CSR_LOCK(drvdata);
-	spin_unlock_irqrestore(&drvdata->spin_lock, flags);
+	mutex_unlock(&drvdata->mutex);
 	clk_disable_unprepare(drvdata->clk);
 	return size;
 }
@@ -837,7 +821,7 @@ static ssize_t hbeat_mask0_store(struct device *dev,
 				 size_t size)
 {
 	struct csr_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	unsigned long val, flags;
+	unsigned long val;
 	u32 val_lo, val_hi;
 	int ret;
 
@@ -851,17 +835,15 @@ static ssize_t hbeat_mask0_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	spin_lock_irqsave(&drvdata->spin_lock, flags);
+	mutex_lock(&drvdata->mutex);
 
 	drvdata->hbeat_mask0 = val;
 	val_lo = val & 0xFFFFFFFF;
 	val_hi = val >> 32;
 
-	CSR_UNLOCK(drvdata);
 	csr_writel(drvdata, val_lo, CSR_TS_HBEAT_MASK0_LO);
 	csr_writel(drvdata, val_hi, CSR_TS_HBEAT_MASK0_HI);
-	CSR_LOCK(drvdata);
-	spin_unlock_irqrestore(&drvdata->spin_lock, flags);
+	mutex_unlock(&drvdata->mutex);
 	clk_disable_unprepare(drvdata->clk);
 	return size;
 }
@@ -885,7 +867,7 @@ static ssize_t hbeat_mask1_store(struct device *dev,
 				 size_t size)
 {
 	struct csr_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	unsigned long val, flags;
+	unsigned long val;
 	u32 val_lo, val_hi;
 	int ret;
 
@@ -899,17 +881,15 @@ static ssize_t hbeat_mask1_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	spin_lock_irqsave(&drvdata->spin_lock, flags);
+	mutex_lock(&drvdata->mutex);
 
 	drvdata->hbeat_mask1 = val;
 	val_lo = val & 0xFFFFFFFF;
 	val_hi = val >> 32;
 
-	CSR_UNLOCK(drvdata);
 	csr_writel(drvdata, val_lo, CSR_TS_HBEAT_MASK1_LO);
 	csr_writel(drvdata, val_hi, CSR_TS_HBEAT_MASK1_HI);
-	CSR_LOCK(drvdata);
-	spin_unlock_irqrestore(&drvdata->spin_lock, flags);
+	mutex_unlock(&drvdata->mutex);
 	clk_disable_unprepare(drvdata->clk);
 	return size;
 }
@@ -934,7 +914,7 @@ static ssize_t rpmh_stress_trig0_store(struct device *dev,
 					  size_t size)
 {
 	struct csr_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	unsigned long val, flags;
+	unsigned long val;
 	int ret;
 
 	if (kstrtoul(buf, 16, &val))
@@ -944,15 +924,13 @@ static ssize_t rpmh_stress_trig0_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	spin_lock_irqsave(&drvdata->spin_lock, flags);
+	mutex_lock(&drvdata->mutex);
 
 	drvdata->rpmh_stress_trig0 = val;
 	val = val & 0x0000FFFF;
 
-	CSR_UNLOCK(drvdata);
 	csr_writel(drvdata, val, CSR_RPMH_STRESS_TRIG0);
-	CSR_LOCK(drvdata);
-	spin_unlock_irqrestore(&drvdata->spin_lock, flags);
+	mutex_unlock(&drvdata->mutex);
 	clk_disable_unprepare(drvdata->clk);
 	return size;
 }
@@ -977,7 +955,7 @@ static ssize_t rpmh_stress_trig1_store(struct device *dev,
 					  size_t size)
 {
 	struct csr_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	unsigned long val, flags;
+	unsigned long val;
 	int ret;
 
 	if (kstrtoul(buf, 16, &val))
@@ -987,15 +965,13 @@ static ssize_t rpmh_stress_trig1_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	spin_lock_irqsave(&drvdata->spin_lock, flags);
+	mutex_lock(&drvdata->mutex);
 
 	drvdata->rpmh_stress_trig1 = val;
 	val = val & 0x0000FFFF;
 
-	CSR_UNLOCK(drvdata);
 	csr_writel(drvdata, val, CSR_RPMH_STRESS_TRIG1);
-	CSR_LOCK(drvdata);
-	spin_unlock_irqrestore(&drvdata->spin_lock, flags);
+	mutex_unlock(&drvdata->mutex);
 	clk_disable_unprepare(drvdata->clk);
 	return size;
 }
@@ -1020,7 +996,6 @@ static ssize_t aoss_dsb_en_store(struct device *dev,
 {
 	struct csr_drvdata *drvdata = dev_get_drvdata(dev->parent);
 	bool val;
-	unsigned long flags;
 	int ret;
 
 	if (IS_ERR_OR_NULL(drvdata))
@@ -1036,16 +1011,14 @@ static ssize_t aoss_dsb_en_store(struct device *dev,
 	if (ret)
 		return ret;
 
-	spin_lock_irqsave(&drvdata->spin_lock, flags);
+	mutex_lock(&drvdata->mutex);
 	drvdata->aoss_dsb_en = val;
-	CSR_UNLOCK(drvdata);
 	csr_writel(drvdata, drvdata->aoss_dsb_en, SWAOCSR_CMB_DSB_EN);
 	csr_writel(drvdata, drvdata->aoss_dsb_en, SWAOCSR_DDRAUX_DSB_EN);
 	csr_writel(drvdata, drvdata->aoss_dsb_en, SWAOCSR_VRM_DSB_EN);
 	csr_writel(drvdata, drvdata->aoss_dsb_en, SWAOCSR_ARC_DSB_EN);
 	csr_writel(drvdata, drvdata->aoss_dsb_en, SWAOCSR_PDC_DSB_EN);
-	CSR_LOCK(drvdata);
-	spin_unlock_irqrestore(&drvdata->spin_lock, flags);
+	mutex_unlock(&drvdata->mutex);
 	clk_disable_unprepare(drvdata->clk);
 
 	return size;
@@ -1121,10 +1094,19 @@ static int csr_probe(struct platform_device *pdev)
 	if (!res)
 		return -ENODEV;
 	drvdata->pbase = res->start;
-
 	drvdata->base = devm_ioremap(dev, res->start, resource_size(res));
 	if (!drvdata->base)
 		return -ENOMEM;
+
+	if (fwnode_device_is_compatible(dev->fwnode, "qcom,coresight-csr-qdcp")) {
+		if (!is_qdcp_service_connected())
+			return -EPROBE_DEFER;
+
+		ret = fwnode_property_read_u64(dev->fwnode, "qcom,csr-id",
+						&drvdata->csr_id);
+		if (ret)
+			return ret;
+	}
 
 	ret = of_property_read_u32(pdev->dev.of_node, "qcom,blk-size",
 			&drvdata->blksize);
@@ -1205,6 +1187,8 @@ static int csr_probe(struct platform_device *pdev)
 	if (IS_ERR(drvdata->csdev))
 		return PTR_ERR(drvdata->csdev);
 
+	mutex_init(&drvdata->mutex);
+
 	/* Store the driver data pointer for use in exported functions */
 	spin_lock_init(&drvdata->spin_lock);
 	drvdata->csr.name = desc.name;
@@ -1230,6 +1214,7 @@ static void csr_remove(struct platform_device *pdev)
 
 static const struct of_device_id csr_match[] = {
 	{.compatible = "qcom,coresight-csr"},
+	{.compatible = "qcom,coresight-csr-qdcp"},
 	{}
 };
 

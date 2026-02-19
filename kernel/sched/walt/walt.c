@@ -318,6 +318,7 @@ void walt_rq_dump(int cpu)
 				wrq->load_subs[i].new_subs);
 	}
 	walt_task_dump(tsk);
+	put_task_struct(tsk);
 }
 
 void walt_dump(void)
@@ -3513,7 +3514,7 @@ static void walt_update_cluster_topology(void)
 	find_cache_siblings();
 
 	early_walt_config();
-	create_freq_to_cost();
+	create_util_to_cost();
 	walt_clusters_parsed = true;
 }
 
@@ -3921,7 +3922,6 @@ static int create_default_coloc_group(void)
 	return 0;
 }
 
-#ifdef UNMET_ACK_DEPENDENCY
 static void android_rvh_cpu_cgroup_free(void *unused, struct cgroup_subsys_state *css)
 {
 	struct cgroup *cur_cg = css->cgroup;
@@ -3937,7 +3937,6 @@ static void android_rvh_cpu_cgroup_free(void *unused, struct cgroup_subsys_state
 		apps_topapp_cgroup = NULL;
 	update_instruction_data(CPU_CGROUP_FREE);
 }
-#endif
 
 static __always_inline bool is_top_app_cgroup_descendant(struct cgroup *cgroup)
 {
@@ -4481,29 +4480,29 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 	 * not rolled over properly as mark_start > window_start.
 	 */
 	if (!is_migration) {
-		u64 temp_sched_ravg_window;
+		u64 effective_new_sched_ravg_window;
 		spin_lock_irqsave(&sched_ravg_window_lock, flags);
 		if (plenty_giant_tasks || walt_rotation_stop_hyst_start_ts)
-			temp_sched_ravg_window = mult_frac(2, NSEC_PER_SEC, HZ);
+			effective_new_sched_ravg_window = mult_frac(2, NSEC_PER_SEC, HZ);
 		else
-			temp_sched_ravg_window = new_sched_ravg_window;
+			effective_new_sched_ravg_window = new_sched_ravg_window;
 		wrq = &per_cpu(walt_rq, cpu_of(this_rq()));
-		if ((sched_ravg_window != new_sched_ravg_window) &&
-		    (wc < wrq->window_start + new_sched_ravg_window)) {
+		if ((sched_ravg_window != effective_new_sched_ravg_window) &&
+		    (wc < wrq->window_start + effective_new_sched_ravg_window)) {
 			sched_ravg_window_change_time = walt_sched_clock();
 			trace_sched_ravg_window_change(sched_ravg_window,
-					temp_sched_ravg_window,
+					effective_new_sched_ravg_window,
 					sched_ravg_window_change_time);
-			sched_ravg_window = temp_sched_ravg_window;
+			sched_ravg_window = effective_new_sched_ravg_window;
 			walt_tunables_fixup();
 		}
 		spin_unlock_irqrestore(&sched_ravg_window_lock, flags);
 	}
 
 	if (!is_migration)
-		last_migration_irqwork_ts = wc;
-	else
 		last_rollover_irqwork_ts = wc;
+	else
+		last_migration_irqwork_ts = wc;
 }
 
 /**
@@ -5529,6 +5528,7 @@ static unsigned long calculate_ipc(int cpu)
 static void android_rvh_tick_entry(void *unused, struct rq *rq)
 {
 	u64 wallclock;
+	int cpu = cpu_of(rq);
 
 	if (unlikely(walt_disabled))
 		return;
@@ -5542,6 +5542,13 @@ static void android_rvh_tick_entry(void *unused, struct rq *rq)
 
 	if (is_ed_task_present(rq, wallclock, NULL))
 		waltgov_run_callback(rq, WALT_CPUFREQ_EARLY_DET_BIT);
+
+	if (available_idle_cpu(cpu) && is_reserved(cpu) && !rq->active_balance)
+		clear_reserved(cpu);
+
+	if (walt_fair_task(rq->curr))
+		walt_cfs_tick(rq);
+
 	update_instruction_data(TICK_ENTRY);
 }
 
@@ -6002,7 +6009,6 @@ static void android_vh_freq_qos_remove_request(void *unused, struct freq_qos_req
 	update_instruction_data(FREQ_QOS_REMOVE_REQUEST);
 }
 
-#ifdef UNMET_ACK_DEPENDENCY
 static void android_vh_scx_ops_enable_state(void *unused, int state)
 {
 	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(this_rq()));
@@ -6014,7 +6020,6 @@ static void android_vh_scx_ops_enable_state(void *unused, int state)
 		walt_quiet_state = false;
 	}
 }
-#endif
 
 static void register_walt_hooks(void)
 {
@@ -6034,9 +6039,7 @@ static void register_walt_hooks(void)
 	register_trace_android_vh_scheduler_tick(android_vh_scheduler_tick, NULL);
 	register_trace_android_rvh_schedule(android_rvh_schedule, NULL);
 	register_trace_android_rvh_cpu_cgroup_attach(android_rvh_cpu_cgroup_attach, NULL);
-#ifdef UNMET_ACK_DEPENDENCY
 	register_trace_android_vh_cpu_cgroup_css_free(android_rvh_cpu_cgroup_free, NULL);
-#endif
 	register_trace_android_rvh_cpu_cgroup_online(android_rvh_cpu_cgroup_online, NULL);
 	register_trace_android_rvh_sched_fork_init(android_rvh_sched_fork_init, NULL);
 	register_trace_android_rvh_ttwu_cond(android_rvh_ttwu_cond, NULL);
@@ -6049,9 +6052,7 @@ static void register_walt_hooks(void)
 	register_trace_android_vh_freq_qos_add_request(android_vh_freq_qos_add_request, NULL);
 	register_trace_android_vh_freq_qos_update_request(android_vh_freq_qos_update_request, NULL);
 	register_trace_android_vh_freq_qos_remove_request(android_vh_freq_qos_remove_request, NULL);
-#ifdef UNMET_ACK_DEPENDENCY
 	register_trace_android_vh_scx_ops_enable_state(android_vh_scx_ops_enable_state, NULL);
-#endif
 }
 
 atomic64_t walt_irq_work_lastq_ws;

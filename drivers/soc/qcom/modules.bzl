@@ -368,6 +368,7 @@ def register_modules(registry):
         deps = [
             # do not sort
             "drivers/firmware/qcom/qcom-scm",
+            "drivers/soc/qcom/cpu_phys_log_map",
         ],
     )
 
@@ -396,19 +397,6 @@ def register_modules(registry):
         srcs = [
             # do not sort
             "drivers/soc/qcom/hung_task_enh.c",
-        ],
-    )
-
-    registry.register(
-        name = "drivers/soc/qcom/hwkm",
-        out = "hwkm.ko",
-        config = "CONFIG_QTI_HW_KEY_MANAGER_V1",
-        srcs = [
-            # do not sort
-            "drivers/soc/qcom/hwkm.c",
-            "drivers/soc/qcom/hwkm_v1.h",
-            "drivers/soc/qcom/hwkm_serialize.h",
-            "drivers/soc/qcom/hwkmregs.h",
         ],
     )
 
@@ -860,6 +848,7 @@ def register_modules(registry):
         deps = [
             # do not sort
             "drivers/soc/qcom/qcom_cpucp.c",
+            "drivers/soc/qcom/dcvs/qcom_scmi_client",
             "kernel/sched/walt/sched-walt",
             "drivers/soc/qcom/cpu_phys_log_map",
         ],
@@ -936,7 +925,6 @@ def register_modules(registry):
         srcs = [
             # do not sort
             "drivers/soc/qcom/ice.c",
-            "drivers/soc/qcom/hwkm_v1.h",
         ],
         deps = [
             # do not sort
@@ -945,7 +933,6 @@ def register_modules(registry):
             "drivers/virt/gunyah/gh_msgq",
             "drivers/virt/gunyah/gh_dbl",
             "arch/arm64/gunyah/gh_arm_drv",
-            "drivers/soc/qcom/hwkm",
         ],
     )
 
@@ -1200,6 +1187,9 @@ def register_modules(registry):
             "drivers/soc/qcom/qmi_encdec.c",
             "drivers/soc/qcom/qmi_interface.c",
         ],
+        deps = [
+            "kernel/trace/qcom_ipc_logging",
+        ],
     )
 
     registry.register(
@@ -1351,6 +1341,20 @@ def register_modules(registry):
         srcs = [
             # do not sort
             "drivers/soc/qcom/smem.c",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/soc/qcom/qcom_dbl",
+        out = "qcom_dbl.ko",
+        config = "CONFIG_QCOM_DBL",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/qcom_dbl.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/remoteproc/rproc_qcom_common",
         ],
     )
 

@@ -656,14 +656,7 @@ static int ufs_qcom_ice_init(struct ufs_qcom_host *host)
 	int err;
 	int i;
 
-	/* TODO:
-	 * Crypto team will add proper support for ICE later.
-	 * Emulation platform does not have support for ICE.
-	 */
-	if (host->hw_ver.major == 0x7)
-		return 0;
-
-	ice = of_qcom_ice_get(dev);
+	ice = devm_of_qcom_ice_get(dev);
 	if (ice == ERR_PTR(-EOPNOTSUPP)) {
 		dev_warn(dev, "Disabling inline encryption support\n");
 		ice = NULL;
@@ -685,7 +678,7 @@ static int ufs_qcom_ice_init(struct ufs_qcom_host *host)
 
 	profile->ll_ops = ufs_qcom_crypto_ops;
 	profile->max_dun_bytes_supported = 8;
-	profile->key_types_supported = BLK_CRYPTO_KEY_TYPE_RAW;
+	profile->key_types_supported = qcom_ice_get_supported_key_type(ice);
 	profile->dev = dev;
 
 	/*
@@ -743,17 +736,8 @@ static int ufs_qcom_ice_keyslot_program(struct blk_crypto_profile *profile,
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	int err;
 
-	/* Only AES-256-XTS has been tested so far. */
-	if (key->crypto_cfg.crypto_mode != BLK_ENCRYPTION_MODE_AES_256_XTS)
-		return -EOPNOTSUPP;
-
 	ufshcd_hold(hba);
-	err = qcom_ice_program_key(host->ice,
-				   QCOM_ICE_CRYPTO_ALG_AES_XTS,
-				   QCOM_ICE_CRYPTO_KEY_SIZE_256,
-				   key->bytes,
-				   key->crypto_cfg.data_unit_size / 512,
-				   slot);
+	err = qcom_ice_program_key(host->ice, slot, key);
 	ufshcd_release(hba);
 	return err;
 }
@@ -772,9 +756,53 @@ static int ufs_qcom_ice_keyslot_evict(struct blk_crypto_profile *profile,
 	return err;
 }
 
+static int ufs_qcom_ice_derive_sw_secret(struct blk_crypto_profile *profile,
+					 const u8 *eph_key, size_t eph_key_size,
+					 u8 sw_secret[BLK_CRYPTO_SW_SECRET_SIZE])
+{
+	struct ufs_hba *hba = ufs_hba_from_crypto_profile(profile);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+
+	return qcom_ice_derive_sw_secret(host->ice, eph_key, eph_key_size,
+					 sw_secret);
+}
+
+static int ufs_qcom_ice_import_key(struct blk_crypto_profile *profile,
+				   const u8 *raw_key, size_t raw_key_size,
+				   u8 lt_key[BLK_CRYPTO_MAX_HW_WRAPPED_KEY_SIZE])
+{
+	struct ufs_hba *hba = ufs_hba_from_crypto_profile(profile);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+
+	return qcom_ice_import_key(host->ice, raw_key, raw_key_size, lt_key);
+}
+
+static int ufs_qcom_ice_generate_key(struct blk_crypto_profile *profile,
+				     u8 lt_key[BLK_CRYPTO_MAX_HW_WRAPPED_KEY_SIZE])
+{
+	struct ufs_hba *hba = ufs_hba_from_crypto_profile(profile);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+
+	return qcom_ice_generate_key(host->ice, lt_key);
+}
+
+static int ufs_qcom_ice_prepare_key(struct blk_crypto_profile *profile,
+				    const u8 *lt_key, size_t lt_key_size,
+				    u8 eph_key[BLK_CRYPTO_MAX_HW_WRAPPED_KEY_SIZE])
+{
+	struct ufs_hba *hba = ufs_hba_from_crypto_profile(profile);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+
+	return qcom_ice_prepare_key(host->ice, lt_key, lt_key_size, eph_key);
+}
+
 static const struct blk_crypto_ll_ops ufs_qcom_crypto_ops = {
 	.keyslot_program	= ufs_qcom_ice_keyslot_program,
 	.keyslot_evict		= ufs_qcom_ice_keyslot_evict,
+	.derive_sw_secret	= ufs_qcom_ice_derive_sw_secret,
+	.import_key		= ufs_qcom_ice_import_key,
+	.generate_key		= ufs_qcom_ice_generate_key,
+	.prepare_key		= ufs_qcom_ice_prepare_key,
 };
 
 #else
@@ -1398,7 +1426,7 @@ static int ufs_qcom_set_dme_vs_core_clk_ctrl_max_freq_mode(struct ufs_hba *hba)
 
 	list_for_each_entry(clki, head, list) {
 		if (!IS_ERR_OR_NULL(clki->clk) &&
-		    (!strcmp(clki->name, "core_clk_unipro"))) {
+		    (!strcmp(clki->name, "core_clk"))) {
 			max_freq = clki->max_freq;
 			break;
 		}
@@ -2656,18 +2684,17 @@ static void ufs_qcom_set_caps(struct ufs_hba *hba)
 			UFSHCD_CAP_AUTO_BKOPS_SUSPEND |
 			UFSHCD_CAP_AGGR_POWER_COLLAPSE |
 			UFSHCD_CAP_WB_WITH_CLK_SCALING;
+		if (ufs_qcom_is_genpd_supported(hba)) {
+			hba->caps |= UFSHCD_CAP_RPM_AUTOSUSPEND;
+			hba->caps &= ~(UFSHCD_CAP_CLK_GATING |
+				       UFSHCD_CAP_HIBERN8_WITH_CLK_GATING);
+		}
 		if (!host->disable_wb_support)
 			hba->caps |= UFSHCD_CAP_WB_EN;
 	}
 
 	if (host->hw_ver.major == 0x5 || host->hw_ver.major == 0x6)
 		host->caps |= UFS_QCOM_CAP_SHARED_ICE;
-
-	if (ufs_qcom_is_genpd_supported(hba)) {
-		hba->caps |= UFSHCD_CAP_RPM_AUTOSUSPEND;
-		hba->caps &= ~(UFSHCD_CAP_CLK_GATING |
-			       UFSHCD_CAP_HIBERN8_WITH_CLK_GATING);
-	}
 }
 
 static int ufs_qcom_unvote_qos_all(struct ufs_hba *hba)
@@ -6039,6 +6066,80 @@ static ssize_t ufs_pm_mode_store(struct device *dev,
 
 static DEVICE_ATTR_RW(ufs_pm_mode);
 
+static ssize_t eom_pam4_eye_sel_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	return 0;
+}
+
+static ssize_t eom_pam4_eye_sel_store(struct device *dev,
+				   struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	struct ufs_hba *hba = dev_get_drvdata(dev);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct phy *phy = host->generic_phy;
+	u32 val, lane, sel;
+	int ret;
+
+	if (kstrtou32(buf, 0, &val))
+		return -EINVAL;
+
+	lane = FIELD_GET(UFS_QCOM_EOM_LANE_MASK, val);
+	sel = FIELD_GET(UFS_QCOM_EOM_EYE_SEL_MASK, val);
+
+	pm_runtime_get_sync(hba->dev);
+	ufshcd_hold(hba);
+	ret = ufs_qcom_phy_eom_pam4_eye_sel(phy, lane, sel);
+	if (ret)
+		dev_err(hba->dev, "Failed to select EOM PAM4 eye [lane: %d, sel: 0x%x], ret = %d\n",
+			lane, sel, ret);
+	ufshcd_release(hba);
+	pm_runtime_put_sync(hba->dev);
+
+	return ret ? ret : count;
+}
+
+static DEVICE_ATTR_RW(eom_pam4_eye_sel);
+
+static ssize_t eom_vstep_show(struct device *dev,
+				 struct device_attribute *attr, char *buf)
+{
+	return 0;
+}
+
+static ssize_t eom_vstep_store(struct device *dev,
+				  struct device_attribute *attr,
+				  const char *buf, size_t count)
+{
+	struct ufs_hba *hba = dev_get_drvdata(dev);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct phy *phy = host->generic_phy;
+	u32 val, lane, dir, vstep;
+	int ret;
+
+	if (kstrtou32(buf, 0, &val))
+		return -EINVAL;
+
+	dir = FIELD_GET(UFS_QCOM_EOM_DIR_MASK, val);
+	lane = FIELD_GET(UFS_QCOM_EOM_LANE_MASK, val);
+	vstep = FIELD_GET(UFS_QCOM_EOM_VSTEP_MASK, val);
+
+	pm_runtime_get_sync(hba->dev);
+	ufshcd_hold(hba);
+	ret = ufs_qcom_phy_eom_vstep_set(phy, lane, dir, vstep);
+	if (ret)
+		dev_err(hba->dev,
+			"Failed to set EOM voltage step [lane: %d, dir: %d, vstep: %d], ret = %d\n",
+			lane, dir, vstep, ret);
+	ufshcd_release(hba);
+	pm_runtime_put_sync(hba->dev);
+
+	return ret ? ret : count;
+}
+
+static DEVICE_ATTR_RW(eom_vstep);
+
 static struct attribute *ufs_qcom_sysfs_attrs[] = {
 	&dev_attr_err_state.attr,
 	&dev_attr_power_mode.attr,
@@ -6055,6 +6156,8 @@ static struct attribute *ufs_qcom_sysfs_attrs[] = {
 	&dev_attr_boost_monitor_timer_ms.attr,
 	&dev_attr_cap_hs_gear_limit.attr,
 	&dev_attr_ufs_pm_mode.attr,
+	&dev_attr_eom_pam4_eye_sel.attr,
+	&dev_attr_eom_vstep.attr,
 	NULL
 };
 

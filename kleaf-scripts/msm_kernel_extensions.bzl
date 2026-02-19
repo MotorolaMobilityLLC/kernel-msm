@@ -16,7 +16,48 @@ def define_top_level_rules():
         )
 
 def define_combined_vm_image(target, variant, vm_size_ext4):
-    return
+    # Create dummy outputs when prebuilts are not available
+    native.genrule(
+        name = "{}_{}_combo".format(target, variant),
+        outs = [
+            "{}_{}/vm-bootsys.img".format(target, variant),
+            "{}_{}/vm-bootsys_unsparsed.img".format(target, variant),
+            "{}_{}/vm-images.tar.gz".format(target, variant),
+        ],
+        cmd = """
+            # Create directory structure and empty placeholder files
+            mkdir -p {}_{}
+            touch $(location {}_{}/vm-bootsys.img)
+            touch $(location {}_{}/vm-bootsys_unsparsed.img)
+
+            # Create empty tarball with vm-images directory
+            mkdir -p scratch/vm-images
+            tar -czf $(location {}_{}/vm-images.tar.gz) -C scratch vm-images
+            rm -rf scratch
+        """.format(target, variant, target, variant, target, variant, target, variant),
+    )
+
+def define_bootsys_image(target, variant, vm_size_ext4, vm_type):
+    # Create dummy bootsys image when prebuilts are not available
+    native.genrule(
+        name = "{}_{}_combo".format(target, variant),
+        outs = [
+            "{}_{}/vm-bootsys.img".format(target, variant),
+            "{}_{}/vm-bootsys_unsparsed.img".format(target, variant),
+            "{}_{}/vm-images.tar.gz".format(target, variant),
+        ],
+        cmd = """
+            # Create directory structure and empty placeholder files
+            mkdir -p {}_{}
+            touch $(location {}_{}/vm-bootsys.img)
+            touch $(location {}_{}/vm-bootsys_unsparsed.img)
+
+            # Create empty tarball with vm-images directory
+            mkdir -p scratch/vm-images
+            tar -czf $(location {}_{}/vm-images.tar.gz) -C scratch vm-images
+            rm -rf scratch
+        """.format(target, variant, target, variant, target, variant, target, variant),
+    )
 
 def export_init_boot_prebuilt(target, variant):
     return

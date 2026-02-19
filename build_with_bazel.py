@@ -22,12 +22,7 @@ DEFAULT_ABL_EXTENSIONS_SRC = "../bootable/bootloader/edk2/abl_extensions.bzl"
 DEFAULT_OUT_DIR = "{workspace}/out/msm-kernel-{target}-{variant}"
 GH_VARIANTS =["perf", "consolidate"]
 
-CURR_DIR = os.getcwd()
-DEFAULT_CACHE_DIR = os.path.join(CURR_DIR, 'bazel-cache')
-if not os.path.exists(DEFAULT_CACHE_DIR):
-   os.makedirs(DEFAULT_CACHE_DIR)
-
-os.environ['TEST_TMPDIR'] = DEFAULT_CACHE_DIR
+DEFAULT_CACHE_DIR = os.path.join(os.getcwd(), "out")
 
 class Target:
     def __init__(self, workspace, target, variant, bazel_label, out_dir=None):
@@ -81,7 +76,8 @@ class BazelBuilder:
                 logging.error("invalid target_variant combo \"%s_%s\"", t, v)
                 sys.exit(1)
 
-        self.bazel_cache = "--output_user_root=" + cache_dir
+        self.output_user_root = "--output_user_root=" + os.path.join(cache_dir, "bazel-cache")
+        self.output_root = "--output_root=" + cache_dir
         self.target_list = target_list
         self.skip_list = skip_list
         self.dry_run = dry_run
@@ -156,6 +152,8 @@ class BazelBuilder:
 
             cmdline = [
                 self.bazel_bin,
+                self.output_root,
+                self.output_user_root,
                 "query",
                 "--ui_event_filters=-info",
                 "--noshow_progress",
@@ -243,7 +241,7 @@ class BazelBuilder:
                 logging.error(e)
                 sys.exit(1)
             print("BAZEL_BUILD_TRACER: Tracer has been initialized")
-        cmdline = [self.bazel_bin, self.bazel_cache, bazel_subcommand]
+        cmdline = [self.bazel_bin, self.output_root, self.output_user_root, bazel_subcommand]
         logging.info('targets = "%s"', [t.bazel_label for t in targets])
         if extra_options:
             cmdline.extend(extra_options)
@@ -319,9 +317,12 @@ class BazelBuilder:
         """Run the exact Bazel GBL command from the BazelBuilder's workspace"""
         cmdline = [
             self.bazel_bin,
+            self.output_root,
+            self.output_user_root,
             "run",
             "--config=gbl",
-            "//bootable/libbootloader:gbl_efi_dist"
+            "//bootable/libbootloader:gbl_efi_dist",
+            "--symlink_prefix=/"
         ]
         subprocess_result = subprocess.call(cmdline, cwd=self.workspace)
         if subprocess_result != 0:
@@ -386,6 +387,7 @@ class BazelBuilder:
         self.user_opts.append("--override_module=rules_kotlin=%workspace%/build/kernel/kleaf/bzlmod/fake_modules/rules_kotlin")
         self.user_opts.append("--override_module=protobuf=%workspace%/build/kernel/kleaf/bzlmod/fake_modules/protobuf")
         self.user_opts.append("--override_module=rules_java=%workspace%/build/kernel/kleaf/bzlmod/fake_modules/rules_java")
+        self.user_opts.append("--symlink_prefix=/")
 
         if self.target_build_variant:
           self.user_opts.extend(["--//bootable/bootloader/edk2:target_build_variant={}".format(self.target_build_variant)])
@@ -425,13 +427,35 @@ class BazelBuilder:
                 efi_dir = os.path.join(out_dir, "EFI/Boot")
                 os.makedirs(efi_dir, exist_ok=True)
 
-                generated_abl_efi = os.path.join(out_dir, "./{}_{}_abl_unpacked/abl-userdebug/obj/ABL_OUT/Build/DEBUG_CLANG35/AARCH64/LinuxLoader.efi".format(target.target,target.variant))
+                abl_userdebug_path = os.path.join(
+                    out_dir,
+                    "./{}_{}_abl_unpacked/abl-userdebug/obj/ABL_OUT/Build/DEBUG_CLANG35/AARCH64/LinuxLoader.efi".format(
+                        target.target, target.variant
+                    )
+                )
+
+                abl_user_path = os.path.join(
+                    out_dir,
+                    "./{}_{}_abl_unpacked/abl-user/obj/ABL_OUT/Build/DEBUG_CLANG35/AARCH64/LinuxLoader.efi".format(
+                        target.target, target.variant
+                    )
+                )
+
+                if not os.path.exists(abl_userdebug_path) and not os.path.exists(abl_user_path):
+                    logging.error("ABL EFI file not found in either userdebug or user paths")
+                    continue
+                # Prefer userdebug, fall back to user path
+                generated_abl_efi = abl_userdebug_path if os.path.exists(abl_userdebug_path) else abl_user_path
+
                 expected_abl_efi = os.path.join(efi_dir, "bootaa64.efi")
                 final_abl_bin = os.path.join(out_dir, "abl.bin")
-                if not os.path.exists(generated_abl_efi):
-                    logging.error("ABL EFI file not found at {generated_abl_efi}")
+
+                try:
+                    shutil.copy2(generated_abl_efi, expected_abl_efi)
+                    logging.info(f"Copied ABL EFI from {generated_abl_efi} to {expected_abl_efi}")
+                except Exception as e:
+                    logging.error(f"Failed to copy ABL EFI to {expected_abl_efi}: {e}")
                     return
-                shutil.copy2(generated_abl_efi, expected_abl_efi)
 
                 fatgen_cmdline = ['python3', 'fatgen.py', '--fat12', '--name={}'.format(final_abl_bin), '--size=3']
                 fatadd_cmdline = ['python3', 'fatadd.py', '--name={}'.format(final_abl_bin), '--from={}'.format(efi_dir), '--dir=EFI/Boot']
@@ -445,8 +469,8 @@ class BazelBuilder:
                         logging.error("Failed to add files to FAT image with fatadd.py")
                         return
                 except Exception as e:
-                    logging.error("Error creating ABL binary: {e}")
-
+                    logging.error(f"Error creating ABL binary: {e}")
+                    return
 
 def build_gvm_image(variant):
     VM_BOOTLOADER_SRC = None
@@ -557,7 +581,9 @@ def main():
             builder.run_menuconfig()
         else:
             builder.build()
-            builder.build_gbl()
+            if args.build_gbl:
+                builder.build_gbl()
+
     except KeyboardInterrupt:
         logging.info("Received keyboard interrupt... exiting")
         del builder

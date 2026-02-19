@@ -18,6 +18,7 @@
 #include <linux/coresight.h>
 
 #include "coresight-priv.h"
+#include "coresight-qmi.h"
 
 #define tgu_writel(drvdata, val, off)	__raw_writel((val), drvdata->base + off)
 #define tgu_readl(drvdata, off)		__raw_readl(drvdata->base + off)
@@ -84,8 +85,8 @@ struct tgu_drvdata {
 	void __iomem			*base;
 	struct device			*dev;
 	struct coresight_device		*csdev;
-	struct clk			*clk;
-	spinlock_t			spinlock;
+	struct clk			*pclk;
+	struct mutex		mutex;
 	int				max_steps;
 	int				max_conditions;
 	int				max_regs;
@@ -101,31 +102,33 @@ struct tgu_drvdata {
 	int				timer_refcnt;
 	int				counter_refcnt;
 	bool				enable;
+	u64				tgu_id;
 };
 
 DEFINE_CORESIGHT_DEVLIST(tgu_devs, "tgu");
 
-static ssize_t enable_tgu_store(struct device *dev,
-				struct device_attribute *attr,
-				const char *buf, size_t size)
+static int tgu_enable(struct tgu_drvdata *drvdata)
 {
-	unsigned long value;
-	struct tgu_drvdata *drvdata = dev_get_drvdata(dev->parent);
 	int ret, i, j;
-
-	if (kstrtoul(buf, 16, &value))
-		return -EINVAL;
 
 	/* Enable clock */
 	ret = pm_runtime_resume_and_get(drvdata->dev);
 	if (ret < 0)
 		return ret;
 
-	spin_lock(&drvdata->spinlock);
-	/* Unlock the TGU LAR */
-	TGU_UNLOCK(drvdata);
+	mutex_lock(&drvdata->mutex);
 
-	if (value) {
+	if (drvdata->tgu_id) {
+		ret = coresight_qmi_tgu_set_state(drvdata->tgu_id,
+				CORESIGHT_QDCP_STATE_ENABLED_V01);
+		if (ret) {
+			mutex_unlock(&drvdata->mutex);
+			return ret;
+		}
+	} else {
+
+		/* Unlock the TGU LAR */
+		TGU_UNLOCK(drvdata);
 
 		/* Disable TGU to program the triggers */
 		tgu_writel(drvdata, 0, TGU_CONTROL);
@@ -165,18 +168,65 @@ static ssize_t enable_tgu_store(struct device *dev,
 		tgu_writel(drvdata, 1, TGU_CONTROL);
 
 		drvdata->enable = true;
-		dev_dbg(dev, "Coresight-TGU enabled\n");
+		dev_dbg(drvdata->dev, "Coresight-TGU enabled\n");
 
-	} else {
-		/* Disable TGU to program the triggers */
-		tgu_writel(drvdata, 0, TGU_CONTROL);
-		dev_dbg(dev, "Coresight-TGU disabled\n");
+		TGU_LOCK(drvdata);
 	}
 
-	TGU_LOCK(drvdata);
-	spin_unlock(&drvdata->spinlock);
-	if (!value)
-		pm_runtime_put_sync(drvdata->dev);
+	mutex_unlock(&drvdata->mutex);
+	pm_runtime_put_sync(drvdata->dev);
+
+	return ret;
+}
+
+static void tgu_disable(struct tgu_drvdata *drvdata)
+{
+	int ret;
+
+	/* Enable clock */
+	ret = pm_runtime_resume_and_get(drvdata->dev);
+	if (ret < 0)
+		return;
+
+	mutex_lock(&drvdata->mutex);
+
+	if (drvdata->tgu_id)
+		coresight_qmi_tgu_set_state(drvdata->tgu_id, CORESIGHT_QDCP_STATE_DISABLED_V01);
+	else {
+		/* Unlock the TGU LAR */
+		TGU_UNLOCK(drvdata);
+
+		/* Disable TGU to program the triggers */
+		tgu_writel(drvdata, 0, TGU_CONTROL);
+		drvdata->enable = false;
+
+		TGU_LOCK(drvdata);
+
+		dev_dbg(drvdata->dev, "Coresight-TGU disabled\n");
+	}
+
+	mutex_unlock(&drvdata->mutex);
+	pm_runtime_put_sync(drvdata->dev);
+}
+
+static ssize_t enable_tgu_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t size)
+{
+	unsigned long value;
+	struct tgu_drvdata *drvdata = dev_get_drvdata(dev->parent);
+	int ret = 0;
+
+	if (kstrtoul(buf, 16, &value))
+		return -EINVAL;
+
+	if (value) {
+		ret = tgu_enable(drvdata);
+		if (ret)
+			return ret;
+	} else
+		tgu_disable(drvdata);
+
 	return size;
 }
 static DEVICE_ATTR_WO(enable_tgu);
@@ -199,13 +249,19 @@ static ssize_t reset_tgu_store(struct device *dev,
 			return ret;
 	}
 
-	spin_lock(&drvdata->spinlock);
-	/* Unlock the TGU LAR */
-	TGU_UNLOCK(drvdata);
+	mutex_lock(&drvdata->mutex);
 
 	if (value) {
 		/* Disable TGU to program the triggers */
-		tgu_writel(drvdata, 0, TGU_CONTROL);
+		if (drvdata->tgu_id)
+			coresight_qmi_tgu_set_state(drvdata->tgu_id,
+						CORESIGHT_QDCP_STATE_DISABLED_V01);
+		else {
+			/* Unlock the TGU LAR */
+			TGU_UNLOCK(drvdata);
+			tgu_writel(drvdata, 0, TGU_CONTROL);
+			TGU_LOCK(drvdata);
+		}
 
 		/* Reset the Reference counters*/
 		drvdata->grp_refcnt = 0;
@@ -218,8 +274,7 @@ static ssize_t reset_tgu_store(struct device *dev,
 	} else
 		dev_dbg(dev, "Invalid input to reset the TGU\n");
 
-	TGU_LOCK(drvdata);
-	spin_unlock(&drvdata->spinlock);
+	mutex_unlock(&drvdata->mutex);
 	pm_runtime_put_sync(drvdata->dev);
 	return size;
 }
@@ -229,7 +284,7 @@ static ssize_t set_group_store(struct device *dev, struct device_attribute
 					*attr, const char *buf, size_t size)
 {
 	struct tgu_drvdata *drvdata = dev_get_drvdata(dev->parent);
-	int grp, reg, step;
+	int grp, reg, step, ret;
 	unsigned long value;
 
 	if (drvdata->grp_refcnt >= MAX_GROUP_SETS) {
@@ -240,16 +295,33 @@ static ssize_t set_group_store(struct device *dev, struct device_attribute
 	if (sscanf(buf, "%d %d %d %lx", &grp, &reg, &step, &value) != 4)
 		return -EINVAL;
 
-	spin_lock(&drvdata->spinlock);
+	mutex_lock(&drvdata->mutex);
 	if ((grp <= MAX_GROUPS) && (reg <= drvdata->max_regs)) {
 		drvdata->grp_data[drvdata->grp_refcnt].grpaddr =
 						GROUP_REG_STEP(grp, reg, step);
 		drvdata->grp_data[drvdata->grp_refcnt].value = value;
 		drvdata->grp_refcnt++;
+
+		if (drvdata->tgu_id) {
+			/* Enable clock */
+			ret = pm_runtime_resume_and_get(drvdata->dev);
+			if (ret < 0) {
+				mutex_unlock(&drvdata->mutex);
+				return ret;
+			}
+
+			ret = coresight_qmi_tgu_set_group(drvdata->tgu_id, grp, reg, step, value);
+			if (ret) {
+				mutex_unlock(&drvdata->mutex);
+				return ret;
+			}
+			pm_runtime_put_sync(drvdata->dev);
+		}
+
 	} else
 		dev_err(drvdata->dev, "Invalid group data\n");
 
-	spin_unlock(&drvdata->spinlock);
+	mutex_unlock(&drvdata->mutex);
 
 	return size;
 }
@@ -260,7 +332,7 @@ static ssize_t set_condition_store(struct device *dev, struct device_attribute
 {
 	struct tgu_drvdata *drvdata = dev_get_drvdata(dev->parent);
 	unsigned long value;
-	int cond, step;
+	int cond, step, ret;
 
 	if (drvdata->cond_refcnt >= MAX_CONDITION_SETS) {
 		dev_err(drvdata->dev, " Too many groups are being configured\n");
@@ -270,17 +342,33 @@ static ssize_t set_condition_store(struct device *dev, struct device_attribute
 	if (sscanf(buf, "%d %d %lx", &cond, &step, &value) != 3)
 		return -EINVAL;
 
-	spin_lock(&drvdata->spinlock);
+	mutex_lock(&drvdata->mutex);
 	if ((cond <= drvdata->max_conditions) && (step <=
 						drvdata->max_steps)) {
 		drvdata->condition_data[drvdata->cond_refcnt].condaddr =
 					CONDITION_DECODE_STEP(cond, step);
 		drvdata->condition_data[drvdata->cond_refcnt].value = value;
 		drvdata->cond_refcnt++;
+		if (drvdata->tgu_id) {
+			/* Enable clock */
+			ret = pm_runtime_resume_and_get(drvdata->dev);
+			if (ret < 0) {
+				mutex_unlock(&drvdata->mutex);
+				return ret;
+			}
+
+			ret = coresight_qmi_tgu_set_condition_decode(drvdata->tgu_id,
+				cond, step, value);
+			if (ret) {
+				mutex_unlock(&drvdata->mutex);
+				return ret;
+			}
+			pm_runtime_put_sync(drvdata->dev);
+		}
 	} else
 		dev_err(drvdata->dev, "Invalid condition decode data\n");
 
-	spin_unlock(&drvdata->spinlock);
+	mutex_unlock(&drvdata->mutex);
 
 	return size;
 }
@@ -291,7 +379,7 @@ static ssize_t set_select_store(struct device *dev, struct device_attribute
 {
 	struct tgu_drvdata *drvdata = dev_get_drvdata(dev->parent);
 	unsigned long value;
-	int select, step;
+	int select, step, ret;
 
 	if (drvdata->select_refcnt >= MAX_CONDITION_SETS) {
 		dev_err(drvdata->dev, " Too many groups are being configured\n");
@@ -301,7 +389,7 @@ static ssize_t set_select_store(struct device *dev, struct device_attribute
 	if (sscanf(buf, "%d %d %lx", &select, &step, &value) != 3)
 		return -EINVAL;
 
-	spin_lock(&drvdata->spinlock);
+	mutex_lock(&drvdata->mutex);
 
 	if ((select <= drvdata->max_conditions) && (step <=
 					drvdata->max_steps)) {
@@ -309,10 +397,26 @@ static ssize_t set_select_store(struct device *dev, struct device_attribute
 					CONDITION_SELECT_STEP(select, step);
 		drvdata->select_data[drvdata->select_refcnt].value = value;
 		drvdata->select_refcnt++;
+		if (drvdata->tgu_id) {
+			/* Enable clock */
+			ret = pm_runtime_resume_and_get(drvdata->dev);
+			if (ret < 0) {
+				mutex_unlock(&drvdata->mutex);
+				return ret;
+			}
+
+			ret = coresight_qmi_tgu_set_condition_select(drvdata->tgu_id,
+						select, step, value);
+			if (ret) {
+				mutex_unlock(&drvdata->mutex);
+				return ret;
+			}
+			pm_runtime_put_sync(drvdata->dev);
+		}
 	} else
 		dev_err(drvdata->dev, "Invalid select decode data\n");
 
-	spin_unlock(&drvdata->spinlock);
+	mutex_unlock(&drvdata->mutex);
 
 	return size;
 }
@@ -323,7 +427,7 @@ static ssize_t set_timer_store(struct device *dev, struct device_attribute
 {
 	struct tgu_drvdata *drvdata = dev_get_drvdata(dev->parent);
 	unsigned long value;
-	int step;
+	int step, ret;
 
 	if (drvdata->timer_refcnt >= MAX_TIMER_COUNTER_SETS) {
 		dev_err(drvdata->dev, " Too many groups are being configured\n");
@@ -333,16 +437,31 @@ static ssize_t set_timer_store(struct device *dev, struct device_attribute
 	if (sscanf(buf, "%d %lx", &step, &value) != 2)
 		return -EINVAL;
 
-	spin_lock(&drvdata->spinlock);
+	mutex_lock(&drvdata->mutex);
 	if (step <= drvdata->max_steps) {
 		drvdata->timer_data[drvdata->timer_refcnt].timeraddr =
 						TIMER0_COMPARE_STEP(step);
 		drvdata->timer_data[drvdata->timer_refcnt].value = value;
 		drvdata->timer_refcnt++;
+		if (drvdata->tgu_id) {
+			/* Enable clock */
+			ret = pm_runtime_resume_and_get(drvdata->dev);
+			if (ret < 0) {
+				mutex_unlock(&drvdata->mutex);
+				return ret;
+			}
+
+			ret = coresight_qmi_tgu_set_timer(drvdata->tgu_id, step, value);
+			if (ret) {
+				mutex_unlock(&drvdata->mutex);
+				return ret;
+			}
+			pm_runtime_put_sync(drvdata->dev);
+		}
 	} else
 		dev_err(drvdata->dev, "Invalid TGU timer data\n");
 
-	spin_unlock(&drvdata->spinlock);
+	mutex_unlock(&drvdata->mutex);
 
 	return size;
 }
@@ -353,7 +472,7 @@ static ssize_t set_counter_store(struct device *dev, struct device_attribute
 {
 	struct tgu_drvdata *drvdata = dev_get_drvdata(dev->parent);
 	unsigned long value;
-	int step;
+	int step, ret;
 
 	if (drvdata->counter_refcnt >= MAX_TIMER_COUNTER_SETS) {
 		dev_err(drvdata->dev, " Too many groups are being configured\n");
@@ -363,16 +482,30 @@ static ssize_t set_counter_store(struct device *dev, struct device_attribute
 	if (sscanf(buf, "%d %lx", &step, &value) != 2)
 		return -EINVAL;
 
-	spin_lock(&drvdata->spinlock);
+	mutex_lock(&drvdata->mutex);
 	if (step <= drvdata->max_steps) {
 		drvdata->counter_data[drvdata->counter_refcnt].counteraddr =
 						COUNTER0_COMPARE_STEP(step);
 		drvdata->counter_data[drvdata->counter_refcnt].value = value;
 		drvdata->counter_refcnt++;
+		if (drvdata->tgu_id) {
+			ret = pm_runtime_resume_and_get(drvdata->dev);
+			if (ret < 0) {
+				mutex_unlock(&drvdata->mutex);
+				return ret;
+			}
+
+			ret = coresight_qmi_tgu_set_counter(drvdata->tgu_id, step, value);
+			if (ret) {
+				mutex_unlock(&drvdata->mutex);
+				return ret;
+			}
+			pm_runtime_put_sync(drvdata->dev);
+		}
 	} else
 		dev_err(drvdata->dev, "Invalid TGU counter data\n");
 
-	spin_unlock(&drvdata->spinlock);
+	mutex_unlock(&drvdata->mutex);
 
 	return size;
 }
@@ -398,10 +531,9 @@ static const struct attribute_group *tgu_attr_grps[] = {
 	NULL,
 };
 
-static int tgu_probe(struct amba_device *adev, const struct amba_id *id)
+static int __tgu_probe(struct device *dev, struct resource *res)
 {
 	int ret = 0;
-	struct device *dev = &adev->dev;
 	struct coresight_platform_data *pdata;
 	struct tgu_drvdata *drvdata;
 	struct coresight_desc desc = { 0 };
@@ -412,33 +544,45 @@ static int tgu_probe(struct amba_device *adev, const struct amba_id *id)
 	pdata = coresight_get_platform_data(dev);
 	if (IS_ERR(pdata))
 		return PTR_ERR(pdata);
-	adev->dev.platform_data = pdata;
+	dev->platform_data = pdata;
 
 	drvdata = devm_kzalloc(dev, sizeof(*drvdata), GFP_KERNEL);
 	if (!drvdata)
 		return -ENOMEM;
 
-	drvdata->dev = &adev->dev;
+	drvdata->pclk = coresight_get_enable_apb_pclk(dev);
+	if (IS_ERR(drvdata->pclk))
+		return -ENODEV;
+
+	fwnode_property_read_u64(dev->fwnode, "qcom,tgu-id", &drvdata->tgu_id);
+	if (drvdata->tgu_id) {
+		if (!is_qdcp_service_connected())
+			return -EPROBE_DEFER;
+	}
+
+	drvdata->dev = dev;
 
 	dev_set_drvdata(dev, drvdata);
 
-	drvdata->base = devm_ioremap_resource(dev, &adev->res);
-	if (!drvdata->base)
-		return -ENOMEM;
+	if (!drvdata->tgu_id) {
+		drvdata->base = devm_ioremap_resource(dev, res);
+		if (!drvdata->base)
+			return -ENOMEM;
+	}
 
-	spin_lock_init(&drvdata->spinlock);
+	mutex_init(&drvdata->mutex);
 
-	ret = of_property_read_u32(adev->dev.of_node, "tgu-steps",
+	ret = of_property_read_u32(dev->of_node, "tgu-steps",
 						&drvdata->max_steps);
 	if (ret)
 		return -EINVAL;
 
-	ret = of_property_read_u32(adev->dev.of_node, "tgu-conditions",
+	ret = of_property_read_u32(dev->of_node, "tgu-conditions",
 						&drvdata->max_conditions);
 	if (ret)
 		return -EINVAL;
 
-	ret = of_property_read_u32(adev->dev.of_node, "tgu-regs",
+	ret = of_property_read_u32(dev->of_node, "tgu-regs",
 							&drvdata->max_regs);
 	if (ret)
 		return -EINVAL;
@@ -478,22 +622,92 @@ static int tgu_probe(struct amba_device *adev, const struct amba_id *id)
 	drvdata->enable = false;
 
 	desc.type = CORESIGHT_DEV_TYPE_HELPER;
-	desc.pdata = adev->dev.platform_data;
-	desc.dev = &adev->dev;
+	desc.pdata = dev->platform_data;
+	desc.dev = dev;
 	desc.groups = tgu_attr_grps;
 	drvdata->csdev = coresight_register(&desc);
 	if (IS_ERR(drvdata->csdev)) {
 		ret = PTR_ERR(drvdata->csdev);
-		goto err;
+		return ret;
 	}
 
-	pm_runtime_put_sync(&adev->dev);
-	dev_dbg(dev, "TGU initialized\n");
 	return 0;
-err:
+
+}
+
+static int tgu_probe(struct amba_device *adev, const struct amba_id *id)
+{
+	int ret = 0;
+	struct device *dev = &adev->dev;
+
+	ret = __tgu_probe(dev, &adev->res);
 	pm_runtime_put_sync(&adev->dev);
 	return ret;
 }
+
+static int tgu_platform_probe(struct platform_device *pdev)
+{
+	int ret = 0;
+
+	pm_runtime_get_noresume(&pdev->dev);
+	pm_runtime_set_active(&pdev->dev);
+	pm_runtime_enable(&pdev->dev);
+	ret = __tgu_probe(&pdev->dev, NULL);
+	pm_runtime_put(&pdev->dev);
+	if (ret)
+		pm_runtime_disable(&pdev->dev);
+
+	return ret;
+}
+
+static void __tgu_remove(struct device *dev)
+{
+	struct tgu_drvdata *drvdata = dev_get_drvdata(dev);
+
+	coresight_unregister(drvdata->csdev);
+}
+
+static void tgu_remove(struct amba_device *adev)
+{
+	__tgu_remove(&adev->dev);
+}
+
+static void tgu_platform_remove(struct platform_device *pdev)
+{
+	struct tgu_drvdata *drvdata = dev_get_drvdata(&pdev->dev);
+
+	if (WARN_ON(!drvdata))
+		return;
+
+	__tgu_remove(&pdev->dev);
+	pm_runtime_disable(&pdev->dev);
+	if (!IS_ERR_OR_NULL(drvdata->pclk))
+		clk_put(drvdata->pclk);
+}
+
+#ifdef CONFIG_PM
+static int tgu_runtime_suspend(struct device *dev)
+{
+	struct tgu_drvdata *drvdata = dev_get_drvdata(dev);
+
+	if (drvdata && !IS_ERR_OR_NULL(drvdata->pclk))
+		clk_disable_unprepare(drvdata->pclk);
+	return 0;
+}
+
+static int tgu_runtime_resume(struct device *dev)
+{
+	struct tgu_drvdata *drvdata = dev_get_drvdata(dev);
+
+	if (drvdata && !IS_ERR_OR_NULL(drvdata->pclk))
+		clk_prepare_enable(drvdata->pclk);
+	return 0;
+}
+#endif
+
+static const struct dev_pm_ops tgu_dev_pm_ops = {
+	SET_RUNTIME_PM_OPS(tgu_runtime_suspend, tgu_runtime_resume, NULL)
+};
 
 static struct amba_id tgu_ids[] = {
 	{
@@ -511,10 +725,38 @@ static struct amba_driver tgu_driver = {
 		.suppress_bind_attrs	=	true,
 	},
 	.probe		=	tgu_probe,
+	.remove		=	tgu_remove,
 	.id_table	=	tgu_ids,
 };
 
-builtin_amba_driver(tgu_driver);
+static const struct of_device_id tgu_match[] = {
+	{.compatible = "qcom,coresight-tgu-qdcp"},
+	{}
+};
+
+static struct platform_driver tgu_platform_driver = {
+	.probe	= tgu_platform_probe,
+	.remove = tgu_platform_remove,
+	.driver	= {
+		.name			= "coresight-tgu-platform",
+		.of_match_table		= tgu_match,
+		.suppress_bind_attrs	= true,
+		.pm			= &tgu_dev_pm_ops,
+	},
+};
+
+static int __init tgu_init(void)
+{
+	return coresight_init_driver("tgu", &tgu_driver, &tgu_platform_driver);
+}
+
+static void __exit tgu_exit(void)
+{
+	coresight_remove_driver(&tgu_driver, &tgu_platform_driver);
+}
+
+module_init(tgu_init);
+module_exit(tgu_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("CoreSight TGU driver");
