@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright(C) 2016 Linaro Limited. All rights reserved.
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
  * Author: Mathieu Poirier <mathieu.poirier@linaro.org>
  */
 
@@ -66,30 +66,6 @@ static int tmc_etb_enable_hw(struct tmc_drvdata *drvdata)
 	return rc;
 }
 
-static int __tmc_etb_qmi_enable_hw(struct tmc_drvdata *drvdata)
-{
-	int rc = 0;
-
-	rc = coresight_qmi_tmc_set_param(drvdata->tmc_id,
-				CORESIGHT_QDCP_TMC_MODE_V01, TMC_MODE_CIRCULAR_BUFFER);
-	if (rc)
-		return rc;
-
-	rc = coresight_qmi_tmc_set_param(drvdata->tmc_id,
-				CORESIGHT_QDCP_TMC_TRG_V01, drvdata->trigger_cntr);
-	if (rc)
-		return rc;
-
-	rc = coresight_qmi_tmc_enable(drvdata->tmc_id);
-
-	return rc;
-}
-
-static int tmc_etb_qmi_enable_hw(struct tmc_drvdata *drvdata)
-{
-	return __tmc_etb_qmi_enable_hw(drvdata);
-}
-
 static void tmc_etb_dump_hw(struct tmc_drvdata *drvdata)
 {
 	char *bufp;
@@ -139,18 +115,7 @@ static void __tmc_etb_disable_hw(struct tmc_drvdata *drvdata)
 static void tmc_etb_disable_hw(struct tmc_drvdata *drvdata)
 {
 	__tmc_etb_disable_hw(drvdata);
-	if (!drvdata->tmc_id)
-		coresight_disclaim_device(drvdata->csdev);
-}
-
-static void __tmc_etb_qmi_disable_hw(struct tmc_drvdata *drvdata)
-{
-	coresight_qmi_tmc_disable(drvdata->tmc_id);
-}
-
-static void tmc_etb_qmi_disable_hw(struct tmc_drvdata *drvdata)
-{
-	__tmc_etb_qmi_disable_hw(drvdata);
+	coresight_disclaim_device(drvdata->csdev);
 }
 
 static int __tmc_etf_enable_hw(struct tmc_drvdata *drvdata)
@@ -186,27 +151,8 @@ static int tmc_etf_enable_hw(struct tmc_drvdata *drvdata)
 		return rc;
 
 	rc = __tmc_etf_enable_hw(drvdata);
-	if (rc && drvdata->base)
+	if (rc)
 		coresight_disclaim_device(drvdata->csdev);
-	return rc;
-}
-
-static int tmc_etf_qmi_enable_hw(struct tmc_drvdata *drvdata)
-{
-	int rc = 0;
-
-	rc = coresight_qmi_tmc_set_param(drvdata->tmc_id,
-				CORESIGHT_QDCP_TMC_MODE_V01, TMC_MODE_HARDWARE_FIFO);
-	if (rc)
-		return rc;
-
-	rc = coresight_qmi_tmc_set_param(drvdata->tmc_id,
-				CORESIGHT_QDCP_TMC_BUFWM_V01, drvdata->trigger_cntr);
-	if (rc)
-		return rc;
-
-	rc = coresight_qmi_tmc_enable(drvdata->tmc_id);
-
 	return rc;
 }
 
@@ -214,15 +160,12 @@ static void tmc_etf_disable_hw(struct tmc_drvdata *drvdata)
 {
 	struct coresight_device *csdev = drvdata->csdev;
 
-	if (!drvdata->tmc_id) {
-		CS_UNLOCK(drvdata->base);
+	CS_UNLOCK(drvdata->base);
 
-		tmc_flush_and_stop(drvdata);
-		tmc_disable_hw(drvdata);
-		coresight_disclaim_device_unlocked(csdev);
-		CS_LOCK(drvdata->base);
-	} else
-		coresight_qmi_tmc_disable(drvdata->tmc_id);
+	tmc_flush_and_stop(drvdata);
+	tmc_disable_hw(drvdata);
+	coresight_disclaim_device_unlocked(csdev);
+	CS_LOCK(drvdata->base);
 }
 
 /*
@@ -304,13 +247,7 @@ static int tmc_enable_etf_sink_sysfs(struct coresight_device *csdev)
 		drvdata->buf = buf;
 	}
 
-	if (drvdata->tmc_id) {
-		spin_unlock_irqrestore(&drvdata->spinlock, flags);
-		ret = tmc_etb_qmi_enable_hw(drvdata);
-		spin_lock_irqsave(&drvdata->spinlock, flags);
-	} else
-		ret = tmc_etb_enable_hw(drvdata);
-
+	ret = tmc_etb_enable_hw(drvdata);
 	if (!ret) {
 		coresight_set_mode(csdev, CS_MODE_SYSFS);
 		csdev->refcnt++;
@@ -442,12 +379,7 @@ static int tmc_disable_etf_sink(struct coresight_device *csdev)
 
 	/* Complain if we (somehow) got out of sync */
 	WARN_ON_ONCE(coresight_get_mode(csdev) == CS_MODE_DISABLED);
-	if (drvdata->tmc_id) {
-		spin_unlock_irqrestore(&drvdata->spinlock, flags);
-		tmc_etb_qmi_disable_hw(drvdata);
-		spin_lock_irqsave(&drvdata->spinlock, flags);
-	} else
-		tmc_etb_disable_hw(drvdata);
+	tmc_etb_disable_hw(drvdata);
 	/* Dissociate from monitored process. */
 	drvdata->pid = -1;
 	coresight_set_mode(csdev, CS_MODE_DISABLED);
@@ -478,13 +410,7 @@ static int tmc_enable_etf_link(struct coresight_device *csdev,
 	}
 
 	if (csdev->refcnt == 0) {
-		if (drvdata->tmc_id) {
-			spin_unlock_irqrestore(&drvdata->spinlock, flags);
-			ret = tmc_etf_qmi_enable_hw(drvdata);
-			spin_lock_irqsave(&drvdata->spinlock, flags);
-		} else
-			ret = tmc_etf_enable_hw(drvdata);
-
+		ret = tmc_etf_enable_hw(drvdata);
 		if (!ret) {
 			coresight_set_mode(csdev, CS_MODE_SYSFS);
 			first_enable = true;
@@ -517,9 +443,7 @@ static void tmc_disable_etf_link(struct coresight_device *csdev,
 
 	csdev->refcnt--;
 	if (csdev->refcnt == 0) {
-		spin_unlock_irqrestore(&drvdata->spinlock, flags);
 		tmc_etf_disable_hw(drvdata);
-		spin_lock_irqsave(&drvdata->spinlock, flags);
 		coresight_set_mode(csdev, CS_MODE_DISABLED);
 		last_disable = true;
 	}
@@ -735,7 +659,6 @@ const struct coresight_ops tmc_etf_cs_ops = {
 int tmc_read_prepare_etb(struct tmc_drvdata *drvdata)
 {
 	enum tmc_mode mode;
-	u64 tmcmode;
 	int ret = 0;
 	unsigned long flags;
 
@@ -770,27 +693,12 @@ int tmc_read_prepare_etb(struct tmc_drvdata *drvdata)
 			goto out;
 		}
 		/* There is no point in reading a TMC in HW FIFO mode */
-		if (drvdata->base)
-			mode = readl_relaxed(drvdata->base + TMC_MODE);
-		else {
-			spin_unlock_irqrestore(&drvdata->spinlock, flags);
-			ret = coresight_qmi_tmc_get_param(drvdata->tmc_id, TMC_MODE, &tmcmode);
-			if (ret)
-				return ret;
-			mode = (u32)tmcmode;
-			spin_lock_irqsave(&drvdata->spinlock, flags);
-		}
+		mode = readl_relaxed(drvdata->base + TMC_MODE);
 		if (mode != TMC_MODE_CIRCULAR_BUFFER) {
 			ret = -EINVAL;
 			goto out;
 		}
-
-		if (!drvdata->base) {
-			spin_unlock_irqrestore(&drvdata->spinlock, flags);
-			coresight_qmi_tmc_begin_read(drvdata->tmc_id);
-			spin_lock_irqsave(&drvdata->spinlock, flags);
-		} else
-			__tmc_etb_disable_hw(drvdata);
+		__tmc_etb_disable_hw(drvdata);
 	}
 
 	drvdata->reading = true;
@@ -804,7 +712,6 @@ int tmc_read_unprepare_etb(struct tmc_drvdata *drvdata)
 {
 	char *buf = NULL;
 	enum tmc_mode mode;
-	u64 tmcmode;
 	unsigned long flags;
 	int rc = 0;
 
@@ -822,21 +729,7 @@ int tmc_read_unprepare_etb(struct tmc_drvdata *drvdata)
 			goto out;
 		}
 		/* There is no point in reading a TMC in HW FIFO mode */
-		if (!drvdata->tmc_id)
-			mode = readl_relaxed(drvdata->base + TMC_MODE);
-		else {
-			spin_unlock_irqrestore(&drvdata->spinlock, flags);
-			rc = coresight_qmi_tmc_get_param(drvdata->tmc_id, TMC_MODE, &tmcmode);
-			if (rc)
-				return rc;
-			mode = (u32)tmcmode;
-			spin_lock_irqsave(&drvdata->spinlock, flags);
-		}
-		if (mode != TMC_MODE_CIRCULAR_BUFFER) {
-			rc = -EINVAL;
-			goto out;
-		}
-
+		mode = readl_relaxed(drvdata->base + TMC_MODE);
 		if (mode != TMC_MODE_CIRCULAR_BUFFER) {
 			spin_unlock_irqrestore(&drvdata->spinlock, flags);
 			return -EINVAL;
@@ -850,12 +743,7 @@ int tmc_read_unprepare_etb(struct tmc_drvdata *drvdata)
 		 * can't be NULL.
 		 */
 		memset(drvdata->buf, 0, drvdata->size);
-		if (drvdata->tmc_id) {
-			spin_unlock_irqrestore(&drvdata->spinlock, flags);
-			coresight_qmi_tmc_end_read(drvdata->tmc_id);
-			spin_lock_irqsave(&drvdata->spinlock, flags);
-		} else
-			__tmc_etb_enable_hw(drvdata);
+		 __tmc_etb_enable_hw(drvdata);
 	} else {
 		/*
 		 * The ETB/ETF is not tracing and the buffer was just read.

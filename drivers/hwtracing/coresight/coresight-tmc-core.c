@@ -32,7 +32,6 @@
 #include "coresight-priv.h"
 #include "coresight-tmc.h"
 #include "coresight-common.h"
-#include "coresight-qmi.h"
 
 DEFINE_CORESIGHT_DEVLIST(etb_devs, "tmc_etb");
 DEFINE_CORESIGHT_DEVLIST(etf_devs, "tmc_etf");
@@ -221,34 +220,6 @@ static ssize_t tmc_read(struct file *file, char __user *data, size_t len,
 	return actual;
 }
 
-static u8 tmc_data[QDCP_TMC_READ_SIZE_MAX_V01];
-static ssize_t tmc_qmi_read_etb(struct file *file, char __user *data, size_t len,
-			loff_t *ppos)
-{
-
-	u32 size_read = 0;
-	struct tmc_drvdata *drvdata = container_of(file->private_data,
-						   struct tmc_drvdata, miscdev);
-
-	if (len > QDCP_TMC_READ_SIZE_MAX_V01)
-		len = QDCP_TMC_READ_SIZE_MAX_V01;
-
-	coresight_qmi_tmc_read(drvdata->tmc_id, tmc_data, len, &size_read);
-
-	if (size_read == 0)
-		return 0;
-
-	if (size_read > len)
-		size_read = len;
-
-	if (copy_to_user(data, tmc_data, size_read))
-		return -EFAULT;
-
-	*ppos += size_read;
-
-	return size_read;
-}
-
 static int tmc_release(struct inode *inode, struct file *file)
 {
 	int ret;
@@ -267,13 +238,6 @@ static const struct file_operations tmc_fops = {
 	.owner		= THIS_MODULE,
 	.open		= tmc_open,
 	.read		= tmc_read,
-	.release	= tmc_release,
-};
-
-static const struct file_operations tmc_qmi_fops = {
-	.owner		= THIS_MODULE,
-	.open		= tmc_open,
-	.read		= tmc_qmi_read_etb,
 	.release	= tmc_release,
 };
 
@@ -317,7 +281,7 @@ static ssize_t coresight_tmc_reg32_show(struct device *dev,
 	struct tmc_drvdata *drvdata = dev_get_drvdata(dev->parent);
 	struct cs_off_attribute *cs_attr = container_of(attr, struct cs_off_attribute, attr);
 	int ret;
-	u64 val;
+	u32 val;
 
 	ret = pm_runtime_resume_and_get(dev->parent);
 	if (ret < 0)
@@ -326,23 +290,17 @@ static ssize_t coresight_tmc_reg32_show(struct device *dev,
 	spin_lock(&drvdata->spinlock);
 	if (!drvdata->pm_config.hw_powered) {
 		ret = -EINVAL;
-		spin_unlock(&drvdata->spinlock);
 		goto out;
 	}
 
-	if (!drvdata->tmc_id) {
-		val = readl_relaxed(drvdata->base + cs_attr->off);
-		spin_unlock(&drvdata->spinlock);
-	} else {
-		spin_unlock(&drvdata->spinlock);
-		ret = coresight_qmi_tmc_get_param(drvdata->tmc_id, cs_attr->off, &val);
-	}
+	val = readl_relaxed(drvdata->base + cs_attr->off);
 out:
+	spin_unlock(&drvdata->spinlock);
 	pm_runtime_put_sync(dev->parent);
 	if (ret)
 		return ret;
 	else
-		return sysfs_emit(buf, "0x%x\n", (u32)val);
+		return sysfs_emit(buf, "0x%x\n", val);
 }
 static ssize_t coresight_tmc_reg64_show(struct device *dev,
 					struct device_attribute *attr,
@@ -360,40 +318,13 @@ static ssize_t coresight_tmc_reg64_show(struct device *dev,
 	spin_lock(&drvdata->spinlock);
 	if (!drvdata->pm_config.hw_powered) {
 		ret = -EINVAL;
-		spin_unlock(&drvdata->spinlock);
 		goto out;
 	}
 
-	if (!drvdata->tmc_id) {
-		val = readl_relaxed(drvdata->base + cs_attr->lo_off) |
-				((u64)readl_relaxed(drvdata->base + cs_attr->hi_off) << 32);
-		spin_unlock(&drvdata->spinlock);
-	} else {
-		spin_unlock(&drvdata->spinlock);
-		switch (cs_attr->lo_off) {
-		case TMC_RWP:
-			ret = coresight_qmi_tmc_get_param(drvdata->tmc_id,
-						CORESIGHT_QDCP_TMC_RWP_HILO_V01, &val);
-			if (ret)
-				goto out;
-			break;
-		case TMC_RRP:
-			ret = coresight_qmi_tmc_get_param(drvdata->tmc_id,
-						CORESIGHT_QDCP_TMC_RRP_HILO_V01, &val);
-			if (ret)
-				goto out;
-			break;
-		case TMC_DBALO:
-			ret = coresight_qmi_tmc_get_param(drvdata->tmc_id,
-						CORESIGHT_QDCP_TMC_DBA_HILO_V01, &val);
-			if (ret)
-				goto out;
-			break;
-		default:
-			return 0;
-		}
-	}
+	val = readl_relaxed(drvdata->base + cs_attr->lo_off) |
+			((u64)readl_relaxed(drvdata->base + cs_attr->hi_off) << 32);
 out:
+	spin_unlock(&drvdata->spinlock);
 	pm_runtime_put_sync(dev->parent);
 
 	if (ret)
@@ -666,40 +597,12 @@ static inline bool tmc_etr_can_use_sg(struct device *dev)
 
 static inline bool tmc_etr_has_non_secure_access(struct tmc_drvdata *drvdata)
 {
-	u64 auth = 0;
-	int ret;
+	u32 auth = readl_relaxed(drvdata->base + TMC_AUTHSTATUS);
 
-	if (!drvdata->tmc_id)
-		auth = readl_relaxed(drvdata->base + TMC_AUTHSTATUS);
-	else {
-		ret = coresight_qmi_tmc_get_param(drvdata->tmc_id, TMC_AUTHSTATUS, &auth);
-		if (ret)
-			return false;
-	}
-
-	return ((u32)auth & TMC_AUTH_NSID_MASK) == 0x3;
+	return (auth & TMC_AUTH_NSID_MASK) == 0x3;
 }
 
 static const struct amba_id tmc_ids[];
-
-static int coresight_qmi_get_pid(struct tmc_drvdata *drvdata, u32 *tmc_pid)
-{
-	u32 i, pid = 0;
-	u64 pidr;
-	int ret;
-
-	for (i = 0; i < 4; i++) {
-		ret = coresight_qmi_tmc_get_param(drvdata->tmc_id,
-					CORESIGHT_PIDRn(i), &pidr) << (i * 8);
-		if (ret)
-			return ret;
-
-		pid |= (u32)pidr;
-	}
-
-	*tmc_pid = pid;
-	return 0;
-}
 
 /* Detect and initialise the capabilities of a TMC ETR */
 static int tmc_etr_setup_caps(struct device *parent, u32 devid,
@@ -713,14 +616,7 @@ static int tmc_etr_setup_caps(struct device *parent, u32 devid,
 	if (!tmc_etr_has_non_secure_access(drvdata))
 		return -EACCES;
 
-	if (drvdata->base)
-		tmc_pid = coresight_get_pid(access);
-	else {
-		rc = coresight_qmi_get_pid(drvdata, &tmc_pid);
-		if (rc)
-			return rc;
-	}
-
+	tmc_pid = coresight_get_pid(access);
 	dev_caps = coresight_get_uci_data_from_amba(tmc_ids, tmc_pid);
 
 	/* Set the unadvertised capabilities */
@@ -783,18 +679,24 @@ static u32 tmc_etr_get_max_burst_size(struct device *dev)
 static int tmc_add_coresight_dev(struct device *dev, struct resource *res)
 {
 	int ret = 0;
-	u64 devid;
+	u32 devid;
 	void __iomem *base;
 	struct coresight_platform_data *pdata = NULL;
 	struct tmc_drvdata *drvdata;
 	struct coresight_desc desc = { 0 };
 	struct coresight_dev_list *dev_list = NULL;
-	u64 size;
 
 	ret = -ENOMEM;
 	drvdata = dev_get_drvdata(dev);
 	if (!drvdata)
 		goto out;
+
+	/* Validity for the resource is already checked by the AMBA core */
+	base = devm_ioremap_resource(dev, res);
+	if (IS_ERR(base)) {
+		ret = PTR_ERR(base);
+		goto out;
+	}
 
 	drvdata->atclk = devm_clk_get(dev, "atclk"); /* optional */
 	if (IS_ERR(drvdata->atclk) &&
@@ -809,36 +711,13 @@ static int tmc_add_coresight_dev(struct device *dev, struct resource *res)
 			return ret == -ETIMEDOUT ? -EPROBE_DEFER : ret;
 	}
 
-	if (fwnode_property_present(dev->fwnode, "qcom,tmc-id")) {
-		if (!is_qdcp_service_connected())
-			return -EPROBE_DEFER;
-
-		ret = fwnode_property_read_u64(dev->fwnode, "qcom,tmc-id", &drvdata->tmc_id);
-		if (ret)
-			return ret;
-	} else {
-		/* Validity for the resource is already checked by the AMBA core */
-		base = devm_ioremap_resource(dev, res);
-		if (IS_ERR(base)) {
-			ret = PTR_ERR(base);
-			goto out;
-		}
-
-		drvdata->base = base;
-		desc.access = CSDEV_ACCESS_IOMEM(base);
-	}
+	drvdata->base = base;
+	desc.access = CSDEV_ACCESS_IOMEM(base);
 
 	spin_lock_init(&drvdata->spinlock);
 	mutex_init(&drvdata->mem_lock);
 
-	if (drvdata->base)
-		devid = readl_relaxed(drvdata->base + CORESIGHT_DEVID);
-	else {
-		ret = coresight_qmi_tmc_get_param(drvdata->tmc_id, CORESIGHT_DEVID, &devid);
-		if (ret)
-			goto out;
-	}
-
+	devid = readl_relaxed(drvdata->base + CORESIGHT_DEVID);
 	drvdata->config_type = BMVAL(devid, 6, 7);
 	drvdata->memwidth = tmc_get_memwidth(devid);
 	/* This device is not associated with a session */
@@ -850,14 +729,7 @@ static int tmc_add_coresight_dev(struct device *dev, struct resource *res)
 		drvdata->size = tmc_etr_get_default_buffer_size(dev);
 		drvdata->max_burst_size = tmc_etr_get_max_burst_size(dev);
 	} else {
-		if (drvdata->base)
-			drvdata->size = readl_relaxed(drvdata->base + TMC_RSZ) * 4;
-		else {
-			ret = coresight_qmi_tmc_get_param(drvdata->tmc_id, TMC_RSZ, &size);
-			if (ret)
-				goto out;
-			drvdata->size = size * 4;
-		}
+		drvdata->size = readl_relaxed(drvdata->base + TMC_RSZ) * 4;
 	}
 
 	ret = of_get_coresight_csr_name(dev->of_node, &drvdata->csr_name);
@@ -868,7 +740,7 @@ static int tmc_add_coresight_dev(struct device *dev, struct resource *res)
 		if (IS_ERR(drvdata->csr)) {
 			dev_dbg(dev, "failed to get csr, defer probe\n");
 			ret = -EPROBE_DEFER;
-			goto out;
+			goto out_disable_clk;
 		}
 	}
 
@@ -890,7 +762,7 @@ static int tmc_add_coresight_dev(struct device *dev, struct resource *res)
 		desc.ops = &tmc_etr_cs_ops;
 		ret = tmc_etr_setup_caps(dev, devid, &desc.access);
 		if (ret)
-			goto out;
+			goto out_disable_clk;
 
 		idr_init(&drvdata->idr);
 		mutex_init(&drvdata->idr_mutex);
@@ -900,7 +772,7 @@ static int tmc_add_coresight_dev(struct device *dev, struct resource *res)
 
 		ret = tmc_etr_usb_init(dev, drvdata);
 		if (ret)
-			goto out;
+			goto out_disable_clk;
 
 		break;
 	case TMC_CONFIG_TYPE_ETF:
@@ -914,19 +786,19 @@ static int tmc_add_coresight_dev(struct device *dev, struct resource *res)
 	default:
 		pr_err("%s: Unsupported TMC config\n", desc.name);
 		ret = -EINVAL;
-		goto out;
+		goto out_disable_clk;
 	}
 
 	desc.name = coresight_alloc_device_name(dev_list, dev);
 	if (!desc.name) {
 		ret = -ENOMEM;
-		goto out;
+		goto out_disable_clk;
 	}
 
 	pdata = coresight_get_platform_data(dev);
 	if (IS_ERR(pdata)) {
 		ret = PTR_ERR(pdata);
-		goto out;
+		goto out_disable_clk;
 	}
 	dev->platform_data = pdata;
 	desc.pdata = pdata;
@@ -934,24 +806,23 @@ static int tmc_add_coresight_dev(struct device *dev, struct resource *res)
 	drvdata->csdev = coresight_register(&desc);
 	if (IS_ERR(drvdata->csdev)) {
 		ret = PTR_ERR(drvdata->csdev);
-		goto out;
+		goto out_disable_clk;
 	}
 
 	drvdata->miscdev.name = desc.name;
 	drvdata->miscdev.minor = MISC_DYNAMIC_MINOR;
-	if ((drvdata->config_type == TMC_CONFIG_TYPE_ETF ||
-			drvdata->config_type == TMC_CONFIG_TYPE_ETB) &&
-			drvdata->tmc_id)
-		drvdata->miscdev.fops = &tmc_qmi_fops;
-	else
-		drvdata->miscdev.fops = &tmc_fops;
+	drvdata->miscdev.fops = &tmc_fops;
 	ret = misc_register(&drvdata->miscdev);
 	if (ret)
 		coresight_unregister(drvdata->csdev);
 	else {
 		drvdata->pm_config.hw_powered = true;
+		pm_runtime_put_sync(dev);
 	}
 
+out_disable_clk:
+	if (ret && !IS_ERR_OR_NULL(drvdata->atclk))
+		clk_disable_unprepare(drvdata->atclk);
 out:
 	return ret;
 }
@@ -1146,7 +1017,7 @@ static int tmc_probe(struct amba_device *adev, const struct amba_id *id)
 	}
 
 	ret = __tmc_probe(dev, &adev->res);
-	pm_runtime_put_sync(dev);
+
 	return ret;
 }
 
@@ -1321,7 +1192,7 @@ static int tmc_platform_probe(struct platform_device *pdev)
 	pm_runtime_enable(&pdev->dev);
 
 	ret = __tmc_probe(&pdev->dev, res);
-	pm_runtime_put_sync(&pdev->dev);
+	pm_runtime_put(&pdev->dev);
 	if (ret)
 		pm_runtime_disable(&pdev->dev);
 
@@ -1350,17 +1221,11 @@ static const struct acpi_device_id tmc_acpi_ids[] = {
 MODULE_DEVICE_TABLE(acpi, tmc_acpi_ids);
 #endif
 
-static const struct of_device_id tmc_match[] = {
-	{.compatible = "qcom,coresight-tmc-qdcp"},
-	{}
-};
-
 static struct platform_driver tmc_platform_driver = {
 	.probe	= tmc_platform_probe,
 	.remove = tmc_platform_remove,
 	.driver	= {
 		.name			= "coresight-tmc-platform",
-		.of_match_table		= tmc_match,
 		.acpi_match_table	= ACPI_PTR(tmc_acpi_ids),
 		.suppress_bind_attrs	= true,
 		.pm			= &tmc_dev_pm_ops,
