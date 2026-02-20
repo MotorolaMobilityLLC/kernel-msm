@@ -1325,8 +1325,16 @@ static void geni_i3c_prepare_peripheral(struct geni_i3c_dev *gi3c,
 			peripheral->stop_stretch = 1;
 		}
 	} else {
-		peripheral->set_config_tre = 1;
 		peripheral->set_go_tre = 1;
+		/*
+		 * For multi descriptor sending config TRE only for first message.
+		 * For rest all messages do not send config TRE.
+		 */
+		if (gi3c->is_tx_multi_desc_xfer && gi3c->i3c_multi_desc_config.msg_idx_cnt)
+			peripheral->set_config_tre = 0;
+		else
+			peripheral->set_config_tre = 1;
+
 		if (len)
 			peripheral->set_dma_tre = 1;
 
