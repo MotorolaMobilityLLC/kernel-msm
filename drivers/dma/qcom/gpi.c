@@ -1450,6 +1450,8 @@ static void gpi_process_events(struct gpii *gpii)
 	u32 chid, type;
 
 	cntxt_rp = gpi_read_reg(gpii, gpii->ev_ring_rp_lsb_reg);
+	/* make sure event_ring rp updates before proceeding */
+	mb();
 	rp = to_virtual(ev_ring, cntxt_rp);
 	local_rp = to_physical(ev_ring, ev_ring->rp);
 
@@ -1458,6 +1460,8 @@ static void gpi_process_events(struct gpii *gpii)
 		    &cntxt_rp, &local_rp, rp, ev_ring->rp);
 	do {
 		while (rp != ev_ring->rp) {
+			/* make sure event_ring rp updates before proceeding */
+			mb();
 			gpi_event = ev_ring->rp;
 			chid = gpi_event->xfer_compl_event.chid;
 			type = gpi_event->xfer_compl_event.type;
@@ -1492,6 +1496,8 @@ static void gpi_process_events(struct gpii *gpii)
 					    "not supported event type:0x%x\n", type);
 			}
 			gpi_ring_recycle_ev_element(ev_ring);
+			/* make sure event_ring rp updates before proceeding */
+			mb();
 		}
 		gpi_write_ev_db(gpii, ev_ring, ev_ring->wp);
 
@@ -1499,6 +1505,8 @@ static void gpi_process_events(struct gpii *gpii)
 		gpi_write_reg(gpii, gpii->ieob_clr_reg, BIT(0));
 
 		cntxt_rp = gpi_read_reg(gpii, gpii->ev_ring_rp_lsb_reg);
+		/* make sure event_ring rp updates before proceeding */
+		mb();
 		rp = to_virtual(ev_ring, cntxt_rp);
 
 	} while (rp != ev_ring->rp);
