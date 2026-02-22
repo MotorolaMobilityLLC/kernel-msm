@@ -8,6 +8,7 @@ def register_modules(registry):
             "drivers/soc/qcom/mpam/mpam.c",
             "drivers/soc/qcom/mpam/mpam_rpmsg.c",
             "drivers/soc/qcom/mpam/mpam_dsp.h",
+            "drivers/soc/qcom/mpam/mpam_notifier.c",
         ],
         deps = [
             # do not sort
@@ -80,5 +81,6 @@ def register_modules(registry):
             # do not sort
             "drivers/soc/qcom/mpam/mpam_msc",
             "drivers/soc/qcom/mpam/platform_mpam",
+            "drivers/soc/qcom/mpam/mpam",
         ],
     )
