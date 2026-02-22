@@ -2614,6 +2614,7 @@
   rcu_unexpedite_gp
   rcuwait_wake_up
   rdev_get_drvdata
+  read_comp_algo_dictionary
   reboot_mode
   rebuild_sched_domains
   reclaim_shmem_address_space
@@ -2768,6 +2769,7 @@
   round_jiffies
   round_jiffies_relative
   round_jiffies_up
+  rpmsg_get_mtu
   rpmsg_poll
   rpmsg_register_device
   rpmsg_register_device_override
@@ -2976,10 +2978,10 @@
   skb_complete_wifi_ack
   skb_copy
   skb_copy_bits
-  skb_copy_header
   skb_copy_datagram_from_iter
   skb_copy_datagram_iter
   skb_copy_expand
+  skb_copy_header
   skb_cow_data
   skb_csum_hwoffload_help
   skb_dequeue
@@ -3136,7 +3138,6 @@
   sock_wmalloc
   softnet_data
   sort
-# SPDX-License-Identifier: GPL-2.0-only
   __spi_alloc_controller
   spi_register_controller
   __spi_register_driver
@@ -4100,4 +4101,3 @@
   zs_huge_class_size
   zs_malloc
   zs_pool_stats
-  read_comp_algo_dictionary
