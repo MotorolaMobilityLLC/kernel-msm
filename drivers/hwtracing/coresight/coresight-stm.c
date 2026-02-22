@@ -1084,11 +1084,6 @@ static int __stm_probe(struct device *dev, struct resource *res)
 			return ret;
 	}
 
-	drvdata->pclk = coresight_get_enable_apb_pclk(dev);
-	if (IS_ERR(drvdata->pclk))
-		return -ENODEV;
-	dev_set_drvdata(dev, drvdata);
-
 	if (fwnode_device_is_compatible(dev->fwnode, "qcom,coresight-stm-qdcp")) {
 		if (!is_qdcp_service_connected())
 			return -EPROBE_DEFER;
@@ -1098,7 +1093,14 @@ static int __stm_probe(struct device *dev, struct resource *res)
 		if (ret)
 			return ret;
 
-	} else {
+	}
+
+	drvdata->pclk = coresight_get_enable_apb_pclk(dev);
+	if (IS_ERR(drvdata->pclk))
+		return -ENODEV;
+	dev_set_drvdata(dev, drvdata);
+
+	if (!drvdata->trace_source_id) {
 		base = devm_ioremap_resource(dev, res);
 		if (IS_ERR(base))
 			return PTR_ERR(base);

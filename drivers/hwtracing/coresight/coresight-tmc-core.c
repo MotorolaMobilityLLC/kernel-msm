@@ -809,14 +809,7 @@ static int tmc_add_coresight_dev(struct device *dev, struct resource *res)
 			return ret == -ETIMEDOUT ? -EPROBE_DEFER : ret;
 	}
 
-	if (fwnode_property_present(dev->fwnode, "qcom,tmc-id")) {
-		if (!is_qdcp_service_connected())
-			return -EPROBE_DEFER;
-
-		ret = fwnode_property_read_u64(dev->fwnode, "qcom,tmc-id", &drvdata->tmc_id);
-		if (ret)
-			return ret;
-	} else {
+	if (!drvdata->tmc_id) {
 		/* Validity for the resource is already checked by the AMBA core */
 		base = devm_ioremap_resource(dev, res);
 		if (IS_ERR(base)) {
@@ -1305,25 +1298,35 @@ static int tmc_platform_probe(struct platform_device *pdev)
 {
 	struct resource *res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	struct tmc_drvdata *drvdata;
+	struct device *dev = &pdev->dev;
 	int ret = 0;
 
-	drvdata = devm_kzalloc(&pdev->dev, sizeof(*drvdata), GFP_KERNEL);
+	drvdata = devm_kzalloc(dev, sizeof(*drvdata), GFP_KERNEL);
 	if (!drvdata)
 		return -ENOMEM;
 
-	drvdata->pclk = coresight_get_enable_apb_pclk(&pdev->dev);
+	if (fwnode_property_present(dev->fwnode, "qcom,tmc-id")) {
+		if (!is_qdcp_service_connected())
+			return -EPROBE_DEFER;
+
+		ret = fwnode_property_read_u64(dev->fwnode, "qcom,tmc-id", &drvdata->tmc_id);
+		if (ret)
+			return ret;
+	}
+
+	drvdata->pclk = coresight_get_enable_apb_pclk(dev);
 	if (IS_ERR(drvdata->pclk))
 		return -ENODEV;
 
-	dev_set_drvdata(&pdev->dev, drvdata);
-	pm_runtime_get_noresume(&pdev->dev);
-	pm_runtime_set_active(&pdev->dev);
-	pm_runtime_enable(&pdev->dev);
+	dev_set_drvdata(dev, drvdata);
+	pm_runtime_get_noresume(dev);
+	pm_runtime_set_active(dev);
+	pm_runtime_enable(dev);
 
-	ret = __tmc_probe(&pdev->dev, res);
-	pm_runtime_put_sync(&pdev->dev);
+	ret = __tmc_probe(dev, res);
+	pm_runtime_put_sync(dev);
 	if (ret)
-		pm_runtime_disable(&pdev->dev);
+		pm_runtime_disable(dev);
 
 	return ret;
 }

@@ -550,15 +550,15 @@ static int __tgu_probe(struct device *dev, struct resource *res)
 	if (!drvdata)
 		return -ENOMEM;
 
-	drvdata->pclk = coresight_get_enable_apb_pclk(dev);
-	if (IS_ERR(drvdata->pclk))
-		return -ENODEV;
-
 	fwnode_property_read_u64(dev->fwnode, "qcom,tgu-id", &drvdata->tgu_id);
 	if (drvdata->tgu_id) {
 		if (!is_qdcp_service_connected())
 			return -EPROBE_DEFER;
 	}
+
+	drvdata->pclk = coresight_get_enable_apb_pclk(dev);
+	if (IS_ERR(drvdata->pclk))
+		return -ENODEV;
 
 	drvdata->dev = dev;
 
@@ -653,7 +653,7 @@ static int tgu_platform_probe(struct platform_device *pdev)
 	pm_runtime_set_active(&pdev->dev);
 	pm_runtime_enable(&pdev->dev);
 	ret = __tgu_probe(&pdev->dev, NULL);
-	pm_runtime_put(&pdev->dev);
+	pm_runtime_put_sync(&pdev->dev);
 	if (ret)
 		pm_runtime_disable(&pdev->dev);
 
