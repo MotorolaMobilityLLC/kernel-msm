@@ -8,6 +8,7 @@ camcc-art.ko
 clk-dummy.ko
 clk-qcom.ko
 clk-rpmh.ko
+boot_freq_suppressor.ko
 clk-scmi.ko
 sched-walt.ko
 sched-walt-debug.ko
