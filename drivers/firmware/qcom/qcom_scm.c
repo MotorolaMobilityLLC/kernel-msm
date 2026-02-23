@@ -757,6 +757,14 @@ int qcom_scm_pas_init_image(u32 peripheral, const void *metadata, size_t size,
 		dma_dev = dev_32bit;
 
 	/*
+	 * If the image size is less than 4K, memory allocation could fallback to
+	 * buddy allocator. Make sure we get memory 4K aligned and from CMA by
+	 * padding.
+	 */
+	if (size <= SZ_4K)
+		size = PAGE_ALIGN(size + PAGE_SIZE);
+
+	/*
 	 * During the scm call memory protection will be enabled for the meta
 	 * data blob, so make sure it's physically contiguous, 4K aligned and
 	 * non-cachable to avoid XPU violations.
