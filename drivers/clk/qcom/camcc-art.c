@@ -3388,7 +3388,7 @@ static int cam_cc_art_probe(struct platform_device *pdev)
 	regmap_update_bits(regmap, 0x213a0, BIT(0), BIT(0));
 
 	/* Enable camnoc nrt axi dcd */
-	regmap_write(regmap, 0x212f4, 0xc1);
+	regmap_update_bits(regmap, 0x212f4, BIT(0), BIT(0));
 
 	ret = qcom_cc_really_probe(&pdev->dev, &cam_cc_art_desc, regmap);
 	if (ret) {
