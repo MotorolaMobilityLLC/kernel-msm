@@ -346,13 +346,15 @@ EXPORT_SYMBOL_GPL(qpace_urgent_decompress);
  * =============================================================================
  */
 
-#define MAX_NUM_BATCHES (DESCRIPTORS_PER_RING - 1)
+#define MAX_NUM_BATCHES DESCRIPTORS_PER_RING
 
 struct qpace_batch {
 	struct qpace_event_descriptor *ed_completion_ptr;
 	bool expected_cycle_bit;
 	int tr_num;
 	bool in_use;
+	/* nr of items in the batch */
+	int nr_items;
 };
 
 struct transfer_ring {
@@ -374,13 +376,45 @@ struct event_ring {
 
 	struct qpace_batch batch_arr[MAX_NUM_BATCHES];
 	spinlock_t batch_lock;
+	/*
+	 * Index batch_irq_idx:
+	 *   requests which has been submitted and completed by hardware.
+	 * Index head_batch + outstanding_batches_count:
+	 *   requests which has not been submitted to hardware
+	 * Indexes between head_batch and head_batch + outstanding_batches_count - 1:
+	 *   (inclusive) requests which have been submitted, but not completed
+	 * Indexes between batch_irq_idx and head_batch -1:
+	 *   (inclusive) requests which have been compressed but not processed by
+	 * consume_er()
+	 *
+	 * In terms of age, batch_irq_idx is the oldest and
+	 * head_batch + outstanding_batches_count - 1 is the youngest submitted
+	 * batch. Below is an example, batch_irq_idx is index 0,
+	 * head_batch index is 2, outstanding_count=4:
+	 * index 0,1 have been compressed by HW, but not been consumed by
+	 * consume_er()
+	 * index 2,3,4,5 have been submitted, but not completed by HW
+	 * index 6 not submitted.
+	 *                    +--------------------+
+	 *                    | outstanding_count=4|
+	 *      batch_irq_idx +--------------------+
+	 *           |    |    |    |    |    |    |
+	 *           |    |    |    |    |    |    |
+	 *           |    |    |    |    |    |    |
+	 *         --0----1----2----3----4----5----6------------->
+	 *  Timeline                          not submitted
+	 *                 head_batch             batch
+	 *
+	 *
+	 *
+	 */
 	int head_batch_idx;
+	int batch_irq_idx;
 	size_t outstanding_batches_count;
 };
 
 static struct transfer_ring *tr_rings;
 static struct event_ring *ev_rings;
-
 
 static inline void deinit_transfer_ring(int tr_num)
 {
@@ -463,7 +497,7 @@ static int init_transfer_rings(void)
 				 GFP_KERNEL | __GFP_ZERO);
 	if (!tr_rings)
 		return -ENOMEM;
-pr_err("transfer rings initialized\n");
+
 	for (int tr_num = 0; tr_num < NUM_RINGS; tr_num++) {
 		ret = init_transfer_ring(tr_num, false);
 		if (ret) {
@@ -488,10 +522,9 @@ static inline int init_event_ring(int er_num, bool reinit_ring)
 
 	BUILD_BUG_ON(sizeof(struct qpace_event_descriptor) != DESCRIPTOR_SIZE);
 
-	init_completion(&ev_rings[er_num].ring_has_events);
-
 	if (!reinit_ring) {
 		spin_lock_init(&ev_rings[er_num].batch_lock);
+		init_completion(&ev_rings[er_num].ring_has_events);
 
 		/* Allocate EV buffer */
 		page_ptr = alloc_pages(GFP_KERNEL | __GFP_ZERO,
@@ -501,10 +534,13 @@ static inline int init_event_ring(int er_num, bool reinit_ring)
 
 		ev_rings[er_num].ring_buffer_start = page_to_virt(page_ptr);
 
-		for (int i = 0; i < MAX_NUM_BATCHES; i++)
+		for (int i = 0; i < MAX_NUM_BATCHES; i++) {
 			ev_rings[er_num].batch_arr[i].in_use = false;
+			ev_rings[er_num].batch_arr[i].nr_items = 0;
+		}
 
 		ev_rings[er_num].head_batch_idx = 0;
+		ev_rings[er_num].batch_irq_idx = 0;
 		ev_rings[er_num].outstanding_batches_count = 0;
 	}
 
@@ -549,6 +585,17 @@ static inline int init_event_ring(int er_num, bool reinit_ring)
 	     ed < ev_rings[er_num].ring_buffer_start + DESCRIPTORS_PER_RING;
 	     ed++)
 		ed->cycle_bit = true;
+
+	/*
+	 * To accurately calc batch nr_items, we need to re-init ed_completion_ptr
+	 * after last put_ring. Because tr's hw_write_ptr will be reset.
+	 *
+	 * To make the calculation simple, init the value as:
+	 * ring_buffer_start + DESCRIPTORS_PER_RING - 1
+	 */
+	for (int i = 0; i < MAX_NUM_BATCHES; i++)
+		ev_rings[er_num].batch_arr[i].ed_completion_ptr =
+		    ev_rings[er_num].ring_buffer_start + DESCRIPTORS_PER_RING - 1;
 
 	return 0;
 }
@@ -667,7 +714,7 @@ static void get_ring(int ring_num)
  * we call the necessary PM callbacks to allow QPaCE's resources to be
  * collapsed.
  */
-static void put_ring(int ring_num, int  n_consumed_entries)
+void put_ring(int ring_num, int  n_consumed_entries)
 {
 	struct transfer_ring *tr = &tr_rings[ring_num];
 
@@ -679,6 +726,7 @@ static void put_ring(int ring_num, int  n_consumed_entries)
 
 	mutex_unlock(&qpace_ref_lock);
 }
+EXPORT_SYMBOL_GPL(put_ring);
 
 /*
  * =============================================================================
@@ -829,11 +877,12 @@ bool qpace_trigger_tr(int tr_num)
 	struct qpace_transfer_descriptor *last_processed_td;
 	phys_addr_t write_ptr_addr;
 	struct event_ring *ev_ring = &ev_rings[tr_num];
-	struct qpace_batch *new_batch;
+	struct qpace_batch *new_batch, *prev_batch;
 	unsigned long flags;
-	int new_batch_idx;
+	int new_batch_idx, prev_batch_idx;
 	long td_index;
 
+	/* lockdep is in _signal_work_available */
 	/* bail if ring is empty */
 	if (transfer_ring_is_empty(ring))
 		return false;
@@ -850,14 +899,29 @@ bool qpace_trigger_tr(int tr_num)
 	new_batch_idx = ev_ring->head_batch_idx + ev_ring->outstanding_batches_count;
 
 	new_batch_idx %= MAX_NUM_BATCHES;
+	if (new_batch_idx)
+		prev_batch_idx = new_batch_idx - 1;
+	else
+		prev_batch_idx = MAX_NUM_BATCHES - 1; /* index: 127 */
 
 	new_batch = &ev_ring->batch_arr[new_batch_idx];
 	WARN_ON_ONCE(new_batch->in_use);
+	prev_batch = &ev_ring->batch_arr[prev_batch_idx];
 
 	new_batch->ed_completion_ptr = ev_ring->ring_buffer_start + td_index;
 	new_batch->expected_cycle_bit = !ev_ring->ring_buffer_start[td_index].cycle_bit;
 	new_batch->tr_num = tr_num;
 	new_batch->in_use = true;
+	/* wrap around or just after initialization */
+	if (new_batch->ed_completion_ptr < prev_batch->ed_completion_ptr)
+		new_batch->nr_items = new_batch->ed_completion_ptr
+		+ DESCRIPTORS_PER_RING - prev_batch->ed_completion_ptr;
+	else
+		new_batch->nr_items = new_batch->ed_completion_ptr -
+						prev_batch->ed_completion_ptr;
+	pr_debug("%s: nr_items triggered 0x%x, batch_idx %d, set bei at index %ld\n",
+			__func__, new_batch->nr_items, new_batch_idx,
+			(last_processed_td - ring->ring_buffer_start));
 
 	ev_ring->outstanding_batches_count++;
 
@@ -896,26 +960,35 @@ void qpace_wait_for_tr_consumption(int tr_num, bool no_sleep)
 	else
 		first_ed_to_consume = ev_ring->hw_read_ptr + 1;
 
-retry:
 	if (no_sleep)
 		while (!try_wait_for_completion(&ev_rings[tr_num].ring_has_events))
 			udelay(1);
 	else
 		wait_for_completion(&ev_rings[tr_num].ring_has_events);
 
-	/*
-	 * Check the first ed to consume to see if it has been created yet. If not,
-	 * treat the interrupt as spurious and wait for another one.
-	 */
-	if (first_ed_to_consume->cycle_bit != ev_ring->cycle_bit)
-		goto retry;
+	/* consume_er checks spurious interrupts */
 }
 EXPORT_SYMBOL_GPL(qpace_wait_for_tr_consumption);
+
+/*
+ * qpace_complete_events() - complete the events for @er_num
+ * @er_num: Event ring to show qpace's results for processing
+ *
+ * In order to kill zram_comp threads, they must be manually woken up.
+ * Manually complete the events completion.
+ */
+void qpace_complete_events(int er_num)
+{
+	complete_all(&ev_rings[er_num].ring_has_events);
+}
+EXPORT_SYMBOL_GPL(qpace_complete_events);
 
 static inline void qpace_free_er_entries(int er_num, int n_consumed_entries)
 {
 	struct event_ring *ring = &ev_rings[er_num];
 	phys_addr_t last_processed_ed_phys_addr;
+	unsigned long flags;
+	int consumed_batch_idx;
 
 	/* Update RD_PTR to last-processed ED */
 	if (ring->hw_write_ptr == ring->ring_buffer_start)
@@ -930,7 +1003,23 @@ static inline void qpace_free_er_entries(int er_num, int n_consumed_entries)
 	QPACE_WRITE_ER_REG(er_num, QPACE_DMA_ER_MGR_0_RD_PTR_L_OFFSET,
 			   FIELD_GET(GENMASK(31, 0), last_processed_ed_phys_addr));
 
-	put_ring(er_num, n_consumed_entries);
+	pr_debug("%s: consumed_batch_idx %d, consumed nr_items %d, n_consumed_entries %d\n",
+			__func__, ring->batch_irq_idx,
+		ring->batch_arr[ring->batch_irq_idx].nr_items, n_consumed_entries);
+
+	/* every time calling free_er_entries, means finishing one batch */
+	spin_lock_irqsave(&ring->batch_lock, flags);
+	consumed_batch_idx = ring->batch_irq_idx;
+	/*
+	 * Reset the consumed batch entry,
+	 * .in_use reset in irq
+	 * .ed_completion_ptr is used to calc nr_items.
+	 */
+	ring->batch_arr[consumed_batch_idx].nr_items = 0;
+
+	ring->batch_irq_idx++;
+	ring->batch_irq_idx %= MAX_NUM_BATCHES;
+	spin_unlock_irqrestore(&ring->batch_lock, flags);
 }
 
 static inline void consume_ed(struct qpace_event_descriptor *ed, int ed_index,
@@ -958,13 +1047,16 @@ static inline struct qpace_event_descriptor *event_ring_increment(struct event_r
 int qpace_consume_er(int er_num,
 		     process_ed_fn success_handler,
 		     process_ed_fn fail_handler,
-			 bool consume)
+		     bool consume)
 {
 	struct event_ring *ring = &ev_rings[er_num];
-	struct qpace_event_descriptor *ed, *old_rd_ptr;
-	int ed_offset;
+	struct transfer_ring *tr = &tr_rings[er_num];
 	int n_consumed_entries = 0;
+	struct qpace_event_descriptor *ed, *old_rd_ptr;
+	struct qpace_transfer_descriptor *td;
+	int ed_offset;
 	bool orig_cycle_bit = ring->cycle_bit;
+	bool batch_finished;
 
 	/*
 	 * The read pointer indicates the last ED processed by SW, so we
@@ -974,23 +1066,29 @@ int qpace_consume_er(int er_num,
 
 	/* Initialize loop iterator */
 	ed = ring->hw_read_ptr;
+	td = tr->ring_buffer_start + (ed - ring->ring_buffer_start);
 
 loop_again:
 	/* Unrolled ring buffer loop */
-	for (; ed < ring->ring_buffer_start + DESCRIPTORS_PER_RING &&
-	     ed->cycle_bit == ring->cycle_bit;
-	     ed++, n_consumed_entries++) {
+	for (batch_finished = false;
+		 ed < ring->ring_buffer_start + DESCRIPTORS_PER_RING &&
+	     ed->cycle_bit == ring->cycle_bit && !batch_finished;
+	     ed++, td++, n_consumed_entries++) {
 		ed_offset = ed - ring->ring_buffer_start;
 
-		/* Process the ED */
+		/* Process the ED and its corresponding transfer descriptor */
 		consume_ed(ed, ed_offset, success_handler, fail_handler);
+		if (!td->bei)
+			batch_finished = true;
 	}
 
 	if (ed == ring->ring_buffer_start + DESCRIPTORS_PER_RING) {
-		/* Set ed to point to start,  */
+		/* Set ed to point to start, and update td accordingly */
 		ed = ring->ring_buffer_start;
+		td = tr->ring_buffer_start;
 		ring->cycle_bit = !ring->cycle_bit;
-		goto loop_again;
+		if (!batch_finished)
+			goto loop_again;
 	}
 
 	if (consume) {
@@ -1046,6 +1144,8 @@ static irqreturn_t event_or_word_error_interrupt_handler(int irq, void *unused)
 					complete(&ev_rings[er_num].ring_has_events);
 					current_batch->in_use = false;
 
+					pr_debug("%s: batch_idx %d qpace compressed\n",
+								__func__, current_batch_idx);
 					ev_ring->head_batch_idx += 1;
 					ev_ring->head_batch_idx %= MAX_NUM_BATCHES;
 
@@ -1517,4 +1617,3 @@ module_init(qpace_module_init);
 module_exit(qpace_module_exit);
 
 MODULE_LICENSE("GPL");
-
