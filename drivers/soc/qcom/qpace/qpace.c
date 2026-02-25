@@ -344,6 +344,15 @@ EXPORT_SYMBOL_GPL(qpace_urgent_decompress);
  * =============================================================================
  */
 
+#define MAX_NUM_BATCHES (DESCRIPTORS_PER_RING - 1)
+
+struct qpace_batch {
+	struct qpace_event_descriptor *ed_completion_ptr;
+	bool expected_cycle_bit;
+	int tr_num;
+	bool in_use;
+};
+
 struct transfer_ring {
 	struct qpace_transfer_descriptor *ring_buffer_start;
 
@@ -360,6 +369,11 @@ struct event_ring {
 	struct qpace_event_descriptor *hw_read_ptr;
 	struct qpace_event_descriptor *hw_write_ptr;
 	bool cycle_bit;
+
+	struct qpace_batch batch_arr[MAX_NUM_BATCHES];
+	spinlock_t batch_lock;
+	int head_batch_idx;
+	size_t outstanding_batches_count;
 };
 
 static struct transfer_ring *tr_rings;
@@ -475,6 +489,8 @@ static inline int init_event_ring(int er_num, bool reinit_ring)
 	init_completion(&ev_rings[er_num].ring_has_events);
 
 	if (!reinit_ring) {
+		spin_lock_init(&ev_rings[er_num].batch_lock);
+
 		/* Allocate EV buffer */
 		page_ptr = alloc_pages(GFP_KERNEL | __GFP_ZERO,
 					RING_SIZE_ORDER);
@@ -482,6 +498,12 @@ static inline int init_event_ring(int er_num, bool reinit_ring)
 			return -ENOMEM;
 
 		ev_rings[er_num].ring_buffer_start = page_to_virt(page_ptr);
+
+		for (int i = 0; i < MAX_NUM_BATCHES; i++)
+			ev_rings[er_num].batch_arr[i].in_use = false;
+
+		ev_rings[er_num].head_batch_idx = 0;
+		ev_rings[er_num].outstanding_batches_count = 0;
 	}
 
 	/* Configure the ring registers */
@@ -788,8 +810,12 @@ bool qpace_trigger_tr(int tr_num)
 {
 	struct transfer_ring *ring = &tr_rings[tr_num];
 	struct qpace_transfer_descriptor *last_processed_td;
-
 	phys_addr_t write_ptr_addr;
+	struct event_ring *ev_ring = &ev_rings[tr_num];
+	struct qpace_batch *new_batch;
+	unsigned long flags;
+	int new_batch_idx;
+	long td_index;
 
 	/* bail if ring is empty */
 	if (transfer_ring_is_empty(ring))
@@ -799,6 +825,26 @@ bool qpace_trigger_tr(int tr_num)
 		last_processed_td = ring->ring_buffer_start + DESCRIPTORS_PER_RING - 1;
 	else
 		last_processed_td = ring->hw_write_ptr - 1;
+
+	td_index = last_processed_td - ring->ring_buffer_start;
+
+	spin_lock_irqsave(&ev_ring->batch_lock, flags);
+
+	new_batch_idx = ev_ring->head_batch_idx + ev_ring->outstanding_batches_count;
+
+	new_batch_idx %= MAX_NUM_BATCHES;
+
+	new_batch = &ev_ring->batch_arr[new_batch_idx];
+	WARN_ON_ONCE(new_batch->in_use);
+
+	new_batch->ed_completion_ptr = ev_ring->ring_buffer_start + td_index;
+	new_batch->expected_cycle_bit = !ev_ring->ring_buffer_start[td_index].cycle_bit;
+	new_batch->tr_num = tr_num;
+	new_batch->in_use = true;
+
+	ev_ring->outstanding_batches_count++;
+
+	spin_unlock_irqrestore(&ev_ring->batch_lock, flags);
 
 	last_processed_td->bei = 0;
 
@@ -959,23 +1005,50 @@ static irqreturn_t event_or_word_error_interrupt_handler(int irq, void *unused)
 {
 	u32 status_reg = QPACE_READ_GEN_CMD_REG(QPACE_COMMON_EE_DMA_ER_COMPL_STAT_OFFSET);
 
-	for (int er_num = 0; er_num < NUM_RINGS; er_num++)
+	for (int er_num = 0; er_num < NUM_RINGS; er_num++) {
 		if (status_reg & (1 << er_num)) {
+			struct event_ring *ev_ring = &ev_rings[er_num];
+			unsigned long flags;
 
 			/* re-enable interrupts for this event ring */
 			QPACE_WRITE_GEN_CMD_REG(QPACE_COMMON_EE_DMA_ER_COMPL_STAT_CLR_OFFSET,
 						1 << er_num);
 
-			complete(&ev_rings[er_num].ring_has_events);
+			spin_lock_irqsave(&ev_ring->batch_lock, flags);
 
-			goto exit;
+			while (ev_ring->outstanding_batches_count > 0) {
+				int current_batch_idx = ev_ring->head_batch_idx;
+				struct qpace_batch *current_batch;
+
+				current_batch = &ev_ring->batch_arr[current_batch_idx];
+
+				if (current_batch->in_use &&
+				    current_batch->ed_completion_ptr->cycle_bit ==
+					current_batch->expected_cycle_bit) {
+
+					complete(&ev_rings[er_num].ring_has_events);
+					current_batch->in_use = false;
+
+					ev_ring->head_batch_idx += 1;
+					ev_ring->head_batch_idx %= MAX_NUM_BATCHES;
+
+					ev_ring->outstanding_batches_count--;
+				} else {
+					/*
+					 * We have no more outstanding batches that are ready,
+					 * or received a spurious interrupt.
+					 */
+					break;
+				}
+			}
+			spin_unlock_irqrestore(&ev_ring->batch_lock, flags);
 		}
+	}
 
 	if (status_reg & (COMMON_EE_DMA_ER_COMPL_S_DMA_ER_BUS_ERR_STAT |
 			  COMMON_EE_DMA_ER_COMPL_S_DMA_TR_BUS_ERR_STAT))
 		panic("%s: word error detected, unrecoverable\n", __func__);
 
-exit:
 	return IRQ_HANDLED;
 }
 
