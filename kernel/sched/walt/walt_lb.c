@@ -1068,7 +1068,6 @@ static void walt_find_busiest_queue(void *unused, int dst_cpu,
 				    struct cpumask *env_cpus,
 				    struct rq **busiest, int *done)
 {
-	int fsrc_cpu = cpumask_first(sched_group_span(group));
 	int busiest_cpu = -1;
 	struct cpumask src_mask;
 	int has_misfit;
@@ -1088,15 +1087,6 @@ static void walt_find_busiest_queue(void *unused, int dst_cpu,
 		goto out;
 
 	/*
-	 * same cluster means, there will only be 1
-	 * CPU in the busy group, so just select it.
-	 */
-	if (same_cluster(dst_cpu, fsrc_cpu)) {
-		busiest_cpu = fsrc_cpu;
-		goto done;
-	}
-
-	/*
 	 * We will allow inter cluster migrations
 	 * only if the source group is sufficiently
 	 * loaded. The upstream load balancer is a
@@ -1108,7 +1098,6 @@ static void walt_find_busiest_queue(void *unused, int dst_cpu,
 	 */
 	cpumask_and(&src_mask, sched_group_span(group), env_cpus);
 	busiest_cpu = walt_lb_find_busiest_cpu(dst_cpu, &src_mask, &has_misfit, false);
-done:
 	if (busiest_cpu != -1)
 		*busiest = cpu_rq(busiest_cpu);
 
