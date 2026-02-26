@@ -186,6 +186,7 @@ struct geni_i2c_dev {
 	struct geni_i2c_gpi_multi_desc_xfer i2c_multi_desc_config;
 	bool shared_se;
 	bool is_le_vm;
+	bool pm_ctrl_client;
 };
 
 struct geni_i2c_desc {
@@ -1183,7 +1184,7 @@ static int geni_i2c_xfer(struct i2c_adapter *adap,
 	gi2c->err = 0;
 	gi2c->cnt = 0;
 	reinit_completion(&gi2c->done);
-	if (!gi2c->is_le_vm) {
+	if (!gi2c->is_le_vm || !gi2c->pm_ctrl_client) {
 		ret = pm_runtime_get_sync(gi2c->se.dev);
 		if (ret < 0) {
 			I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev,
@@ -1205,7 +1206,7 @@ static int geni_i2c_xfer(struct i2c_adapter *adap,
 		ret = geni_i2c_fifo_xfer(gi2c, msgs, num);
 	}
 
-	if (!gi2c->is_le_vm) {
+	if (!gi2c->is_le_vm || !gi2c->pm_ctrl_client) {
 		pm_runtime_mark_last_busy(gi2c->se.dev);
 		pm_runtime_put_autosuspend(gi2c->se.dev);
 	}
@@ -1431,6 +1432,56 @@ err_icc:
 	return ret;
 }
 
+static int geni_i2c_read_dt_properties(struct platform_device *pdev,
+				       const struct geni_i2c_desc *desc, struct geni_i2c_dev *gi2c)
+{
+	int ret;
+
+	if (of_property_read_bool(pdev->dev.of_node, "qcom,le-vm")) {
+		gi2c->is_le_vm = true;
+		I2C_INFO_LOG(LOG_LVL_INFO, gi2c->se.dev, "I2C is active over LEVM\n");
+	}
+
+	if (desc && desc->has_core_clk) {
+		gi2c->core_clk = devm_clk_get(gi2c->se.dev, "core");
+		if (IS_ERR(gi2c->core_clk)) {
+			I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev, "Failed to get core clock\n");
+			return PTR_ERR(gi2c->core_clk);
+		}
+	}
+
+	if (!gi2c->is_le_vm) {
+		gi2c->se.clk = devm_clk_get(gi2c->se.dev, "se");
+		if (IS_ERR(gi2c->se.clk) && !has_acpi_companion(gi2c->se.dev)) {
+			I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev, "Failed to get SE clock\n");
+			return PTR_ERR(gi2c->se.clk);
+		}
+	}
+
+	ret = device_property_read_u32(gi2c->se.dev, "clock-frequency",
+				       &gi2c->clk_freq_out);
+	if (ret) {
+		I2C_INFO_LOG(LOG_LVL_INFO, gi2c->se.dev,
+			     "Bus frequency not specified, default to 100kHz\n");
+		gi2c->clk_freq_out = I2C_MAX_STANDARD_MODE_FREQ;
+	} else {
+		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev,
+			    "I2C bus frequency configured to %u Hz\n", gi2c->clk_freq_out);
+	}
+
+	if (of_property_read_bool(pdev->dev.of_node, "qcom,shared")) {
+		gi2c->shared_se = true;
+		I2C_DBG_LOG(LOG_LVL_DEBUG, &pdev->dev, "I2C is shared between subsystems\n");
+	}
+
+	if (device_property_read_bool(gi2c->se.dev, "qcom,pm-ctrl-client")) {
+		I2C_INFO_LOG(LOG_LVL_INFO, gi2c->se.dev, "Client controls the I2C PM\n");
+		gi2c->pm_ctrl_client = true;
+	}
+
+	return 0;
+}
+
 static int geni_i2c_probe(struct platform_device *pdev)
 {
 	struct geni_i2c_dev *gi2c;
@@ -1454,40 +1505,9 @@ static int geni_i2c_probe(struct platform_device *pdev)
 
 	desc = device_get_match_data(&pdev->dev);
 
-	if (of_property_read_bool(pdev->dev.of_node, "qcom,le-vm")) {
-		gi2c->is_le_vm = true;
-		I2C_INFO_LOG(LOG_LVL_INFO, dev, "I2C is active over LEVM\n");
-	}
-
-	if (desc && desc->has_core_clk) {
-		gi2c->core_clk = devm_clk_get(dev, "core");
-		if (IS_ERR(gi2c->core_clk)) {
-			I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to get core clock\n");
-			return PTR_ERR(gi2c->core_clk);
-		}
-	}
-
-	if (!gi2c->is_le_vm) {
-		gi2c->se.clk = devm_clk_get(dev, "se");
-		if (IS_ERR(gi2c->se.clk) && !has_acpi_companion(dev))
-			return PTR_ERR(gi2c->se.clk);
-	}
-
-	ret = device_property_read_u32(dev, "clock-frequency",
-				       &gi2c->clk_freq_out);
-	if (ret) {
-		I2C_INFO_LOG(LOG_LVL_INFO, dev,
-			     "Bus frequency not specified, default to 100kHz\n");
-		gi2c->clk_freq_out = I2C_MAX_STANDARD_MODE_FREQ;
-	} else {
-		I2C_DBG_LOG(LOG_LVL_DEBUG, dev,
-			    "I2C bus frequency configured to %u Hz\n", gi2c->clk_freq_out);
-	}
-
-	if (of_property_read_bool(pdev->dev.of_node, "qcom,shared")) {
-		gi2c->shared_se = true;
-		I2C_DBG_LOG(LOG_LVL_DEBUG, &pdev->dev, "I2C is shared between subsystems\n");
-	}
+	ret = geni_i2c_read_dt_properties(pdev, desc, gi2c);
+	if (ret)
+		return ret;
 
 	if (has_acpi_companion(dev))
 		ACPI_COMPANION_SET(&gi2c->adap.dev, ACPI_COMPANION(dev));
@@ -1539,7 +1559,7 @@ static int geni_i2c_probe(struct platform_device *pdev)
 
 	gi2c->suspended = 1;
 	pm_runtime_set_suspended(gi2c->se.dev);
-	if (!gi2c->is_le_vm) {
+	if (!gi2c->is_le_vm || !gi2c->pm_ctrl_client)  {
 		pm_runtime_set_autosuspend_delay(gi2c->se.dev, I2C_AUTO_SUSPEND_DELAY);
 		pm_runtime_use_autosuspend(gi2c->se.dev);
 	}
@@ -1690,6 +1710,15 @@ static int __maybe_unused geni_i2c_suspend_noirq(struct device *dev)
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "Entry - system suspend (no IRQ)\n");
 
 	i2c_mark_adapter_suspended(&gi2c->adap);
+
+	if (gi2c->pm_ctrl_client) {
+		if (!gi2c->suspended) {
+			I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev,
+				    "Wait for PM control client to invoke runtime suspend\n");
+			return -EBUSY;
+		}
+		return 0;
+	}
 
 	if (!gi2c->suspended) {
 		geni_i2c_runtime_suspend(dev);
