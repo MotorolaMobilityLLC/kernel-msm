@@ -65,11 +65,11 @@ def register_modules(registry):
     )
 
     registry.register(
-        name = "kernel/sched/walt/boot_freq_suppressor",
-        out = "boot_freq_suppressor.ko",
-        config = "CONFIG_SCHED_WALT_BOOT_FREQ_SUPPRESSOR",
+        name = "kernel/sched/walt/midpoint",
+        out = "midpoint.ko",
+        config = "m",
         srcs = [
             # do not sort
-            "kernel/sched/walt/boot_freq_suppressor.c",
+            "kernel/sched/walt/midpoint.c",
         ],
     )
