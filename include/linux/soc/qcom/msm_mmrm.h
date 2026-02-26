@@ -291,6 +291,15 @@ int mmrm_client_set_value_in_range(struct mmrm_client *client,
 int mmrm_client_get_value(struct mmrm_client *client,
 	struct mmrm_client_res_value *val);
 
+/**
+ * mmrm_client_get_clk_count - get the total number of clock clients
+ *                              registered with MMRM
+ *
+ * Returns the total count of registered clock clients on success,
+ * or 0 if the MMRM driver has not yet been probed (EPROBE_DEFER).
+ */
+int mmrm_client_get_clk_count(void);
+
 #if (MMRM_VERSION(1, 2, 0) <= MMRM_VERSION_CODE)
 
 /**
@@ -362,6 +371,10 @@ static inline int mmrm_client_get_value(struct mmrm_client *client,
 	return 0;
 }
 
+static inline int mmrm_client_get_clk_count(void)
+{
+	return 0;
+}
 
 #if (MMRM_VERSION(1, 2, 0) <= MMRM_VERSION_CODE)
 
