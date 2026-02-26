@@ -391,6 +391,10 @@ static int m31eusb2_phy_exit(struct phy *uphy)
 {
 	struct m31eusb2_phy *phy = phy_get_drvdata(uphy);
 
+	/* bail out if EUD is enabled */
+	if (is_eud_debug_mode_active(phy))
+		return 0;
+
 	m31eusb2_phy_clocks(phy, false);
 	m31eusb2_phy_repeater_init(phy, false);
 	m31eusb2_phy_power(phy, false);
@@ -410,6 +414,16 @@ static int m31eusb2_phy_runtime_suspend(struct device *dev)
 	struct m31eusb2_phy *phy = dev_get_drvdata(dev);
 
 	dev_dbg(dev, "Suspending M31 eUSB2 Phy\n");
+
+	/*
+	 * Avoid suspend if EUD is enabled. This is to handle situations
+	 * where phy runtime suspend kicks in before EUD driver has
+	 * claimed the phy.
+	 */
+	if (is_eud_debug_mode_active(phy)) {
+		dev_dbg(dev, "Preventing suspend while EUD is active\n");
+		return -EBUSY;
+	}
 
 	m31eusb2_phy_clocks(phy, false);
 	m31eusb2_phy_refgen_control(phy, false);
