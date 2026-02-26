@@ -430,8 +430,17 @@ static void fixup_walt_sched_stats_common(struct rq *rq, struct task_struct *p,
 	fixup_cumulative_runnable_avg(rq, p, &wrq->walt_stats, task_load_delta,
 				      pred_demand_delta);
 
-	if (walt_fair_task(p))
+	if (walt_fair_task(p)) {
+		bool old_misfit = wts->misfit;
+
 		fixup_nr_giant(rq, p, &wrq->walt_stats, updated_demand_scaled);
+		wts->misfit = !task_fits_max(p, cpu_of(rq));
+		if (old_misfit != wts->misfit) {
+			sched_update_nr_prod(rq->cpu, 0);
+			wrq->walt_stats.nr_big_tasks += wts->misfit - old_misfit;
+			BUG_ON(wrq->walt_stats.nr_big_tasks < 0);
+		}
+	}
 }
 
 static void rollover_cpu_window(struct rq *rq, bool full_window);
@@ -5389,47 +5398,6 @@ out:
 	update_instruction_data(DEQUEUE_TASK);
 }
 
-static void android_rvh_update_misfit_status(void *unused, struct task_struct *p,
-		struct rq *rq, bool *need_update)
-{
-	struct walt_task_struct *wts;
-	struct walt_rq *wrq;
-	bool old_misfit, misfit;
-	int change;
-
-	if (unlikely(walt_disabled))
-		return;
-
-	get_entry_instr(UPDATE_MISFIT_STATUS);
-	*need_update = false;
-
-	if (!p) {
-		rq->misfit_task_load = 0;
-		goto out;
-	}
-
-	wrq = &per_cpu(walt_rq, cpu_of(rq));
-	wts = (struct walt_task_struct *)android_task_vendor_data(p);
-	old_misfit = wts->misfit;
-
-	if (task_fits_max(p, rq->cpu))
-		rq->misfit_task_load = 0;
-	else
-		rq->misfit_task_load = task_util(p);
-
-	misfit = rq->misfit_task_load;
-
-	change = misfit - old_misfit;
-	if (change) {
-		sched_update_nr_prod(rq->cpu, 0);
-		wrq->walt_stats.nr_big_tasks += change;
-		BUG_ON(wrq->walt_stats.nr_big_tasks < 0);
-		wts->misfit = misfit;
-	}
-out:
-	update_instruction_data(UPDATE_MISFIT_STATUS);
-}
-
 /* utility function to update walt signals at wakeup */
 static void android_rvh_try_to_wake_up(void *unused, struct task_struct *p)
 {
@@ -6017,7 +5985,6 @@ static void register_walt_hooks(void)
 	register_trace_android_rvh_new_task_stats(android_rvh_new_task_stats, NULL);
 	register_trace_android_rvh_account_irq(android_rvh_account_irq, NULL);
 	register_trace_android_rvh_flush_task(android_rvh_flush_task, NULL);
-	register_trace_android_rvh_update_misfit_status(android_rvh_update_misfit_status, NULL);
 	register_trace_android_rvh_enqueue_task(android_rvh_enqueue_task, NULL);
 	register_trace_android_rvh_dequeue_task(android_rvh_dequeue_task, NULL);
 	register_trace_android_rvh_try_to_wake_up(android_rvh_try_to_wake_up, NULL);
