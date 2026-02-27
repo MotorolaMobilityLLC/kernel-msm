@@ -4,25 +4,45 @@
  */
  #define pr_fmt(fmt) "cpu_mpam: " fmt
 
-#include <linux/io.h>
-#include <linux/of.h>
-#include <linux/configfs.h>
-#include <linux/string.h>
 #include <linux/bitmap.h>
-#include <linux/sched/walt.h>
+#include <linux/configfs.h>
+#include <linux/cpumask.h>
+#include <linux/io.h>
+#include <linux/limits.h>
+#include <linux/of.h>
+#include <linux/string.h>
+#include <linux/types.h>
+
 #include <trace/hooks/mpam.h>
 #include <soc/qcom/mpam.h>
+#include "walt.h"
 
 struct cpu_mpam_partition {
 	struct config_group group;
 	int part_id;
 	int monitor_id;
+	int task_mode;
 	struct mpam_config_val *val;
 };
 
 struct cpu_mpam_msc {
 	int msc_id;
 	const char *msc_name;
+};
+
+enum mpam_task_mode_enum {
+	MODE_MANUAL = 0,    //MPAM set by pids manually
+	MODE_CPU,           //MPAM set by CPU mask
+	MODE_PIPELINE,      //MPAM set by pinpeline
+	MODE_PIPELINE_SPECIAL, //MPAM set by pinpeline special
+	MODE_MAX,
+};
+
+static const char * const mpam_task_mode_names[] = {
+	[MODE_MANUAL] = "Manual",
+	[MODE_CPU] = "CPU",
+	[MODE_PIPELINE] = "Pipeline",
+	[MODE_PIPELINE_SPECIAL] = "Pipeline Special",
 };
 
 static unsigned long *part_id_free_bitmap;
@@ -33,6 +53,16 @@ static struct cpu_mpam_msc *mpam_mscs;
 static int monitor_enabled[MONITOR_MAX];
 static int mpam_msc_cnt;
 static bool can_monitor;
+static u8 default_partid;
+static u8 pipeline_partid;
+static u8 pipeline_special_partid;
+static cpumask_t pipeline_cpumask;
+static cpumask_t pipeline_special_cpumask;
+/*
+ * Used only in CPU mode to indicate which partition each CPU
+ * is bound to, represented by its assigned part_id.
+ */
+static DEFINE_PER_CPU(u8, cpu_partid) = U8_MAX;
 
 static inline struct cpu_mpam_partition *to_partition(
 					   struct config_item *item)
@@ -236,19 +266,64 @@ static ssize_t cpu_mpam_schemata_store(struct config_item *item,
 }
 CONFIGFS_ATTR(cpu_mpam_, schemata);
 
-static ssize_t cpu_mpam_tasks_show(struct config_item *item, char *page)
+static inline u8 get_partid(struct task_struct *task)
 {
-	int part_id;
-	ssize_t len = 0;
-	struct task_struct *p, *t;
+	int cpu = smp_processor_id();
 	struct walt_task_struct *wts;
 
-	part_id = get_part_id(item);
+	if (pipeline_special_partid != U8_MAX &&
+			is_pipeline_special_task(task) &&
+			cpumask_test_cpu(cpu, &pipeline_special_cpumask))
+		return pipeline_special_partid;
+
+	if (pipeline_partid != U8_MAX &&
+			is_pipeline_task(task) &&
+			cpumask_test_cpu(cpu, &pipeline_cpumask))
+		return pipeline_partid;
+
+	if (this_cpu_read(cpu_partid) != U8_MAX)
+		return this_cpu_read(cpu_partid);
+
+	wts = (struct walt_task_struct *)android_task_vendor_data(task);
+	return wts->mpam_part_id;
+}
+
+static ssize_t cpu_mpam_tasks_show(struct config_item *item, char *page)
+{
+	ssize_t len = 0;
+	struct task_struct *p, *t;
+	struct cpu_mpam_partition *partition = to_partition(item);
+	struct walt_task_struct *wts;
+
+	if (partition->task_mode == MODE_CPU)
+		return scnprintf(page, PAGE_SIZE,
+			"Task list not applicable in CPU mode\n");
+
 	rcu_read_lock();
-	for_each_process_thread(p, t) {
-		wts = (struct walt_task_struct *)android_task_vendor_data(t);
-		if (wts->mpam_part_id == part_id)
-			len += scnprintf(page + len, PAGE_SIZE - len, "%d ", t->pid);
+	switch (partition->task_mode) {
+	case MODE_MANUAL:
+		for_each_process_thread(p, t) {
+			wts = (struct walt_task_struct *)android_task_vendor_data(t);
+			if (wts->mpam_part_id == partition->part_id)
+				len += scnprintf(page + len, PAGE_SIZE - len, "%d ", t->pid);
+		}
+		break;
+	case MODE_PIPELINE_SPECIAL:
+		for_each_process_thread(p, t) {
+			if (is_pipeline_special_task(t))
+				len += scnprintf(page + len, PAGE_SIZE - len, "%d ", t->pid);
+		}
+		break;
+	case MODE_PIPELINE:
+		for_each_process_thread(p, t) {
+			if (is_pipeline_task(t)) {
+				if (pipeline_special_partid != U8_MAX &&
+						is_pipeline_special_task(t))
+					continue;
+				len += scnprintf(page + len, PAGE_SIZE - len, "%d ", t->pid);
+			}
+		}
+		break;
 	}
 	rcu_read_unlock();
 	len += scnprintf(page + len, PAGE_SIZE - len, "\n");
@@ -264,6 +339,11 @@ static ssize_t cpu_mpam_tasks_store(struct config_item *item,
 	char *kbuf, *token;
 	struct task_struct *p;
 	struct walt_task_struct *wts;
+
+	if (to_partition(item)->task_mode != MODE_MANUAL) {
+		pr_err("Task cannot be set if not in manual mode\n");
+		return -EINVAL;
+	}
 
 	part_id = get_part_id(item);
 	kbuf = (char *)page;
@@ -410,10 +490,157 @@ static ssize_t cpu_mpam_monitor_data_show(struct config_item *item,
 }
 CONFIGFS_ATTR_RO(cpu_mpam_, monitor_data);
 
+static ssize_t cpu_mpam_task_mode_show(struct config_item *item,
+		char *page)
+{
+	struct cpu_mpam_partition *partition = to_partition(item);
+
+	return scnprintf(page, PAGE_SIZE, "%d-%s\n",
+		partition->task_mode, mpam_task_mode_names[partition->task_mode]);
+}
+
+static ssize_t cpu_mpam_task_mode_store(struct config_item *item,
+		const char *page, size_t count)
+{
+	int ret, cpu, new_mode, old_mode;
+	struct task_struct *p, *t;
+	struct walt_task_struct *wts;
+	struct cpu_mpam_partition *partition = to_partition(item);
+	int partid = partition->part_id;
+
+	old_mode = partition->task_mode;
+
+	ret = kstrtoint(page, 10, &new_mode);
+	if (ret || new_mode < 0 || new_mode >= MODE_MAX) {
+		pr_err("invalid argument\n");
+		return -EINVAL;
+	}
+
+	if (new_mode == old_mode)
+		return count;
+
+	if (partid == default_partid) {
+		pr_err("Cannot change mode for default group\n");
+		return -EPERM;
+	}
+
+	if ((new_mode == MODE_PIPELINE_SPECIAL && pipeline_special_partid != U8_MAX)  ||
+			(new_mode == MODE_PIPELINE && pipeline_partid != U8_MAX)) {
+		pr_err("%s mode partition already exists\n", mpam_task_mode_names[new_mode]);
+		return -EBUSY;
+	}
+
+	/*
+	 * When switching task_mode, ensure that all settings associated with the
+	 * previous mode are cleared first. After the cleanup, properly initialize
+	 * and apply the settings for the new_mode settings.
+	 */
+	switch (old_mode) {
+	case MODE_MANUAL:
+		rcu_read_lock();
+		for_each_process_thread(p, t) {
+			wts = (struct walt_task_struct *)android_task_vendor_data(t);
+			if (wts->mpam_part_id == partition->part_id)
+				wts->mpam_part_id = default_partid;
+		}
+		rcu_read_unlock();
+		break;
+	case MODE_PIPELINE:
+		pipeline_partid = U8_MAX;
+		cpumask_setall(&pipeline_cpumask);
+		break;
+	case MODE_PIPELINE_SPECIAL:
+		pipeline_special_partid = U8_MAX;
+		cpumask_setall(&pipeline_special_cpumask);
+		break;
+	case MODE_CPU:
+		for_each_possible_cpu(cpu) {
+			if (per_cpu(cpu_partid, cpu) == partition->part_id)
+				per_cpu(cpu_partid, cpu) = U8_MAX;
+		}
+		break;
+	}
+
+	switch (new_mode) {
+	case MODE_PIPELINE:
+		pipeline_partid = partition->part_id;
+		break;
+	case MODE_PIPELINE_SPECIAL:
+		pipeline_special_partid = partition->part_id;
+		break;
+	}
+
+	partition->task_mode = new_mode;
+
+	return count;
+}
+CONFIGFS_ATTR(cpu_mpam_, task_mode);
+
+static ssize_t cpu_mpam_cpu_mask_show(struct config_item *item,
+		char *page)
+{
+	int cpu;
+	cpumask_t cpumask_temp;
+	struct cpu_mpam_partition *partition = to_partition(item);
+
+	if (partition->task_mode == MODE_PIPELINE)
+		return scnprintf(page, PAGE_SIZE, "%*pbl\n",
+			cpumask_pr_args(&pipeline_cpumask));
+	else if (partition->task_mode == MODE_PIPELINE_SPECIAL)
+		return scnprintf(page, PAGE_SIZE, "%*pbl\n",
+			cpumask_pr_args(&pipeline_special_cpumask));
+	else if (partition->task_mode == MODE_CPU) {
+		cpumask_clear(&cpumask_temp);
+		for_each_possible_cpu(cpu) {
+			if (per_cpu(cpu_partid, cpu) == partition->part_id)
+				cpumask_set_cpu(cpu, &cpumask_temp);
+		}
+		return scnprintf(page, PAGE_SIZE, "%*pbl\n",
+			cpumask_pr_args(&cpumask_temp));
+	}
+
+	return scnprintf(page, PAGE_SIZE, "Not available\n");
+}
+
+static ssize_t cpu_mpam_cpu_mask_store(struct config_item *item,
+		const char *page, size_t count)
+{
+	int ret, cpu;
+	cpumask_t cpumask_input;
+	struct cpu_mpam_partition *partition = to_partition(item);
+
+	if (partition->task_mode == MODE_MANUAL) {
+		pr_err("CPU mask cannot be set in this mode\n");
+		return -EINVAL;
+	}
+
+	ret = cpulist_parse(page, &cpumask_input);
+	if (ret < 0)
+		return ret;
+
+	if (partition->task_mode == MODE_PIPELINE)
+		cpumask_copy(&pipeline_cpumask, &cpumask_input);
+	else if (partition->task_mode == MODE_PIPELINE_SPECIAL)
+		cpumask_copy(&pipeline_special_cpumask, &cpumask_input);
+	else if (partition->task_mode == MODE_CPU) {
+		for_each_possible_cpu(cpu) {
+			if (per_cpu(cpu_partid, cpu) == partition->part_id)
+				per_cpu(cpu_partid, cpu) = U8_MAX;
+		}
+		for_each_cpu(cpu, &cpumask_input)
+			per_cpu(cpu_partid, cpu) = partition->part_id;
+	}
+
+	return count;
+}
+CONFIGFS_ATTR(cpu_mpam_, cpu_mask);
+
 static struct configfs_attribute *cpu_mpam_attrs[] = {
 	&cpu_mpam_attr_part_id,
 	&cpu_mpam_attr_schemata,
 	&cpu_mpam_attr_tasks,
+	&cpu_mpam_attr_task_mode,
+	&cpu_mpam_attr_cpu_mask,
 	&cpu_mpam_attr_enable_monitor,
 	&cpu_mpam_attr_monitor_data,
 	NULL,
@@ -489,10 +716,24 @@ static void cpu_mpam_reset_param(int part_id)
 static void cpu_mpam_drop_item(struct config_group *group,
 		struct config_item *item)
 {
-	int part_id, monitor_id;
+	int part_id, monitor_id, cpu;
+	struct cpu_mpam_partition *partition = to_partition(item);
 
 	part_id = get_part_id(item);
 	monitor_id = get_monitor_id(item);
+
+	if (partition->task_mode == MODE_PIPELINE) {
+		pipeline_partid = U8_MAX;
+		cpumask_setall(&pipeline_cpumask);
+	} else if (partition->task_mode == MODE_PIPELINE_SPECIAL) {
+		pipeline_special_partid = U8_MAX;
+		cpumask_setall(&pipeline_special_cpumask);
+	} else if (partition->task_mode == MODE_CPU) {
+		for_each_possible_cpu(cpu) {
+			if (per_cpu(cpu_partid, cpu) == part_id)
+				per_cpu(cpu_partid, cpu) = U8_MAX;
+		}
+	}
 
 	cpu_mpam_partition_transfer(part_id, PARTID_DEFAULT);
 	bitmap_clear(part_id_free_bitmap, part_id, 1);
@@ -605,10 +846,7 @@ static void cpu_mpam_write_partid(u8 part_id)
 static void cpu_mpam_switch_task(void *unused, struct task_struct *prev,
 							struct task_struct *next)
 {
-	struct walt_task_struct *wts;
-
-	wts = (struct walt_task_struct *)android_task_vendor_data(next);
-	cpu_mpam_write_partid(wts->mpam_part_id);
+	cpu_mpam_write_partid(get_partid(next));
 }
 
 static int cpu_mpam_configfs_init(void)
@@ -628,9 +866,11 @@ static int cpu_mpam_configfs_init(void)
 
 	default_group = cpu_mpam_make_group(NULL, "default");
 	if (IS_ERR(default_group)) {
-		pr_err("Error create group\n");
+		pr_err("Error create default group\n");
 		return PTR_ERR(default_group);
 	}
+	default_partid = container_of(default_group,
+		struct cpu_mpam_partition, group)->part_id;
 	configfs_add_default_group(default_group, &cpu_mpam_subsys.su_group);
 
 	ret = configfs_register_subsystem(&cpu_mpam_subsys);
@@ -734,6 +974,11 @@ static int cpu_mpam_probe(struct platform_device *pdev)
 
 	for (i = 0; i < MONITOR_MAX; i++)
 		monitor_enabled[i] = INT_MAX;
+
+	pipeline_partid = U8_MAX;
+	pipeline_special_partid = U8_MAX;
+	cpumask_setall(&pipeline_cpumask);
+	cpumask_setall(&pipeline_special_cpumask);
 
 	ret = cpu_mpam_configfs_init();
 	if (ret)

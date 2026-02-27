@@ -23,10 +23,12 @@ def register_modules(registry):
         srcs = [
             # do not sort
             "drivers/soc/qcom/mpam/cpu_mpam.c",
+            "kernel/sched/walt/walt.h",
         ],
         deps = [
             # do not sort
             "drivers/soc/qcom/mpam/mpam",
+            "kernel/sched/walt/sched-walt",
         ],
     )
 
