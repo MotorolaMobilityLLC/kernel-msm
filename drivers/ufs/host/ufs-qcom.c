@@ -2742,6 +2742,110 @@ out:
 		ufs_qcom_limit_max_gear(hba, UFS_HS_G5);
 }
 
+static void ufs_qcom_apply_static_txeq_settings(struct ufs_hba *hba)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct ufs_pa_layer_attr *pwr_info = &hba->max_pwr_info.info;
+	struct ufs_qcom_dev_params *host_pwr_cap = &host->host_pwr_cap;
+	u32 lpd = hba->lanes_per_direction;
+	u32 *host_txeq, *device_txeq;
+	u32 local_precodeen = 0;
+	u32 peer_precodeen = 0;
+	u32 setting = 0;
+	int lane, err = 0;
+
+	if (host->hw_ver.major < 0x7 ||
+	    host_pwr_cap->hs_tx_gear <= UFS_HS_G5 ||
+	    pwr_info->gear_tx <= UFS_HS_G5 ||
+	    !host->txeq_settings_g6)
+		return;
+
+	if (pwr_info->lane_tx > lpd || pwr_info->lane_rx > lpd) {
+		err = -EINVAL;
+		dev_err(hba->dev, "Lane numbers mismatch, cannot apply static TX EQ settings\n");
+		goto out;
+	}
+
+	host_txeq = host->txeq_settings_g6;
+	device_txeq = host_txeq + lpd * TXEQ_SETTINGS_TUPLE_SZ;
+
+	for (lane = 0; lane < pwr_info->lane_tx; lane++) {
+		setting |= TX_HS_PRESHOOT_BITS(lane, host_txeq[0]);
+		setting |= TX_HS_DEEMPHASIS_BITS(lane, host_txeq[1]);
+
+		if (host_txeq[2]) {
+			local_precodeen |= PRECODEEN_TX_BIT(lane);
+			peer_precodeen |= PRECODEEN_RX_BIT(lane);
+		}
+
+		host_txeq += TXEQ_SETTINGS_TUPLE_SZ;
+	}
+
+	err = ufshcd_dme_set(hba, UIC_ARG_MIB(PA_TXEQG6SETTING), setting);
+	if (err)
+		goto out;
+
+	setting = 0;
+	for (lane = 0; lane < pwr_info->lane_rx; lane++) {
+		setting |= TX_HS_PRESHOOT_BITS(lane, device_txeq[0]);
+		setting |= TX_HS_DEEMPHASIS_BITS(lane, device_txeq[1]);
+
+		if (device_txeq[2]) {
+			peer_precodeen |= PRECODEEN_TX_BIT(lane);
+			local_precodeen |= PRECODEEN_RX_BIT(lane);
+		}
+
+		device_txeq += TXEQ_SETTINGS_TUPLE_SZ;
+	}
+
+	err = ufshcd_dme_peer_set(hba, UIC_ARG_MIB(PA_TXEQG6SETTING), setting);
+	if (err)
+		goto out;
+
+	if (!local_precodeen && !peer_precodeen) {
+		dev_dbg(hba->dev, "Pre-Coding is not required for either sides\n");
+		goto out;
+	}
+
+	/* Set local PA_PreCodeEn */
+	err = ufshcd_dme_set(hba, UIC_ARG_MIB(PA_PRECODEEN), local_precodeen);
+	if (err) {
+		dev_err(hba->dev, "Failed to set local PA_PreCodeEn: %d\n",
+			err);
+		goto out;
+	}
+
+	/* Set peer PA_PreCodeEn */
+	err = ufshcd_dme_peer_set(hba, UIC_ARG_MIB(PA_PRECODEEN), peer_precodeen);
+	if (err) {
+		dev_err(hba->dev, "Failed to set peer PA_PreCodeEn: %d\n",
+			err);
+		goto out;
+	}
+
+out:
+	if (err) {
+		ufs_qcom_limit_max_gear(hba, UFS_HS_G5);
+	} else {
+		host_txeq = host->txeq_settings_g6;
+		device_txeq = host_txeq + lpd * TXEQ_SETTINGS_TUPLE_SZ;
+
+		for (lane = 0; lane < pwr_info->lane_tx; lane++) {
+			dev_info(hba->dev, "%s: Applied static Host TX EQ settings: Lane %u - PreShoot %u, DeEmphasis %u, PreCodeEn %d\n",
+				 __func__, lane, host_txeq[0], host_txeq[1],
+				 host_txeq[2]);
+			host_txeq += TXEQ_SETTINGS_TUPLE_SZ;
+		}
+
+		for (lane = 0; lane < pwr_info->lane_rx; lane++) {
+			dev_info(hba->dev, "%s: Applied static Device TX EQ settings: Lane %u - PreShoot %u, DeEmphasis %u, PreCodeEn %d\n",
+				 __func__, lane, device_txeq[0], device_txeq[1],
+				 device_txeq[2]);
+			device_txeq += TXEQ_SETTINGS_TUPLE_SZ;
+		}
+	}
+}
+
 static int ufs_qcom_apply_dev_quirks(struct ufs_hba *hba)
 {
 	unsigned long flags;
@@ -2756,6 +2860,8 @@ static int ufs_qcom_apply_dev_quirks(struct ufs_hba *hba)
 	spin_unlock_irqrestore(hba->host->host_lock, flags);
 
 	ufs_qcom_fixup_tx_adapt_l0l1l2l3(hba);
+
+	ufs_qcom_apply_static_txeq_settings(hba);
 
 	if (hba->dev_quirks & UFS_DEVICE_QUIRK_HOST_PA_SAVECONFIGTIME)
 		err = ufs_qcom_quirk_host_pa_saveconfigtime(hba);
@@ -4056,6 +4162,56 @@ static void ufs_qcom_parse_broken_ahit_workaround_flag(struct ufs_qcom_host *hos
 	host->broken_ahit_wa = of_property_read_bool(np, str);
 }
 
+static void ufs_qcom_parse_static_txeq_settings(struct ufs_qcom_host *host)
+{
+	struct ufs_hba *hba = host->hba;
+	struct device *dev = hba->dev;
+	u32 num_lanes = hba->lanes_per_direction * 2;
+	size_t count = num_lanes * TXEQ_SETTINGS_TUPLE_SZ;
+	char prop_name[MAX_PROP_SIZE];
+	const u32 *prop;
+	int slen = 0, i, err;
+
+	if (!hba->lanes_per_direction ||
+	    hba->lanes_per_direction > PA_MAXDATALANES) {
+		dev_err(dev, "Invalid number of lanes per direction: %u\n",
+			hba->lanes_per_direction);
+		return;
+	}
+
+	snprintf(prop_name, MAX_PROP_SIZE, "qcom,txeq-settings-g6");
+	prop = of_get_property(dev->of_node, prop_name, &slen);
+	if (!prop)
+		return;
+
+	if (slen != sizeof(u32) * count) {
+		dev_err(dev, "Invalid property %s provided.\n", prop_name);
+		return;
+	}
+
+	host->txeq_settings_g6 = devm_kzalloc(dev, slen, GFP_KERNEL);
+	if (!host->txeq_settings_g6)
+		return;
+
+	err = of_property_read_u32_array(dev->of_node, prop_name,
+					 host->txeq_settings_g6, count);
+	if (err) {
+		host->txeq_settings_g6 = NULL;
+		dev_err(dev, "Failed to read property %s: %d\n", prop_name,
+			err);
+		return;
+	}
+
+	for (i = 0; i < count; i++) {
+		if (host->txeq_settings_g6[i] > 7) {
+			dev_err(dev, "Invalid TX EQ setting (%d) provided in property %s.\n",
+				host->txeq_settings_g6[i], prop_name);
+			host->txeq_settings_g6 = NULL;
+			break;
+		}
+	}
+}
+
 /*
  * Read sdam register for ufs device identification using
  * nvmem interface and accordingly set phy submode.
@@ -4297,6 +4453,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	ufs_qcom_parse_storage_boost_flag(host);
 	ufs_qcom_parse_broken_ahit_workaround_flag(host);
 	ufs_qcom_parse_ber_monitor(host);
+	ufs_qcom_parse_static_txeq_settings(host);
 	ufs_qcom_set_caps(hba);
 	ufs_qcom_advertise_quirks(hba);
 
