@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef __QCOM_IOMMU_UTIL_H
@@ -128,6 +128,10 @@ int qcom_iommu_get_asid_nr(struct iommu_domain *domain);
 int qcom_iommu_set_secure_vmid(struct iommu_domain *domain, enum vmid vmid);
 
 int qcom_iommu_set_fault_model(struct iommu_domain *domain, int fault_model);
+
+void qcom_iommu_set_fault_handler(struct iommu_domain *domain,
+				  iommu_fault_handler_t handler,
+				  void *token);
 
 int qcom_iommu_enable_s1_translation(struct iommu_domain *domain);
 
