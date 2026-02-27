@@ -9,6 +9,12 @@
 
 struct phy;
 
+enum ufs_eom_eye_pos {
+	UFS_EOM_EYE_M,
+	UFS_EOM_EYE_L,
+	UFS_EOM_EYE_U,
+};
+
 void ufs_qcom_phy_ctrl_rx_linecfg(struct phy *generic_phy, bool ctrl);
 void ufs_qcom_phy_set_tx_lane_enable(struct phy *generic_phy, u32 tx_lanes);
 int ufs_qcom_phy_tx_hs_equalizer_config(struct phy *generic_phy);
@@ -22,5 +28,6 @@ void ufs_qcom_phy_save_controller_version(struct phy *generic_phy,
 void ufs_qcom_phy_set_device_id(struct phy *generic_phy, u32 vendor_id);
 int ufs_qcom_phy_eom_pam4_eye_sel(struct phy *generic_phy, u32 lane, u32 sel);
 int ufs_qcom_phy_eom_vstep_set(struct phy *generic_phy, u32 lane, u32 dir, u32 sel);
+u32 ufs_qcom_phy_get_vth_status(struct phy *generic_phy, u32 lane, enum ufs_eom_eye_pos eye_pos);
 
 #endif /* PHY_QCOM_UFS_H_ */
