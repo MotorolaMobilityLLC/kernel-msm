@@ -880,7 +880,6 @@ static int geni_i2c_gpi_multi_xfer_timeout_handler(struct geni_i2c_dev *gi2c, st
 	 * already processed all the transfers then no need to wait.
 	 */
 	for (i = 0; i < max_irq_cnt; i++) {
-		reinit_completion(transfer_comp);
 		if (max_irq_cnt != multi_xfer->irq_cnt) {
 			gi2c->cnt++;
 			I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev,
@@ -1014,6 +1013,10 @@ skip_dma:
 		gi2c_gpi_xfer->dma_buf[gi2c_gpi_xfer->buf_idx] = dma_buf;
 		gi2c_gpi_xfer->dma_addr[gi2c_gpi_xfer->buf_idx] = addr;
 		gi2c_gpi_xfer->buf_idx = (msg_idx + 1) % QCOM_I2C_GPI_MAX_NUM_MSGS;
+
+		if ((msg_idx == (gi2c->num_msgs - 1)) ||
+		    (msg_idx && (((msg_idx + 1) % QCOM_I2C_GPI_NUM_MSGS_PER_IRQ) == 0)))
+			reinit_completion(&gi2c->done);
 
 		dma_async_issue_pending(gi2c->tx_c);
 		if ((msg_idx == (gi2c->num_msgs - 1)) ||
