@@ -4179,11 +4179,19 @@ static void ufs_qcom_parse_static_txeq_settings(struct ufs_qcom_host *host)
 		return;
 	}
 
+	snprintf(prop_name, MAX_PROP_SIZE, "qcom,txeq-settings-g6-0x%04X",
+		 host->device_id);
+	prop = of_get_property(dev->of_node, prop_name, &slen);
+	if (prop)
+		goto skip_default_lookup;
+
+	/* Fallback to search for default settings */
 	snprintf(prop_name, MAX_PROP_SIZE, "qcom,txeq-settings-g6");
 	prop = of_get_property(dev->of_node, prop_name, &slen);
 	if (!prop)
 		return;
 
+skip_default_lookup:
 	if (slen != sizeof(u32) * count) {
 		dev_err(dev, "Invalid property %s provided.\n", prop_name);
 		return;
