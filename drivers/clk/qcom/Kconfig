@@ -1099,4 +1099,13 @@ config SM_EVACC_PEBBLE
 	  Say Y if you want to support EVA devices to get better
 	  visual analysis.
 
+config SM_CAMCC_PEBBLE
+	tristate "PEBBLE Camera Clock Controller"
+	depends on SM_GCC_PEBBLE
+	help
+	  Support for the camera clock controller on Qualcomm Technologies, Inc
+	  Pebble devices.
+	  Say Y if you want to support camera devices and functionality such as
+	  capturing pictures.
+
 endif
