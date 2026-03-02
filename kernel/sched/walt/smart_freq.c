@@ -742,7 +742,7 @@ void smart_freq_init(const char *name)
 	if (!name)
 		goto done;
 	if (!strcmp(name, "ART") || !strcmp(name, "ARTP") || !strcmp(name, "ARTL")
-			|| !strcmp(name, "ARTH")) {
+			|| !strcmp(name, "ARTH") || !strcmp(name, "PEBBLE")) {
 		for_each_sched_cluster(cluster) {
 			if (cluster->id == 0) {
 				/* Legacy */
