@@ -6,8 +6,7 @@
 #include <linux/list.h>
 #include <linux/mutex.h>
 #include <linux/string.h>
-
-#include "sahara_image_table.h"
+#include <linux/sahara_image_table_ops.h>
 
 struct sahara_image_table_context {
 	struct list_head provider_list;
@@ -50,6 +49,7 @@ int sahara_register_image_table_provider(struct sahara_image_table_provider
 
 	return 0;
 }
+EXPORT_SYMBOL_GPL(sahara_register_image_table_provider);
 
 /**
  * sahara_get_image_table - Get the image table for a given device name
@@ -84,6 +84,7 @@ const char * const *sahara_get_image_table(const char *dev_name)
 
 	return result;
 }
+EXPORT_SYMBOL_GPL(sahara_get_image_table);
 
 /**
  * sahara_get_image_table_size - Get the size of the image table for a given
@@ -121,6 +122,7 @@ size_t sahara_get_image_table_size(const char *dev_name)
 
 	return size;
 }
+EXPORT_SYMBOL_GPL(sahara_get_image_table_size);
 
 /**
  * sahara_unregister_image_table_provider - Unregister an image table provider.
@@ -152,6 +154,7 @@ int sahara_unregister_image_table_provider(struct sahara_image_table_provider
 
 	return 0;
 }
+EXPORT_SYMBOL_GPL(sahara_unregister_image_table_provider);
 
 /**
  * sahara_get_fw_folder_name - Retrieve the firmware folder name for a given
@@ -190,3 +193,4 @@ char *sahara_get_fw_folder_name(const char *dev_name)
 
 	return folder_name;
 }
+EXPORT_SYMBOL_GPL(sahara_get_fw_folder_name);

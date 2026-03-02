@@ -1215,4 +1215,7 @@ config QCOM_LPM_MONITOR
 	  the interface, it sends an indication to the subsystem via the QMI framework and
 	  then waits for the subsystem to return the data of the last ON/OFF timestamps
 	  for each clock.
+
+source "$(KCONFIG_EXT_PREFIX)drivers/soc/qcom/sahara/Kconfig"
+
 endmenu
