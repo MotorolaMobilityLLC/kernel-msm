@@ -254,7 +254,7 @@ static int eusb2_repeater_init(struct phy *phy)
 
 	/* Wait for status OK */
 	ret = regmap_read_poll_timeout(regmap, base + EUSB2_RPTR_STATUS, poll_val,
-				       poll_val & RPTR_OK, 10, 5);
+				       poll_val & RPTR_OK, 5, 25);
 	if (ret)
 		dev_err(rptr->dev, "initialization timed-out\n");
 
