@@ -19,6 +19,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/qcom-iommu-util.h>
 #include <linux/qcom-io-pgtable.h>
+#include "drivers/iommu/iommu-pages.h"
 
 #define AV8L_FAST_MAX_ADDR_BITS		48
 
@@ -491,6 +492,7 @@ av8l_fast_prepopulate_pgtables(struct av8l_fast_io_pgtable *data,
 {
 	int i, j, pg = 0;
 	struct page **pages, *page;
+	void *virt;
 	struct qcom_io_pgtable_info *pgtbl_info = to_qcom_io_pgtable_info(cfg);
 	dma_addr_t pud, pmd;
 	int pmd_pg_index;
@@ -506,9 +508,10 @@ av8l_fast_prepopulate_pgtables(struct av8l_fast_io_pgtable *data,
 	if (!pages)
 		return -ENOMEM;
 
-	page = alloc_pages((GFP_KERNEL | __GFP_ZERO), 0);
-	if (!page)
+	virt = iommu_alloc_pages_sz(GFP_KERNEL, PAGE_SIZE);
+	if (!virt)
 		goto err_free_pages_arr;
+	page = virt_to_page(virt);
 	pages[pg++] = page;
 	data->pgd = page_address(page);
 
@@ -520,9 +523,10 @@ av8l_fast_prepopulate_pgtables(struct av8l_fast_io_pgtable *data,
 			++i, pud = pud_next(pud, end)) {
 		av8l_fast_iopte pte, *ptep;
 
-		page = alloc_pages((GFP_KERNEL | __GFP_ZERO), 0);
-		if (!page)
+		virt = iommu_alloc_pages_sz(GFP_KERNEL, PAGE_SIZE);
+		if (!virt)
 			goto err_free_pages;
+		page = virt_to_page(virt);
 		pages[pg++] = page;
 		data->puds[i] = page_address(page);
 		pte = page_to_phys(page) | AV8L_FAST_PTE_TYPE_TABLE;
@@ -544,9 +548,10 @@ av8l_fast_prepopulate_pgtables(struct av8l_fast_io_pgtable *data,
 			av8l_fast_iopte pte, *pudp;
 			void *addr;
 
-			page = alloc_pages((GFP_KERNEL | __GFP_ZERO), 0);
-			if (!page)
+			virt = iommu_alloc_pages_sz(GFP_KERNEL, PAGE_SIZE);
+			if (!virt)
 				goto err_free_pages;
+			page = virt_to_page(virt);
 			pages[pg++] = page;
 
 			addr = page_address(page);
@@ -578,7 +583,7 @@ av8l_fast_prepopulate_pgtables(struct av8l_fast_io_pgtable *data,
 
 err_free_pages:
 	for (i = 0; i < pg; ++i)
-		__free_pages(pages[i], 0);
+		iommu_free_pages(page_address(pages[i]));
 err_free_pages_arr:
 	kvfree(pages);
 	return -ENOMEM;
@@ -674,7 +679,7 @@ static void av8l_fast_free_pgtable(struct io_pgtable *iop)
 
 	vunmap(data->pmds);
 	for (i = 0; i < data->nr_pages; ++i)
-		__free_pages(data->pages[i], 0);
+		iommu_free_pages(page_address(data->pages[i]));
 	kvfree(data->pages);
 	kfree(data);
 }
