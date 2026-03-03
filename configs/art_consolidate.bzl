@@ -18,4 +18,6 @@ art_consolidate_config = {
     "CONFIG_SCHED_WALT_DEBUG": "m",
     "CONFIG_TORTURE_TEST": "m",
     "CONFIG_UFS_DBG": "y",
+    "CONFIG_USB_EHSET_TEST_FIXTURE": "m",
+    "CONFIG_USB_LINK_LAYER_TEST": "m",
 }
