@@ -6984,6 +6984,8 @@ static void dwc3_msm_remove(struct platform_device *pdev)
 
 static void dwc3_msm_usb3_phy_poweroff(struct dwc3_msm *mdwc, bool off)
 {
+	u32 susphy = 0;
+
 	if (mdwc->usb3_phy_off == off)
 		return;
 
@@ -7009,8 +7011,19 @@ static void dwc3_msm_usb3_phy_poweroff(struct dwc3_msm *mdwc, bool off)
 		 * the PHY to be properly managed by DWC3 core again.
 		 */
 		pm_runtime_put_noidle(&mdwc->usb3_phy->dev);
+
+		susphy = dwc3_msm_read_reg_field(mdwc->base, DWC3_GUSB3PIPECTL(0),
+				DWC3_GUSB3PIPECTL_SUSPHY);
+
+		/* Disable PHY suspend during init operation */
+		if (susphy)
+			dwc3_msm_write_reg_field(mdwc->base, DWC3_GUSB3PIPECTL(0),
+					DWC3_GUSB3PIPECTL_SUSPHY, 0);
+
 		phy_init(mdwc->usb3_phy);
 		phy_power_on(mdwc->usb3_phy);
+		dwc3_msm_write_reg_field(mdwc->base, DWC3_GUSB3PIPECTL(0),
+				DWC3_GUSB3PIPECTL_SUSPHY, susphy);
 	}
 }
 
