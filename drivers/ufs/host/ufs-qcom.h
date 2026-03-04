@@ -684,6 +684,7 @@ struct ufs_qcom_host {
 	bool disable_ber_mon;
 #define TXEQ_SETTINGS_TUPLE_SZ		3
 	u32 *txeq_settings_g6;
+	bool recover_ah8_post_pmc;
 };
 
 static inline u32
