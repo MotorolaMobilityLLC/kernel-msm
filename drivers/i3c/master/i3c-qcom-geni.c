@@ -3151,6 +3151,7 @@ static int geni_i3c_runtime_suspend(struct device *dev)
 	struct geni_i3c_dev *gi3c = dev_get_drvdata(dev);
 	int ret = 0;
 
+	i3c_trace_log(gi3c->se.dev, "runtime suspend start\n");
 	if (gi3c->gpi_mode) {
 		ret = geni_i3c_gpi_pause_resume(gi3c, true);
 		if (ret) {
@@ -3165,6 +3166,8 @@ static int geni_i3c_runtime_suspend(struct device *dev)
 	ret = geni_icc_disable(&gi3c->se);
 	if (ret)
 		dev_err(gi3c->se.dev, "icc_disable failed ret:%d\n", ret);
+
+	i3c_trace_log(gi3c->se.dev, "runtime suspend completed :%d\n", ret);
 
 	return ret;
 }
@@ -3192,6 +3195,7 @@ static int geni_i3c_runtime_resume(struct device *dev)
 	int ret;
 	struct geni_i3c_dev *gi3c = dev_get_drvdata(dev);
 
+	i3c_trace_log(gi3c->se.dev, "runtime resume start\n");
 	ret = geni_icc_enable(&gi3c->se);
 	if (ret) {
 		dev_err(gi3c->se.dev, "icc_enable failed ret:%d\n", ret);
@@ -3217,6 +3221,8 @@ static int geni_i3c_runtime_resume(struct device *dev)
 	if (*(u32 *)dev->of_node->data)
 		geni_i3c_wait_for_hotjoin(gi3c);
 
+	i3c_trace_log(gi3c->se.dev, "runtime resume completed\n");
+
 	return 0;
 
 out:
@@ -3225,8 +3231,37 @@ out:
 	return ret;
 }
 
+static int geni_i3c_suspend_late(struct device *dev)
+{
+	struct geni_i3c_dev *gi3c = dev_get_drvdata(dev);
+
+	i3c_trace_log(gi3c->se.dev, "System suspend start\n");
+	if (!pm_runtime_status_suspended(dev)) {
+		i3c_trace_log(gi3c->se.dev, "Force Suspend\n");
+		geni_i3c_runtime_suspend(dev);
+		pm_runtime_disable(dev);
+		pm_runtime_put_noidle(dev);
+		pm_runtime_set_suspended(dev);
+		pm_runtime_enable(dev);
+	}
+
+	i3c_trace_log(gi3c->se.dev, "System suspend end\n");
+
+	return 0;
+}
+
+static int geni_i3c_resume_early(struct device *dev)
+{
+	struct geni_i3c_dev *gi3c = dev_get_drvdata(dev);
+
+	i3c_trace_log(gi3c->se.dev, "System resume\n");
+
+	return 0;
+}
+
 static const struct dev_pm_ops geni_i3c_pm_ops = {
 	SET_RUNTIME_PM_OPS(geni_i3c_runtime_suspend, geni_i3c_runtime_resume, NULL)
+	SET_LATE_SYSTEM_SLEEP_PM_OPS(geni_i3c_suspend_late, geni_i3c_resume_early)
 };
 
 static const struct of_device_id geni_i3c_dt_match[] = {
