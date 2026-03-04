@@ -4381,7 +4381,6 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 				bool is_pipeline_sync_migration, struct cpumask *lock_cpus)
 {
 	struct walt_sched_cluster *cluster;
-	bool force_fmax;
 	struct rq *rq;
 	int cpu;
 	u64 wc;
@@ -4438,7 +4437,7 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 
 	for_each_sched_cluster(cluster) {
 		cpumask_t cluster_online_cpus;
-		unsigned int num_cpus, i = 1;
+		int wflag = 0;
 
 		/* for migration, skip unnotified clusters */
 		if (is_migration && !cpumask_intersects(lock_cpus, &cluster->cpus))
@@ -4447,39 +4446,28 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 		cluster->notif_pending = false;
 		cpumask_and(&cluster_online_cpus, &cluster->cpus,
 						cpu_online_mask);
-		num_cpus = cpumask_weight(&cluster_online_cpus);
-		force_fmax = false;
-		for_each_cpu(cpu, &cluster_online_cpus) {
-			int wflag = 0;
+		cpu = cpumask_first(&cluster_online_cpus);
+		/* skip gov update if no cpu is online */
+		if (cpu >= nr_cpu_ids)
+			continue;
 
-			rq = cpu_rq(cpu);
-			wrq = &per_cpu(walt_rq, cpu_of(rq));
+		if (is_migration) {
+			wflag |= WALT_CPUFREQ_IC_MIGRATION_BIT;
+			if (is_asym_migration)
+				wflag |= WALT_CPUFREQ_ASYM_FIXUP_BIT;
+			if (is_pipeline_sync_migration)
+				wflag |= WALT_CPUFREQ_SHARED_RAIL_BIT;
+		} else {
+			wflag |= WALT_CPUFREQ_ROLLOVER_BIT;
+		}
 
-			if (is_migration) {
-				if (is_asym_migration)
-					wflag |= WALT_CPUFREQ_ASYM_FIXUP_BIT;
-				if (is_pipeline_sync_migration)
-					wflag |= WALT_CPUFREQ_SHARED_RAIL_BIT;
-			} else {
-				wflag |= WALT_CPUFREQ_ROLLOVER_BIT;
-			}
 
-			if (walt_rotation_enabled ||
-				(should_apply_suh_freq_boost(cluster) && is_suh_max()) ||
-				(walt_trailblazer_tasks(cpu)
-					&& sysctl_walt_feat(WALT_FEAT_TRAILBLAZER_BIT))) {
-				force_fmax = true;
-			}
-
-			if (i == num_cpus || force_fmax)
-				waltgov_run_callback(cpu_rq(cpu), wflag, NULL);
-			else
-				waltgov_run_callback(cpu_rq(cpu), wflag |
-							WALT_CPUFREQ_CONTINUE_BIT, NULL);
-			i++;
-
-			if (force_fmax)
-				break;
+		if (walt_rotation_enabled ||
+			(should_apply_suh_freq_boost(cluster) && is_suh_max())) {
+			/* for force_fmax report only the first cpu */
+			waltgov_run_callback(cpu_rq(cpu), wflag, NULL);
+		} else {
+			waltgov_run_callback(cpu_rq(cpu), wflag, &cluster_online_cpus);
 		}
 
 		if (!is_migration) {
@@ -4877,6 +4865,16 @@ static void walt_irq_work(struct irq_work *irq_work)
 		} else {
 			if (sbt_boost_ns + SBT_BOOST_THRESH_NS < wrq->window_start)
 				sbt_boost_ns = 0;
+		}
+
+		if (!soc_feat(SOC_ENABLE_COLOCATION_PLACEMENT_BOOST_BIT)) {
+			struct walt_related_thread_group *grp = NULL;
+
+			rcu_read_lock();
+			grp = lookup_related_thread_group(DEFAULT_CGROUP_COLOC_ID);
+			if (grp)
+				set_preferred_cluster(grp, wrq->window_start);
+			rcu_read_unlock();
 		}
 	}
 #ifdef TRACEHOOK_INST_CNT
@@ -5478,11 +5476,13 @@ static void android_rvh_try_to_wake_up(void *unused, struct task_struct *p)
 	note_task_waking(p, wallclock);
 	rq_unlock_irqrestore(rq, &rf);
 
-	rcu_read_lock();
-	grp = task_related_thread_group(p);
-	if (should_update_preferred_cluster(grp, p, old_load, false, wallclock))
-		set_preferred_cluster(grp, wallclock);
-	rcu_read_unlock();
+	if (soc_feat(SOC_ENABLE_COLOCATION_PLACEMENT_BOOST_BIT)) {
+		rcu_read_lock();
+		grp = task_related_thread_group(p);
+		if (should_update_preferred_cluster(grp, p, old_load, false, wallclock))
+			set_preferred_cluster(grp, wallclock);
+		rcu_read_unlock();
+	}
 	update_instruction_data(TRY_TO_WAKE_UP);
 }
 
@@ -5650,7 +5650,8 @@ static void android_vh_scheduler_tick(void *unused, struct rq *rq)
 	if (unlikely(walt_disabled))
 		goto out;
 
-	if (!task_on_scx(rq->curr)) {
+	if (!task_on_scx(rq->curr)
+		&& (soc_feat(SOC_ENABLE_COLOCATION_PLACEMENT_BOOST_BIT) || is_suh_max())) {
 		old_load = task_load(rq->curr);
 		rcu_read_lock();
 		grp = task_related_thread_group(rq->curr);
