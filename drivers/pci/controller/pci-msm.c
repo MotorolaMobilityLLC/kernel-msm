@@ -9170,6 +9170,7 @@ int msm_pcie_prevent_l1(struct pci_dev *pci_dev)
 {
 	struct pci_dev *root_pci_dev;
 	struct msm_pcie_dev_t *pcie_dev;
+	uint32_t val;
 	u32 cnt = 0;
 	u32 cnt_max = 1000; /* 100ms timeout */
 	int ret = 0;
@@ -9214,6 +9215,11 @@ int msm_pcie_prevent_l1(struct pci_dev *pci_dev)
 	if (pcie_dev->prevent_l1++)
 		goto out;
 
+	val =  readl_relaxed(pcie_dev->elbi + PCIE20_ELBI_SYS_STTS);
+	PCIE_DBG2(pcie_dev,  "PCIe: RC%d: %02x:%02x.%01x: request l1 exit (LTSSM: %s)\n",
+		pcie_dev->rc_idx, pci_dev->bus->number,
+		PCI_SLOT(pci_dev->devfn), PCI_FUNC(pci_dev->devfn),
+		TO_LTSSM_STR((val >> 12) & 0x3f));
 	msm_pcie_write_mask(pcie_dev->parf + PCIE20_PARF_PM_CTRL, 0, BIT(5));
 
 	/* confirm link is in L0/L0s */
@@ -9221,6 +9227,11 @@ int msm_pcie_prevent_l1(struct pci_dev *pci_dev)
 		!msm_pcie_check_ltssm_state(pcie_dev, MSM_PCIE_LTSSM_L0S)) {
 		/* Exiting early if linkdown happens */
 		if (pcie_dev->link_status == MSM_PCIE_LINK_DOWN) {
+			PCIE_ERR(pcie_dev,
+				"PCIe RC%d: %02x:%02x.%01x: failed on linkdown\n",
+				pcie_dev->rc_idx, pci_dev->bus->number,
+				PCI_SLOT(pci_dev->devfn),
+				PCI_FUNC(pci_dev->devfn));
 			ret = -EIO;
 			goto err;
 		}
