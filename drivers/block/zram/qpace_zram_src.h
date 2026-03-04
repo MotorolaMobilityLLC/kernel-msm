@@ -15,6 +15,12 @@
 
 #include "../../soc/qcom/qpace/qpace.h"
 
+#if IS_ENABLED(CONFIG_QTI_PAGE_COMPRESSION_ENGINE)
+#define QPACE_READY() static_branch_likely(&qpace_drv_probed)
+#else
+#define QPACE_READY()    (false)
+#endif
+
 /*
  * Support (1<<14)*4k=64MB of compression requests at the same time.
  * The mempool does not consume its member if they can get obtained
@@ -292,6 +298,9 @@ static void zram_compress_success_handler(struct qpace_event_descriptor *ed, int
 	unsigned int no_reclaim;
 	int ret = 0;
 
+	if (qpace_check_compress_err(ed))
+		panic("Compression failed! err=%d, index=%d\n", ed->completion_code, ed_index);
+
 	if (zmeta->bio->bi_status == BLK_STS_IOERR) {
 		ret = -EINVAL;
 		pr_debug("comp-success-handler, index: %d, bio failed\n", ed_index);
@@ -434,6 +443,15 @@ static int qpace_zram_submit_bio(struct zram *zram, struct bio *bio)
 	struct bvec_iter iter = bio->bi_iter;
 	struct qpace_request_meta *zmeta;
 	int ret = 0;
+
+	if (!QPACE_READY()) {
+		pr_err("Qpace probe has not happened yet. Can't submit request.\n");
+		WARN_ON_ONCE(1);
+		bio->bi_status = BLK_STS_IOERR;
+		bio_end_io_acct(bio, start_time);
+		bio_endio(bio);
+		return -EINVAL;
+	}
 
 	do {
 		u32 index = iter.bi_sector >> SECTORS_PER_PAGE_SHIFT;

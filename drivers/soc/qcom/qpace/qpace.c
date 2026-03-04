@@ -15,6 +15,7 @@
 #include <linux/interconnect.h>
 #include <linux/of.h>
 #include <linux/of_device.h>
+#include <linux/iopoll.h>
 #include <dt-bindings/interconnect/qcom,icc.h>
 
 #include "qpace-constants.h"
@@ -108,6 +109,8 @@ static struct icc_path *qpace_interconnect;
 static struct device *qpace_dev;
 static struct dev_pm_qos_request qos_req;
 static u32 hw_version;
+DEFINE_STATIC_KEY_FALSE(qpace_drv_probed);
+EXPORT_SYMBOL_GPL(qpace_drv_probed);
 
 /*
  * =============================================================================
@@ -232,6 +235,7 @@ static inline u32 qpace_urgent_command_trigger(phys_addr_t input_addr,
 			       QPACE_URG_CMD_0_TD_DST_ADDR_L_CFG_CNTXT_OFFSET;
 	u64 urg_addr_field_lower, urg_addr_field_upper;
 	u32 stat_reg;
+	unsigned long ret;
 
 	urg_addr_field_lower = FIELD_PREP(URG_CMD_0_TD_DST_ADDR_L__CMD_CFG_CNTXT,
 					command);
@@ -247,14 +251,12 @@ static inline u32 qpace_urgent_command_trigger(phys_addr_t input_addr,
 	: : "r" (urg_addr_field_lower), "r" (urg_addr_field_upper), "r" (td_dst_src_reg)
 	: "memory");
 
-
-	stat_reg = QPACE_READ_URG_CMD_REG(urg_reg_num,
-					  QPACE_URG_CMD_0_ED_STAT_OFFSET);
-
-	/* Wait for operation to finish */
-	while (FIELD_GET(URG_CMD_0_ED_STAT_COMP_CODE, stat_reg) == OP_URG_ONGOING)
-		stat_reg = QPACE_READ_URG_CMD_REG(urg_reg_num,
-						  QPACE_URG_CMD_0_ED_STAT_OFFSET);
+	ret = read_poll_timeout_atomic(QPACE_READ_URG_CMD_REG, stat_reg,
+		FIELD_GET(URG_CMD_0_ED_STAT_COMP_CODE, stat_reg) != OP_URG_ONGOING, 1,
+		100 * USEC_PER_MSEC, false, urg_reg_num, QPACE_URG_CMD_0_ED_STAT_OFFSET);
+	/* Return -ETIMEDOUT on timeout */
+	if (ret)
+		panic("QPace urgent cmd timeout\n");
 
 	return stat_reg;
 }
@@ -774,6 +776,21 @@ int qpace_queue_compress(int tr_num, phys_addr_t src_addr, phys_addr_t dst_addr)
 	return ret;
 }
 EXPORT_SYMBOL_GPL(qpace_queue_compress);
+
+/*
+ * OP_BUS_ERROR and OP_TIMED_OUT should be critial error.
+ * OP_COMP_TOO_BIG is not an error. We're setting threshold size to (PAGE_SIZE-1).
+ * This typically occurs if the page is completely uncompressible. The logic then
+ * goes to huge_class_size case, which is fine.
+ */
+bool qpace_check_compress_err(struct qpace_event_descriptor *ed)
+{
+	if (ed->completion_code & (OP_BUS_ERROR | OP_TIMED_OUT))
+		return true;
+	else
+		return false;
+}
+EXPORT_SYMBOL_GPL(qpace_check_compress_err);
 
 static inline void qpace_free_tr_entries(int tr_num, int n_consumed_entries)
 {
@@ -1452,6 +1469,10 @@ static int qpace_probe(struct platform_device *pdev)
 		goto power_off;
 
 	qpace_dev = dev;
+
+	/*  initialization has been completed before other CPUs observe qpace_drv_probed */
+	smp_mb();
+	static_branch_enable(&qpace_drv_probed);
 
 	return ret;
 

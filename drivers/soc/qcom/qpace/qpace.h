@@ -71,6 +71,8 @@ enum ring_vals {
 
 typedef void (*process_ed_fn)(struct qpace_event_descriptor *ed, int ed_index);
 
+DECLARE_STATIC_KEY_FALSE(qpace_drv_probed);
+
 #if IS_ENABLED(CONFIG_QTI_PAGE_COMPRESSION_ENGINE)
 
 /*
@@ -126,6 +128,14 @@ int qpace_queue_copy(int tr_num, phys_addr_t src_addr,
  */
 int qpace_queue_compress(int tr_num, phys_addr_t src_addr,
 			  phys_addr_t dst_addr);
+
+/*
+ * qpace_check_compress_err() - check a compression result
+ * @ed: The event descriptor of the compression request
+ *
+ * Return: true if there is error, false otherwise.
+ */
+bool qpace_check_compress_err(struct qpace_event_descriptor *ed);
 
 /*
  * qpace_trigger_tr() - Have QPaCE process outstanding TD in the transfer ring
@@ -217,6 +227,11 @@ static inline int qpace_queue_compress(int tr_num, phys_addr_t src_addr,
 					phys_addr_t dst_addr)
 {
 	return -EINVAL;
+}
+
+static inline bool qpace_check_compress_err(struct qpace_event_descriptor *ed)
+{
+	return false;
 }
 
 static inline bool qpace_trigger_tr(int tr_num)
