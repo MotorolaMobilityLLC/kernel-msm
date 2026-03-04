@@ -5997,6 +5997,8 @@ static int ufs_qcom_host_eom_config(struct ufs_hba *hba, int lane,
 				    u32 target_test_count)
 {
 	enum ufs_eom_eye_mask eye_mask = eom_coord->eye_mask;
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct phy *phy = host->generic_phy;
 	int v_step = eom_coord->v_step;
 	int t_step = eom_coord->t_step;
 	u32 volt_step, timing_step;
@@ -6040,11 +6042,19 @@ static int ufs_qcom_host_eom_config(struct ufs_hba *hba, int lane,
 		return ret;
 	}
 
-	ret = ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(RX_EYEMON_VOLTAGE_STEPS,
-				UIC_ARG_MPHY_RX_GEN_SEL_INDEX(lane)),
-			     volt_step);
-	if (ret) {
-		dev_err(hba->dev, "Failed to set Host EOM voltage step on Lane %d: %d\n",
+	ret = ufs_qcom_phy_eom_vstep_set(phy, lane, v_step >= 0 ? 0 : 1,
+					 v_step >= 0 ? v_step : -v_step);
+	if (ret == -EOPNOTSUPP) {
+		ret = ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(RX_EYEMON_VOLTAGE_STEPS,
+					UIC_ARG_MPHY_RX_GEN_SEL_INDEX(lane)),
+				     volt_step);
+		if (ret) {
+			dev_err(hba->dev, "Failed to set Host EOM voltage step on Lane %d: %d\n",
+				lane, ret);
+			return ret;
+		}
+	} else if (ret) {
+		dev_err(hba->dev, "Failed to set Host EOM voltage step on Lane %d via PHY based register: %d\n",
 			lane, ret);
 		return ret;
 	}
@@ -6062,6 +6072,8 @@ static int ufs_qcom_host_eom_config(struct ufs_hba *hba, int lane,
 static int ufs_qcom_host_eom_may_stop(struct ufs_hba *hba, int lane,
 				      u32 target_test_count, u32 *err_count)
 {
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct phy *phy = host->generic_phy;
 	u32 start, tested_count, error_count;
 	int ret;
 
@@ -6098,6 +6110,8 @@ static int ufs_qcom_host_eom_may_stop(struct ufs_hba *hba, int lane,
 	/* EOM can stop */
 	if ((tested_count >= target_test_count - 3) || error_count > 0) {
 		*err_count = error_count;
+
+		ufs_qcom_phy_eom_vstep_clear(phy, lane);
 
 		/* Disable EOM */
 		ret = ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(RX_EYEMON_ENABLE,
