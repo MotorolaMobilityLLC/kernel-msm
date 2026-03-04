@@ -1831,6 +1831,9 @@ static int qpace_suspend(struct device *dev)
 		return -EBUSY;
 	}
 
+	if (qpace_llc_deactivate(qpace_llc))
+		dev_err(dev, "Qpace LLC slice deactivation FAILED\n");
+
 	mutex_unlock(&qpace_ref_lock);
 	return 0;
 }
@@ -1843,6 +1846,10 @@ static int qpace_resume(struct device *dev)
 		dev_err(dev, "active_rings not 0, unexpected case\n");
 
 	qpace_suspended = false;
+
+	if (qpace_llc_activate(qpace_llc))
+		dev_err(dev, "Qpace LLC slice activation FAILED\n");
+
 	mutex_unlock(&qpace_ref_lock);
 	return 0;
 }
