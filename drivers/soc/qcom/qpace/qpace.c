@@ -18,6 +18,7 @@
 #include <linux/iopoll.h>
 #include <linux/suspend.h>
 #include <dt-bindings/interconnect/qcom,icc.h>
+#include <linux/soc/qcom/llcc-qcom.h>
 
 #include "qpace-constants.h"
 #include "qpace-reg-accessors.h"
@@ -28,6 +29,11 @@
 
 #define QPACE_REG_PAGE_SIZE (1 << 12)
 #define QPACE_CORE_CACHEINDEX_SIZE (1 << 2)
+
+static const uint32_t qpace_llc_slice_id[QPACE_LLC_NUM_SLICE] = {
+	[QPACE_LLC_SLICE_COMPRESSION]   = LLCC_QPACE_COMPRESSION,
+	[QPACE_LLC_SLICE_DECOMPRESSION] = LLCC_QPACE_DECOMPRESSION,
+};
 
 /*
  * General config, statistic and debug registers for QPaCE
@@ -113,6 +119,7 @@ static struct dev_pm_qos_request qos_req;
 static u32 hw_version;
 DEFINE_STATIC_KEY_FALSE(qpace_drv_probed);
 EXPORT_SYMBOL_GPL(qpace_drv_probed);
+static struct qpace_llc *qpace_llc;
 
 /* Urgent command registers */
 enum urg_reg_cxts {
@@ -1614,6 +1621,133 @@ bool is_qpace_dev_available(void)
 }
 EXPORT_SYMBOL_GPL(is_qpace_dev_available);
 
+/*
+ * qpace_llc_slice_activate() - activate the LLC slice for QPACE compression/decompression session
+ * @slice: Input compression/decompression llc slice
+ *
+ * This function is NOP if the compression/decompression is already active.
+ *
+ * Returns 0 if qpace llc slice has been successfully activated,
+ * and returns -EINVAL if llc slice activation failed.
+ */
+static int qpace_llc_activate(struct qpace_llc *qpace_llc)
+{
+	int ret, i;
+	struct llcc_slice_desc *desc;
+
+	if (!qpace_llc->enable_llc)
+		return 0;
+
+	for (i = 0; i < QPACE_LLC_NUM_SLICE; i++) {
+
+		/* check if slice is already activated */
+		if (qpace_llc->llc_handles[i].status == QPACE_LLC_ACTIVE)
+			continue;
+
+		desc = qpace_llc->llc_handles[i].slice;
+		ret = llcc_slice_activate(desc);
+		if (ret) {
+			pr_err("qpace: failed to activate llc for slice num %d\n", i);
+			goto out;
+		}
+
+		qpace_llc->llc_handles[i].status = QPACE_LLC_ACTIVE;
+	}
+
+out:
+	return ret;
+}
+
+/*
+ * qpace_llc_slice_deactivate() - deactivate the LLC slice for
+ * QPACE compression/decompression session
+ * @slice: Input compression/decompression llc slice
+ *
+ * This function is NOP if the compression/decompression is already inactive.
+ *
+ * Returns 0 if qpace llc slice has been successfully deactivated,
+ * and returns -EINVAL if llc slice deactivation failed.
+ */
+static int qpace_llc_deactivate(struct qpace_llc *qpace_llc)
+{
+	int ret, i;
+	struct llcc_slice_desc *desc;
+
+	if (!qpace_llc->enable_llc)
+		return 0;
+
+	for (i = 0; i < QPACE_LLC_NUM_SLICE; i++) {
+
+		/* check if slice is already deactivated */
+		if (qpace_llc->llc_handles[i].status == QPACE_LLC_INACTIVE)
+			continue;
+
+		desc = qpace_llc->llc_handles[i].slice;
+		ret = llcc_slice_deactivate(desc);
+		if (ret) {
+			pr_err("qpace: failed to deactivate llc for slice num %d\n", i);
+			goto out;
+		}
+
+		qpace_llc->llc_handles[i].status = QPACE_LLC_INACTIVE;
+	}
+
+out:
+	return ret;
+}
+
+static void qpace_llc_slice_destroy(struct device *dev)
+{
+	int i;
+
+	if (!qpace_llc->enable_llc)
+		return;
+
+	if (qpace_llc_deactivate(qpace_llc))
+		dev_err(dev, "Qpace LLC slice deactivation FAILED\n");
+
+	for (i = 0; i < QPACE_LLC_NUM_SLICE; i++)
+		llcc_slice_putd(qpace_llc->llc_handles[i].slice);
+}
+
+static int qpace_llc_slice_init(struct device *dev)
+{
+	struct llcc_slice_desc *desc;
+	struct device_node *node;
+	int i;
+
+	qpace_llc = devm_kzalloc(dev, sizeof(*qpace_llc), GFP_KERNEL);
+	if (!qpace_llc)
+		return -ENOMEM;
+
+	node = dev->of_node;
+
+	if (!of_property_read_bool(node, "qcom,qpace-llc")) {
+		qpace_llc->enable_llc = false;
+		return 0;
+	}
+
+	for (i = 0; i < QPACE_LLC_NUM_SLICE; i++) {
+		qpace_llc->llc_handles[i].id = qpace_llc_slice_id[i];
+		desc = llcc_slice_getd(qpace_llc->llc_handles[i].id);
+		if (IS_ERR_OR_NULL(desc))
+			return -EINVAL;
+
+		qpace_llc->llc_handles[i].slice = desc;
+		qpace_llc->llc_handles[i].status = QPACE_LLC_INACTIVE;
+	}
+
+	/* actiavte the LLC slices initially */
+	if (qpace_llc_activate(qpace_llc)) {
+		dev_err(dev, "failed to activate LLC during init\n");
+		return -EINVAL;
+	}
+
+	qpace_llc->enable_llc = true;
+
+	return 0;
+}
+
 static int qpace_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -1627,9 +1761,13 @@ static int qpace_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	ret = qpace_power_on(dev);
+	ret = qpace_llc_slice_init(dev);
 	if (ret)
 		return ret;
+
+	ret = qpace_power_on(dev);
+	if (ret)
+		goto llc_destroy;
 
 	/* Get Qpace HW version. */
 	hw_version = QPACE_READ_GEN_REG(QPACE_CORE_HW_VERSION_OFFSET);
@@ -1656,6 +1794,8 @@ static int qpace_probe(struct platform_device *pdev)
 
 power_off:
 	qpace_power_off(dev);
+llc_destroy:
+	qpace_llc_slice_destroy(&pdev->dev);
 
 	return ret;
 }
@@ -1665,6 +1805,7 @@ static void qpace_remove(struct platform_device *pdev)
 	deinit_transfer_rings(NUM_RINGS);
 	deinit_event_rings(NUM_RINGS);
 	qpace_power_off(&pdev->dev);
+	qpace_llc_slice_destroy(&pdev->dev);
 }
 
 static const struct of_device_id qpace_match_table[] = {
