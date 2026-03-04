@@ -2915,6 +2915,20 @@ static const struct adsp_data alor_wpss_resource = {
 	.ssctl_id = 0x19,
 };
 
+static const struct adsp_data pebble_wpss_resource = {
+	.crash_reason_smem = 626,
+	.firmware_name = "wpss.mdt",
+	.dtb_firmware_name = "wpss_dtb.mdt",
+	.pas_id = 6,
+	.dtb_pas_id = 85,
+	.minidump_id = 4,
+	.load_state = "wpss",
+	.uses_elf64 = true,
+	.ssr_name = "wpss",
+	.sysmon_name = "wpss",
+	.ssctl_id = 0x19,
+};
+
 static const struct adsp_data alor_mpss_resource = {
 	.crash_reason_smem = 421,
 	.firmware_name = "modem.mdt",
@@ -3143,6 +3157,7 @@ static const struct of_device_id adsp_of_match[] = {
 	{ .compatible = "qcom,art-cdsp-pas", .data = &art_cdsp_resource},
 	{ .compatible = "qcom,art-modem-pas", .data = &art_mpss_resource},
 	{ .compatible = "qcom,art-soccp-pas", .data = &art_soccp_resource},
+	{ .compatible = "qcom,pebble-wpss-pas", .data = &pebble_wpss_resource},
 	{ },
 };
 MODULE_DEVICE_TABLE(of, adsp_of_match);
