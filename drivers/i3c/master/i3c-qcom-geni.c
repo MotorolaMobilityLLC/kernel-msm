@@ -170,6 +170,9 @@ static void i3c_trace_log(struct device *dev, const char *fmt, ...)
 #define IBI_RECEIVED			BIT(8)
 #define ADDR_ASSOCIATED_W_OTHER_GPII	BIT(21)
 
+/* IBI_RCVD_IBI_STATUS(n) fields */
+#define IBI_RCVD_SLOT_VALID		BIT(0)
+
 /* IBI_GEN_IRQ_EN fields */
 #define ENABLE_CHANGE_IRQ_EN		BIT(0)
 #define UNEXPECT_IBI_ADDR_IRQ_EN	BIT(1)
@@ -771,59 +774,50 @@ static void geni_i3c_hotjoin(struct work_struct *work)
 	gi3c->is_hj_in_progress = false;
 }
 
-static void geni_i3c_handle_received_ibi(struct geni_i3c_dev *gi3c)
+static void geni_i3c_handle_received_ibi(struct geni_i3c_dev *gi3c, u8 slot_index)
 {
-	struct i3c_dev_desc *dev = gi3c->ibi.slots[0];
+	struct i3c_dev_desc *dev = gi3c->ibi.slots[slot_index];
 	struct geni_i3c_i2c_dev_data *data;
 	struct i3c_ibi_slot *slot;
-	u32 val = 0, i;
 
 	if (!dev || !dev->ibi) {
 		dev_err(gi3c->se.dev, "Invalid IBI device or IBI interrupt\n");
-		goto no_free_slot;
+		return;
 	}
 
-	val = readl_relaxed(gi3c->ibi.ibi_base + IBI_RCVD_IBI_STATUS(0));
 	data = i3c_dev_get_master_data(dev);
 	slot = i3c_generic_ibi_get_free_slot(data->ibi_pool);
 	if (!slot) {
 		dev_err(gi3c->se.dev, "no free slot\n");
-		goto no_free_slot;
+		return;
 	}
 
-	for (i = 0; i < gi3c->ibi.num_slots; i++) {
-		if (!(val & (1u << i)))
-			continue;
+	gi3c->ibi.data.info.info =
+		readl_relaxed(gi3c->ibi.ibi_base + IBI_RCVD_IBI_INFO_ENTRY(0, slot_index));
+	gi3c->ibi.data.ts =
+		readl_relaxed(gi3c->ibi.ibi_base + IBI_RCVD_IBI_TS_LSB_ENTRY(0, slot_index));
+	gi3c->ibi.data.payload =
+		readl_relaxed(gi3c->ibi.ibi_base + IBI_RCVD_IBI_DATA_ENTRY_REG0(0, slot_index));
 
-		gi3c->ibi.data.info.info =
-			readl_relaxed(gi3c->ibi.ibi_base + IBI_RCVD_IBI_INFO_ENTRY(0, i));
-		gi3c->ibi.data.ts =
-			readl_relaxed(gi3c->ibi.ibi_base + IBI_RCVD_IBI_TS_LSB_ENTRY(0, i));
-		gi3c->ibi.data.payload =
-			readl_relaxed(gi3c->ibi.ibi_base + IBI_RCVD_IBI_DATA_ENTRY_REG0(0, i));
+	if (slot->data)
+		memcpy(slot->data, &gi3c->ibi.data.payload, dev->ibi->max_payload_len);
 
-		if (slot->data)
-			memcpy(slot->data, &gi3c->ibi.data.payload, dev->ibi->max_payload_len);
+	slot->len = min_t(unsigned int, gi3c->ibi.data.info.fields.num_bytes,
+			  dev->ibi->max_payload_len);
 
-		slot->len = min_t(unsigned int, gi3c->ibi.data.info.fields.num_bytes,
-				  dev->ibi->max_payload_len);
-
-		i3c_trace_log(gi3c->se.dev, "IBI: info: 0x%x, ts: 0x%x, Data: 0x%x\n",
-			gi3c->ibi.data.info.info, gi3c->ibi.data.ts, gi3c->ibi.data.payload);
-	}
+	i3c_trace_log(gi3c->se.dev, "IBI: info: 0x%x, ts: 0x%x, Data: 0x%x\n",
+		gi3c->ibi.data.info.info, gi3c->ibi.data.ts, gi3c->ibi.data.payload);
 
 	i3c_master_queue_ibi(dev, slot);
-
-no_free_slot:
-	writel_relaxed(val, gi3c->ibi.ibi_base + IBI_RCVD_IBI_CLR(0));
 }
 
 static irqreturn_t geni_i3c_ibi_irq(int irq, void *dev)
 {
 	struct geni_i3c_dev *gi3c = dev;
-	u32 m_stat = 0, m_stat_mask = 0;
+	u32 m_stat = 0, m_stat_mask = 0, rcvd_ibi_status = 0;
 	bool cmd_done = false;
 	unsigned long flags;
+	u8 slot_index = 0;
 
 	spin_lock_irqsave(&gi3c->ibi.ibi_lock, flags);
 
@@ -854,8 +848,21 @@ static irqreturn_t geni_i3c_ibi_irq(int irq, void *dev)
 		if (m_stat & SE_I3C_IBI_ERR)
 			gi3c->ibi.err = m_stat;
 
-		if (m_stat & IBI_RECEIVED)
-			geni_i3c_handle_received_ibi(gi3c);
+		if (m_stat & IBI_RECEIVED) {
+			rcvd_ibi_status = readl_relaxed(gi3c->ibi.ibi_base
+							+ IBI_RCVD_IBI_STATUS(0));
+			writel_relaxed(rcvd_ibi_status, gi3c->ibi.ibi_base + IBI_RCVD_IBI_CLR(0));
+			/* Handle multiple IBI interrupts/entries if any */
+			while (rcvd_ibi_status && slot_index < gi3c->ibi.num_slots) {
+				if (rcvd_ibi_status & IBI_RCVD_SLOT_VALID)
+					geni_i3c_handle_received_ibi(gi3c, slot_index);
+				slot_index++;
+				rcvd_ibi_status >>= 1;
+			}
+			if (rcvd_ibi_status)
+				dev_err(gi3c->se.dev, "Available slots:%d, IBI request came for:0x%x\n",
+					gi3c->ibi.num_slots, rcvd_ibi_status);
+		}
 
 		if (m_stat & COMMAND_DONE)
 			cmd_done = true;
