@@ -18,6 +18,7 @@ def define_qcom_dtb_setup():
             "VENDOR_BOOTCONFIG+='androidboot.first_stage_console=1 androidboot.hardware=qcom_kp'",
             'DTC_FLAGS="-@"',
             "KERNEL_BINARY=Image",
+            "TRIM_UNUSED_MODULES=1",
             "",
         ],
     )
