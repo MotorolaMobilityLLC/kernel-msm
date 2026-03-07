@@ -48,7 +48,6 @@ struct cluster_data {
 	bool			enable;
 	int			nrrun;
 	unsigned int		first_cpu;
-	unsigned int		boost;
 	struct kobject		kobj;
 	unsigned int		strict_nrrun;
 	cpumask_t		nrrun_cpu_mask;
@@ -374,8 +373,6 @@ static ssize_t show_global_state(const struct cluster_data *state, char *buf)
 		count += scnprintf(buf + count, PAGE_SIZE - count,
 				"\tCluster partial halted CPUs: %u\n",
 				   cpumask_weight(&tmp));
-		count += scnprintf(buf + count, PAGE_SIZE - count,
-				"\tBoost: %u\n", (unsigned int) cluster->boost);
 	}
 	spin_unlock_irq(&state_lock);
 
@@ -1180,7 +1177,7 @@ static bool eval_need(struct cluster_data *cluster, u64 window_start)
 
 	spin_lock_irqsave(&state_lock, flags);
 
-	if (cluster->boost || !cluster->enable ||
+	if (!cluster->enable ||
 		(walt_rotation_stop_hyst_start_ts &&
 		 (window_start - walt_rotation_stop_hyst_start_ts <
 		  GIANT_TASK_OFFLINE_DELAY_NS)))
@@ -1247,78 +1244,7 @@ static void wake_up_core_ctl_thread(void)
 	wake_up_process(core_ctl_thread);
 }
 
-static inline int set_cluster_boost(struct cluster_data *cluster, bool boost,
-				    bool *boost_state_changed)
-{
-	int ret = 0;
-
-	if (boost) {
-		*boost_state_changed = !cluster->boost;
-		++cluster->boost;
-	} else {
-		if (!cluster->boost)
-			return -EINVAL;
-		--cluster->boost;
-		*boost_state_changed = !cluster->boost;
-	}
-
-	return ret;
-}
-
-int core_ctl_set_cluster_boost(int idx, bool boost)
-{
-	struct cluster_data *cluster;
-	bool boost_state_changed = false;
-	unsigned long flags;
-	int ret = 0;
-
-	if (idx >= num_clusters)
-		return -EINVAL;
-
-	spin_lock_irqsave(&state_lock, flags);
-	cluster = &cluster_state[idx];
-	ret = set_cluster_boost(cluster, boost, &boost_state_changed);
-	spin_unlock_irqrestore(&state_lock, flags);
-
-	if (boost_state_changed)
-		sysfs_param_changed(cluster);
-
-	return ret;
-}
-
 static u64 core_ctl_check_timestamp;
-
-int core_ctl_set_boost(bool boost)
-{
-	unsigned int index = 0;
-	struct cluster_data *cluster = NULL;
-	unsigned long flags;
-	int ret = 0;
-	bool boost_state_changed = false;
-
-	if (unlikely(walt_disabled))
-		return -EAGAIN;
-
-	if (unlikely(!initialized))
-		return 0;
-
-	spin_lock_irqsave(&state_lock, flags);
-	for_each_cluster(cluster, index)
-		ret = set_cluster_boost(cluster, boost, &boost_state_changed);
-	spin_unlock_irqrestore(&state_lock, flags);
-
-	if (boost_state_changed) {
-		index = 0;
-		for_each_cluster(cluster, index)
-			sysfs_param_changed(cluster);
-	}
-
-	if (cluster)
-		trace_core_ctl_set_boost(cluster->boost, ret);
-
-	return ret;
-}
-EXPORT_SYMBOL_GPL(core_ctl_set_boost);
 
 void core_ctl_notifier_register(struct notifier_block *n)
 {
