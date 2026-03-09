@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2015-2017, 2019-2020, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef __PMIC_VOTER_H
@@ -26,7 +26,11 @@ struct votable {
 	int			effective_result;
 	raw_spinlock_t		vote_lock;
 	void			*data;
-	int			(*callback)(struct votable *votable,
+	int			(*callback_lock)(struct votable *votable,
+						void *data,
+						int effective_result,
+						int effective_client);
+	int			(*callback_unlock)(struct votable *votable,
 						void *data,
 						int effective_result,
 						int effective_client);
@@ -52,7 +56,11 @@ int vote(struct votable *votable, int client_id, bool state, int val);
 int rerun_election(struct votable *votable);
 struct votable *create_votable(const char *name,
 				int votable_type,
-				int (*callback)(struct votable *votable,
+				int (*callback_lock)(struct votable *votable,
+						void *data,
+						int effective_result,
+						int effective_client),
+				int (*callback_unlock)(struct votable *votable,
 						void *data,
 						int effective_result,
 						int effective_client),

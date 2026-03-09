@@ -400,6 +400,12 @@ static ssize_t store_not_preferred(struct cluster_data *state,
 		c = &per_cpu(cpu_state, i + state->first_cpu);
 		c->not_preferred = val[i];
 		not_preferred_count += !!val[i];
+		if (c) {
+			if (val[i])
+				cpumask_set_cpu(state->first_cpu + i, &nonpreferred_cpu_mask);
+			else
+				cpumask_clear_cpu(state->first_cpu + i, &nonpreferred_cpu_mask);
+		}
 	}
 	state->nr_not_preferred_cpus = not_preferred_count;
 	spin_unlock_irqrestore(&state_lock, flags);

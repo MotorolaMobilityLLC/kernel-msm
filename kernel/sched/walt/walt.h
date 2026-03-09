@@ -35,7 +35,8 @@
 #endif
 
 /* Max window size (in ns) = 1s */
-#define MAX_SCHED_RAVG_WINDOW 1000000000
+#define MIN_SCHED_RAVG_WINDOW 8000000
+#define MAX_SCHED_RAVG_WINDOW 256000000
 
 #define SCHED_RAVG_8MS_WINDOW 8000000
 #define SCHED_RAVG_12MS_WINDOW 12000000
@@ -143,7 +144,9 @@ struct walt_sched_stats {
 };
 
 #define NUM_TRACKED_WINDOWS 2
-#define NUM_LOAD_INDICES 1000
+#define MIN_NUM_LOAD_INDICES 100
+#define MIN_LOAD_SLICE (MIN_SCHED_RAVG_WINDOW / MIN_NUM_LOAD_INDICES)
+#define NUM_LOAD_INDICES (MAX_SCHED_RAVG_WINDOW / MIN_LOAD_SLICE)
 
 struct group_cpu_time {
 	u64			curr_runnable_sum;
@@ -273,7 +276,7 @@ struct walt_rq {
 	struct group_cpu_time	grp_time;
 	struct load_subtractions load_subs[NUM_TRACKED_WINDOWS];
 	DECLARE_BITMAP_ARRAY(top_tasks_bitmap,
-			NUM_TRACKED_WINDOWS, NUM_LOAD_INDICES);
+			NUM_TRACKED_WINDOWS, NUM_LOAD_INDICES + 1);
 	u8			*top_tasks[NUM_TRACKED_WINDOWS];
 	u8			curr_table;
 	int			prev_top;
@@ -281,7 +284,16 @@ struct walt_rq {
 	bool			high_irqload;
 	u64			last_cc_update;
 	u64			cycles;
-	u64			util;
+	/* last util reported to gov from this cpu , scaled to 1024*/
+	unsigned long		util;
+	/* last util determined during recent walt_irq_work (rollover,IC migration), 1024 scaled*/
+	unsigned long		recent_util;
+	 /*
+	  * last non boosted util (sans aggr_en) determined during recent
+	  * walt_irq_work (rollover,IC migration), 1024 scaled
+	  */
+	unsigned long		recent_non_boosted_util;
+	unsigned int		recent_util_reason; /* reason for recent_util */
 	/* MVP */
 	struct list_head	mvp_tasks;
 	int                     num_mvp_tasks;
@@ -594,6 +606,7 @@ extern unsigned int sysctl_sched_sbt_enable;
 extern unsigned int sysctl_sched_sbt_delay_windows;
 
 extern cpumask_t cpus_for_pipeline;
+extern cpumask_t nonpreferred_cpu_mask;
 extern unsigned int pipeline_swap_util_th;
 extern bool single_cluster_pipeline;
 

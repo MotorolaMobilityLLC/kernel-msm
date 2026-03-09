@@ -387,6 +387,7 @@ static void walt_find_best_target(struct sched_domain *sd,
 	int packing_cpu, cpu;
 	unsigned int search_sibling_cluster = 0;
 	bool visited_clusters[MAX_CLUSTERS] = {[0 ... (MAX_CLUSTERS-1)] = false};
+	bool pipeline_active;
 
 	/* Find start CPU based on boost value */
 	start_cpu = fbt_env->start_cpu;
@@ -422,13 +423,16 @@ static void walt_find_best_target(struct sched_domain *sd,
 		goto out;
 	}
 
+	pipeline_active = pipeline_in_progress();
+
 /* retry for sibling cluster */
 retry:
 	for (cluster = 0; cluster < num_sched_clusters; cluster++) {
 		int best_idle_cpu_cluster = -1;
 		int target_cpu_cluster = -1;
-		int this_complex_idle = 0;
-		int best_complex_idle = 0;
+		bool best_is_pipeline = false;
+		bool best_is_nonpreferred = false;
+		u64 best_avg_irqload = ULLONG_MAX;
 		int this_cluster_id = cpu_cluster(
 				cpumask_first(&cpu_array[order_index][cluster]))->id;
 
@@ -449,9 +453,8 @@ retry:
 
 		for_each_cpu(i, &visit_cpus) {
 			unsigned long capacity_orig = capacity_orig_of(i);
-			unsigned long wake_cpu_util, new_cpu_util, new_util_cuml;
+			unsigned long wake_cpu_util, new_cpu_util;
 			long spare_cap;
-			unsigned int idle_exit_latency = UINT_MAX;
 			struct walt_rq *wrq = &per_cpu(walt_rq, i);
 
 			trace_sched_cpu_util(i, NULL);
@@ -497,15 +500,22 @@ retry:
 			 * Find an optimal backup IDLE CPU for non latency
 			 * sensitive tasks.
 			 *
-			 * Looking for:
-			 * - favoring shallowest idle states
-			 *   i.e. avoid to wakeup deep-idle CPUs
+			 * * Selection priorities:
+			 * - Pipeline activity: when a pipeline is in progress, avoid CPUs
+			 *   in cpus_for_pipeline and prefer non-pipeline CPUs.
+			 * - Nonpreferred mask: prefer preferred CPUs over nonpreferred CPUs.
+			 * - Idle state depth: prefer shallower idle states (lower exit latency).
+			 *
+			 * Tie-breaking when exit latency is equal:
+			 * - Bias to prev_cpu: keep the current best if it is prev_cpu.
+			 * - Otherwise, strictly prefer lower avg_irqload; if avg_irqload ties,
+			 *   prefer lower cumulative utilization (util_cuml).
 			 *
 			 * The following code path is used by non latency
 			 * sensitive tasks if IDLE CPUs are available. If at
 			 * least one of such CPUs are available it sets the
-			 * best_idle_cpu to the most suitable idle CPU to be
-			 * selected.
+			 * best_idle_cpu_cluster to the most suitable idle CPU to be
+			 * selected from the cluster.
 			 *
 			 * If idle CPUs are available, favour these CPUs to
 			 * improve performances by spreading tasks.
@@ -514,30 +524,56 @@ retry:
 			 * consumptions without affecting performance.
 			 */
 			if (available_idle_cpu(i)) {
-				idle_exit_latency = walt_get_idle_exit_latency(cpu_rq(i));
+				bool cand_is_pipeline = cpumask_test_cpu(i, &cpus_for_pipeline);
+				bool cand_is_nonpreferred =
+					cpumask_test_cpu(i, &nonpreferred_cpu_mask);
+				unsigned int cand_exit_latency =
+					walt_get_idle_exit_latency(cpu_rq(i));
+				unsigned long cand_util_cuml = cpu_util_cum(i);
+				int cand_cpu = i;
 
-				this_complex_idle = is_complex_sibling_idle(i) ? 1 : 0;
+				/* First idle candidate */
+				if (best_idle_cpu_cluster == -1)
+					goto set_best_idle;
 
-				if (this_complex_idle < best_complex_idle)
+				/* Pipeline preference: avoid pipeline CPUs when pipeline
+				 * is in progress
+				 */
+				if (pipeline_active) {
+					if (!cand_is_pipeline && best_is_pipeline)
+						goto set_best_idle;
+					if (cand_is_pipeline && !best_is_pipeline)
+						continue;
+				}
+
+				/* Nonpreferred CPU avoidance: prefer preferred over nonpreferred */
+				if (!cand_is_nonpreferred && best_is_nonpreferred)
+					goto set_best_idle;
+				if (cand_is_nonpreferred && !best_is_nonpreferred)
 					continue;
+
 				/*
 				 * Prefer shallowest over deeper idle state cpu,
 				 * of same capacity cpus.
 				 */
-				if (idle_exit_latency > min_exit_latency)
+				if (cand_exit_latency > min_exit_latency)
 					continue;
 
-				new_util_cuml = cpu_util_cum(i);
-				if (min_exit_latency == idle_exit_latency &&
-					(best_idle_cpu_cluster == prev_cpu ||
-					(i != prev_cpu &&
-					new_util_cuml > best_idle_cuml_util)))
+				if (min_exit_latency == cand_exit_latency &&
+						(best_idle_cpu_cluster == prev_cpu ||
+						 (cand_cpu != prev_cpu &&
+						  (wrq->avg_irqload > best_avg_irqload ||
+						   (wrq->avg_irqload == best_avg_irqload &&
+						    cand_util_cuml > best_idle_cuml_util)))))
 					continue;
 
-				min_exit_latency = idle_exit_latency;
-				best_idle_cuml_util = new_util_cuml;
-				best_idle_cpu_cluster = i;
-				best_complex_idle = this_complex_idle;
+set_best_idle:
+				min_exit_latency = cand_exit_latency;
+				best_idle_cuml_util = cand_util_cuml;
+				best_idle_cpu_cluster = cand_cpu;
+				best_avg_irqload = wrq->avg_irqload;
+				best_is_pipeline = cand_is_pipeline;
+				best_is_nonpreferred = cand_is_nonpreferred;
 				continue;
 			}
 

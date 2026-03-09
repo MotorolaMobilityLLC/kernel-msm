@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2015-2017, 2019-2020, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/spinlock.h>
@@ -260,6 +260,7 @@ int vote(struct votable *votable, int client_id, bool enabled, int val)
 	int rc = 0;
 	bool similar_vote = false;
 	unsigned long flags;
+	bool effective_result_changed = false;
 
 	if (!votable || (client_id < 0))
 		return -EINVAL;
@@ -313,15 +314,21 @@ int vote(struct votable *votable, int client_id, bool enabled, int val)
 
 		trace_sched_votable_result(votable);
 
-		if (votable->callback)
-			rc = votable->callback(votable, votable->data,
+		if (votable->callback_lock)
+			rc = votable->callback_lock(votable, votable->data,
 					effective_result,
 					effective_id);
+
+		effective_result_changed = true;
 	}
 
 	votable->voted_on = true;
 out:
 	raw_spin_unlock_irqrestore(&votable->vote_lock, flags);
+	if (effective_result_changed && votable->callback_unlock)
+		rc = votable->callback_unlock(votable, votable->data, effective_result,
+				effective_id);
+
 	return rc;
 }
 
@@ -336,21 +343,29 @@ int rerun_election(struct votable *votable)
 
 	raw_spin_lock_irqsave(&votable->vote_lock, flags);
 	effective_result = get_effective_result_locked(votable);
-	if (votable->callback)
-		rc = votable->callback(votable,
+	if (votable->callback_lock)
+		rc = votable->callback_lock(votable,
 			votable->data,
 			effective_result,
 			votable->effective_client_id);
 	raw_spin_unlock_irqrestore(&votable->vote_lock, flags);
+	if (votable->callback_unlock)
+		rc = votable->callback_unlock(votable, votable->data, effective_result,
+			votable->effective_client_id);
 	return rc;
 }
 
 struct votable *create_votable(const char *name,
 				int votable_type,
-				int (*callback)(struct votable *votable,
+				int (*callback_lock)(struct votable *votable,
 					void *data,
 					int effective_result,
 					int effective_client),
+				int (*callback_unlock)(struct votable *votable,
+					void *data,
+					int effective_result,
+					int effective_client),
+
 				void *data)
 {
 	struct votable *votable;
@@ -375,7 +390,8 @@ struct votable *create_votable(const char *name,
 	}
 
 	votable->num_clients = NUM_MAX_CLIENTS;
-	votable->callback = callback;
+	votable->callback_lock = callback_lock;
+	votable->callback_unlock = callback_unlock;
 	votable->type = votable_type;
 	votable->data = data;
 	raw_spin_lock_init(&votable->vote_lock);
