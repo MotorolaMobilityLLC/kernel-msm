@@ -1253,6 +1253,32 @@ static void release_gpi_dma(struct geni_i2c_dev *gi2c)
 	}
 }
 
+static int geni_i2c_gpi_pause(struct geni_i2c_dev *gi2c)
+{
+	int ret = 0;
+
+	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "Entry - GPI pause\n");
+	if (gi2c->tx_c) {
+		ret = dmaengine_pause(gi2c->tx_c);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
+static int geni_i2c_gpi_resume(struct geni_i2c_dev *gi2c)
+{
+	int ret = 0;
+
+	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "Entry - GPI resume\n");
+	if (gi2c->tx_c) {
+		ret = dmaengine_resume(gi2c->tx_c);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
 static int setup_gpi_dma(struct geni_i2c_dev *gi2c)
 {
 	int ret;
@@ -1604,8 +1630,16 @@ static int __maybe_unused geni_i2c_runtime_suspend(struct device *dev)
 		return 0;
 	}
 
-	disable_irq(gi2c->irq);
-	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "IRQ disabled for suspend\n");
+	if (gi2c->gpi_mode) {
+		ret = geni_i2c_gpi_pause(gi2c);
+		if (ret) {
+			I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev, "gpi pause failed\n");
+			return ret;
+		}
+	} else {
+		disable_irq(gi2c->irq);
+		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "IRQ disabled for suspend\n");
+	}
 
 	if (!gi2c->shared_se) {
 		ret = geni_se_resources_off(&gi2c->se);
@@ -1668,12 +1702,22 @@ static int __maybe_unused geni_i2c_runtime_resume(struct device *dev)
 	}
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "SE resources turned on successfully\n");
 
-	enable_irq(gi2c->irq);
+	if (gi2c->gpi_mode) {
+		ret = geni_i2c_gpi_resume(gi2c);
+		if (ret) {
+			I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev, "gpi resume failed\n");
+			goto out_resources_off;
+		}
+	} else {
+		enable_irq(gi2c->irq);
+	}
 	gi2c->suspended = 0;
 
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "Runtime resume completed\n");
 	return 0;
 
+out_resources_off:
+	geni_se_resources_off(&gi2c->se);
 out_clk_disable:
 	clk_disable_unprepare(gi2c->core_clk);
 out_icc_disable:
