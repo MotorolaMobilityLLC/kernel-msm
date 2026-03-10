@@ -20,6 +20,7 @@
 #include <linux/clk.h>
 
 #define SCMI_GET_PARAM_LEN	64
+
 /* Older firmware Client details */
 static uint16_t slc_client_id[] = {
 	APPS,
@@ -30,6 +31,14 @@ static uint16_t slc_client_id[] = {
 
 static struct clk *llcc_perfmon_clock;
 static int perf_clk_enable;
+
+static struct resource *msc_slc_res;
+
+struct resource *get_msc_slc_res(void)
+{
+	return READ_ONCE(msc_slc_res);
+}
+EXPORT_SYMBOL_GPL(get_msc_slc_res);
 
 static int llcc_perf_clk_enable(bool enable, uint32_t version)
 {
@@ -1669,6 +1678,7 @@ static int mpam_msc_slc_probe(struct platform_device *pdev)
 		return dev_err_probe(&pdev->dev, -EINVAL, "MAPM SCMI failure!\n");
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "mon-base");
+	WRITE_ONCE(msc_slc_res, res);
 	qcom_msc->mon_base = devm_ioremap_resource(&pdev->dev, res);
 
 	if (IS_ERR_OR_NULL(qcom_msc->mon_base))
@@ -1757,6 +1767,8 @@ static void mpam_msc_slc_remove(struct platform_device *pdev)
 	}
 
 	platform_set_drvdata(pdev, NULL);
+
+	WRITE_ONCE(msc_slc_res, NULL);
 }
 static const struct of_device_id mpam_msc_slc_table[] = {
 	{ .compatible = "qcom,slc-mpam" },

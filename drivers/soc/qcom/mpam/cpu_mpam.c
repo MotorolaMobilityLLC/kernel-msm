@@ -16,6 +16,7 @@
 #include <trace/hooks/mpam.h>
 #include <soc/qcom/mpam.h>
 #include <soc/qcom/cpu_mpam.h>
+#include <soc/qcom/cpu_mpam_monitor.h>
 #include "walt.h"
 
 struct cpu_mpam_partition {
@@ -64,6 +65,12 @@ static cpumask_t pipeline_special_cpumask;
  * is bound to, represented by its assigned part_id.
  */
 static DEFINE_PER_CPU(u8, cpu_partid) = U8_MAX;
+static struct resource *cpu_mpam_res;
+
+struct resource *get_cpu_mpam_res(void)
+{
+	return READ_ONCE(cpu_mpam_res);
+}
 
 static inline struct cpu_mpam_partition *to_partition(
 					   struct config_item *item)
@@ -990,6 +997,7 @@ static int cpu_mpam_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "cpu mpam does not have monitoring support\n");
 		can_monitor = false;
 	} else {
+		WRITE_ONCE(cpu_mpam_res, res);
 		mpam_mon_base = devm_ioremap_resource(&pdev->dev, res);
 		if (IS_ERR_OR_NULL(mpam_mon_base)) {
 			dev_err(&pdev->dev, "Error ioremap mpam_mon_base\n");
@@ -1013,15 +1021,24 @@ static int cpu_mpam_probe(struct platform_device *pdev)
 	cpumask_setall(&pipeline_special_cpumask);
 
 	ret = cpu_mpam_configfs_init();
-	if (ret)
+	if (ret) {
 		dev_err(&pdev->dev, "Error creating configfs %d\n", ret);
+		return ret;
+	}
+
+	ret = cpu_mpam_cdev_init(pdev, mpam_msc_cnt, mpam_mon_base);
+	if (ret)
+		dev_err(&pdev->dev,
+			"Error registering cpu_mpam_misc device %d\n", ret);
 
 	return ret;
 }
 
 static void cpu_mpam_remove(struct platform_device *pdev)
 {
+	cpu_mpam_cdev_remove(pdev);
 	cpu_mpam_configfs_remove();
+	WRITE_ONCE(cpu_mpam_res, NULL);
 }
 
 static const struct of_device_id cpu_mpam_table[] = {

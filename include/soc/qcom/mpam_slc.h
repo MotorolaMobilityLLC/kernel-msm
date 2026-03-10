@@ -360,4 +360,6 @@ union mon_values {
 	struct mon_ref ref;
 } __packed;
 
+struct resource *get_msc_slc_res(void);
+
 #endif /* _QCOM_MPAM_SLC_H */
