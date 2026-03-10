@@ -112,32 +112,89 @@ static u32 hw_version;
 DEFINE_STATIC_KEY_FALSE(qpace_drv_probed);
 EXPORT_SYMBOL_GPL(qpace_drv_probed);
 
+/* Urgent command registers */
+enum urg_reg_cxts {
+	LZQ_URG_COMP_CNTXT,
+	LZQ_URG_DECOMP_CNTXT,
+	LZ4_URG_COMP_CNTXT,
+	LZ4_URG_DECOMP_CNTXT,
+};
+
+const struct algorithm algorithms[] = {
+	{
+		.name = "qpace-lzq",
+		.comp_opcode = LZQ_COMP,
+		.decomp_opcode = LZQ_DECOMP,
+		.urg_comp_cntxt = LZQ_URG_COMP_CNTXT,
+		.urg_decomp_cntxt = LZQ_URG_DECOMP_CNTXT,
+	},
+	{
+		.name = "qpace-lz4",
+		.comp_opcode = LZ4_COMP,
+		.decomp_opcode = LZ4_DECOMP,
+		.urg_comp_cntxt = LZ4_URG_COMP_CNTXT,
+		.urg_decomp_cntxt = LZ4_URG_DECOMP_CNTXT,
+	},
+};
+EXPORT_SYMBOL_GPL(algorithms);
+
+/**
+ * is_valid_qpace_algorithm - Used to check if algorithm name is a
+ * valid qace algorithm.
+ * @algo_name: Name of the algorithm to check.
+ *
+ * This function returns true if algorithm is a valid qpace algorithm
+ * and returns false if not. It also modifies is_available to true if
+ * the algorithm is available by the HW, or false if HW is not setup yet
+ * or if the algorithm is not supported by the current HW.
+ */
+bool is_valid_qpace_algorithm(const char *algo_name)
+{
+	bool ret = false;
+	int i;
+
+	if (!algo_name || !*algo_name) {
+		pr_err("Invalid algorithm name: NULL or empty\n");
+		return ret;
+	}
+
+	if (!static_branch_likely(&qpace_drv_probed)) {
+		pr_err("Qpace driver not finished probing, HW info unknown\n");
+		return ret;
+	}
+
+	for (i = 0; i < NUM_ALGORITHMS; i++)
+		if (!strcmp(algorithms[i].name, algo_name)) {
+			ret = true;
+			break;
+		}
+
+	if (hw_version == HW_V1 && i == LZ4_ALGORITHM)
+		return false;
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(is_valid_qpace_algorithm);
 /*
  * =============================================================================
  * Urgent init code
  * =============================================================================
  */
 
-/* Urgent command registers */
-enum urg_reg_cxts {
-	URG_COMP_CNTXT,
-	URG_DECOMP_CNTXT,
-	URG_COPY_CNTXT
-};
-
-static inline void program_urg_comp_context(int urg_reg_num)
+static inline void program_urg_comp_context(int urg_reg_num, const struct algorithm *algo)
 {
 	u32 urg_cmd_settings = 0;
 
 	/* Set the limit of the compression output size */
 	urg_cmd_settings = FIELD_PREP(URG_CMD_0_CFG_CNTXT_SIZE_SIZE, PAGE_SIZE - 1);
 	QPACE_WRITE_URG_CMD_CTX_REG(QPACE_URG_CMD_0_CFG_CNTXT_SIZE_n_OFFSET,
-				    urg_reg_num, URG_COMP_CNTXT,
+				    urg_reg_num, algo->urg_comp_cntxt,
 				    urg_cmd_settings);
 
-	urg_cmd_settings = FIELD_PREP(URG_CMD_0_CFG_CNTXT_MISC_OPER, COMP);
+	urg_cmd_settings = FIELD_PREP(URG_CMD_0_CFG_CNTXT_MISC_OPER, algo->comp_opcode);
 
 	/* Indicate that the compression imput size is an order 0 page */
+	/* TODO: Does not support 16k yet. */
 	urg_cmd_settings |= FIELD_PREP(URG_CMD_0_CFG_CNTXT_MISC_PAGE_CNT, 0);
 
 	/* Program part of the SMMU input and output SIDs */
@@ -150,21 +207,21 @@ static inline void program_urg_comp_context(int urg_reg_num)
 	urg_cmd_settings |= FIELD_PREP(URG_CMD_0_CFG_CNTXT_MISC_WA, 1);
 
 	QPACE_WRITE_URG_CMD_CTX_REG(QPACE_URG_CMD_0_CFG_CNTXT_MISC_n_OFFSET,
-				    urg_reg_num, URG_COMP_CNTXT,
+				    urg_reg_num, algo->urg_comp_cntxt,
 				    urg_cmd_settings);
 }
 
-static inline void program_urg_decomp_context(int urg_reg_num)
+static inline void program_urg_decomp_context(int urg_reg_num, const struct algorithm *algo)
 {
 	u32 urg_cmd_settings = 0;
 
 	/* The input size will be programmed by a requestor */
 	urg_cmd_settings = FIELD_PREP(URG_CMD_0_CFG_CNTXT_SIZE_SIZE, 0);
 	QPACE_WRITE_URG_CMD_CTX_REG(QPACE_URG_CMD_0_CFG_CNTXT_SIZE_n_OFFSET,
-				    urg_reg_num, URG_DECOMP_CNTXT,
+				    urg_reg_num, algo->urg_decomp_cntxt,
 				    urg_cmd_settings);
 
-	urg_cmd_settings = FIELD_PREP(URG_CMD_0_CFG_CNTXT_MISC_OPER, DECOMP);
+	urg_cmd_settings = FIELD_PREP(URG_CMD_0_CFG_CNTXT_MISC_OPER, algo->decomp_opcode);
 
 	/* Program part of the SMMU input and output SIDs */
 	urg_cmd_settings |= FIELD_PREP(URG_CMD_0_CFG_CNTXT_MISC_SCTX,
@@ -176,7 +233,7 @@ static inline void program_urg_decomp_context(int urg_reg_num)
 	urg_cmd_settings |= FIELD_PREP(URG_CMD_0_CFG_CNTXT_MISC_WA, 1);
 
 	QPACE_WRITE_URG_CMD_CTX_REG(QPACE_URG_CMD_0_CFG_CNTXT_MISC_n_OFFSET,
-				    urg_reg_num, URG_DECOMP_CNTXT,
+				    urg_reg_num, algo->urg_decomp_cntxt,
 				    urg_cmd_settings);
 }
 
@@ -204,8 +261,10 @@ static void program_urg_command_contexts_v2(void)
 	/* Configure the needed contexts for each of the urgent command registers */
 	for (urg_reg_num = 0; urg_reg_num < NUM_TRS_ERS_URG_CMD_REGS; urg_reg_num++) {
 		program_urg_cmd_cacheindex(urg_reg_num);
-		program_urg_comp_context(urg_reg_num);
-		program_urg_decomp_context(urg_reg_num);
+		for (int i = 0; i < NUM_ALGORITHMS; i++) {
+			program_urg_comp_context(urg_reg_num, &algorithms[i]);
+			program_urg_decomp_context(urg_reg_num, &algorithms[i]);
+		}
 	}
 }
 
@@ -215,8 +274,8 @@ static void program_urg_command_contexts(void)
 
 	/* Configure the needed contexts for each of the urgent command registers */
 	for (urg_reg_num = 0; urg_reg_num < NUM_TRS_ERS_URG_CMD_REGS; urg_reg_num++) {
-		program_urg_comp_context(urg_reg_num);
-		program_urg_decomp_context(urg_reg_num);
+		program_urg_comp_context(urg_reg_num, &algorithms[LZQ_ALGORITHM]);
+		program_urg_decomp_context(urg_reg_num, &algorithms[LZQ_ALGORITHM]);
 	}
 }
 
@@ -271,7 +330,9 @@ static inline u32 qpace_urgent_command_trigger(phys_addr_t input_addr,
  * Returns the size of the compressed page in bytes if successful and returns
  * -EINVAL if compression failed.
  */
-int qpace_urgent_compress(phys_addr_t input_addr, phys_addr_t output_addr)
+int qpace_urgent_compress(phys_addr_t input_addr,
+			  phys_addr_t output_addr,
+			  struct algorithm *algo)
 {
 	/* We have 8 cores and 8 urgent command registers */
 	int urg_reg_num;
@@ -279,7 +340,7 @@ int qpace_urgent_compress(phys_addr_t input_addr, phys_addr_t output_addr)
 
 	urg_reg_num = get_cpu();
 	stat_reg = qpace_urgent_command_trigger(input_addr, output_addr, urg_reg_num,
-						URG_COMP_CNTXT);
+						algo->urg_comp_cntxt);
 	put_cpu();
 
 	stat_reg_val = FIELD_GET(URG_CMD_0_ED_STAT_COMP_CODE, stat_reg);
@@ -308,7 +369,8 @@ EXPORT_SYMBOL_GPL(qpace_urgent_compress);
  */
 int qpace_urgent_decompress(phys_addr_t input_addr,
 			    phys_addr_t output_addr,
-			    size_t input_size)
+			    size_t input_size,
+			    struct algorithm *algo)
 {
 	/* We have 8 cores and 8 urgent command registers */
 	int urg_reg_num;
@@ -319,7 +381,7 @@ int qpace_urgent_decompress(phys_addr_t input_addr,
 
 	urg_reg_num = get_cpu();
 	stat_reg = qpace_urgent_command_trigger(input_addr, output_addr, urg_reg_num,
-						URG_DECOMP_CNTXT);
+						algo->urg_decomp_cntxt);
 	put_cpu();
 
 	stat_reg_val = FIELD_GET(URG_CMD_0_ED_STAT_COMP_CODE, stat_reg);
@@ -743,7 +805,8 @@ EXPORT_SYMBOL_GPL(qpace_queue_copy);
  *
  * Queue a compression request to a chosen transfer ring
  */
-int qpace_queue_compress(int tr_num, phys_addr_t src_addr, phys_addr_t dst_addr)
+int qpace_queue_compress(int tr_num, phys_addr_t src_addr,
+			 phys_addr_t dst_addr, struct algorithm *algo)
 {
 	struct transfer_ring *ring = &tr_rings[tr_num];
 	struct qpace_transfer_descriptor *td;
@@ -757,7 +820,7 @@ int qpace_queue_compress(int tr_num, phys_addr_t src_addr, phys_addr_t dst_addr)
 	td->dst_addr = dst_addr;
 
 	td->size = (PAGE_SIZE) - 1;
-	td->operation = COMP;
+	td->operation = algo->comp_opcode;
 
 	/* Cache accesses in the system cache during compression */
 	td->wa = 1;

@@ -52,7 +52,8 @@ struct qpace_request_queue {
 };
 
 typedef int (*qpace_queue_op)(int tr_num, struct page *bio_page,
-			      struct page *tmp_output_page);
+			      struct page *tmp_output_page,
+			      struct zcomp_params *comp_param);
 
 struct qpace_control {
 	int queue_size;
@@ -82,7 +83,8 @@ static struct task_struct *comp_thread;
 static void signal_comp_work_available(struct timer_list *unused);
 static int comp_request_submit(struct qpace_request_meta *zmeta);
 static int qpace_queue_compress_wrapper(int tr_num, struct page *bio_page,
-					struct page *tmp_output_page);
+					struct page *tmp_output_page,
+					struct zcomp_params *comp_param);
 
 struct qpace_control comp_control = {
 	.queue_size = 0,
@@ -179,6 +181,7 @@ static inline int _zram_req_queue(struct qpace_control *qpace_ctl,
 {
 	int pos;
 	int arr_offset = qpace_ctl->output_queue->arr_offset;
+	struct zcomp_params *comp_param = &zmeta->zram->params[ZRAM_PRIMARY_COMP];
 	struct page *tmp_output_page;
 
 	lockdep_assert_held(&qpace_ctl->queue_lock);
@@ -188,7 +191,7 @@ static inline int _zram_req_queue(struct qpace_control *qpace_ctl,
 
 	tmp_output_page = qpace_ctl->output_queue->request_arr[arr_offset].out_page;
 
-	pos = qpace_ctl->qpace_queue_op(qpace_ctl->ring, zmeta->page, tmp_output_page);
+	pos = qpace_ctl->qpace_queue_op(qpace_ctl->ring, zmeta->page, tmp_output_page, comp_param);
 
 	qpace_ctl->output_queue->request_arr[pos].zmeta = zmeta;
 
@@ -231,10 +234,14 @@ static void _zram_req_queue_overflow_list_insert(struct qpace_control *qpace_ctl
 }
 
 static int qpace_queue_compress_wrapper(int tr_num, struct page *bio_page,
-		struct page *tmp_output_page)
+					struct page *tmp_output_page,
+					struct zcomp_params *comp_param)
 {
+	struct algorithm *algo = (struct algorithm *)comp_param->drv_data;
+
 	return qpace_queue_compress(tr_num, page_to_phys(bio_page),
-				    page_to_phys(tmp_output_page));
+				    page_to_phys(tmp_output_page),
+				    algo);
 }
 
 static int comp_request_submit(struct qpace_request_meta *zmeta)
@@ -511,13 +518,15 @@ static int qpace_zram_submit_bio(struct zram *zram, struct bio *bio)
 
 }
 
-static int qpace_zram_urgent_decompress_wrapper(void *src, void *dst, unsigned int size)
+static int qpace_zram_urgent_decompress_wrapper(void *src, void *dst, unsigned int size,
+						struct zcomp_params *comp_param)
 {
 	int ret = 0;
+	struct algorithm *algo = (struct algorithm *)comp_param->drv_data;
 
 	pr_debug("%d: About to urgent-decomp: src: %p, dest: %p, size: %x!\n",
 		current->pid, src, dst, size);
-	ret = qpace_urgent_decompress(virt_to_phys(src), virt_to_phys(dst), size);
+	ret = qpace_urgent_decompress(virt_to_phys(src), virt_to_phys(dst), size, algo);
 
 	if (ret > 0) {
 		pr_debug("Decompressed: src: %p, dest: %p, size: %x!\n",
@@ -558,9 +567,10 @@ free_pages:
 	return -ENOMEM;
 }
 
-static int qpace_zram_init(struct zram *zram, struct queue_limits *lim)
+static int qpace_zram_init(struct zram *zram)
 {
 	static bool use_qpace = true;
+	struct queue_limits *lim = &zram->disk->queue->limits;
 	int ret = 0;
 
 #if !IS_ENABLED(CONFIG_QTI_PAGE_COMPRESSION_ENGINE)
@@ -570,8 +580,10 @@ static int qpace_zram_init(struct zram *zram, struct queue_limits *lim)
 		use_qpace = false;
 #endif
 
-	if (!use_qpace)
-		return 0;
+	if (!use_qpace) {
+		pr_err("Qpace already being used by a ZRAM device or is not available.\n");
+		return -EINVAL;
+	}
 
 	if (PAGE_SIZE == SZ_16K) {
 		pr_err("16k not yet supported for Qpace. Continue with SW compression only.\n");
@@ -620,7 +632,7 @@ out:
 	return ret;
 }
 
-static void qpace_zram_destroy(void)
+static void qpace_zram_destroy(struct zram *zram)
 {
 	pr_debug("Cleaning up qpace resources.\n");
 	complete_all(&comp_control.work_available);
@@ -632,6 +644,7 @@ static void qpace_zram_destroy(void)
 
 	/* remove mempool */
 	mempool_exit(&zmeta_pool);
+	zram->qpace = false;
 }
 
 module_param(qpace_pool_size, uint, 0);

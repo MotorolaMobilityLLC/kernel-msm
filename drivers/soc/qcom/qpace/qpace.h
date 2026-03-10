@@ -17,9 +17,7 @@ struct qpace_transfer_descriptor {
 
 	uint32_t pcm:1;
 
-	uint32_t operation:3;
-
-	uint32_t unused_1:1;
+	uint32_t operation:4;
 
 	uint32_t page_count:6;
 
@@ -65,6 +63,23 @@ enum ring_vals {
 	NUM_RINGS,
 };
 
+struct algorithm {
+	char *name;
+	uint32_t comp_opcode:4;
+	uint32_t decomp_opcode:4;
+	uint32_t unused:24;
+	int urg_comp_cntxt;
+	int urg_decomp_cntxt;
+};
+
+enum {
+	LZQ_ALGORITHM,
+	LZ4_ALGORITHM,
+	NUM_ALGORITHMS,
+};
+
+extern const struct algorithm algorithms[NUM_ALGORITHMS];
+
 #define RING_SIZE_ORDER 0
 #define DESCRIPTOR_SIZE 32
 #define DESCRIPTORS_PER_RING ((PAGE_SIZE << RING_SIZE_ORDER) / DESCRIPTOR_SIZE)
@@ -74,6 +89,17 @@ typedef void (*process_ed_fn)(struct qpace_event_descriptor *ed, int ed_index);
 DECLARE_STATIC_KEY_FALSE(qpace_drv_probed);
 
 #if IS_ENABLED(CONFIG_QTI_PAGE_COMPRESSION_ENGINE)
+
+/**
+ * is_valid_qpace_algorithm() - Check if an algorithm is a valid qpace
+ * compression algorithm.
+ *
+ * @algo_name: Algorithm name to check.
+ *
+ * Returns True if the compression algorithm passed in @algo_name is a
+ * valid qpace algorithm. False if it is not.
+ */
+bool is_valid_qpace_algorithm(const char *algo_name);
 
 /*
  * qpace_urgent_compress() - compress a page
@@ -86,7 +112,8 @@ DECLARE_STATIC_KEY_FALSE(qpace_drv_probed);
  * -EINVAL if compression failed.
  */
 int qpace_urgent_compress(phys_addr_t input_addr,
-			  phys_addr_t output_addr);
+			  phys_addr_t output_addr,
+			  struct algorithm *algo);
 
 
 /*
@@ -104,7 +131,8 @@ int qpace_urgent_compress(phys_addr_t input_addr,
  */
 int qpace_urgent_decompress(phys_addr_t input_addr,
 			    phys_addr_t output_addr,
-			    size_t input_size);
+			    size_t input_size,
+			    struct algorithm *algo);
 
 /*
  * qpace_queue_copy() - queue a copy operation
@@ -127,7 +155,7 @@ int qpace_queue_copy(int tr_num, phys_addr_t src_addr,
  * Queue a compression request to a chosen transfer ring
  */
 int qpace_queue_compress(int tr_num, phys_addr_t src_addr,
-			  phys_addr_t dst_addr);
+			 phys_addr_t dst_addr, struct algorithm *algo);
 
 /*
  * qpace_check_compress_err() - check a compression result
@@ -198,6 +226,10 @@ void put_qpace(void);
 
 #else /* CONFIG_QTI_PAGE_COMPRESSION_ENGINE */
 
+static inline bool is_valid_qpace_algorithm(const char *algo_name)
+{
+	return false;
+}
 
 static inline bool is_qpace_dev_available(void)
 {
@@ -205,14 +237,16 @@ static inline bool is_qpace_dev_available(void)
 }
 
 static inline int qpace_urgent_compress(phys_addr_t input_addr,
-					phys_addr_t output_addr)
+					phys_addr_t output_addr,
+					struct algorithm *algo)
 {
 	return -EINVAL;
 }
 
 static inline int qpace_urgent_decompress(phys_addr_t input_addr,
 					  phys_addr_t output_addr,
-					  size_t input_size)
+					  size_t input_size,
+					  struct algorithm *algo)
 {
 	return -EINVAL;
 }
@@ -224,7 +258,7 @@ static inline int qpace_queue_copy(int tr_num, phys_addr_t src_addr,
 }
 
 static inline int qpace_queue_compress(int tr_num, phys_addr_t src_addr,
-					phys_addr_t dst_addr)
+					phys_addr_t dst_addr, struct algorithm *algo)
 {
 	return -EINVAL;
 }
@@ -251,12 +285,12 @@ static inline int qpace_consume_er(int er_num,
 	return 0;
 }
 
-void get_qpace(void)
+static inline void get_qpace(void)
 {
 
 }
 
-void put_qpace(void)
+static inline void put_qpace(void)
 {
 
 }

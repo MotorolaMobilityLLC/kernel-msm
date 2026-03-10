@@ -13,12 +13,15 @@
 #define DEFAULT_SMMU_CONTEXT 0
 
 /* Transfer request opcodes */
-#define COPY		0
-#define COMP		1
-#define DECOMP		2
-#define COMP_DRY_RUN	3
-#define COMP_AND_COPY	4
-#define COMP_OVERFLOW_DRY_RUN	5
+#define COPY				0x0
+#define LZQ_COMP			0x1
+#define LZQ_DECOMP			0x2
+#define LZQ_COMP_DRY_RUN		0x3
+#define COMP_AND_COPY			0x4
+#define LZQ_COMP_OVERFLOW_DRY_RUN	0x5
+#define LZ4_COMP			0x9
+#define LZ4_DECOMP			0xa
+#define LZ4_COMP_DRY_RUN		0xb
 
 /*
  * Event status codes
