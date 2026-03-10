@@ -371,9 +371,6 @@ unlock:
 	return ret;
 }
 
-#ifdef WALT_UNMET_DEPENDENCY
-DEFINE_STATIC_KEY_FALSE(__sched_proxy_exec);
-#endif
 static int walt_features_handler(const struct ctl_table *table,
 		int write, void __user *buffer, size_t *lenp,
 		loff_t *ppos)
