@@ -272,7 +272,7 @@ static void sahara_read_data(struct sahara_context *context)
 	 * and is not needed here on error.
 	 */
 
-	if (context->non_streaming && data_len > SAHARA_TRANSFER_MAX_SIZE) {
+	if (!is_streaming(context) && data_len > SAHARA_TRANSFER_MAX_SIZE) {
 		dev_err(&context->mhi_dev->dev, "Malformed read_data packet - data len %d exceeds max xfer size %d\n",
 			data_len, SAHARA_TRANSFER_MAX_SIZE);
 		sahara_send_reset(context);
@@ -384,6 +384,7 @@ static void sahara_read_data_processing(struct work_struct *work)
 
 static int sahara_mhi_probe(struct mhi_device *mhi_dev, const struct mhi_device_id *id)
 {
+	const struct sahara_image_table_provider *table_provider = NULL;
 	struct sahara_context *context;
 	int ret;
 	int i;
@@ -395,6 +396,20 @@ static int sahara_mhi_probe(struct mhi_device *mhi_dev, const struct mhi_device_
 	context->rx = devm_kzalloc(&mhi_dev->dev, SAHARA_PACKET_MAX_SIZE, GFP_KERNEL);
 	if (!context->rx)
 		return -ENOMEM;
+
+	table_provider = sahara_get_image_table_provider(mhi_dev->mhi_cntrl->name);
+	if (table_provider == NULL) {
+		dev_err(&mhi_dev->dev,
+				"Image table not found for device: %s\n", mhi_dev->mhi_cntrl->name);
+		return -EINVAL;
+	}
+
+	if (!table_provider->image_table_size || !table_provider->image_table)
+		return -EINVAL;
+
+	context->image_table = table_provider->image_table;
+	context->table_size = table_provider->image_table_size;
+	context->non_streaming = table_provider->non_streaming;
 
 	/*
 	 * There are two firmware implementations for READ_DATA handling.
@@ -435,16 +450,6 @@ static int sahara_mhi_probe(struct mhi_device *mhi_dev, const struct mhi_device_
 	context->mhi_dev = mhi_dev;
 	INIT_WORK(&context->work, sahara_processing);
 	INIT_WORK(&context->read_data_work, sahara_read_data_processing);
-
-	/* Get the image table for a given device name */
-	context->image_table = sahara_get_image_table(mhi_dev->mhi_cntrl->name);
-	if (!context->image_table)
-		return -EINVAL;
-
-	/* Get the image table size for a given device name */
-	context->table_size = sahara_get_image_table_size(mhi_dev->mhi_cntrl->name);
-	if (!context->table_size)
-		return -EINVAL;
 
 	context->active_image_id = SAHARA_IMAGE_ID_NONE;
 	dev_set_drvdata(&mhi_dev->dev, context);
