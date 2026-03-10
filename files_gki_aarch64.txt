@@ -8,8 +8,11 @@ arch/arm64/crypto/aes-glue.c
 arch/arm64/crypto/aes-modes.S
 arch/arm64/crypto/ghash-ce-core.S
 arch/arm64/crypto/ghash-ce-glue.c
-arch/arm64/crypto/polyval-ce-core.S
-arch/arm64/crypto/polyval-ce-glue.c
+arch/arm64/geniezone/gzvm_arch_common.h
+arch/arm64/geniezone/hvc.c
+arch/arm64/geniezone/vcpu.c
+arch/arm64/geniezone/vgic.c
+arch/arm64/geniezone/vm.c
 arch/arm64/include/asm/acpi.h
 arch/arm64/include/asm/alternative-macros.h
 arch/arm64/include/asm/alternative.h
@@ -343,6 +346,7 @@ arch/arm64/kvm/hyp/include/nvhe/alloc_mgt.h
 arch/arm64/kvm/hyp/include/nvhe/arm-smccc.h
 arch/arm64/kvm/hyp/include/nvhe/clock.h
 arch/arm64/kvm/hyp/include/nvhe/early_alloc.h
+arch/arm64/kvm/hyp/include/nvhe/errno.h
 arch/arm64/kvm/hyp/include/nvhe/ffa.h
 arch/arm64/kvm/hyp/include/nvhe/gfp.h
 arch/arm64/kvm/hyp/include/nvhe/iommu.h
@@ -629,7 +633,6 @@ crypto/lzo-rle.c
 crypto/lzo.c
 crypto/md5.c
 crypto/nhpoly1305.c
-crypto/polyval-generic.c
 crypto/proc.c
 crypto/rng.c
 crypto/rsa-pkcs1pad.c
@@ -1064,6 +1067,9 @@ drivers/gpu/drm/drm_blend.c
 drivers/gpu/drm/drm_bridge.c
 drivers/gpu/drm/drm_bridge_helper.c
 drivers/gpu/drm/drm_cache.c
+drivers/gpu/drm/drm_client.c
+drivers/gpu/drm/drm_client_event.c
+drivers/gpu/drm/drm_client_modeset.c
 drivers/gpu/drm/drm_color_mgmt.c
 drivers/gpu/drm/drm_colorop.c
 drivers/gpu/drm/drm_connector.c
@@ -2146,10 +2152,12 @@ drivers/usb/storage/usb.h
 drivers/usb/storage/usual-tables.c
 drivers/usb/typec/altmodes/displayport.c
 drivers/usb/typec/altmodes/displayport.h
+drivers/usb/typec/altmodes/thunderbolt.c
 drivers/usb/typec/bus.c
 drivers/usb/typec/bus.h
 drivers/usb/typec/class.c
 drivers/usb/typec/class.h
+drivers/usb/typec/mode_selection.c
 drivers/usb/typec/mux.c
 drivers/usb/typec/mux.h
 drivers/usb/typec/pd.c
@@ -2161,6 +2169,7 @@ drivers/usb/typec/tcpm/tcpm.c
 drivers/usb/typec/ucsi/debugfs.c
 drivers/usb/typec/ucsi/displayport.c
 drivers/usb/typec/ucsi/psy.c
+drivers/usb/typec/ucsi/thunderbolt.c
 drivers/usb/typec/ucsi/trace.c
 drivers/usb/typec/ucsi/trace.h
 drivers/usb/typec/ucsi/ucsi.c
@@ -2189,6 +2198,14 @@ drivers/video/of_display_timing.c
 drivers/video/of_videomode.c
 drivers/video/videomode.c
 drivers/virt/coco/pkvm-guest/arm-pkvm-guest.c
+drivers/virt/geniezone/gzvm_common.h
+drivers/virt/geniezone/gzvm_exception.c
+drivers/virt/geniezone/gzvm_ioeventfd.c
+drivers/virt/geniezone/gzvm_irqfd.c
+drivers/virt/geniezone/gzvm_main.c
+drivers/virt/geniezone/gzvm_mmu.c
+drivers/virt/geniezone/gzvm_vcpu.c
+drivers/virt/geniezone/gzvm_vm.c
 drivers/virt/vmgenid.c
 drivers/virtio/virtio.c
 drivers/virtio/virtio_anchor.c
@@ -2633,6 +2650,7 @@ fs/verity/hash_algs.c
 fs/verity/init.c
 fs/verity/measure.c
 fs/verity/open.c
+fs/verity/pagecache.c
 fs/verity/read_metadata.c
 fs/verity/verify.c
 fs/xattr.c
@@ -2775,6 +2793,7 @@ include/crypto/drbg.h
 include/crypto/ecc_curve.h
 include/crypto/ecdh.h
 include/crypto/engine.h
+include/crypto/fips140-lib-overrides.h
 include/crypto/gcm.h
 include/crypto/gf128mul.h
 include/crypto/ghash.h
@@ -2829,6 +2848,7 @@ include/drm/drm_blend.h
 include/drm/drm_bridge.h
 include/drm/drm_bridge_helper.h
 include/drm/drm_cache.h
+include/drm/drm_client.h
 include/drm/drm_client_event.h
 include/drm/drm_color_mgmt.h
 include/drm/drm_colorop.h
@@ -3718,6 +3738,8 @@ include/linux/page_idle.h
 include/linux/page_owner.h
 include/linux/page_ref.h
 include/linux/page_reporting.h
+include/linux/page_size_compat.h
+include/linux/page_size_compat_defs.h
 include/linux/page_table_check.h
 include/linux/pageblock-flags.h
 include/linux/pagemap.h
@@ -4016,6 +4038,7 @@ include/linux/slab.h
 include/linux/smp.h
 include/linux/smp_types.h
 include/linux/smpboot.h
+include/linux/soc/mediatek/gzvm_drv.h
 include/linux/soc/qcom/geni-se.h
 include/linux/soc/qcom/smem_state.h
 include/linux/soc/sunxi/sunxi_sram.h
@@ -4212,6 +4235,7 @@ include/linux/usb/typec_altmode.h
 include/linux/usb/typec_dp.h
 include/linux/usb/typec_mux.h
 include/linux/usb/typec_retimer.h
+include/linux/usb/typec_tbt.h
 include/linux/usb/uas.h
 include/linux/usb/usbnet.h
 include/linux/usb/uvc.h
@@ -4686,6 +4710,8 @@ include/trace/events/fib6.h
 include/trace/events/filelock.h
 include/trace/events/filemap.h
 include/trace/events/fscache.h
+include/trace/events/fsverity.h
+include/trace/events/geniezone.h
 include/trace/events/gpio.h
 include/trace/events/gpu_mem.h
 include/trace/events/huge_memory.h
@@ -4773,7 +4799,9 @@ include/trace/hooks/cpuidle.h
 include/trace/hooks/cpuidle_psci.h
 include/trace/hooks/cpuinfo.h
 include/trace/hooks/debug.h
+include/trace/hooks/dmabuf.h
 include/trace/hooks/dtask.h
+include/trace/hooks/dwc3.h
 include/trace/hooks/epoch.h
 include/trace/hooks/fault.h
 include/trace/hooks/fpsimd.h
@@ -4787,7 +4815,9 @@ include/trace/hooks/gic_v3.h
 include/trace/hooks/hung_task.h
 include/trace/hooks/iommu.h
 include/trace/hooks/logbuf.h
+include/trace/hooks/madvise.h
 include/trace/hooks/mm.h
+include/trace/hooks/module.h
 include/trace/hooks/mpam.h
 include/trace/hooks/net.h
 include/trace/hooks/pm_domain.h
@@ -4803,6 +4833,7 @@ include/trace/hooks/rwsem.h
 include/trace/hooks/sched.h
 include/trace/hooks/selinux.h
 include/trace/hooks/signal.h
+include/trace/hooks/softlockup.h
 include/trace/hooks/suspend.h
 include/trace/hooks/sys.h
 include/trace/hooks/syscall_check.h
@@ -4942,6 +4973,7 @@ include/uapi/linux/futex.h
 include/uapi/linux/gen_stats.h
 include/uapi/linux/genetlink.h
 include/uapi/linux/gpio.h
+include/uapi/linux/gzvm.h
 include/uapi/linux/hash_info.h
 include/uapi/linux/hdlc/ioctl.h
 include/uapi/linux/hdreg.h
@@ -5847,6 +5879,7 @@ kernel/vhost_task.c
 kernel/watchdog.c
 kernel/workqueue.c
 kernel/workqueue_internal.h
+lib/alloc_tag.c
 lib/argv_split.c
 lib/asn1_decoder.c
 lib/assoc_array.c
@@ -5866,6 +5899,7 @@ lib/checksum.c
 lib/clz_ctz.c
 lib/clz_tab.c
 lib/cmdline.c
+lib/codetag.c
 lib/compat_audit.c
 lib/cpu_rmap.c
 lib/cpumask.c
@@ -5881,6 +5915,8 @@ lib/crypto/arc4.c
 lib/crypto/arm64/chacha-neon-core.S
 lib/crypto/arm64/chacha.h
 lib/crypto/arm64/poly1305.h
+lib/crypto/arm64/polyval-ce-core.S
+lib/crypto/arm64/polyval.h
 lib/crypto/arm64/sha1-ce-core.S
 lib/crypto/arm64/sha1.h
 lib/crypto/arm64/sha256-ce.S
@@ -5894,6 +5930,7 @@ lib/crypto/chacha20poly1305.c
 lib/crypto/curve25519-hacl64.c
 lib/crypto/curve25519.c
 lib/crypto/des.c
+lib/crypto/fips.h
 lib/crypto/gf128mul.c
 lib/crypto/hash_info.c
 lib/crypto/md5.c
@@ -5923,6 +5960,7 @@ lib/crypto/mpi/mpih-mul.c
 lib/crypto/mpi/mpiutil.c
 lib/crypto/poly1305-donna64.c
 lib/crypto/poly1305.c
+lib/crypto/polyval.c
 lib/crypto/sha1.c
 lib/crypto/sha256.c
 lib/crypto/sha512.c
@@ -6246,6 +6284,7 @@ mm/page_isolation.c
 mm/page_owner.c
 mm/page_reporting.c
 mm/page_reporting.h
+mm/page_size_compat.c
 mm/page_vma_mapped.c
 mm/pagewalk.c
 mm/percpu-internal.h
@@ -6597,6 +6636,7 @@ net/ipv4/raw.c
 net/ipv4/route.c
 net/ipv4/sysctl_net_ipv4.c
 net/ipv4/tcp.c
+net/ipv4/tcp_bbr.c
 net/ipv4/tcp_bpf.c
 net/ipv4/tcp_cong.c
 net/ipv4/tcp_cubic.c
@@ -7106,6 +7146,7 @@ rust/kernel/net.rs
 rust/kernel/of.rs
 rust/kernel/opp.rs
 rust/kernel/page.rs
+rust/kernel/page_size_compat.rs
 rust/kernel/pci.rs
 rust/kernel/pci/id.rs
 rust/kernel/pid_namespace.rs
