@@ -4590,14 +4590,7 @@ static inline void irq_work_restrict_to_mig_clusters(cpumask_t *lock_cpus)
 	struct walt_sched_cluster *cluster;
 
 	for_each_sched_cluster(cluster) {
-		bool keep_locked = false;
-
-		if (cluster->notif_pending) {
-			keep_locked = true;
-			break;
-		}
-
-		if (!keep_locked)
+		if (!cluster->notif_pending)
 			cpumask_andnot(lock_cpus, lock_cpus, &cluster->cpus);
 	}
 }
