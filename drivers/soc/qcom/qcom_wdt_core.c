@@ -14,6 +14,8 @@
 #include <linux/irq.h>
 #include <linux/percpu.h>
 #include <linux/of.h>
+#include <linux/of_address.h>
+#include <linux/io.h>
 #include <linux/cpu_pm.h>
 #include <linux/platform_device.h>
 #include <linux/wait.h>
@@ -657,6 +659,29 @@ void qcom_wdt_remove(struct platform_device *pdev)
 }
 EXPORT_SYMBOL(qcom_wdt_remove);
 
+static void qcom_wdt_set_reset_trigger_id(void)
+{
+	void __iomem *mem;
+	struct device_node *np_imem;
+
+	np_imem = of_find_compatible_node(NULL, NULL,
+			"qcom,msm-imem-reset-trigger-id");
+	if (!np_imem) {
+		pr_err("Cannot find reset-trigger-id node\n");
+		return;
+	}
+
+	mem = of_iomap(np_imem, 0);
+	if (!mem) {
+		pr_err("Unable to map reset-trigger-id\n");
+		return;
+	}
+
+	iowrite32(0x1, mem);
+
+	iounmap(mem);
+}
+
 /**
  * qcom_wdt_trigger_bite - Executes a watchdog bite.
  *
@@ -669,6 +694,7 @@ void qcom_wdt_trigger_bite(void)
 
 	qcom_sdei_shared_reset();
 	compute_irq_count();
+	qcom_wdt_set_reset_trigger_id();
 	dev_err(wdog_data->dev, "Causing a QCOM Apps Watchdog bite!\n");
 	wdog_data->ops->show_wdt_status(wdog_data);
 	wdog_data->ops->set_bite_time(1, wdog_data);
