@@ -1238,14 +1238,26 @@ static int setup_se_xfer(struct spi_transfer *xfer,
 	 * expected to fit into in 1 entry almost always, and if any
 	 * doesn't for any reason we fall back to FIFO mode anyway
 	 */
-	if (!xfer->tx_sg.nents && !xfer->rx_sg.nents)
+	if (!xfer->tx_sg.nents && !xfer->rx_sg.nents) {
 		mas->cur_xfer_mode = GENI_SE_FIFO;
-	else if (xfer->tx_sg.nents > 1 || xfer->rx_sg.nents > 1) {
+	} else if (xfer->tx_sg.nents > 1 || xfer->rx_sg.nents > 1) {
 		dev_warn_once(mas->dev, "Doing FIFO, cannot handle tx_nents-%d, rx_nents-%d\n",
 			      xfer->tx_sg.nents, xfer->rx_sg.nents);
 		mas->cur_xfer_mode = GENI_SE_FIFO;
-	} else
+	} else if ((xfer->tx_buf && !xfer->tx_sg_mapped) ||
+		   (xfer->rx_buf && !xfer->rx_sg_mapped)) {
+		/*
+		 * sg nents is non-zero but neither mapping flag is set: sgl is
+		 * stale (NULL after sg_free_table following a dma_map_sg failure).
+		 * Avoid dereferencing of sgl in DMA mode by fall back to FIFO.
+		 */
+		dev_warn_once(mas->dev,
+			      "Stale sg nents (tx=%u rx=%u) without DMA mapping, using FIFO\n",
+			      xfer->tx_sg.nents, xfer->rx_sg.nents);
+		mas->cur_xfer_mode = GENI_SE_FIFO;
+	} else {
 		mas->cur_xfer_mode = GENI_SE_DMA;
+	}
 	geni_se_select_mode(se, mas->cur_xfer_mode);
 
 	/*
