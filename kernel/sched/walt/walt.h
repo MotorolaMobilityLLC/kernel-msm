@@ -1937,8 +1937,4 @@ static inline void get_entry_instr(enum trace_type type) {}
 static inline void update_instruction_data(enum trace_type type) {}
 #endif
 
-#ifdef WALT_UNMET_DEPENDENCY
-DECLARE_STATIC_KEY_FALSE(__sched_proxy_exec);
-#endif
-
 #endif /* _WALT_H */
