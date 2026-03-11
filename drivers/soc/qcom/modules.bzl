@@ -603,10 +603,12 @@ def register_modules(registry):
         srcs = [
             # do not sort
             "drivers/soc/qcom/qcom_sdei.c",
+            "drivers/soc/qcom/debug_symbol.h",
         ],
         deps = [
             # do not sort
             "drivers/soc/qcom/minidump",
+            "drivers/soc/qcom/debug_symbol",
             "drivers/virt/gunyah/gunyah_crash_cleaner",
         ],
     )
