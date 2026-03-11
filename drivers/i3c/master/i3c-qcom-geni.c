@@ -1037,8 +1037,6 @@ static int geni_i3c_gpi_multi_xfer_timeout_handler(struct geni_i3c_dev *gi3c,
 
 	i3c_trace_log(gi3c->se.dev, "Total irq count expected:%d\n", max_irq_cnt);
 	for (i = 0; i < max_irq_cnt; i++) {
-		reinit_completion(transfer_comp);
-
 		if (max_irq_cnt != multi_xfer->irq_cnt) {
 			time_left = wait_for_completion_timeout(transfer_comp,
 								transfer_timeout_msecs);
@@ -1073,6 +1071,45 @@ static void geni_i3c_abort_xfer(struct geni_i3c_dev *gi3c)
 		dev_err(gi3c->se.dev, "Timeout abort_m_cmd\n");
 		geni_i3c_dump_dbg_regs(gi3c, gi3c->se.base);
 	}
+}
+
+static int geni_i3c_prep_multi_desc_buf_and_submit(struct geni_i3c_dev *gi3c, void *dma_buf,
+						   dma_addr_t addr, int len)
+{
+	struct geni_i3c_gpi_multi_desc_xfer *gi3c_gpi_xfer = NULL;
+	int ret;
+	u32 msg_idx;
+
+	gi3c_gpi_xfer = &gi3c->i3c_multi_desc_config;
+	msg_idx = gi3c_gpi_xfer->msg_idx_cnt;
+	i3c_trace_log(gi3c->se.dev, "buf_idx:%d cnt:%d\n", gi3c_gpi_xfer->buf_idx,
+		      gi3c_gpi_xfer->msg_idx_cnt);
+	gi3c_gpi_xfer->dma_buf[gi3c_gpi_xfer->buf_idx] = dma_buf;
+	gi3c_gpi_xfer->dma_addr[gi3c_gpi_xfer->buf_idx] = addr;
+	gi3c_gpi_xfer->dma_len[gi3c_gpi_xfer->buf_idx] = len;
+	gi3c_gpi_xfer->msg_idx_cnt++;
+	gi3c_gpi_xfer->buf_idx = (msg_idx + 1) % QCOM_I3C_GPI_MAX_NUM_MSGS;
+
+	if ((msg_idx == (gi3c->num_msgs - 1)) ||
+	    (msg_idx && (((msg_idx + 1) % QCOM_I3C_GPI_NUM_MSGS_PER_IRQ) == 0)))
+		reinit_completion(&gi3c->done);
+
+	dma_async_issue_pending(gi3c->tx_c);
+	if ((msg_idx == (gi3c->num_msgs - 1)) || (gi3c_gpi_xfer->msg_idx_cnt >=
+	     QCOM_I3C_GPI_MAX_NUM_MSGS + gi3c_gpi_xfer->freed_msg_cnt)) {
+		ret = geni_i3c_gpi_multi_xfer_timeout_handler(gi3c, gi3c_gpi_xfer, XFER_TIMEOUT,
+							      &gi3c->done);
+		if (ret) {
+			gi3c->err = ret;
+			dev_err(gi3c->se.dev,
+				"I3C multi write msg transfer timeout: %d\n", ret);
+			i3c_trace_log(gi3c->se.dev, "Error:%d msg_idx_cnt:%d\n",
+				      ret, gi3c_gpi_xfer->msg_idx_cnt);
+			return ret;
+		}
+	}
+
+	return 0;
 }
 
 static int geni_i3c_gpi_exec_xfer(struct geni_i3c_dev *gi3c, struct geni_i3c_xfer_ccc_params *xfers,
@@ -1166,12 +1203,6 @@ static int geni_i3c_gpi_exec_xfer(struct geni_i3c_dev *gi3c, struct geni_i3c_xfe
 		break;
 	}
 
-	if (gi3c->is_tx_multi_desc_xfer) {
-		gi3c_gpi_xfer = &gi3c->i3c_multi_desc_config;
-		msg_idx = gi3c_gpi_xfer->msg_idx_cnt;
-		i3c_trace_log(gi3c->se.dev, "msg_idx:%d\n", msg_idx);
-	}
-
 	if (!dma_buf)
 		return -ENOMEM;
 
@@ -1184,6 +1215,10 @@ static int geni_i3c_gpi_exec_xfer(struct geni_i3c_dev *gi3c, struct geni_i3c_xfe
 	}
 
 	if (gi3c->is_tx_multi_desc_xfer) {
+		gi3c_gpi_xfer = &gi3c->i3c_multi_desc_config;
+		msg_idx = gi3c_gpi_xfer->msg_idx_cnt;
+		i3c_trace_log(gi3c->se.dev, "msg_idx:%d\n", msg_idx);
+
 		if (((msg_idx + 1) % QCOM_I3C_GPI_NUM_MSGS_PER_IRQ))
 			peripheral->dma_flags = DMA_CTRL_ACK;
 		else
@@ -1232,29 +1267,9 @@ static int geni_i3c_gpi_exec_xfer(struct geni_i3c_dev *gi3c, struct geni_i3c_xfe
 	}
 
 	if (gi3c->is_tx_multi_desc_xfer) {
-		i3c_trace_log(gi3c->se.dev, "buf_idx:%d cnt:%d\n",
-			      gi3c_gpi_xfer->buf_idx, gi3c_gpi_xfer->msg_idx_cnt);
-		gi3c_gpi_xfer->dma_buf[gi3c_gpi_xfer->buf_idx] = dma_buf;
-		gi3c_gpi_xfer->dma_addr[gi3c_gpi_xfer->buf_idx] = addr;
-		gi3c_gpi_xfer->dma_len[gi3c_gpi_xfer->buf_idx] = len;
-		gi3c_gpi_xfer->msg_idx_cnt++;
-		gi3c_gpi_xfer->buf_idx = (msg_idx + 1) % QCOM_I3C_GPI_MAX_NUM_MSGS;
-
-		dma_async_issue_pending(gi3c->tx_c);
-		if ((msg_idx == (gi3c->num_msgs - 1)) || (gi3c_gpi_xfer->msg_idx_cnt >=
-		     QCOM_I3C_GPI_MAX_NUM_MSGS + gi3c_gpi_xfer->freed_msg_cnt)) {
-			ret = geni_i3c_gpi_multi_xfer_timeout_handler(gi3c, gi3c_gpi_xfer,
-								      XFER_TIMEOUT,
-								      &gi3c->done);
-			if (ret) {
-				gi3c->err = ret;
-				dev_err(gi3c->se.dev,
-					"I3C multi write msg transfer timeout: %d\n", ret);
-				i3c_trace_log(gi3c->se.dev, "Error:%d msg_idx_cnt:%d\n",
-					      ret, gi3c_gpi_xfer->msg_idx_cnt);
-				goto err_unmap;
-			}
-		}
+		ret = geni_i3c_prep_multi_desc_buf_and_submit(gi3c, dma_buf, addr, len);
+		if (ret)
+			goto err_unmap;
 	} else {
 		/* Non multi descriptor message transfer */
 		*buf = dma_buf;
