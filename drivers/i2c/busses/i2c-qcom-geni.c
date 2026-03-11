@@ -1416,6 +1416,7 @@ static int geni_i2c_proto_and_mode_check(struct geni_i2c_dev *gi2c,
  * geni_i2c_init_hw_resources() - Initialize hardware resources for I2C
  * @gi2c: I2C device structure
  * @desc: I2C device descriptor
+ * @pdev: I2C platform device structure
  *
  * This function handles ICC setup, clock management, SE resource
  * initialization, and transfer mode detection. It's extracted from
@@ -1425,7 +1426,8 @@ static int geni_i2c_proto_and_mode_check(struct geni_i2c_dev *gi2c,
  * Return: 0 on success, negative error code on failure
  */
 static int geni_i2c_init_hw_resources(struct geni_i2c_dev *gi2c,
-				      const struct geni_i2c_desc *desc)
+				      const struct geni_i2c_desc *desc,
+				      struct platform_device *pdev)
 {
 	struct device *dev = gi2c->se.dev;
 	int ret;
@@ -1441,7 +1443,11 @@ static int geni_i2c_init_hw_resources(struct geni_i2c_dev *gi2c,
 	 * register access.
 	 * Set quota for DDR based on bus speed.
 	 */
-	gi2c->se.icc_paths[GENI_TO_CORE].avg_bw = GENI_DEFAULT_BW;
+	if (of_property_read_bool(pdev->dev.of_node, "qcom,high-perf"))
+		gi2c->se.icc_paths[GENI_TO_CORE].avg_bw = I2C_CORE2X_VOTE;
+	else
+		gi2c->se.icc_paths[GENI_TO_CORE].avg_bw = GENI_DEFAULT_BW;
+
 	gi2c->se.icc_paths[CPU_TO_GENI].avg_bw = 50000;
 	if (!desc || desc->icc_ddr)
 		gi2c->se.icc_paths[GENI_TO_DDR].avg_bw = Bps_to_icc(gi2c->clk_freq_out);
@@ -1647,7 +1653,7 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	strscpy(gi2c->adap.name, "Geni-I2C", sizeof(gi2c->adap.name));
 
 	if (!gi2c->is_le_vm) {
-		ret = geni_i2c_init_hw_resources(gi2c, desc);
+		ret = geni_i2c_init_hw_resources(gi2c, desc, pdev);
 		if (ret) {
 			I2C_ERR_LOG(LOG_LVL_ERROR, dev,
 				    "Failed to initialize hardware resources\n");
