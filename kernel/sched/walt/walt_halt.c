@@ -6,30 +6,24 @@
 #include <linux/cpumask.h>
 #include <linux/sched/isolation.h>
 #include <trace/hooks/sched.h>
+
+#include <voter.h>
 #include <walt.h>
 #include "trace.h"
 
 #ifdef CONFIG_HOTPLUG_CPU
 
-enum pause_type {
-	HALT,
-	PARTIAL_HALT,
-
-	MAX_PAUSE_TYPE
-};
-
 /* if a cpu is halting */
 struct cpumask __cpu_halt_mask;
 struct cpumask __cpu_partial_halt_mask;
 
-/* spin lock to allow calling from non-preemptible context */
-static DEFINE_RAW_SPINLOCK(halt_lock);
-
-struct halt_cpu_state {
-	u8		client_vote_mask[MAX_PAUSE_TYPE];
+/* WALT voter data */
+struct halt_votable_data {
+	int cpu;
+	int current_result;
 };
 
-static DEFINE_PER_CPU(struct halt_cpu_state, halt_state);
+/* spin lock to allow calling from non-preemptible context */
 static DEFINE_RAW_SPINLOCK(walt_drain_pending_lock);
 
 /* the amount of time allowed for enqueue operations that happen
@@ -268,247 +262,214 @@ static int __ref try_drain_rqs(void *data)
 	return 0;
 }
 
-static void restrict_cpus_and_freq(struct cpumask *cpus)
+/*
+ * parthalt_freq_lock: multiple CPUs in the same cluster can be partially
+ * halted/unhalted concurrently (each under their own per-CPU vote_lock).
+ * This lock protects the shared freq_cap[] cluster entry from concurrent
+ * writes by CPUs belonging to the same cluster.
+ */
+static DEFINE_RAW_SPINLOCK(parthalt_freq_lock);
+
+static void restrict_cpus_and_freq(int cpu)
 {
-	struct cpumask restrict_cpus;
-	int cpu = 0;
+	unsigned long flags;
 
-	cpumask_copy(&restrict_cpus, cpus);
-
-	if (cpumask_intersects(cpus, cpu_partial_halt_mask) &&
-			!cpumask_intersects(cpus, cpu_halt_mask) &&
-			is_state1()) {
-		for_each_cpu(cpu, cpus)
-			freq_cap[PARTIAL_HALT_CAP][cpu_cluster(cpu)->id] =
-				sysctl_max_freq_partial_halt;
-	} else {
-		for_each_cpu(cpu, cpus) {
-			cpumask_or(&restrict_cpus, &restrict_cpus, &(cpu_cluster(cpu)->cpus));
-			freq_cap[PARTIAL_HALT_CAP][cpu_cluster(cpu)->id] =
-				FREQ_QOS_MAX_DEFAULT_VALUE;
-		}
-	}
+	raw_spin_lock_irqsave(&parthalt_freq_lock, flags);
+	if (cpumask_test_cpu(cpu, cpu_partial_halt_mask) && is_state1())
+		freq_cap[PARTIAL_HALT_CAP][cpu_cluster(cpu)->id] =
+							sysctl_max_freq_partial_halt;
+	else
+		freq_cap[PARTIAL_HALT_CAP][cpu_cluster(cpu)->id] =
+							FREQ_QOS_MAX_DEFAULT_VALUE;
+	raw_spin_unlock_irqrestore(&parthalt_freq_lock, flags);
 
 	update_smart_freq_capacities();
 }
 
 struct task_struct *walt_drain_thread;
 
-static int halt_cpus(struct cpumask *cpus, enum pause_type type, enum pause_client client)
+static int halt_vote_unlocked_cb(struct votable *votable, void *data, int eff_result,
+		int eff_client)
 {
-	int cpu;
-	int ret = 0;
-	u64 start_time = 0;
-	struct halt_cpu_state *halt_cpu_state;
-	unsigned long flags;
+	struct halt_votable_data *vote_data = (struct halt_votable_data *)data;
+	int cpu = vote_data->cpu;
 
-	if (trace_halt_cpus_enabled())
-		start_time = sched_clock();
+	if ((eff_result == UNHALT) || (eff_result == PARTIAL))
+		walt_smp_call_newidle_balance(cpu);
 
-	trace_halt_cpus_start(cpus, 1);
-
-	/* add the cpus to the halt mask */
-	for_each_cpu(cpu, cpus) {
-		if (cpu == cpumask_first(system_32bit_el0_cpumask())) {
-			ret = -EINVAL;
-			goto out;
-		}
-
-		halt_cpu_state = per_cpu_ptr(&halt_state, cpu);
-
-		if (type == HALT)
-			cpumask_set_cpu(cpu, cpu_halt_mask);
-		else
-			cpumask_set_cpu(cpu, cpu_partial_halt_mask);
-
-		/* guarantee mask written at this time */
-		wmb();
-	}
-
-	restrict_cpus_and_freq(cpus);
-
-	/* migrate tasks off the cpu */
-	if (type == HALT) {
+	if (eff_result == HALT) {
+		/* migrate tasks off the cpu */
 		/* signal and wakeup the drain kthread */
-		raw_spin_lock_irqsave(&walt_drain_pending_lock, flags);
-		cpumask_or(&drain_data.cpus_to_drain, &drain_data.cpus_to_drain, cpus);
-		raw_spin_unlock_irqrestore(&walt_drain_pending_lock, flags);
 
 		wake_up_process(walt_drain_thread);
 	}
-out:
-	trace_halt_cpus(cpus, start_time, 1, ret, client);
-
-	return ret;
-}
-
-/* start the cpus again, and kick them to balance */
-static int start_cpus(struct cpumask *cpus, enum pause_type type, enum pause_client client)
-{
-	u64 start_time = sched_clock();
-	struct halt_cpu_state *halt_cpu_state;
-	int cpu;
-
-	trace_halt_cpus_start(cpus, 0);
-
-	for_each_cpu(cpu, cpus) {
-		halt_cpu_state = per_cpu_ptr(&halt_state, cpu);
-
-		/* guarantee the halt state is updated */
-		wmb();
-
-		if (type == HALT)
-			cpumask_clear_cpu(cpu, cpu_halt_mask);
-		else
-			cpumask_clear_cpu(cpu, cpu_partial_halt_mask);
-
-		/* kick the cpu so it can pull tasks
-		 * after the mask has been cleared.
-		 */
-		walt_smp_call_newidle_balance(cpu);
-	}
-
-	restrict_cpus_and_freq(cpus);
-
-	trace_halt_cpus(cpus, start_time, 0, 0, client);
 
 	return 0;
 }
 
-/* update client for cpus in yield/halt mask */
-static void update_clients(struct cpumask *cpus, bool halt, enum pause_client client,
-			   enum pause_type type)
+static int halt_vote_locked_cb(struct votable *votable, void *data, int eff_result, int eff_client)
 {
-	int cpu;
-	struct halt_cpu_state *halt_cpu_state;
-
-	for_each_cpu(cpu, cpus) {
-		halt_cpu_state = per_cpu_ptr(&halt_state, cpu);
-		if (halt)
-			halt_cpu_state->client_vote_mask[type] |=  client;
-		else
-			halt_cpu_state->client_vote_mask[type] &= ~client;
-	}
-}
-
-/* remove cpus that are already halted */
-static void update_halt_cpus(struct cpumask *cpus, enum pause_type type)
-{
-	int cpu;
-	struct halt_cpu_state *halt_cpu_state;
-
-	for_each_cpu(cpu, cpus) {
-		halt_cpu_state = per_cpu_ptr(&halt_state, cpu);
-		if (halt_cpu_state->client_vote_mask[type])
-			cpumask_clear_cpu(cpu, cpus);
-	}
-}
-
-/* cpus will be modified */
-static int walt_halt_cpus(struct cpumask *cpus, enum pause_client client, enum pause_type type)
-{
-	int ret = 0;
-	cpumask_t requested_cpus;
+	struct halt_votable_data *vote_data = (struct halt_votable_data *)data;
+	int cpu = vote_data->cpu;
 	unsigned long flags;
 
-	raw_spin_lock_irqsave(&halt_lock, flags);
-
-	cpumask_copy(&requested_cpus, cpus);
-
-	/* remove cpus that are already halted */
-	update_halt_cpus(cpus, type);
-
-	if (cpumask_empty(cpus)) {
-		update_clients(&requested_cpus, true, client, type);
-		goto unlock;
+	if (eff_result == HALT) {
+		cpumask_clear_cpu(cpu, cpu_partial_halt_mask);
+		cpumask_set_cpu(cpu, cpu_halt_mask);
+		if (vote_data->current_result == PARTIAL)
+			/* exiting partial, relax the cpufreq restriction */
+			restrict_cpus_and_freq(cpu);
+		raw_spin_lock_irqsave(&walt_drain_pending_lock, flags);
+		cpumask_set_cpu(cpu, &drain_data.cpus_to_drain);
+		raw_spin_unlock_irqrestore(&walt_drain_pending_lock, flags);
+	} else if (eff_result == PARTIAL) {
+		cpumask_set_cpu(cpu, cpu_partial_halt_mask);
+		cpumask_clear_cpu(cpu, cpu_halt_mask);
+		/* entering partial, restrict cpufreq */
+		restrict_cpus_and_freq(cpu);
+	} else /* assume UNHALT for all other values, including -EINVAL */ {
+		cpumask_clear_cpu(cpu, cpu_partial_halt_mask);
+		cpumask_clear_cpu(cpu, cpu_halt_mask);
+		if (vote_data->current_result == PARTIAL)
+			/* exiting partial, relax the cpufreq restriction */
+			restrict_cpus_and_freq(cpu);
 	}
 
-	ret = halt_cpus(cpus, type, client);
-
-	if (ret < 0)
-		pr_debug("halt_cpus failure ret=%d cpus=%*pbl\n", ret,
-			 cpumask_pr_args(&requested_cpus));
-	else
-		update_clients(&requested_cpus, true, client, type);
-unlock:
-	raw_spin_unlock_irqrestore(&halt_lock, flags);
-
-	return ret;
+	vote_data->current_result = eff_result;
+	return 0;
 }
 
 int walt_pause_cpus(struct cpumask *cpus, enum pause_client client)
 {
-	if (walt_disabled)
+	int cpu;
+
+	if (unlikely(walt_disabled))
 		return -EAGAIN;
-	return walt_halt_cpus(cpus, client, HALT);
+
+	if (unlikely((client < PAUSE_CORE_CTL) || (client >= MAX_PAUSE_CLIENT)))
+		return -EINVAL;
+
+	for_each_cpu(cpu, cpus)
+		vote(halt_votable[cpu], client, 1, HALT);
+
+	return 0;
 }
 EXPORT_SYMBOL_GPL(walt_pause_cpus);
 
 int walt_partial_pause_cpus(struct cpumask *cpus, enum pause_client client)
 {
-	if (walt_disabled)
+	int cpu;
+
+	if (unlikely(walt_disabled))
 		return -EAGAIN;
-	return walt_halt_cpus(cpus, client, PARTIAL_HALT);
+
+	if (unlikely((client < PAUSE_CORE_CTL) || (client >= MAX_PAUSE_CLIENT)))
+		return -EINVAL;
+
+	for_each_cpu(cpu, cpus)
+		vote(halt_votable[cpu], client, 1, PARTIAL);
+
+	return 0;
 }
 EXPORT_SYMBOL_GPL(walt_partial_pause_cpus);
 
-/* cpus will be modified */
-static int walt_start_cpus(struct cpumask *cpus, enum pause_client client, enum pause_type type)
-{
-	int ret = 0;
-	cpumask_t requested_cpus;
-	unsigned long flags;
-
-	raw_spin_lock_irqsave(&halt_lock, flags);
-	cpumask_copy(&requested_cpus, cpus);
-	update_clients(&requested_cpus, false, client, type);
-
-	/* remove cpus that should still be halted */
-	update_halt_cpus(cpus, type);
-
-	ret = start_cpus(cpus, type, client);
-
-	if (ret < 0) {
-		pr_debug("halt_cpus failure ret=%d cpus=%*pbl\n", ret,
-			 cpumask_pr_args(&requested_cpus));
-		/* restore/increment ref counts in case of error */
-		update_clients(&requested_cpus, true, client, type);
-	}
-
-	raw_spin_unlock_irqrestore(&halt_lock, flags);
-
-	return ret;
-}
-
 int walt_resume_cpus(struct cpumask *cpus, enum pause_client client)
 {
+	int cpu;
+
 	if (walt_disabled)
 		return -EAGAIN;
-	return walt_start_cpus(cpus, client, HALT);
+
+	if (unlikely((client < PAUSE_CORE_CTL) || (client >= MAX_PAUSE_CLIENT)))
+		return -EINVAL;
+
+	for_each_cpu(cpu, cpus)
+		vote(halt_votable[cpu], client, 1, UNHALT);
+
+	return 0;
 }
 EXPORT_SYMBOL_GPL(walt_resume_cpus);
 
 int walt_partial_resume_cpus(struct cpumask *cpus, enum pause_client client)
 {
+	int cpu;
+
 	if (walt_disabled)
 		return -EAGAIN;
-	return walt_start_cpus(cpus, client, PARTIAL_HALT);
+
+	if (unlikely((client < PAUSE_CORE_CTL) || (client >= MAX_PAUSE_CLIENT)))
+		return -EINVAL;
+
+	for_each_cpu(cpu, cpus)
+		vote(halt_votable[cpu], client, 1, UNHALT);
+
+	return 0;
 }
 EXPORT_SYMBOL_GPL(walt_partial_resume_cpus);
 
 /* return true if the requested client has fully halted one of the cpus */
 bool cpus_halted_by_client(struct cpumask *cpus, enum pause_client client)
 {
-	struct halt_cpu_state *halt_cpu_state;
 	int cpu;
 
 	for_each_cpu(cpu, cpus) {
-		halt_cpu_state = per_cpu_ptr(&halt_state, cpu);
-		if ((bool)(halt_cpu_state->client_vote_mask[HALT] & client))
+		/* use the lockless variant to reduce overheads */
+		if (get_client_vote_locked(halt_votable[cpu], client) == HALT)
 			return true;
 	}
 
 	return false;
+}
+
+struct halt_votable_data halt_vote_data[WALT_NR_CPUS];
+struct votable *halt_votable[WALT_NR_CPUS];
+/*
+ * Halt votable: Max votable
+ * aggregates all client votes and applies maximum voted
+ * value.
+ *                   HALT Votable
+ *               +------------------+
+ *               |                  |core control
+ *               |                  <------------
+ *               |                  |
+ *               |                  |
+ *               |                  |
+ *               |                  |Thermal
+ *               |                  <------------
+ *  Max. of All  |                  |
+ *     <---------|   Max. Votable   |
+ *               |                  |
+ *               |                  |Hypervisor
+ *               |                  <------------
+ *               |                  |
+ *               |                  |
+ *               |                  |
+ *               |                  |SBT
+ *               |                  <------------
+ *               |                  |
+ *               +------------------+
+ *
+ */
+void walt_init_halt_voter(void)
+{
+	int i, cpu;
+
+	/*
+	 * votables:
+	 * each CPU has one halt votable that can unhalt/halt/part_halt it.
+	 */
+	for_each_possible_cpu(cpu) {
+		char str[24] = "";
+
+		scnprintf(str, 24, "halt_votable-%d", cpu);
+		halt_vote_data[cpu].cpu = cpu;
+		halt_votable[cpu] = create_votable(str, VOTE_MAX,
+						halt_vote_locked_cb, halt_vote_unlocked_cb,
+						&halt_vote_data[cpu]);
+		/* initialize votable clients in disabled vote state */
+		for (i = PAUSE_CORE_CTL; i < MAX_PAUSE_CLIENT; i++)
+			vote(halt_votable[cpu], i, 1, UNHALT);
+	}
 }
 
 static void android_rvh_get_nohz_timer_target(void *unused, int *cpu, bool *done)
@@ -709,6 +670,6 @@ void walt_halt_init(void)
 	register_trace_android_rvh_rto_next_cpu(android_rvh_rto_next_cpu, NULL);
 	register_trace_android_rvh_is_cpu_allowed(android_rvh_is_cpu_allowed, NULL);
 
+	walt_init_halt_voter();
 }
-
 #endif /* CONFIG_HOTPLUG_CPU */

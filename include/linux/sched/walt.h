@@ -13,10 +13,11 @@
 #include <linux/sched/task.h>
 
 enum pause_client {
-	PAUSE_CORE_CTL	= 0x01,
-	PAUSE_THERMAL	= 0x02,
-	PAUSE_HYP	= 0x04,
-	PAUSE_SBT	= 0x08,
+	PAUSE_CORE_CTL,
+	PAUSE_THERMAL,
+	PAUSE_HYP,
+	PAUSE_SBT,
+	MAX_PAUSE_CLIENT, /* this should be < NUM_MAX_CLIENTS */
 };
 
 #define NO_BOOST 0
