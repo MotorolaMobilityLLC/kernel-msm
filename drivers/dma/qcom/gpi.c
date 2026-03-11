@@ -2077,6 +2077,17 @@ static int gpi_create_i3c_tre(struct gchan *chan, struct gpi_desc *desc,
 	struct gpi_tre *tre;
 	unsigned int i;
 
+	/* LOCK TRE */
+	if (i3c->set_lock_tre) {
+		tre = &desc->tre[tre_idx];
+		tre_idx++;
+		tre->dword[0] = 0x10000000;
+		tre->dword[1] = 0x00000000;
+		tre->dword[2] = 0x00000000;
+		tre->dword[3] = u32_encode_bits(0x30, TRE_FLAGS_TYPE);
+		tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_CHAIN);
+	}
+
 	/* CONFIG TRE */
 	if (i3c->set_config_tre) {
 		tre = &desc->tre[tre_idx];
@@ -2150,6 +2161,17 @@ static int gpi_create_i3c_tre(struct gchan *chan, struct gpi_desc *desc,
 
 		if (!(i3c->dma_flags & DMA_PREP_INTERRUPT))
 			tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_BEI);
+	}
+
+	/* UNLOCK TRE */
+	if (i3c->set_unlock_tre) {
+		tre = &desc->tre[tre_idx];
+		tre_idx++;
+		tre->dword[0] = 0x20000000;
+		tre->dword[1] = 0x00000000;
+		tre->dword[2] = 0x00000000;
+		tre->dword[3] = u32_encode_bits(0x31, TRE_FLAGS_TYPE);
+		tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_IEOB);
 	}
 
 	for (i = 0; i < tre_idx; i++)

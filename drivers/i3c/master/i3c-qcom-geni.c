@@ -376,6 +376,7 @@ struct geni_i3c_dev {
 	u32 tx_irq_cnt;
 	struct geni_i3c_gpi_multi_desc_xfer i3c_multi_desc_config;
 	enum i3c_op op;
+	bool is_shared;
 };
 
 struct geni_i3c_i2c_dev_data {
@@ -1378,6 +1379,13 @@ static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 
 		gi3c->err = 0;
 		peripheral.stop_stretch = (i < num_xfers - 1);
+
+		/* Set LOCK and UNLOCK flags for shared SE */
+		if (gi3c->is_shared) {
+			peripheral.set_lock_tre = (i == 0);
+			peripheral.set_unlock_tre = (i == num_xfers - 1);
+		}
+
 		switch (ops_xfers->is_cmd_xfer) {
 		case I3C_XFER: {
 			struct i3c_priv_xfer *pxfer = &ops_xfers->priv_xfers[i];
@@ -3070,6 +3078,20 @@ static int geni_i3c_probe(struct platform_device *pdev)
 		geni_se_init(&gi3c->se, gi3c->tx_wm, tx_depth);
 		geni_se_config_packing(&gi3c->se, BITS_PER_BYTE, PACKING_BYTES_PER_WORD,
 				       true, true, true);
+	}
+
+	/* Check for shared SE property */
+	if (of_property_read_bool(pdev->dev.of_node, "qcom,shared-se")) {
+		gi3c->is_shared = true;
+		dev_info(&pdev->dev, "SE being used by two EEs.\n");
+		/* shared SE is not allowed for non GSI Mode. */
+		if (!gi3c->gpi_mode) {
+			dev_err(&pdev->dev, "Shared SE not supported in FIFO mode\n");
+			ret = -EINVAL;
+			goto err_dma;
+		}
+	} else {
+		gi3c->is_shared = false;
 	}
 
 	ret = geni_se_resources_off(&gi3c->se);
