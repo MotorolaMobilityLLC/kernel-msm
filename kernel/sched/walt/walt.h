@@ -1960,6 +1960,9 @@ enum halt_type {
 
 enum corectl_client {
 	UNHALT_CORECTL,
+	UNHALT_BOOST_FT,
+	UNHALT_BOOST_STORAGE,
+	UNHALT_BOOST_BALANCE,
 
 	MAX_CORECTL_CLIENT,
 };

@@ -5,6 +5,7 @@
 
 #include <linux/of.h>
 
+#include "voter.h"
 #include "walt.h"
 #include "trace.h"
 
@@ -112,15 +113,26 @@ static void sched_no_boost_nop(void)
 {
 }
 
+static inline void cast_boost_vote(int type, enum corectl_client client)
+{
+	int cpu;
+
+	if (unlikely(walt_disabled))
+		return;
+
+	for_each_possible_cpu(cpu)
+		vote(unhalt_votable[cpu], client, 1, type);
+}
+
 static void sched_full_throttle_boost_enter(void)
 {
-	core_ctl_set_boost(true);
+	cast_boost_vote(UNHALT, UNHALT_BOOST_FT);
 	walt_enable_frequency_aggregation(true);
 }
 
 static void sched_full_throttle_boost_exit(void)
 {
-	core_ctl_set_boost(false);
+	cast_boost_vote(HALT, UNHALT_BOOST_FT);
 	walt_enable_frequency_aggregation(false);
 }
 
@@ -144,22 +156,22 @@ static void sched_restrained_boost_exit(void)
 
 static void sched_storage_boost_enter(void)
 {
-	core_ctl_set_boost(true);
+	cast_boost_vote(UNHALT, UNHALT_BOOST_STORAGE);
 }
 
 static void sched_storage_boost_exit(void)
 {
-	core_ctl_set_boost(false);
+	cast_boost_vote(HALT, UNHALT_BOOST_STORAGE);
 }
 
 static void sched_balance_boost_enter(void)
 {
-	core_ctl_set_boost(true);
+	cast_boost_vote(UNHALT, UNHALT_BOOST_BALANCE);
 }
 
 static void sched_balance_boost_exit(void)
 {
-	core_ctl_set_boost(false);
+	cast_boost_vote(HALT, UNHALT_BOOST_BALANCE);
 }
 
 struct sched_boost_data {
