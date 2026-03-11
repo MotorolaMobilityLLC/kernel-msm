@@ -346,7 +346,7 @@ int walt_pause_cpus(struct cpumask *cpus, enum pause_client client)
 	if (unlikely(walt_disabled))
 		return -EAGAIN;
 
-	if (unlikely((client < PAUSE_CORE_CTL) || (client >= MAX_PAUSE_CLIENT)))
+	if (unlikely((client < PAUSE_INDIRECT) || (client >= MAX_PAUSE_CLIENT)))
 		return -EINVAL;
 
 	for_each_cpu(cpu, cpus)
@@ -363,7 +363,7 @@ int walt_partial_pause_cpus(struct cpumask *cpus, enum pause_client client)
 	if (unlikely(walt_disabled))
 		return -EAGAIN;
 
-	if (unlikely((client < PAUSE_CORE_CTL) || (client >= MAX_PAUSE_CLIENT)))
+	if (unlikely((client < PAUSE_INDIRECT) || (client >= MAX_PAUSE_CLIENT)))
 		return -EINVAL;
 
 	for_each_cpu(cpu, cpus)
@@ -380,7 +380,7 @@ int walt_resume_cpus(struct cpumask *cpus, enum pause_client client)
 	if (walt_disabled)
 		return -EAGAIN;
 
-	if (unlikely((client < PAUSE_CORE_CTL) || (client >= MAX_PAUSE_CLIENT)))
+	if (unlikely((client < PAUSE_INDIRECT) || (client >= MAX_PAUSE_CLIENT)))
 		return -EINVAL;
 
 	for_each_cpu(cpu, cpus)
@@ -397,7 +397,7 @@ int walt_partial_resume_cpus(struct cpumask *cpus, enum pause_client client)
 	if (walt_disabled)
 		return -EAGAIN;
 
-	if (unlikely((client < PAUSE_CORE_CTL) || (client >= MAX_PAUSE_CLIENT)))
+	if (unlikely((client < PAUSE_INDIRECT) || (client >= MAX_PAUSE_CLIENT)))
 		return -EINVAL;
 
 	for_each_cpu(cpu, cpus)
@@ -467,9 +467,92 @@ void walt_init_halt_voter(void)
 						halt_vote_locked_cb, halt_vote_unlocked_cb,
 						&halt_vote_data[cpu]);
 		/* initialize votable clients in disabled vote state */
-		for (i = PAUSE_CORE_CTL; i < MAX_PAUSE_CLIENT; i++)
+		for (i = PAUSE_INDIRECT; i < MAX_PAUSE_CLIENT; i++)
 			vote(halt_votable[cpu], i, 1, UNHALT);
 	}
+}
+
+static struct halt_votable_data unhalt_vote_data[WALT_NR_CPUS];
+struct votable *unhalt_votable[WALT_NR_CPUS];
+static int unhalt_vote_unlocked_cb(struct votable *votable, void *data, int eff_result,
+		int eff_client)
+{
+	struct halt_votable_data *vote_data = (struct halt_votable_data *)data;
+	int cpu = vote_data->cpu;
+	int halt_type;
+
+	if (eff_result == HALT)
+		halt_type = HALT;
+	else if (eff_result == PARTIAL)
+		halt_type = PARTIAL;
+	else /* assume UNHALT for all other values, including -EINVAL */
+		halt_type = UNHALT;
+
+	vote(halt_votable[cpu], PAUSE_INDIRECT, 1, halt_type);
+
+	vote_data->current_result = halt_type;
+	return 0;
+}
+
+/*******************************************************************
+ * Indirect votable:
+ *                                       +-----------------+ Core ctl
+ *                                       |                 <----------
+ *                                       |                 |
+ *                                       | Indirect Votable|
+ *                                    Min| (Min. Votable)  | Boost
+ *                                    +--+                 <----------
+ *                                    |  |                 |
+ *                                    |  |                 |
+ *                                    |  |                 | Pipeline
+ *                                    |  |                 <----------
+ *         +--------------------+     |  |                 |
+ *         |                    |     |  +-----------------+
+ *         |                    |     |
+ *         |                    <-----+
+ *         |                    |
+ *         |                    |
+ *         |                    | Thermal
+ *         |   Halt Votable     <---------
+ *         |   (Max. Votable)   |
+ *         |                    |
+ * <-------+                    | Hypervysor
+ *         |                    <---------
+ *         |                    |
+ *         |                    |
+ *         |                    | SBT
+ *         |                    <---------
+ *         |                    |
+ *         |                    |
+ *         +--------------------+
+ ******************************************************************/
+int walt_init_unhalt_voter(void)
+{
+	int cpu;
+
+	/*
+	 * votables:
+	 * each CPU has one halt votable that can unpaus/pause/part_pause it.
+	 */
+	for_each_possible_cpu(cpu) {
+		char str[24] = "";
+
+		scnprintf(str, 24, "unhalt_votable-%d", cpu);
+		unhalt_vote_data[cpu].cpu = cpu;
+		unhalt_vote_data[cpu].current_result = UNHALT;
+		unhalt_votable[cpu] = create_votable(str, VOTE_MIN,
+					NULL, unhalt_vote_unlocked_cb, &unhalt_vote_data[cpu]);
+		if (IS_ERR(unhalt_votable[cpu])) {
+			pr_crit("Unable to get votable for %d %ld\n", cpu,
+						PTR_ERR(unhalt_votable[cpu]));
+			return PTR_ERR(unhalt_votable[cpu]);
+		}
+
+		/* put a default vote for all clients */
+		vote(unhalt_votable[cpu], UNHALT_CORECTL, 1, UNHALT);
+	}
+
+	return 0;
 }
 
 static void android_rvh_get_nohz_timer_target(void *unused, int *cpu, bool *done)

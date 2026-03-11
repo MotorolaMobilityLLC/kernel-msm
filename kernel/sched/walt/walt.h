@@ -1958,5 +1958,13 @@ enum halt_type {
 	MAX_HALT_TYPE
 };
 
+enum corectl_client {
+	UNHALT_CORECTL,
+
+	MAX_CORECTL_CLIENT,
+};
+
+extern int walt_init_unhalt_voter(void);
 extern struct votable *halt_votable[WALT_NR_CPUS];
+extern struct votable *unhalt_votable[WALT_NR_CPUS];
 #endif /* _WALT_H */

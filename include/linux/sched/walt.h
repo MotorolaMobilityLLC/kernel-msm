@@ -13,7 +13,7 @@
 #include <linux/sched/task.h>
 
 enum pause_client {
-	PAUSE_CORE_CTL,
+	PAUSE_INDIRECT,
 	PAUSE_THERMAL,
 	PAUSE_HYP,
 	PAUSE_SBT,

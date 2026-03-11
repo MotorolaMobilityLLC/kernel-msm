@@ -319,7 +319,7 @@ static unsigned int cluster_paused_cpus(const struct cluster_data *cluster)
 
 	for_each_cpu(cpu, &cluster->cpu_mask)
 		/* count both PARTIAL and HALT votes */
-		if (get_client_vote_locked(halt_votable[cpu], PAUSE_CORE_CTL))
+		if (get_client_vote_locked(unhalt_votable[cpu], UNHALT_CORECTL))
 			cnt++;
 
 	return cnt;
@@ -331,6 +331,7 @@ static ssize_t show_global_state(const struct cluster_data *state, char *buf)
 	struct cluster_data *cluster;
 	ssize_t count = 0;
 	unsigned int cpu;
+	cpumask_t tmp;
 
 	spin_lock_irq(&state_lock);
 	for_each_possible_cpu(cpu) {
@@ -365,9 +366,14 @@ static ssize_t show_global_state(const struct cluster_data *state, char *buf)
 			"\tActive CPUs: %u\n", get_active_cpu_count(cluster));
 		count += scnprintf(buf + count, PAGE_SIZE - count,
 				"\tNeed CPUs: %u\n", cluster->need_cpus);
+		cpumask_and(&tmp, &cluster->cpu_mask, cpu_halt_mask);
 		count += scnprintf(buf + count, PAGE_SIZE - count,
-				"\tCluster paused CPUs: %u\n",
-				   cluster_paused_cpus(cluster));
+				"\tCluster halted CPUs: %u\n",
+				   cpumask_weight(&tmp));
+		cpumask_and(&tmp, &cluster->cpu_mask, cpu_partial_halt_mask);
+		count += scnprintf(buf + count, PAGE_SIZE - count,
+				"\tCluster partial halted CPUs: %u\n",
+				   cpumask_weight(&tmp));
 		count += scnprintf(buf + count, PAGE_SIZE - count,
 				"\tBoost: %u\n", (unsigned int) cluster->boost);
 	}
@@ -1028,7 +1034,7 @@ static void update_running_avg(u64 window_start, u32 wakeup_ctr_sum)
 		nr_assist_active = get_assist_active_cpu_count(cluster);
 
 		for_each_cpu(cpu, &cluster->assist_cpu_mask) {
-			vote = get_client_vote_locked(halt_votable[cpu], PAUSE_CORE_CTL);
+			vote = get_client_vote_locked(unhalt_votable[cpu], UNHALT_CORECTL);
 			if ((vote == HALT) || (vote == PARTIAL)) {
 				should_assist = false;
 				break;
@@ -1545,7 +1551,7 @@ static int cluster_part_pause_cnt(struct cluster_data *cluster)
 	int cpu, cnt = 0;
 
 	for_each_cpu(cpu, &cluster->cpu_mask)
-		if (get_client_vote_locked(halt_votable[cpu], PAUSE_CORE_CTL) == PARTIAL)
+		if (get_client_vote_locked(unhalt_votable[cpu], UNHALT_CORECTL) == PARTIAL)
 			cnt++;
 
 	return cnt;
@@ -1568,7 +1574,7 @@ static void try_to_partial_pause(struct cluster_data *cluster,
 			break;
 
 		if (cpumask_test_cpu(c->cpu, pause_cpus)) {
-			vote = get_client_vote_locked(halt_votable[c->cpu], PAUSE_CORE_CTL);
+			vote = get_client_vote_locked(unhalt_votable[c->cpu], UNHALT_CORECTL);
 			if (vote != PARTIAL) {
 				cpumask_set_cpu(c->cpu, part_pause_cpus);
 				cpumask_clear_cpu(c->cpu, pause_cpus);
@@ -1587,7 +1593,7 @@ static void try_to_partial_resume(struct cluster_data *cluster,
 
 	/* track the partial cpus that need to be unpaused */
 	for_each_cpu(cpu, unpause_cpus)
-		if (get_client_vote_locked(halt_votable[cpu], PAUSE_CORE_CTL) == PARTIAL)
+		if (get_client_vote_locked(unhalt_votable[cpu], UNHALT_CORECTL) == PARTIAL)
 			cpumask_set_cpu(cpu, part_unpause_cpus);
 }
 
@@ -1687,7 +1693,7 @@ static int __try_to_resume(struct cluster_data *cluster, unsigned int need,
 		if (!num_cpus--)
 			break;
 
-		vote = get_client_vote_locked(halt_votable[c->cpu], PAUSE_CORE_CTL);
+		vote = get_client_vote_locked(unhalt_votable[c->cpu], UNHALT_CORECTL);
 		if ((vote != PARTIAL) && (vote != HALT))
 			continue;
 		if (is_active(c) ||
@@ -1740,11 +1746,17 @@ static void try_to_resume(struct cluster_data *cluster, unsigned int need,
  */
 static void core_ctl_pause_cpus(struct cpumask *cpus_to_pause, struct cpumask *cpus_to_part_pause)
 {
-	if (cpumask_any(cpus_to_part_pause) < nr_cpu_ids)
-		walt_partial_pause_cpus(cpus_to_part_pause, PAUSE_CORE_CTL);
+	int cpu;
 
-	if (cpumask_any(cpus_to_pause) < nr_cpu_ids)
-		walt_pause_cpus(cpus_to_pause, PAUSE_CORE_CTL);
+	if (cpumask_any(cpus_to_part_pause) < nr_cpu_ids) {
+		for_each_cpu(cpu, cpus_to_part_pause)
+			vote(unhalt_votable[cpu], UNHALT_CORECTL, 1, PARTIAL);
+	}
+
+	if (cpumask_any(cpus_to_pause) < nr_cpu_ids) {
+		for_each_cpu(cpu, cpus_to_pause)
+			vote(unhalt_votable[cpu], UNHALT_CORECTL, 1, HALT);
+	}
 }
 
 /*
@@ -1756,11 +1768,17 @@ static void core_ctl_pause_cpus(struct cpumask *cpus_to_pause, struct cpumask *c
 static void core_ctl_resume_cpus(struct cpumask *cpus_to_unpause,
 				 struct cpumask *cpus_to_part_unpause)
 {
-	if (cpumask_any(cpus_to_part_unpause) < nr_cpu_ids)
-		walt_partial_resume_cpus(cpus_to_part_unpause, PAUSE_CORE_CTL);
+	int cpu;
 
-	if (cpumask_any(cpus_to_unpause) < nr_cpu_ids)
-		walt_resume_cpus(cpus_to_unpause, PAUSE_CORE_CTL);
+	if (cpumask_any(cpus_to_part_unpause) < nr_cpu_ids) {
+		for_each_cpu(cpu, cpus_to_part_unpause)
+			vote(unhalt_votable[cpu], UNHALT_CORECTL, 1, UNHALT);
+	}
+
+	if (cpumask_any(cpus_to_unpause) < nr_cpu_ids) {
+		for_each_cpu(cpu, cpus_to_unpause)
+			vote(unhalt_votable[cpu], UNHALT_CORECTL, 1, UNHALT);
+	}
 }
 
 static void __ref do_core_ctl(void)
@@ -1919,6 +1937,10 @@ int core_ctl_init(void)
 	spin_lock_init(&core_ctl_pending_lock);
 
 	nr_stats = sched_get_nr_running_avg();
+
+	ret = walt_init_unhalt_voter();
+	if (ret)
+		return ret;
 
 	/* initialize our single kthread, after spin lock init */
 	core_ctl_thread = kthread_run(try_core_ctl, NULL, "core_ctl");
