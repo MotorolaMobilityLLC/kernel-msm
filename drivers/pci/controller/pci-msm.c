@@ -1203,6 +1203,7 @@ struct msm_pcie_dev_t {
 	bool linkdown_recovery_enable;
 	bool gdsc_clk_drv_ss_nonvotable;
 	bool bdf_change_halt_en;
+	bool eq_time_conf_min;
 
 	uint32_t pcie_parf_cesta_config;
 
@@ -2165,8 +2166,9 @@ static void msm_pcie_show_status(struct msm_pcie_dev_t *dev)
 		dev->eq_pset_req_vec);
 	PCIE_DBG_FS(dev, "core_preset: 0x%x\n",
 		dev->core_preset);
-	PCIE_DBG_FS(dev, "eq_fmdc_t_min_phase23: 0x%x\n",
-		dev->eq_fmdc_t_min_phase23);
+	if (dev->eq_time_conf_min)
+		PCIE_DBG_FS(dev, "eq_fmdc_t_min_phase23: 0x%x\n",
+			dev->eq_fmdc_t_min_phase23);
 	PCIE_DBG_FS(dev, "cpl_timeout: 0x%x\n",
 		dev->cpl_timeout);
 	PCIE_DBG_FS(dev, "current_bdf: 0x%x\n",
@@ -4979,10 +4981,11 @@ static void msm_pcie_config_controller_phy(struct msm_pcie_dev_t *pcie_dev)
 		msm_pcie_write_mask(pcie_dev->dm_core +
 					PCIE_GEN3_RELATED, BIT(0), 0);
 
-		msm_pcie_write_reg_field(pcie_dev->dm_core,
-				PCIE_GEN3_EQ_FB_MODE_DIR_CHANGE,
-				PCIE_GEN3_EQ_FMDC_T_MIN_PHASE23_MASK,
-				pcie_dev->eq_fmdc_t_min_phase23);
+		if (pcie_dev->eq_time_conf_min)
+			msm_pcie_write_reg_field(pcie_dev->dm_core,
+					PCIE_GEN3_EQ_FB_MODE_DIR_CHANGE,
+					PCIE_GEN3_EQ_FMDC_T_MIN_PHASE23_MASK,
+					pcie_dev->eq_fmdc_t_min_phase23);
 	}
 }
 
@@ -8627,11 +8630,16 @@ static void msm_pcie_read_dt(struct msm_pcie_dev_t *pcie_dev, int rc_idx,
 	PCIE_DBG(pcie_dev, "RC%d: core-preset: 0x%x.\n",
 		pcie_dev->rc_idx, pcie_dev->core_preset);
 
-	of_property_read_u32(pdev->dev.of_node,
+	ret = of_property_read_u32(pdev->dev.of_node,
 				"qcom,eq-fmdc-t-min-phase23",
 				&pcie_dev->eq_fmdc_t_min_phase23);
-	PCIE_DBG(pcie_dev, "RC%d: qcom,eq-fmdc-t-min-phase23: 0x%x.\n",
-		pcie_dev->rc_idx, pcie_dev->eq_fmdc_t_min_phase23);
+	if (ret) {
+		pcie_dev->eq_time_conf_min = false;
+	} else {
+		pcie_dev->eq_time_conf_min = true;
+		PCIE_DBG(pcie_dev, "RC%d: qcom,eq-fmdc-t-min-phase23: 0x%x.\n",
+			pcie_dev->rc_idx, pcie_dev->eq_fmdc_t_min_phase23);
+	}
 
 	of_property_read_u32(of_node, "qcom,cpl-timeout",
 				&pcie_dev->cpl_timeout);
