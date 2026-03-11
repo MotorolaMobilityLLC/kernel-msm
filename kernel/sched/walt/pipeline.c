@@ -4,7 +4,7 @@
  */
 
 #include <linux/sort.h>
-#include "walt.h"
+#include "voter.h"
 #include "trace.h"
 
 
@@ -185,8 +185,8 @@ cpumask_t cpus_for_pipeline = { CPU_BITS_NONE };
 static inline void pipeline_set_unisolation(bool set, int flag)
 {
 	static bool unisolation_state;
-	struct walt_sched_cluster *cluster;
 	static unsigned int enable_pipeline_unisolation;
+	int cpu;
 
 	if (!set)
 		enable_pipeline_unisolation &= ~(1 << flag);
@@ -196,28 +196,24 @@ static inline void pipeline_set_unisolation(bool set, int flag)
 	if (unisolation_state && !enable_pipeline_unisolation) {
 		unisolation_state = false;
 
-		if (sysctl_single_thread_pipeline) {
-			core_ctl_set_cluster_boost(
-				cpu_cluster(cpumask_last(&cpus_for_pipeline))->id, false);
-		} else {
-			for_each_sched_cluster(cluster) {
-				if (cpumask_intersects(&cpus_for_pipeline, &cluster->cpus) ||
-				    is_max_possible_cluster_cpu(cpumask_first(&cluster->cpus)))
-					core_ctl_set_cluster_boost(cluster->id, false);
-			}
-		}
+		for_each_cpu(cpu, &cpus_for_pipeline)
+			vote(unhalt_votable[cpu], UNHALT_PIPELINE, 1, HALT);
 	} else if (!unisolation_state && enable_pipeline_unisolation) {
 		unisolation_state = true;
 
+		/*
+		 * TODO: unisolating all cpus.
+		 * After removing EAS code we can just unisolate cpus from the selected config.
+		 * After cleanup
+		 * - HALT vote for all pipeline cpus.
+		 * - UNHALT vote for cpus from the selected config, thus limited unisolation.
+		 */
 		if (sysctl_single_thread_pipeline) {
-			core_ctl_set_cluster_boost(
-				cpu_cluster(cpumask_last(&cpus_for_pipeline))->id, true);
+			vote(unhalt_votable[cpumask_last(&cpus_for_pipeline)],
+							UNHALT_PIPELINE, 1, UNHALT);
 		} else {
-			for_each_sched_cluster(cluster) {
-				if (cpumask_intersects(&cpus_for_pipeline, &cluster->cpus) ||
-				    is_max_possible_cluster_cpu(cpumask_first(&cluster->cpus)))
-					core_ctl_set_cluster_boost(cluster->id, true);
-			}
+			for_each_cpu(cpu, &cpus_for_pipeline)
+				vote(unhalt_votable[cpu], UNHALT_PIPELINE, 1, UNHALT);
 		}
 	}
 }
@@ -596,10 +592,7 @@ static int find_heaviest_topapp(u64 window_start)
 		}
 	}
 
-	if (heavy_wts[MAX_NR_PIPELINE - 1] || sysctl_single_thread_pipeline)
-		pipeline_set_unisolation(true, AUTO_PIPELINE);
-	else
-		pipeline_set_unisolation(false, AUTO_PIPELINE);
+	pipeline_set_unisolation(true, AUTO_PIPELINE);
 
 	/* sort heavy list based on demand */
 	sort_start = start ? start : top_wts_bias ? start + 1 : start;

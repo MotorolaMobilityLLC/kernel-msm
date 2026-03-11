@@ -553,6 +553,8 @@ int walt_init_unhalt_voter(void)
 		vote(unhalt_votable[cpu], UNHALT_BOOST_FT, 1, HALT);
 		vote(unhalt_votable[cpu], UNHALT_BOOST_STORAGE, 1, HALT);
 		vote(unhalt_votable[cpu], UNHALT_BOOST_BALANCE, 1, HALT);
+		vote(unhalt_votable[cpu], UNHALT_PIPELINE, 1, HALT);
+		vote(unhalt_votable[cpu], UNHALT_OBET, 1, HALT);
 	}
 
 	return 0;
