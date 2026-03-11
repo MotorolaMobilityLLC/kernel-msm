@@ -98,6 +98,7 @@
 
 #define DATA_BYTES_PER_LINE	(32)
 #define SPI_DATA_DUMP_SIZE	(16)
+#define SPI_XFER_TIMEOUT_MS	(250)
 
 struct spi_geni_master {
 	struct geni_se se;
@@ -117,6 +118,7 @@ struct spi_geni_master {
 	struct completion abort_done;
 	struct completion tx_reset_done;
 	struct completion rx_reset_done;
+	struct completion xfer_done;
 	unsigned int oversampling;
 	spinlock_t lock;
 	int irq;
@@ -560,6 +562,7 @@ static void
 spi_gsi_callback_result(void *cb, const struct dmaengine_result *result)
 {
 	struct spi_controller *spi = cb;
+	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
 
 	SPI_DBG_LOG(LOG_LVL_DEBUG, &spi->dev, "Entry - result=%d residue=%u\n",
 		    result->result, result->residue);
@@ -567,19 +570,18 @@ spi_gsi_callback_result(void *cb, const struct dmaengine_result *result)
 	spi->cur_msg->status = -EIO;
 	if (result->result != DMA_TRANS_NOERROR) {
 		SPI_ERR_LOG(LOG_LVL_ERROR, &spi->dev, "DMA txn failed: %d\n", result->result);
-		spi_finalize_current_transfer(spi);
 		return;
 	}
 
 	if (!result->residue) {
 		spi->cur_msg->status = 0;
 		SPI_DBG_LOG(LOG_LVL_DEBUG, &spi->dev, "DMA txn completed\n");
+		complete(&mas->xfer_done);
 	} else {
 		SPI_ERR_LOG(LOG_LVL_ERROR, &spi->dev,
 			    "DMA xfer has pending: %d\n", result->residue);
 	}
 
-	spi_finalize_current_transfer(spi);
 }
 
 static void __spi_dump_trace(struct spi_geni_master *mas, char *prefix, char *str,
@@ -783,7 +785,8 @@ static int setup_gsi_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas
 	dma_async_issue_pending(mas->tx);
 
 	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Exit - DMA transfer initiated\n");
-	return 1;
+
+	return 0;
 }
 
 static u32 get_xfer_len_in_words(struct spi_transfer *xfer,
@@ -1185,6 +1188,7 @@ static int setup_se_xfer(struct spi_transfer *xfer,
 				u16 mode, struct spi_controller *spi)
 {
 	u32 m_cmd = 0;
+	u32 m_cmd_params = 0;
 	u32 len;
 	struct geni_se *se = &mas->se;
 	int ret;
@@ -1265,7 +1269,16 @@ static int setup_se_xfer(struct spi_transfer *xfer,
 	 * interrupt could come in at any time now.
 	 */
 	spin_lock_irq(&mas->lock);
-	geni_se_setup_m_cmd(se, m_cmd, FRAGMENTATION);
+
+	/*
+	 * Set FRAGMENTATION to keep CS asserted between transfers
+	 * and skip for last xfer or cs_change.
+	 */
+	if (!xfer->cs_change && spi->cur_msg &&
+	    !list_is_last(&xfer->transfer_list, &spi->cur_msg->transfers))
+		m_cmd_params = FRAGMENTATION;
+
+	geni_se_setup_m_cmd(se, m_cmd, m_cmd_params);
 
 	if (mas->cur_xfer_mode == GENI_SE_DMA) {
 		if (m_cmd & SPI_RX_ONLY)
@@ -1305,14 +1318,60 @@ static int spi_geni_transfer_one(struct spi_controller *spi,
 
 	if (mas->cur_xfer_mode == GENI_SE_FIFO || mas->cur_xfer_mode == GENI_SE_DMA) {
 		ret = setup_se_xfer(xfer, mas, slv->mode, spi);
-		/* SPI framework expects +ve ret code to wait for transfer complete */
-		if (!ret)
-			ret = 1;
 		if (xfer->rx_buf)
 			spi_dump_trace(mas, "SPI Rx", (char *)xfer->rx_buf, xfer->len);
 	} else {
 		ret = setup_gsi_xfer(xfer, mas, slv, spi);
 	}
+
+	return ret;
+}
+
+static int spi_geni_transfer_one_message(struct spi_controller *spi, struct spi_message *msg)
+{
+	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
+	struct spi_transfer *xfer;
+	int ret = 0;
+	unsigned long time_left;
+
+	list_for_each_entry(xfer, &msg->transfers, transfer_list) {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev,
+			    "Transfer: len=%u speed=%u bpw=%u cs_change=%d\n",
+			    xfer->len, xfer->speed_hz, xfer->bits_per_word, xfer->cs_change);
+
+		reinit_completion(&mas->xfer_done);
+		ret = spi_geni_transfer_one(spi, msg->spi, xfer);
+		if (ret < 0) {
+			SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Transfer failed: %d\n", ret);
+			goto out_err;
+		}
+
+		if (!xfer->len) {
+			msg->actual_length += xfer->len;
+			spi_delay_exec(&xfer->delay, xfer);
+			continue;
+		}
+
+		time_left = wait_for_completion_timeout(&mas->xfer_done,
+							msecs_to_jiffies(SPI_XFER_TIMEOUT_MS));
+		if (!time_left) {
+			SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Transfer timed out\n");
+			ret = -ETIMEDOUT;
+			goto out_err;
+		}
+
+		msg->actual_length += xfer->len;
+
+		/* Apply cs_change_delay if cs_change=1 and not last transfer */
+		if (xfer->cs_change && !list_is_last(&xfer->transfer_list, &msg->transfers))
+			spi_delay_exec(&xfer->cs_change_delay, xfer);
+
+		spi_delay_exec(&xfer->delay, xfer);
+	}
+
+out_err:
+	msg->status = ret;
+	spi_finalize_current_message(spi);
 
 	return ret;
 }
@@ -1346,8 +1405,6 @@ static irqreturn_t geni_spi_isr(int irq, void *data)
 
 		if (m_irq & M_CMD_DONE_EN) {
 			if (mas->cur_xfer) {
-				spi_finalize_current_transfer(spi);
-				mas->cur_xfer = NULL;
 				/*
 				 * If this happens, then a CMD_DONE came before all the
 				 * Tx buffer bytes were sent out. This is unusual, log
@@ -1371,6 +1428,9 @@ static irqreturn_t geni_spi_isr(int irq, void *data)
 					SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev,
 						    "Premature done. rx_rem=%d bpw=%d\n",
 						    mas->rx_rem_bytes, mas->cur_bits_per_word);
+
+				complete(&mas->xfer_done);
+				mas->cur_xfer = NULL;
 			} else {
 				complete(&mas->cs_done);
 			}
@@ -1395,7 +1455,7 @@ static irqreturn_t geni_spi_isr(int irq, void *data)
 		if (dma_rx_status & RX_RESET_DONE)
 			complete(&mas->rx_reset_done);
 		if (!mas->tx_rem_bytes && !mas->rx_rem_bytes && xfer) {
-			spi_finalize_current_transfer(spi);
+			complete(&mas->xfer_done);
 			mas->cur_xfer = NULL;
 		}
 	}
@@ -1499,7 +1559,7 @@ static int spi_geni_probe(struct platform_device *pdev)
 	spi->max_speed_hz = 50000000;
 	spi->max_dma_len = 0xffff0; /* 24 bits for tx/rx dma length */
 	spi->prepare_message = spi_geni_prepare_message;
-	spi->transfer_one = spi_geni_transfer_one;
+	spi->transfer_one_message = spi_geni_transfer_one_message;
 	spi->can_dma = geni_can_dma;
 	spi->dma_map_dev = dev->parent;
 	if (!mas->is_le_vm)
@@ -1512,6 +1572,7 @@ static int spi_geni_probe(struct platform_device *pdev)
 	init_completion(&mas->abort_done);
 	init_completion(&mas->tx_reset_done);
 	init_completion(&mas->rx_reset_done);
+	init_completion(&mas->xfer_done);
 	spin_lock_init(&mas->lock);
 	spin_lock_init(&mas->data_dump_lock);
 
