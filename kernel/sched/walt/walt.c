@@ -5512,6 +5512,7 @@ static void walt_init(struct work_struct *work)
 
 	register_syscore_ops(&walt_syscore_ops);
 	BUG_ON(alloc_related_thread_groups());
+	midpoint_init();
 	walt_init_cycle_counter();
 	init_clusters();
 	walt_init_tg_pointers();

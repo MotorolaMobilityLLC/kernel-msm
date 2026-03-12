@@ -46,4 +46,11 @@ config SCHED_MOTO_UNFAIR
 	help
 	  This feature will allow the scheduler to maintain more detailed
 	  mvp scheduling.
+
+config SCHED_WALT_MIDPOINT
+	tristate "sched walt midpoint"
+	depends on SCHED_WALT
+	help
+	  This feature will have a midpoint frequency voted qos request
+	  in fmin and fmax.
 endmenu

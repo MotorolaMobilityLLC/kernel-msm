@@ -1305,5 +1305,11 @@ static inline void walt_lockdep_assert(int cond, int cpu, struct task_struct *p)
 
 #define walt_lockdep_assert_rq(rq, p)			\
 	walt_lockdep_assert_held(&rq->__lock, cpu_of(rq), p)
-
+#if IS_ENABLED(CONFIG_SCHED_WALT_MIDPOINT)
+extern void midpoint_init(void);
+extern void midpoint_stop(void);
+#else
+static inline void midpoint_init(void) {}
+static inline void midpoint_stop(void) {}
+#endif
 #endif /* _WALT_H */
