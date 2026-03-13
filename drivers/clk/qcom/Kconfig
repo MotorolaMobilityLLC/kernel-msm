@@ -1072,4 +1072,13 @@ config SM_GPUCC_KERA
 	  Say Y if you want to support graphics controller devices and
 	  functionality such as 3D graphics.
 
+config SM_GCC_PEBBLE
+        tristate "Pebble Global Clock Controller"
+	select QCOM_GDSC
+        help
+	  Support for the global clock controller on Qualcomm Technologies, Inc
+	  Pebble devices.
+	  Say Y if you want to use peripheral devices such as UART,
+	  SPI, I2C, USB, SD/UFS, PCIe etc.
+
 endif
