@@ -355,28 +355,18 @@ static int gh_panic_notifier_notify(struct notifier_block *nb,
 	return NOTIFY_DONE;
 }
 
-static int gh_panic_notifier_rm_cb(struct notifier_block *nb, unsigned long cmd,
-			     void *data)
+static int gh_panic_notifier_handle_vm_exited(struct gh_panic_notifier_dev *gpnd,
+					      gh_vmid_t peer_vmid, void *data)
 {
 	struct gh_rm_notif_vm_exited_payload *vm_exited = data;
-	struct gh_panic_notifier_dev *gpnd;
 	struct recovery_vm *vm;
 	gh_vmid_t notify_vmid;
-	gh_vmid_t peer_vmid;
-	gh_vmid_t self_vmid;
 
-	if (cmd != GH_RM_NOTIF_VM_EXITED)
-		return NOTIFY_DONE;
-
-	gpnd = container_of(nb, struct gh_panic_notifier_dev, rm_nb);
-
-	if (ghd_rm_get_vmid(gpnd->peer_name, &peer_vmid))
-		return NOTIFY_DONE;
-
-	if (ghd_rm_get_vmid(GH_PRIMARY_VM, &self_vmid))
+	if (!vm_exited)
 		return NOTIFY_DONE;
 
 	notify_vmid = vm_exited->vmid;
+
 	switch (vm_exited->exit_type) {
 	case GH_RM_VM_EXIT_TYPE_WDT_BITE:
 	case GH_RM_VM_EXIT_TYPE_HYP_ERROR:
@@ -397,6 +387,44 @@ static int gh_panic_notifier_rm_cb(struct notifier_block *nb, unsigned long cmd,
 			panic("Resetting the SoC");
 		}
 		break;
+	}
+
+	return NOTIFY_DONE;
+}
+
+static int gh_panic_notifier_handle_vm_status(struct gh_panic_notifier_dev *gpnd,
+					      void *data)
+{
+	struct gh_rm_notif_vm_status_payload *vm_status = data;
+
+	if (!vm_status)
+		return NOTIFY_DONE;
+
+	if (vm_status->vm_status == GH_RM_VM_STATUS_RESET_FAILED) {
+		dev_err(gpnd->dev, "VM: %d reset failed, triggering SoC reset\n",
+			vm_status->vmid);
+		panic("Resetting the SoC");
+	}
+
+	return NOTIFY_DONE;
+}
+
+static int gh_panic_notifier_rm_cb(struct notifier_block *nb, unsigned long cmd,
+				   void *data)
+{
+	struct gh_panic_notifier_dev *gpnd;
+	gh_vmid_t peer_vmid;
+
+	gpnd = container_of(nb, struct gh_panic_notifier_dev, rm_nb);
+
+	if (ghd_rm_get_vmid(gpnd->peer_name, &peer_vmid))
+		return NOTIFY_DONE;
+
+	switch (cmd) {
+	case GH_RM_NOTIF_VM_EXITED:
+		return gh_panic_notifier_handle_vm_exited(gpnd, peer_vmid, data);
+	case GH_RM_NOTIF_VM_STATUS:
+		return gh_panic_notifier_handle_vm_status(gpnd, data);
 	}
 
 	return NOTIFY_DONE;
