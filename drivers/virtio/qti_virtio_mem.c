@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 #define pr_fmt(fmt) "qti_virtio_mem: %s: " fmt, __func__
 
@@ -13,10 +13,18 @@
 #include <linux/oom.h>
 #include <linux/mm.h>
 #include <linux/mmzone.h>
+#include <linux/mm_inline.h>
 #include <linux/vmstat.h>
 #include <linux/of.h>
 #include <uapi/linux/qti_virtio_mem.h>
 #include "qti_virtio_mem.h"
+#include <linux/migrate.h>
+#include <linux/workqueue.h>
+#include <linux/pageblock-flags.h>
+#include <linux/page_ref.h>
+#include <linux/memcontrol.h>
+#include <linux/mmdebug.h>
+#include <linux/pgtable.h>
 
 struct qti_virtio_mem_hint {
 	struct list_head list;
@@ -25,6 +33,17 @@ struct qti_virtio_mem_hint {
 	struct file *filp;
 	s64 size;
 	char name[QTI_VIRTIO_MEM_IOC_MAX_NAME_LEN];
+};
+
+struct movable_zone_fill_control {
+	struct list_head freepages;
+	unsigned long start_pfn;
+	unsigned long end_pfn;
+	unsigned long nr_migrate_pages;
+	unsigned long nr_free_pages;
+	unsigned long limit;
+	int target;
+	struct zone *zone;
 };
 
 #define QTI_VIRTIO_MEM_MAX_DEVS 1
@@ -39,12 +58,22 @@ static LIST_HEAD(qvm_list);
 static LIST_HEAD(qvm_kernel_plugged);
 static DEFINE_MUTEX(qvm_kernel_plugged_lock);
 
+static DEFINE_MUTEX(page_migrate_lock);
+static void fill_movable_zone_fn(struct work_struct *work);
+static DECLARE_WORK(fill_movable_zone_work, fill_movable_zone_fn);
+static struct workqueue_struct *migrate_wq;
+
 /* Sum of all hints */
 static s64 qvm_hint_total;
 
 static uint16_t kernel_plugged;
 
 #define QVM_OOM_NOTIFY_PRIORITY	90
+#define MIGRATE_TIMEOUT_SEC	20
+
+static atomic_t target_migrate_pages = ATOMIC_INIT(0);
+
+static int zone_balance_enabled;
 
 /* Caller holds qvm_lock */
 static int virtio_mem_update_config_size(s64 size, bool sync)
@@ -211,6 +240,15 @@ static int qti_virtio_mem_ioc_hint_create(struct qti_virtio_mem_ioc_hint_create_
 		return fd;
 
 	arg->fd = fd;
+
+	/*
+	 * migrate any movable pages from Normal to Movable zone.
+	 * Keep target as 1/4th of the virtio_mem block size.
+	 */
+	atomic_add(virtio_mem_dev->device_block_size / 4, &target_migrate_pages);
+	if (zone_balance_enabled && !work_pending(&fill_movable_zone_work))
+		queue_work(migrate_wq, &fill_movable_zone_work);
+
 	return 0;
 }
 
@@ -255,6 +293,288 @@ static const struct file_operations qti_virtio_mem_dev_fops = {
 	.unlocked_ioctl = qti_virtio_mem_ioctl,
 	.compat_ioctl = compat_ptr_ioctl,
 };
+
+static bool folio_isolate_lru(struct folio *folio)
+{
+	bool ret = false;
+
+	VM_BUG_ON_FOLIO(!folio_ref_count(folio), folio);
+
+	if (folio_test_clear_lru(folio)) {
+		struct lruvec *lruvec;
+
+		folio_get(folio);
+		lruvec = folio_lruvec_lock_irq(folio);
+		lruvec_del_folio(lruvec, folio);
+		unlock_page_lruvec_irq(lruvec);
+		ret = true;
+	}
+
+	return ret;
+}
+
+int isolate_anon_lru_page(struct page *page)
+{
+	int ret;
+
+	if (!page_has_movable_ops(page) && !PageAnon(page) && !PageLRU(page))
+		return -EINVAL;
+
+	if (!get_page_unless_zero(page))
+		return -EINVAL;
+
+	ret = folio_isolate_lru(page_folio(page));
+	put_page(page);
+
+	return ret;
+}
+
+static unsigned long get_movable_pages(
+			struct movable_zone_fill_control *fc,
+			unsigned long start_pfn,
+			unsigned long end_pfn, struct list_head *list)
+{
+	int found = 0, pfn;
+	int limit = min_t(int, fc->target, (int)pageblock_nr_pages);
+
+	fc->nr_migrate_pages = 0;
+	for (pfn = start_pfn; pfn < end_pfn && found < limit; ++pfn) {
+		struct page *page = pfn_to_page(pfn);
+
+		if (!pfn_valid(pfn))
+			continue;
+
+		if (PageCompound(page)) {
+			struct page *head = compound_head(page);
+			int skip;
+
+			skip = (1 << compound_order(head)) - (page - head);
+			pfn += skip - 1;
+			continue;
+		}
+
+		if (PageBuddy(page)) {
+			unsigned long freepage_order;
+
+			freepage_order = READ_ONCE(page_private(page));
+			if (freepage_order > 0 && freepage_order < MAX_PAGE_ORDER)
+				pfn += (1 << page_private(page)) - 1;
+			continue;
+		}
+
+		if (isolate_anon_lru_page(page) <= 0)
+			continue;
+
+		list_add_tail(&page->lru, list);
+		inc_node_page_state(page, NR_ISOLATED_ANON +
+				page_is_file_lru(page));
+		found++;
+		++fc->nr_migrate_pages;
+	}
+	pr_debug("qvm: found %lu pages movable pages to migrate\n", fc->nr_migrate_pages);
+
+	return pfn;
+}
+
+static void prepare_fc(struct movable_zone_fill_control *fc)
+{
+	struct zone *zone;
+
+	zone = &(NODE_DATA(0)->node_zones[ZONE_MOVABLE]);
+	fc->zone = zone;
+	fc->start_pfn = ALIGN(zone->zone_start_pfn, pageblock_nr_pages);
+	fc->end_pfn = zone_end_pfn(zone);
+	fc->limit = atomic64_read(&zone->managed_pages);
+	INIT_LIST_HEAD(&fc->freepages);
+}
+
+static void release_freepages(struct list_head *freelist)
+{
+	struct page *page, *next;
+
+	list_for_each_entry_safe(page, next, freelist, lru) {
+		list_del(&page->lru);
+		__free_page(page);
+	}
+}
+
+static enum migratetype __get_pageblock_migratetype(const struct page *page, unsigned long pfn)
+{
+	unsigned long mask = MIGRATETYPE_AND_ISO_MASK;
+	unsigned long flags;
+
+	flags = get_pfnblock_flags_mask(page, pfn, mask);
+
+#ifdef CONFIG_MEMORY_ISOLATION
+	if (flags & BIT(PB_migrate_isolate))
+		return MIGRATE_ISOLATE;
+#endif
+	return flags & MIGRATETYPE_MASK;
+}
+
+static void isolate_free_pages(struct movable_zone_fill_control *fc)
+{
+	struct page *page;
+	unsigned long flags;
+	unsigned long start_pfn = fc->start_pfn;
+	unsigned long end_pfn = fc->end_pfn;
+	struct list_head tmp[NR_PAGE_ORDERS];
+	struct zone *dst_zone;
+
+	if (!(start_pfn < end_pfn))
+		return;
+
+	dst_zone = page_zone(pfn_to_page(start_pfn));
+	if (zone_page_state(dst_zone, NR_FREE_PAGES) < high_wmark_pages(dst_zone))
+		return;
+
+	for (int i = 0; i < NR_PAGE_ORDERS; ++i)
+		INIT_LIST_HEAD(&tmp[i]);
+	spin_lock_irqsave(&fc->zone->lock, flags);
+	for (; start_pfn < end_pfn; start_pfn++) {
+		unsigned long isolated;
+
+		if (!pfn_valid(start_pfn))
+			continue;
+
+		page = pfn_to_page(start_pfn);
+		if (!page)
+			continue;
+
+		if (PageCompound(page)) {
+			struct page *head = compound_head(page);
+			int skip;
+
+			skip = (1 << compound_order(head)) - (page - head);
+			start_pfn += skip - 1;
+			continue;
+		}
+
+		if (!(start_pfn % pageblock_nr_pages) &&
+			__get_pageblock_migratetype(page, page_to_pfn(page)) == MIGRATE_ISOLATE) {
+			start_pfn += pageblock_nr_pages - 1;
+			continue;
+		}
+		/*
+		 * Make sure that the zone->lock is not held for long by
+		 * returning once we have SWAP_CLUSTER_MAX pages in the
+		 * free list for migration.
+		 */
+		if (!(start_pfn % pageblock_nr_pages) &&
+			(fc->nr_free_pages >= SWAP_CLUSTER_MAX))
+			break;
+
+		if (!PageBuddy(page))
+			continue;
+
+		isolated = isolate_and_split_free_page(page, tmp, __GFP_MOVABLE);
+		if (!isolated) {
+			fc->start_pfn = ALIGN(fc->start_pfn, pageblock_nr_pages);
+			goto out;
+		}
+
+		list_splice_init(&tmp[0], &fc->freepages);
+		fc->nr_free_pages += isolated;
+		start_pfn += isolated - 1;
+	}
+	fc->start_pfn = start_pfn;
+out:
+	spin_unlock_irqrestore(&fc->zone->lock, flags);
+}
+
+static struct folio *movable_page_alloc(struct folio *folio, unsigned long data)
+{
+	struct movable_zone_fill_control *fc;
+	struct page *freepage;
+	struct folio *freefolio;
+
+	fc = (struct movable_zone_fill_control *)data;
+	if (list_empty(&fc->freepages)) {
+		isolate_free_pages(fc);
+		if (list_empty(&fc->freepages))
+			return NULL;
+	}
+
+	freepage = list_entry(fc->freepages.next, struct page, lru);
+	freefolio = page_folio(freepage);
+	list_del(&freepage->lru);
+	fc->nr_free_pages--;
+
+	return freefolio;
+}
+
+static void movable_page_free(struct folio *folio, unsigned long data)
+{
+	struct movable_zone_fill_control *fc;
+	struct page *page = folio_page(folio, 0);
+
+	fc = (struct movable_zone_fill_control *)data;
+	list_add(&page->lru, &fc->freepages);
+	fc->nr_free_pages++;
+}
+
+static void fill_movable_zone_fn(struct work_struct *work)
+{
+	unsigned long start_pfn, end_pfn;
+	unsigned long movable_highmark;
+	struct zone *normal_zone = &(NODE_DATA(0)->node_zones[ZONE_NORMAL]);
+	struct zone *movable_zone = &(NODE_DATA(0)->node_zones[ZONE_MOVABLE]);
+	LIST_HEAD(source);
+	int ret, free;
+	struct movable_zone_fill_control fc = { {0} };
+	unsigned long timeout = MIGRATE_TIMEOUT_SEC * HZ, expire;
+
+	start_pfn = normal_zone->zone_start_pfn;
+	end_pfn = zone_end_pfn(normal_zone);
+	movable_highmark = high_wmark_pages(movable_zone);
+
+	if (!mutex_trylock(&page_migrate_lock))
+		return;
+	prepare_fc(&fc);
+	if (!fc.limit)
+		goto out;
+
+	expire = jiffies + timeout;
+restart:
+	fc.target = atomic_xchg(&target_migrate_pages, 0);
+	if (!fc.target)
+		goto out;
+repeat:
+	cond_resched();
+	if (time_after(jiffies, expire))
+		goto out;
+	free = zone_page_state(movable_zone, NR_FREE_PAGES);
+	if (free - fc.target <= movable_highmark)
+		fc.target = free - movable_highmark;
+	if (fc.target <= 0)
+		goto out;
+
+	start_pfn = get_movable_pages(&fc, start_pfn, end_pfn, &source);
+	if (list_empty(&source) && start_pfn < end_pfn)
+		goto repeat;
+
+	ret = migrate_pages(&source, movable_page_alloc, movable_page_free,
+			(unsigned long) &fc, MIGRATE_ASYNC, MR_MEMORY_HOTPLUG, NULL);
+
+	if (ret != -ENOMEM && (fc.nr_migrate_pages - ret))
+		pr_info("qvm: migrated %lu movable pages to Movable zone\n",
+				fc.nr_migrate_pages - ret);
+
+	if (ret)
+		putback_movable_pages(&source);
+
+	fc.target -= fc.nr_migrate_pages;
+	if (ret == -ENOMEM || start_pfn >= end_pfn)
+		goto out;
+	else if (fc.target <= 0)
+		goto restart;
+
+	goto repeat;
+out:
+	if (fc.nr_free_pages > 0)
+		release_freepages(&fc.freepages);
+	mutex_unlock(&page_migrate_lock);
+}
 
 static ssize_t device_block_size_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
@@ -438,6 +758,7 @@ int qti_virtio_mem_init(struct platform_device *pdev)
 {
 	int ret;
 	struct device *dev;
+	struct device_node *node;
 
 	ret = alloc_chrdev_region(&qvm_dev_no, 0, QTI_VIRTIO_MEM_MAX_DEVS,
 				  "qti_virtio_mem");
@@ -478,6 +799,19 @@ int qti_virtio_mem_init(struct platform_device *pdev)
 	if (ret)
 		goto err_oom_notifier;
 
+	migrate_wq = alloc_workqueue("qvm_reverse_migrate_wq",
+			WQ_UNBOUND | WQ_FREEZABLE, 0);
+
+	if (!migrate_wq) {
+		pr_err("Failed to create the worker for reverse migration\n");
+		ret = -ENOMEM;
+		goto err_oom_notifier;
+	}
+
+	node = pdev->dev.of_node;
+	if (of_property_read_bool(node, "qcom,qvm-zone-balance"))
+		zone_balance_enabled = 1;
+
 	return 0;
 err_oom_notifier:
 	unregister_oom_notifier(&qvm_oom_nb);
@@ -504,5 +838,6 @@ void qti_virtio_mem_exit(struct platform_device *pdev)
 	device_destroy(qvm_class, qvm_dev_no);
 	cdev_del(&qvm_char_dev);
 	class_destroy(qvm_class);
+	destroy_workqueue(migrate_wq);
 	unregister_chrdev_region(qvm_dev_no, QTI_VIRTIO_MEM_MAX_DEVS);
 }
