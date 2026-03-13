@@ -1139,7 +1139,7 @@ static void update_cluster_load_subtractions(struct task_struct *p,
 	raw_spin_unlock(&cluster->load_lock);
 }
 
-static __attribute__((unused)) void update_cluster_grp_load_subtractions(struct task_struct *p,
+static void update_cluster_grp_load_subtractions(struct task_struct *p,
 					int cpu, u64 ws, bool new_task)
 {
 	struct walt_sched_cluster *cluster = cpu_cluster(cpu);
@@ -1354,8 +1354,6 @@ static void migrate_busy_time_subtraction(struct task_struct *p, int new_cpu)
 {
 	struct rq *src_rq = task_rq(p);
 	u64 wallclock;
-	u64 *src_curr_runnable_sum, *src_prev_runnable_sum;
-	u64 *src_nt_curr_runnable_sum, *src_nt_prev_runnable_sum;
 	bool new_task;
 	struct walt_related_thread_group *grp;
 	long pstate;
@@ -1440,77 +1438,72 @@ static void migrate_busy_time_subtraction(struct task_struct *p, int new_cpu)
 	/* Protected by rq_lock */
 	grp = wts->grp;
 
-	/*
-	 * For frequency aggregation, we continue to do migration fixups
-	 * even for intra cluster migrations. This is because, the aggregated
-	 * load has to reported on a single CPU regardless.
-	 */
 	if (grp) {
-		struct group_cpu_time *cpu_time;
-
 		if (grp != related_thread_groups[DEFAULT_CGROUP_COLOC_ID])
 			WALT_BUG(WALT_BUG_WALT, p,
 				"CPU%d: %s task %s(%d)'s grp=%p not equal to rtg[1]=%p'",
 				raw_smp_processor_id(), __func__, p->comm, p->pid,
 				grp, related_thread_groups[DEFAULT_CGROUP_COLOC_ID]);
 
-		cpu_time = &src_wrq->grp_time;
-		src_curr_runnable_sum = &cpu_time->curr_runnable_sum;
-		src_prev_runnable_sum = &cpu_time->prev_runnable_sum;
-		src_nt_curr_runnable_sum = &cpu_time->nt_curr_runnable_sum;
-		src_nt_prev_runnable_sum = &cpu_time->nt_prev_runnable_sum;
+		if (wts->enqueue_after_migration == 2) {
+			int src_cpu = task_cpu(p);
 
-		/* busy time checks start */
-		if (wts->curr_window) {
-			if (*src_curr_runnable_sum < wts->curr_window) {
-				WALT_BUG(WALT_BUG_WALT, p,
-					 "migration subtraction for grp pid=%d CPU=%d src_crs=%llu is lesser than task_contrib=%u",
-					 p->pid, cpu_of(src_rq), *src_curr_runnable_sum,
-					 wts->curr_window);
-			}
-			if (new_task) {
-				if (*src_nt_curr_runnable_sum < wts->curr_window) {
+			if (wts->curr_window_cpu[src_cpu]) {
+				if (src_wrq->grp_time.curr_runnable_sum
+						< wts->curr_window_cpu[src_cpu])
 					WALT_BUG(WALT_BUG_WALT, p,
-					 "migration subtraction for grp pid=%d CPU=%d src_nt_crs=%llu is lesser than task_contrib=%u",
-					 p->pid, cpu_of(src_rq), *src_nt_curr_runnable_sum,
-					 wts->curr_window);
-				}
-			}
-		}
-
-		if (wts->prev_window) {
-			if (*src_prev_runnable_sum < wts->prev_window) {
-				WALT_BUG(WALT_BUG_WALT, p,
-				 "migration subtraction for grp pid=%d CPU=%d src_prs=%llu is lesser than task_contrib=%u",
-				 p->pid, cpu_of(src_rq), *src_prev_runnable_sum,
-				 wts->prev_window);
-			}
-			if (new_task) {
-				if (*src_nt_prev_runnable_sum < wts->prev_window) {
+						"migration subtraction for grp pid=%d CPU=%d src_crs=%llu is lesser than task_contrib=%u",
+						p->pid, cpu_of(src_rq),
+						src_wrq->grp_time.curr_runnable_sum,
+						wts->curr_window_cpu[src_cpu]);
+				if (new_task && src_wrq->grp_time.nt_curr_runnable_sum
+							< wts->curr_window_cpu[src_cpu])
 					WALT_BUG(WALT_BUG_WALT, p,
-					 "migration subtraction for grp pid=%d CPU=%d src_nt_prs=%llu is lesser than task_contrib=%u",
-					 p->pid, cpu_of(src_rq), *src_nt_prev_runnable_sum,
-					 wts->prev_window);
-				}
+						"migration subtraction for grp pid=%d CPU=%d src_nt_crs=%llu is lesser than task_contrib=%u",
+						p->pid, cpu_of(src_rq),
+						src_wrq->grp_time.nt_curr_runnable_sum,
+						wts->curr_window_cpu[src_cpu]);
+
+				src_wrq->grp_time.curr_runnable_sum =
+					sub_clamp(src_wrq->grp_time.curr_runnable_sum,
+						  wts->curr_window_cpu[src_cpu]);
+				if (new_task)
+					src_wrq->grp_time.nt_curr_runnable_sum =
+						sub_clamp(src_wrq->grp_time.nt_curr_runnable_sum,
+							  wts->curr_window_cpu[src_cpu]);
+				wts->curr_window_cpu[src_cpu] = 0;
 			}
-		}
-		/* busy time checks ends */
 
-		if (wts->curr_window) {
-			*src_curr_runnable_sum =
-				sub_clamp(*src_curr_runnable_sum, wts->curr_window);
-			if (new_task)
-				*src_nt_curr_runnable_sum =
-					sub_clamp(*src_nt_curr_runnable_sum, wts->curr_window);
-		}
+			if (wts->prev_window_cpu[src_cpu]) {
+				if (src_wrq->grp_time.prev_runnable_sum
+						< wts->prev_window_cpu[src_cpu])
+					WALT_BUG(WALT_BUG_WALT, p,
+						"migration subtraction for grp pid=%d CPU=%d src_prs=%llu is lesser than task_contrib=%u",
+						p->pid, cpu_of(src_rq),
+						src_wrq->grp_time.prev_runnable_sum,
+						wts->prev_window_cpu[src_cpu]);
+				if (new_task && src_wrq->grp_time.nt_prev_runnable_sum
+							< wts->prev_window_cpu[src_cpu])
+					WALT_BUG(WALT_BUG_WALT, p,
+						"migration subtraction for grp pid=%d CPU=%d src_nt_prs=%llu is lesser than task_contrib=%u",
+						p->pid, cpu_of(src_rq),
+						src_wrq->grp_time.nt_prev_runnable_sum,
+						wts->prev_window_cpu[src_cpu]);
 
-		if (wts->prev_window) {
-			*src_prev_runnable_sum =
-				sub_clamp(*src_prev_runnable_sum, wts->prev_window);
-			if (new_task)
-				*src_nt_prev_runnable_sum =
-					sub_clamp(*src_nt_prev_runnable_sum, wts->prev_window);
+				src_wrq->grp_time.prev_runnable_sum =
+					sub_clamp(src_wrq->grp_time.prev_runnable_sum,
+						  wts->prev_window_cpu[src_cpu]);
+				if (new_task)
+					src_wrq->grp_time.nt_prev_runnable_sum =
+						sub_clamp(src_wrq->grp_time.nt_prev_runnable_sum,
+							  wts->prev_window_cpu[src_cpu]);
+				wts->prev_window_cpu[src_cpu] = 0;
+			}
+
+			update_cluster_grp_load_subtractions(p, src_cpu,
+					src_wrq->window_start, new_task);
 		}
+		/* intra-cluster: no fixup needed, stale grp_time decays naturally */
 	} else {
 		if (wts->enqueue_after_migration == 2)
 			migrate_inter_cluster_subtraction(p, task_cpu(p), new_task);
@@ -1531,8 +1524,6 @@ skip_src_rq_sub:
 static void migrate_busy_time_addition(struct task_struct *p, int new_cpu, u64 wallclock)
 {
 	struct rq *dest_rq = cpu_rq(new_cpu);
-	u64 *dst_curr_runnable_sum, *dst_prev_runnable_sum;
-	u64 *dst_nt_curr_runnable_sum, *dst_nt_prev_runnable_sum;
 	bool new_task;
 	struct walt_related_thread_group *grp;
 	struct walt_rq *dest_wrq = &per_cpu(walt_rq, new_cpu);
@@ -1554,37 +1545,37 @@ static void migrate_busy_time_addition(struct task_struct *p, int new_cpu, u64 w
 	/* Protected by rq_lock */
 	grp = wts->grp;
 
-	/*
-	 * For frequency aggregation, we continue to do migration fixups
-	 * even for intra cluster migrations. This is because, the aggregated
-	 * load has to reported on a single CPU regardless.
-	 */
 	if (grp) {
-		struct group_cpu_time *cpu_time;
-
 		if (grp != related_thread_groups[DEFAULT_CGROUP_COLOC_ID])
 			WALT_BUG(WALT_BUG_WALT, p,
 				"CPU%d: %s task %s(%d)'s grp=%p not equal to rtg[1]=%p'",
 				raw_smp_processor_id(), __func__, p->comm, p->pid,
 				grp, related_thread_groups[DEFAULT_CGROUP_COLOC_ID]);
 
-		cpu_time = &dest_wrq->grp_time;
-		dst_curr_runnable_sum = &cpu_time->curr_runnable_sum;
-		dst_prev_runnable_sum = &cpu_time->prev_runnable_sum;
-		dst_nt_curr_runnable_sum = &cpu_time->nt_curr_runnable_sum;
-		dst_nt_prev_runnable_sum = &cpu_time->nt_prev_runnable_sum;
+		/*
+		 * For inter-cluster migration, add the task's total window
+		 * contribution to the destination CPU's grp_time and consolidate
+		 * curr_window_cpu onto the new CPU so future migrations can
+		 * correctly subtract the per-CPU contribution.
+		 */
+		if (wts->enqueue_after_migration == 2) {
+			if (wts->curr_window) {
+				dest_wrq->grp_time.curr_runnable_sum += wts->curr_window;
+				if (new_task)
+					dest_wrq->grp_time.nt_curr_runnable_sum += wts->curr_window;
+			}
 
-		if (wts->curr_window) {
-			*dst_curr_runnable_sum += wts->curr_window;
-			if (new_task)
-				*dst_nt_curr_runnable_sum += wts->curr_window;
-		}
+			if (wts->prev_window) {
+				dest_wrq->grp_time.prev_runnable_sum += wts->prev_window;
+				if (new_task)
+					dest_wrq->grp_time.nt_prev_runnable_sum += wts->prev_window;
+			}
 
-		if (wts->prev_window) {
-			*dst_prev_runnable_sum += wts->prev_window;
-			if (new_task)
-				*dst_nt_prev_runnable_sum += wts->prev_window;
+			/* Consolidate: new CPU now holds the full window contribution */
+			wts->curr_window_cpu[new_cpu] = wts->curr_window;
+			wts->prev_window_cpu[new_cpu] = wts->prev_window;
 		}
+		/* intra-cluster: no fixup needed */
 	} else {
 		if (wts->enqueue_after_migration == 2)
 			migrate_inter_cluster_addition(p, new_cpu, new_task);
@@ -4257,21 +4248,14 @@ static void note_task_waking(struct task_struct *p, u64 wallclock)
  * groups
  */
 static void transfer_busy_time(struct rq *rq,
-				struct walt_related_thread_group *grp,
-					struct task_struct *p, int event, u64 wallclock)
+			struct walt_related_thread_group *grp,
+				struct task_struct *p, int event, u64 wallclock)
 {
-	struct group_cpu_time *cpu_time;
-	u64 *src_curr_runnable_sum, *dst_curr_runnable_sum;
-	u64 *src_prev_runnable_sum, *dst_prev_runnable_sum;
-	u64 *src_nt_curr_runnable_sum, *dst_nt_curr_runnable_sum;
-	u64 *src_nt_prev_runnable_sum, *dst_nt_prev_runnable_sum;
 	int migrate_type;
-	int cpu = cpu_of(rq);
 	bool new_task;
 	int i;
 	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
-
 
 	walt_update_task_ravg(p, rq, TASK_UPDATE, wallclock, 0);
 
@@ -4279,7 +4263,7 @@ static void transfer_busy_time(struct rq *rq,
 		WALT_BUG(WALT_BUG_WALT, p,
 				"CPU%d: %s event=%d task %s(%d)'s ws=%llu not equal to rq %d's ws=%llu",
 				raw_smp_processor_id(), __func__, event, p->comm, p->pid,
-				wts->window_start, rq->cpu, wrq->window_start);
+				wts->window_start, cpu_of(rq), wrq->window_start);
 
 	new_task = is_new_task(p);
 
@@ -4289,150 +4273,26 @@ static void transfer_busy_time(struct rq *rq,
 		wts->enqueue_after_migration = 0;
 	}
 
-	cpu_time = &wrq->grp_time;
 	if (event == ADD_TASK) {
 		migrate_type = RQ_TO_GROUP;
-
-		src_curr_runnable_sum = &wrq->curr_runnable_sum;
-		dst_curr_runnable_sum = &cpu_time->curr_runnable_sum;
-		src_prev_runnable_sum = &wrq->prev_runnable_sum;
-		dst_prev_runnable_sum = &cpu_time->prev_runnable_sum;
-
-		src_nt_curr_runnable_sum = &wrq->nt_curr_runnable_sum;
-		dst_nt_curr_runnable_sum = &cpu_time->nt_curr_runnable_sum;
-		src_nt_prev_runnable_sum = &wrq->nt_prev_runnable_sum;
-		dst_nt_prev_runnable_sum = &cpu_time->nt_prev_runnable_sum;
-
-		/* busy time checks start */
-		if (*src_curr_runnable_sum < wts->curr_window_cpu[cpu]) {
-			WALT_BUG(WALT_BUG_WALT, p,
-				 "pid=%u CPU=%d event=%d src_crs=%llu is lesser than task_contrib=%u",
-				 p->pid, cpu, event, *src_curr_runnable_sum,
-				 wts->curr_window_cpu[cpu]);
-		}
-
-		if (*src_prev_runnable_sum < wts->prev_window_cpu[cpu]) {
-			WALT_BUG(WALT_BUG_WALT, p,
-				 "pid=%u CPU=%d event=%d src_prs=%llu is lesser than task_contrib=%u",
-				 p->pid, cpu, event, *src_prev_runnable_sum,
-				 wts->prev_window_cpu[cpu]);
-		}
-
-		if (new_task) {
-			if (*src_nt_curr_runnable_sum < wts->curr_window_cpu[cpu]) {
-				WALT_BUG(WALT_BUG_WALT, p,
-					 "pid=%u CPU=%d event=%d src_nt_crs=%llu is lesser than task_contrib=%u",
-					 p->pid, cpu, event,
-					 *src_nt_curr_runnable_sum,
-					 wts->curr_window_cpu[cpu]);
-			}
-
-			if (*src_nt_prev_runnable_sum < wts->prev_window_cpu[cpu]) {
-				WALT_BUG(WALT_BUG_WALT, p,
-					 "pid=%u CPU=%d event=%d src_nt_prs=%llu is lesser than task_contrib=%u",
-					 p->pid, cpu, event,
-					 *src_nt_prev_runnable_sum,
-					 wts->prev_window_cpu[cpu]);
-			}
-		}
-		/* busy time checks ends */
-
-		*src_curr_runnable_sum =
-			sub_clamp(*src_curr_runnable_sum, wts->curr_window_cpu[cpu]);
-		*src_prev_runnable_sum =
-			sub_clamp(*src_prev_runnable_sum, wts->prev_window_cpu[cpu]);
-		if (new_task) {
-			*src_nt_curr_runnable_sum =
-				sub_clamp(*src_nt_curr_runnable_sum, wts->curr_window_cpu[cpu]);
-			*src_nt_prev_runnable_sum =
-				sub_clamp(*src_nt_prev_runnable_sum, wts->prev_window_cpu[cpu]);
-		}
-
-		update_cluster_load_subtractions(p, cpu,
-				wrq->window_start, new_task);
-
 	} else {
 		migrate_type = GROUP_TO_RQ;
-
-		src_curr_runnable_sum = &cpu_time->curr_runnable_sum;
-		dst_curr_runnable_sum = &wrq->curr_runnable_sum;
-		src_prev_runnable_sum = &cpu_time->prev_runnable_sum;
-		dst_prev_runnable_sum = &wrq->prev_runnable_sum;
-
-		src_nt_curr_runnable_sum = &cpu_time->nt_curr_runnable_sum;
-		dst_nt_curr_runnable_sum = &wrq->nt_curr_runnable_sum;
-		src_nt_prev_runnable_sum = &cpu_time->nt_prev_runnable_sum;
-		dst_nt_prev_runnable_sum = &wrq->nt_prev_runnable_sum;
-
-		/* busy time checks start */
-		if (*src_curr_runnable_sum < wts->curr_window) {
-			WALT_BUG(WALT_BUG_WALT, p,
-				 "WALT-UG pid=%u CPU=%d event=%d src_crs=%llu is lesser than task_contrib=%u",
-				 p->pid, cpu, event, *src_curr_runnable_sum,
-				 wts->curr_window);
-		}
-
-		if (*src_prev_runnable_sum < wts->prev_window) {
-			WALT_BUG(WALT_BUG_WALT, p,
-				 "pid=%u CPU=%d event=%d src_prs=%llu is lesser than task_contrib=%u",
-				 p->pid, cpu, event, *src_prev_runnable_sum,
-				 wts->prev_window);
-		}
-
-		if (new_task) {
-			if (*src_nt_curr_runnable_sum < wts->curr_window) {
-				WALT_BUG(WALT_BUG_WALT, p,
-					 "pid=%u CPU=%d event=%d src_nt_crs=%llu is lesser than task_contrib=%u",
-						p->pid, cpu, event,
-						*src_nt_curr_runnable_sum,
-						wts->curr_window);
-			}
-
-			if (*src_nt_prev_runnable_sum < wts->prev_window) {
-				WALT_BUG(WALT_BUG_WALT, p,
-					 "pid=%u CPU=%d event=%d src_nt_prs=%llu is lesser than task_contrib=%u",
-					 p->pid, cpu, event,
-					 *src_nt_prev_runnable_sum,
-					 wts->prev_window);
-			}
-		}
-		/* busy time checks ends */
-
-		*src_curr_runnable_sum = sub_clamp(*src_curr_runnable_sum, wts->curr_window);
-		*src_prev_runnable_sum = sub_clamp(*src_prev_runnable_sum, wts->prev_window);
-		if (new_task) {
-			*src_nt_curr_runnable_sum =
-				sub_clamp(*src_nt_curr_runnable_sum, wts->curr_window);
-			*src_nt_prev_runnable_sum =
-				sub_clamp(*src_nt_prev_runnable_sum, wts->prev_window);
-		}
-		/*
-		 * Need to reset curr/prev windows for all CPUs, not just the
-		 * ones in the same cluster. Since inter cluster migrations
-		 * did not result in the appropriate book keeping, the values
-		 * per CPU would be inaccurate.
-		 */
-		for_each_possible_cpu(i) {
-			wts->curr_window_cpu[i] = 0;
-			wts->prev_window_cpu[i] = 0;
-		}
-	}
-
-	*dst_curr_runnable_sum += wts->curr_window;
-	*dst_prev_runnable_sum += wts->prev_window;
-	if (new_task) {
-		*dst_nt_curr_runnable_sum += wts->curr_window;
-		*dst_nt_prev_runnable_sum += wts->prev_window;
 	}
 
 	/*
-	 * When a task enter or exits a group, it's curr and prev windows are
-	 * moved to a single CPU. This behavior might be sub-optimal in the
-	 * exit case, however, it saves us the overhead of handling inter
-	 * cluster migration fixups while the task is part of a related group.
+	 * "Leave as is" design: when a task joins or leaves a group,
+	 * we do not move its existing load contributions between
+	 * curr_runnable_sum and grp_time. Instead, we simply reset
+	 * the task's window counters to zero. Pre-join contributions
+	 * in curr_runnable_sum and post-leave contributions in grp_time
+	 * will decay naturally over subsequent windows.
 	 */
-	wts->curr_window_cpu[cpu] = wts->curr_window;
-	wts->prev_window_cpu[cpu] = wts->prev_window;
+	wts->curr_window = 0;
+	wts->prev_window = 0;
+	for_each_possible_cpu(i) {
+		wts->curr_window_cpu[i] = 0;
+		wts->prev_window_cpu[i] = 0;
+	}
 
 	trace_sched_migration_update_sum(p, migrate_type, rq);
 }
