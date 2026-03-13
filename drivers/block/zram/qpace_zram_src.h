@@ -57,7 +57,7 @@ typedef int (*qpace_queue_op)(int tr_num, struct page *bio_page,
 
 struct qpace_control {
 	int queue_size;
-	bool queue_non_empty;
+	int batch_size;
 	enum ring_vals ring;
 	qpace_queue_op qpace_queue_op;
 	int (*request_submit)(struct qpace_request_meta *zmeta);
@@ -66,9 +66,7 @@ struct qpace_control {
 	struct mutex queue_overflow_list_lock;
 	int overflow_list_count;
 	struct qpace_request_queue *output_queue;
-	struct completion work_available;
-	spinlock_t work_available_lock;
-	struct timer_list work_available_timer;
+	struct delayed_work dwork;
 };
 
 /* Compression control */
@@ -80,7 +78,7 @@ static struct qpace_request_queue comp_out_queue = {
 static DECLARE_WAIT_QUEUE_HEAD(qpace_compress_wait);
 
 static struct task_struct *comp_thread;
-static void signal_comp_work_available(struct timer_list *unused);
+static void signal_comp_work_available(struct work_struct *work);
 static int comp_request_submit(struct qpace_request_meta *zmeta);
 static int qpace_queue_compress_wrapper(int tr_num, struct page *bio_page,
 					struct page *tmp_output_page,
@@ -88,7 +86,7 @@ static int qpace_queue_compress_wrapper(int tr_num, struct page *bio_page,
 
 struct qpace_control comp_control = {
 	.queue_size = 0,
-	.queue_non_empty = false,
+	.batch_size = 0,
 	.ring = COMPRESS_RING,
 	.qpace_queue_op = qpace_queue_compress_wrapper,
 	.request_submit = comp_request_submit,
@@ -97,9 +95,7 @@ struct qpace_control comp_control = {
 	.queue_overflow_list_lock = __MUTEX_INITIALIZER(comp_control.queue_overflow_list_lock),
 	.overflow_list_count = 0,
 	.output_queue = &comp_out_queue,
-	.work_available = COMPLETION_INITIALIZER(comp_control.work_available),
-	.work_available_lock = __SPIN_LOCK_UNLOCKED(comp_control.work_available_lock),
-	.work_available_timer = __TIMER_INITIALIZER(signal_comp_work_available, 0),
+	.dwork = __DELAYED_WORK_INITIALIZER(comp_control.dwork, signal_comp_work_available, 0),
 };
 
 static long qpace_congestion_wait(unsigned long timeout)
@@ -157,23 +153,20 @@ static inline void zram_ring_increment(struct qpace_request_queue *queue)
 
 static inline void _signal_work_available(struct qpace_control *qpace_ctl)
 {
-	timer_delete(&qpace_ctl->work_available_timer);
-	if (READ_ONCE(qpace_ctl->queue_non_empty)) {
-		WRITE_ONCE(qpace_ctl->queue_non_empty, false);
-		complete(&qpace_ctl->work_available);
+	cancel_delayed_work(&qpace_ctl->dwork);
+	if (READ_ONCE(qpace_ctl->batch_size)) {
+		qpace_ctl->batch_size = 0;
+		/* last layer to trigger_tr is here, assert lock held */
+		lockdep_assert_held(&qpace_ctl->queue_lock);
+		qpace_trigger_tr(qpace_ctl->ring);
 	}
 }
 
-static inline void signal_work_available(struct qpace_control *qpace_ctl)
+static void signal_comp_work_available(struct work_struct *work)
 {
-	spin_lock_irq(&qpace_ctl->work_available_lock);
-	_signal_work_available(qpace_ctl);
-	spin_unlock_irq(&qpace_ctl->work_available_lock);
-}
-
-static void signal_comp_work_available(struct timer_list *unused)
-{
-	signal_work_available(&comp_control);
+	mutex_lock(&comp_control.queue_lock);
+	_signal_work_available(&comp_control);
+	mutex_unlock(&comp_control.queue_lock);
 }
 
 static inline int _zram_req_queue(struct qpace_control *qpace_ctl,
@@ -204,23 +197,19 @@ static inline int _zram_req_queue(struct qpace_control *qpace_ctl,
 	 * delayed work otherwise. Kick compressor wait-queue if not
 	 * kicked already.
 	 */
-	spin_lock_irq(&qpace_ctl->work_available_lock);
-	if (qpace_ctl->queue_size == DESCRIPTORS_PER_RING - 1) {
-		/*
-		 * This case occurs when the timer has just been
-		 * triggered, and queue_non_empty hasn’t yet been set to
-		 * true by any other queue operation.
-		 * Ensure that queue_non_empty is set to true so that
-		 * complete() will be invoked.
-		 */
-		WRITE_ONCE(qpace_ctl->queue_non_empty, true);
+	qpace_ctl->batch_size++;
+	if (qpace_ctl->batch_size == 1) {
+		schedule_delayed_work(&qpace_ctl->dwork, 1);
+	/*
+	 * Carefully tune batch_size to avoid few reqeusts batch, now it is
+	 * 64, 63 which is fine.
+	 */
+	} else if (qpace_ctl->batch_size == DESCRIPTORS_PER_RING / 2 ||
+		qpace_ctl->queue_size == DESCRIPTORS_PER_RING - 1) {
+		pr_debug("%s: queue_size %d batch_size %d\n", __func__,
+			qpace_ctl->queue_size, qpace_ctl->batch_size);
 		_signal_work_available(qpace_ctl);
-	} else if (!READ_ONCE(qpace_ctl->queue_non_empty)) {
-		WRITE_ONCE(qpace_ctl->queue_non_empty, true);
-		mod_timer(&qpace_ctl->work_available_timer,
-			  jiffies + 1);
 	}
-	spin_unlock_irq(&qpace_ctl->work_available_lock);
 
 	return 0;
 }
@@ -372,9 +361,8 @@ done:
 	put_qpace_request_meta(zmeta);
 }
 
-static int zram_qpace_comp(void *unused)
+static int zram_qpace(void *unused)
 {
-	bool triggered_compress;
 	int n_entries_consumed;
 	int overflow_consumed;
 
@@ -386,34 +374,16 @@ static int zram_qpace_comp(void *unused)
 	WARN_ON_ONCE(sched_setattr_nocheck(current, &attr) != 0);
 
 	while (!kthread_should_stop()) {
-		pr_debug("waiting for comp work\n");
-		wait_for_completion(&comp_control.work_available);
-
-		get_qpace();
-		pr_debug("kthread: about to kick off compression\n");
-
-		/*
-		 * Triggering a ring is not atomic, and must be syncrhonized with
-		 * adding items to a ring.
-		 */
-		mutex_lock(&comp_control.queue_lock);
-		triggered_compress = qpace_trigger_tr(COMPRESS_RING);
-		mutex_unlock(&comp_control.queue_lock);
-
-		if (!triggered_compress) {
-			pr_debug("Nothing to compress!\n");
-			goto wait_for_comp_request;
-		}
-
 		qpace_wait_for_tr_consumption(COMPRESS_RING, false);
 
+		/* ensure qpace alive when queuing requests from overflow_list */
+		get_qpace();
 		pr_debug("compression done\n");
 
 		/*
 		 * For now, use the same handler for errors to cover compression failures,
 		 * which is not a failure case for ZRAM.
 		 */
-
 		n_entries_consumed = qpace_consume_er(COMPRESS_RING,
 							zram_compress_success_handler,
 							zram_compress_success_handler, true);
@@ -427,8 +397,8 @@ static int zram_qpace_comp(void *unused)
 		 *  submissions going to the now-empty compression queue
 		 *  until we fully empty the overflow list.
 		 */
-
 		mutex_lock(&comp_control.queue_lock);
+		put_ring(COMPRESS_RING, n_entries_consumed);
 		comp_control.queue_size -= n_entries_consumed;
 		overflow_consumed = enqueue_from_overflow_list(&comp_control);
 		mutex_unlock(&comp_control.queue_lock);
@@ -437,7 +407,6 @@ static int zram_qpace_comp(void *unused)
 		if (overflow_consumed)
 			clear_qpace_congested(overflow_consumed);
 
-wait_for_comp_request:
 		put_qpace();
 	}
 
@@ -611,7 +580,7 @@ static int qpace_zram_init(struct zram *zram)
 	if (ret)
 		goto free_mempool;
 
-	comp_thread = kthread_run(zram_qpace_comp, NULL, "zram_comp");
+	comp_thread = kthread_run(zram_qpace, NULL, "zram_qpace");
 	if (IS_ERR(comp_thread)) {
 		pr_err("Failed to create compression thread for qpace!\n");
 		ret = -EINVAL;
@@ -635,7 +604,7 @@ out:
 static void qpace_zram_destroy(struct zram *zram)
 {
 	pr_debug("Cleaning up qpace resources.\n");
-	complete_all(&comp_control.work_available);
+	qpace_complete_events(COMPRESS_RING);
 	kthread_stop(comp_thread);
 	comp_thread = NULL;
 

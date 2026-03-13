@@ -224,6 +224,16 @@ void get_qpace(void);
  */
 void put_qpace(void);
 
+/*
+ * put_ring() - Reduce the number of items tracked by a ring
+ */
+void put_ring(int ring_num, int n_consumed_entries);
+
+/*
+ * Manually wake up zram_comp threads
+ */
+void qpace_complete_events(int er_num);
+
 #else /* CONFIG_QTI_PAGE_COMPRESSION_ENGINE */
 
 static inline bool is_valid_qpace_algorithm(const char *algo_name)
@@ -295,4 +305,13 @@ static inline void put_qpace(void)
 
 }
 
+static inline void put_ring(int ring_num, int n_consumed_entries)
+{
+
+}
+
+static inline void qpace_complete_events(int er_num)
+{
+
+}
 #endif
