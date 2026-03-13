@@ -26,6 +26,12 @@ def register_modules(registry):
                     "drivers/eom/pcie_eom_seraph_phy.c",
                 ],
             },
+            "CONFIG_ARCH_ART": {
+                True: [
+                    "drivers/eom/pcie_eom_art_phy_reg.h",
+                    "drivers/eom/pcie_eom_art_phy.c",
+                ],
+            },
         },
         hdrs = [
             "include/linux/phy_core.h",
