@@ -171,6 +171,7 @@ struct ufs_qcom_phy_specific_ops {
 	void (*dbg_register_save)(struct ufs_qcom_phy *phy);
 	void (*eom_pam4_eye_sel)(struct ufs_qcom_phy *phy, u32 lane, u32 sel);
 	void (*eom_vstep_set)(struct ufs_qcom_phy *phy, u32 lane, u32 dir, u32 vstep);
+	void (*eom_vstep_clear)(struct ufs_qcom_phy *phy, u32 lane);
 	u32 (*get_vth_status)(struct ufs_qcom_phy *phy, u32 lane, enum ufs_eom_eye_pos eye_pos);
 };
 

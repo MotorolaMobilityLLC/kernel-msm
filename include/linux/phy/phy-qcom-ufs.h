@@ -28,6 +28,7 @@ void ufs_qcom_phy_save_controller_version(struct phy *generic_phy,
 void ufs_qcom_phy_set_device_id(struct phy *generic_phy, u32 vendor_id);
 int ufs_qcom_phy_eom_pam4_eye_sel(struct phy *generic_phy, u32 lane, u32 sel);
 int ufs_qcom_phy_eom_vstep_set(struct phy *generic_phy, u32 lane, u32 dir, u32 sel);
+int ufs_qcom_phy_eom_vstep_clear(struct phy *generic_phy, u32 lane);
 u32 ufs_qcom_phy_get_vth_status(struct phy *generic_phy, u32 lane, enum ufs_eom_eye_pos eye_pos);
 
 #endif /* PHY_QCOM_UFS_H_ */

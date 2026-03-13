@@ -1093,6 +1093,19 @@ int ufs_qcom_phy_eom_vstep_set(struct phy *generic_phy, u32 lane, u32 dir, u32 v
 }
 EXPORT_SYMBOL_GPL(ufs_qcom_phy_eom_vstep_set);
 
+int ufs_qcom_phy_eom_vstep_clear(struct phy *generic_phy, u32 lane)
+{
+	struct ufs_qcom_phy *ufs_qcom_phy = get_ufs_qcom_phy(generic_phy);
+
+	if (ufs_qcom_phy->phy_spec_ops->eom_vstep_clear) {
+		ufs_qcom_phy->phy_spec_ops->eom_vstep_clear(ufs_qcom_phy, lane);
+		return 0;
+	}
+
+	return -EOPNOTSUPP;
+}
+EXPORT_SYMBOL_GPL(ufs_qcom_phy_eom_vstep_clear);
+
 u32 ufs_qcom_phy_get_vth_status(struct phy *generic_phy, u32 lane, enum ufs_eom_eye_pos eye_pos)
 {
 	struct ufs_qcom_phy *ufs_qcom_phy = get_ufs_qcom_phy(generic_phy);
