@@ -1950,4 +1950,15 @@ static inline void get_entry_instr(enum trace_type type) {}
 static inline void update_instruction_data(enum trace_type type) {}
 #endif
 
+/* voter interface */
+/* halt */
+enum halt_type {
+	UNHALT = 0,
+	PARTIAL,
+	HALT,
+
+	MAX_HALT_TYPE
+};
+
+extern struct votable *halt_votable[WALT_NR_CPUS];
 #endif /* _WALT_H */
