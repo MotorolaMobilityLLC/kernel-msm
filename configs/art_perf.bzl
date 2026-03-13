@@ -63,6 +63,7 @@ art_perf_config = {
     "CONFIG_GH_RES_REQUEST": "n",
     "CONFIG_GH_RM_BOOSTER": "m",
     "CONFIG_GH_RM_DRV": "m",
+    "CONFIG_GH_SSR_NOTIFICATION": "m",
     "CONFIG_GH_TLMM_VM_MEM_ACCESS": "m",
     "CONFIG_GH_VCPU_MGR": "m",
     "CONFIG_GH_VIRT_WATCHDOG": "n",
