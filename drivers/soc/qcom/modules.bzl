@@ -620,6 +620,7 @@ def register_modules(registry):
         srcs = [
             # do not sort
             "drivers/soc/qcom/msm_performance.c",
+            "drivers/soc/qcom/msm_perf_qfast.c",
         ],
         deps = [
             # do not sort
