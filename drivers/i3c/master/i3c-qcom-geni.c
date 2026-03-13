@@ -368,8 +368,6 @@ struct geni_i3c_dev {
 	struct i2c_msg *cur_i2c_msg;
 	struct i3c_ccc_cmd *cur_ccc_cmd;
 	struct geni_i3c_xfer_params *xfer;
-	void *tx_buf;
-	void *rx_buf;
 	bool is_tx_multi_desc_xfer;
 	bool is_hj_in_progress;
 	u32 num_msgs;
@@ -2124,10 +2122,11 @@ static int geni_i3c_gpi_send_prep_cmd(struct geni_i3c_dev *gi3c,
 {
 	const struct geni_i3c_clk_settings *cfg = gi3c->clk_cfg;
 	struct geni_i3c_gpi_multi_desc_xfer *tx_multi_xfer;
-	struct dma_slave_config config = {};
 	struct gpi_i3c_config peripheral = {};
-	struct i3c_ccc_cmd *cmd;
+	struct dma_slave_config config = {};
 	dma_addr_t tx_addr = 0, rx_addr = 0;
+	void *tx_buf = NULL, *rx_buf = NULL;
+	struct i3c_ccc_cmd *cmd;
 	unsigned int op;
 	int i, ret = 0;
 	bool is_write;
@@ -2178,14 +2177,6 @@ static int geni_i3c_gpi_send_prep_cmd(struct geni_i3c_dev *gi3c,
 	peripheral.set_go_tre = 1;
 
 	gi3c->err = 0;
-
-	gi3c->tx_buf = kzalloc(16, GFP_KERNEL);
-	if (!gi3c->tx_buf)
-		return -ENOMEM;
-
-	gi3c->rx_buf = kzalloc(16, GFP_KERNEL);
-	if (!gi3c->rx_buf)
-		return -ENOMEM;
 
 	for (i = 0; i < num_xfers; i++) {
 		cmd = &ops_xfers->ccc_cmds[i];
@@ -2247,7 +2238,7 @@ static int geni_i3c_gpi_send_prep_cmd(struct geni_i3c_dev *gi3c,
 				peripheral.stop_stretch = 1;
 
 			ret = geni_i3c_gpi_exec_cmd(gi3c, ops_xfers, NULL, &config, &tx_addr,
-						    &gi3c->tx_buf, op, gi3c->tx_c, DMA_MEM_TO_DEV);
+						    &tx_buf, op, gi3c->tx_c, DMA_MEM_TO_DEV);
 			if (ret)
 				goto err;
 			dma_async_issue_pending(gi3c->tx_c);
@@ -2262,7 +2253,7 @@ static int geni_i3c_gpi_send_prep_cmd(struct geni_i3c_dev *gi3c,
 			if (i < num_xfers - 1)
 				peripheral.stop_stretch = 1;
 			ret = geni_i3c_gpi_exec_cmd(gi3c, ops_xfers, NULL, &config, &tx_addr,
-						    &gi3c->tx_buf, op, gi3c->tx_c, DMA_MEM_TO_DEV);
+						    &tx_buf, op, gi3c->tx_c, DMA_MEM_TO_DEV);
 			if (ret)
 				goto err;
 
@@ -2270,7 +2261,7 @@ static int geni_i3c_gpi_send_prep_cmd(struct geni_i3c_dev *gi3c,
 			peripheral.set_go_tre = 0;
 			peripheral.set_dma_tre = 1;
 			ret = geni_i3c_gpi_exec_cmd(gi3c, ops_xfers, NULL, &config, &rx_addr,
-						    &gi3c->rx_buf, op, gi3c->rx_c, DMA_DEV_TO_MEM);
+						    &rx_buf, op, gi3c->rx_c, DMA_DEV_TO_MEM);
 			if (ret)
 				goto err;
 
