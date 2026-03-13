@@ -258,6 +258,16 @@ def define_common_upstream_files():
     )
 
     native.genrule(
+        name = "patched-include/linux/zsmalloc.h",
+        srcs = [
+            "//common:include/linux/zsmalloc.h",
+            ":include/linux/zsmalloc_header.diff",
+        ],
+        outs = ["include/linux/zsmalloc_qti.h"],
+        cmd = "patch --follow-symlinks -o $@ -i $(execpath :include/linux/zsmalloc_header.diff) $(execpath //common:include/linux/zsmalloc.h)",
+    )
+
+    native.genrule(
         name = "patched-drivers/block/zram/zcomp.c",
         srcs = [
             "//common:drivers/block/zram/zcomp.c",

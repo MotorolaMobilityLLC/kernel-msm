@@ -254,6 +254,17 @@ void put_ring(int ring_num, int n_consumed_entries);
  */
 void qpace_complete_events(int er_num);
 
+/**
+ * qpace_free_tr_er_entries - Free transfer and event ring entries
+ * @ring_pair_num: The ring pair number to free entries from
+ * @n_entries: The number of entries to free
+ *
+ * This function frees the specified number of transfer and event ring entries
+ * for the given ring pair. It is a convenience wrapper around the individual
+ * functions for freeing transfer and event ring entries.
+ */
+void qpace_free_tr_er_entries(int ring_pair_num, int n_entries);
+
 #else /* CONFIG_QTI_PAGE_COMPRESSION_ENGINE */
 
 static inline bool is_valid_qpace_algorithm(const char *algo_name)
@@ -334,4 +345,10 @@ static inline void qpace_complete_events(int er_num)
 {
 
 }
+
+static inline void qpace_free_tr_er_entries(int ring_pair_num, int n_entries)
+{
+
+}
+
 #endif

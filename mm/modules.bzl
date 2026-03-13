@@ -8,4 +8,8 @@ def register_modules(registry):
             "mm/qti_zsmalloc.c",
             "mm/zpdesc.h",
         ],
+        hdrs = [
+            "include/linux/zsmalloc_qti.h",
+        ],
+        includes = ["include"],
     )
