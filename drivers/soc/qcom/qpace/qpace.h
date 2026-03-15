@@ -57,6 +57,28 @@ struct qpace_event_descriptor {
 	uint32_t reserved;
 };
 
+enum qpace_llc_state {
+	QPACE_LLC_INACTIVE,
+	QPACE_LLC_ACTIVE,
+};
+
+enum qpace_llc_slice {
+	QPACE_LLC_SLICE_COMPRESSION,
+	QPACE_LLC_SLICE_DECOMPRESSION,
+	QPACE_LLC_NUM_SLICE,
+};
+
+struct qpace_llc_handle {
+	uint32_t id;
+	void *slice;
+	enum qpace_llc_state status;
+};
+
+struct qpace_llc {
+	struct qpace_llc_handle llc_handles[QPACE_LLC_NUM_SLICE];
+	bool enable_llc;
+};
+
 enum ring_vals {
 	COMPRESS_RING,
 	COPY_RING,
