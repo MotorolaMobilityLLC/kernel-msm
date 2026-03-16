@@ -4479,10 +4479,13 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 		total_grp_load += aggr_grp_load;
 	}
 
-	if (total_grp_load)
-		rtgb_active = is_rtgb_active();
-	else
-		rtgb_active = false;
+	/* dont flip rtgb for migration since we visit limited number of clusters */
+	if (!is_migration) {
+		if (total_grp_load)
+			rtgb_active = is_rtgb_active();
+		else
+			rtgb_active = false;
+	}
 
 	if (!is_migration && sysctl_sched_user_hint && time_after(jiffies,
 						sched_user_hint_reset_time))
