@@ -254,6 +254,8 @@ struct walt_sched_cluster {
 	bool			cal_freq_flag[2];
 };
 
+#define task_cluster(wts)	((struct walt_sched_cluster *) \
+					(cpu_cluster(task_cpu(wts_to_ts(wts))))->id)
 struct walt_rq {
 	struct task_struct	*push_task;
 	struct walt_sched_cluster *cluster;
@@ -1783,14 +1785,14 @@ extern unsigned int sysctl_pipeline_non_special_task_util_thres;
 extern unsigned int sysctl_pipeline_pin_thres_low_pct;
 extern unsigned int sysctl_pipeline_pin_thres_high_pct;
 extern unsigned int sysctl_pipeline_rearrange_delay_ms[2];
-extern unsigned int demand_scaling_factor;
+extern int pipeline_demand_scaling_factor[MAX_CLUSTERS];
+extern bool pipeline_demand_scaling;
 extern unsigned int min_demand_for_activity_cnt;
 DECLARE_PER_CPU(unsigned int, walt_yield_to_sleep);
 extern unsigned int walt_sched_yield_counter;
 extern unsigned int sysctl_force_frequent_yielder;
 void account_yields(u64 window_start);
-extern void pipeline_demand(struct walt_task_struct *wts, u64 *scaled_gold_demand,
-		     u64 *scaled_prime_demand);
+extern u32 pipeline_demand(struct walt_task_struct *wts);
 extern unsigned int sysctl_pipeline_force_config;
 extern unsigned long walt_cpu_energy(int cpu,
 				     unsigned long max_util, unsigned long sum_util);

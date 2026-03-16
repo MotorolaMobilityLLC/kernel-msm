@@ -33,30 +33,28 @@ bool single_cluster_pipeline;
 #define CONFIG1 1
 #define CONFIG2 2
 
-void pipeline_demand(struct walt_task_struct *wts, u64 *scaled_gold_demand,
-		     u64 *scaled_prime_demand)
+/*
+ * This function always returns demand scaled to one cluster
+ * configured in pipeline_demand_scaling_factor.
+ */
+u32 pipeline_demand(struct walt_task_struct *wts)
 {
 	u64 util =  scale_time_to_util(wts->coloc_demand);
-	int cpu = task_cpu(wts_to_ts(wts));
+	int scale, cpu = task_cpu(wts_to_ts(wts));
+	int cluster_id = cpu_cluster(cpu)->id;
 
-	if (single_cluster_pipeline || (demand_scaling_factor == 100)) {
-		*scaled_prime_demand = util;
-		*scaled_gold_demand = util;
-		return;
-	}
+	if (!pipeline_demand_scaling)
+		return util;
 
-	/*
-	 * TODO:
-	 * Assume that a task not on prime is on golds.
-	 * This will need to be revisited for a non 2-cluster system.
-	 */
-	if (cpumask_test_cpu(cpu,  &sched_cluster[pipeline_higher_cluster_id]->cpus)) {
-		*scaled_prime_demand = util;
-		*scaled_gold_demand = mult_frac(util, 100, demand_scaling_factor);
-	} else {
-		*scaled_gold_demand = util;
-		*scaled_prime_demand = mult_frac(util, demand_scaling_factor, 100);
-	}
+	scale = pipeline_demand_scaling_factor[cluster_id];
+	if (scale == 0)
+		return util;
+	if (scale < 0)
+		util = mult_frac(util, scale * -1, 100);
+	if (scale > 0)
+		util = mult_frac(util, 100, scale);
+
+	return util;
 }
 
 /*
@@ -341,10 +339,8 @@ static inline bool special_pipeline_thres_valid(void)
 {
 	struct walt_task_struct *special_wts = (struct walt_task_struct *)
 			android_task_vendor_data(pipeline_special_task);
-	u64 gold_demand, prime_demand;
 
-	pipeline_demand(special_wts, &gold_demand, &prime_demand);
-	if (gold_demand < sysctl_pipeline_special_task_util_thres)
+	if (pipeline_demand(special_wts) < sysctl_pipeline_special_task_util_thres)
 		return true;
 
 	return false;
@@ -367,16 +363,11 @@ static int load_cmp_func(const void *tsk1, const void *tsk2)
 {
 	struct walt_task_struct **wts1 = (struct walt_task_struct **)tsk1;
 	struct walt_task_struct **wts2 = (struct walt_task_struct **)tsk2;
-	u64 gold_demand1, gold_demand2, prime_demand;
 
 	if (unlikely(!wts1 || !wts2 || !*wts1 || !*wts2))
 		return -1;
 
-
-	pipeline_demand(*wts1, &gold_demand1, &prime_demand);
-	pipeline_demand(*wts2, &gold_demand2, &prime_demand);
-
-	return gold_demand2 - (gold_demand1 + pipeline_swap_util_th);
+	return pipeline_demand(*wts2) - (pipeline_demand(*wts1) + pipeline_swap_util_th);
 }
 
 #define DEFAULT_PENALTY			10
@@ -393,7 +384,7 @@ static int find_heaviest_topapp(u64 window_start)
 	u64 rearrange_target_ns = 0;
 	int i, j, start, sort_start, delta = 0;
 	struct walt_task_struct *heavy_wts_to_drop[MAX_NR_PIPELINE];
-	u64 gold_demand_heavy = 0, prime_demand_heavy = 0;
+	u32 pipeline_demand_to_be, pipeline_demand_heavy;
 	static struct walt_task_struct *top_wts;
 	static int top_wts_count;
 	bool top_wts_miss = false;
@@ -462,13 +453,13 @@ static int find_heaviest_topapp(u64 window_start)
 		struct walt_task_struct *to_be_placed_wts = wts;
 		unsigned int win_cnt = 0;
 		int penalty = 0;
-		u64 gold_demand_to_be, prime_demand_to_be;
 
-		pipeline_demand(to_be_placed_wts, &gold_demand_to_be, &prime_demand_to_be);
 		if (have_heavy_list)
 			win_cnt = atomic_read(&to_be_placed_wts->event_windows);
 
 		atomic_set(&to_be_placed_wts->event_windows, 0);
+
+		pipeline_demand_to_be = pipeline_demand(to_be_placed_wts);
 
 		/*
 		 * Apply a penalty of DEFAULT_PENALTY to "to_be_placed_wts", assuming it won't
@@ -483,7 +474,7 @@ static int find_heaviest_topapp(u64 window_start)
 		 * Penalty is applied on the tasks which have less demand and
 		 * were active for less than 4 windows.
 		 */
-		if ((gold_demand_to_be < min_demand_for_activity_cnt) && (win_cnt < 4)) {
+		if ((pipeline_demand_to_be < min_demand_for_activity_cnt) && (win_cnt < 4)) {
 			to_be_placed_wts->pipeline_activity_cnt =
 					max(to_be_placed_wts->pipeline_activity_cnt -
 									DEFAULT_PENALTY, 0);
@@ -505,9 +496,9 @@ static int find_heaviest_topapp(u64 window_start)
 		 *
 		 * If task is marked as LST add LST_LOW_DEMAND_PENALTY more to penalty.
 		 */
-		delta = gold_demand_to_be - least_pipeline_demand;
+		delta = pipeline_demand_to_be - least_pipeline_demand;
 		if (delta >= 0) {
-			if (gold_demand_to_be >= min_demand_for_activity_cnt)
+			if (pipeline_demand_to_be >= min_demand_for_activity_cnt)
 				to_be_placed_wts->pipeline_activity_cnt += win_cnt;
 		} else {
 			penalty += LST_LOW_DEMAND_PENALTY;
@@ -560,10 +551,7 @@ static int find_heaviest_topapp(u64 window_start)
 					heavy_wts[i]->pipeline_activity_cnt) {
 				struct walt_task_struct *tmp;
 
-				pipeline_demand(heavy_wts[i], &gold_demand_heavy,
-						&prime_demand_heavy);
-				pipeline_demand(to_be_placed_wts, &gold_demand_to_be,
-						&prime_demand_to_be);
+				pipeline_demand_heavy = pipeline_demand(heavy_wts[i]);
 
 				if (to_be_placed_wts->pipeline_activity_cnt ==
 							heavy_wts[i]->pipeline_activity_cnt) {
@@ -575,20 +563,20 @@ static int find_heaviest_topapp(u64 window_start)
 					 */
 					if (i == 0 && top_wts && top_wts_bias) {
 						if (to_be_placed_wts == top_wts) {
-							if (prime_demand_heavy >
-								(prime_demand_to_be +
+							if (pipeline_demand_heavy >
+								(pipeline_demand_to_be +
 								pipeline_swap_util_th))
 								top_wts_miss = true;
-							prime_demand_heavy = 0;
+							pipeline_demand_heavy = 0;
 						} else if (heavy_wts[i] == top_wts) {
-							if (prime_demand_to_be >
-								prime_demand_heavy)
+							if (pipeline_demand_to_be >
+								pipeline_demand_heavy)
 								top_wts_miss = true;
 							continue;
 						}
 					}
 
-					if (prime_demand_to_be <= prime_demand_heavy)
+					if (pipeline_demand_to_be <= pipeline_demand_heavy)
 						continue;
 				}
 				tmp = heavy_wts[i];
@@ -629,9 +617,7 @@ static int find_heaviest_topapp(u64 window_start)
 	} else {
 		for (i = 0; i < MAX_NR_PIPELINE; i++) {
 			if (heavy_wts[i]) {
-				pipeline_demand(heavy_wts[i], &gold_demand_heavy,
-						&prime_demand_heavy);
-				total_util += gold_demand_heavy;
+				total_util += pipeline_demand(heavy_wts[i]);
 			}
 		}
 
@@ -686,12 +672,12 @@ static int find_heaviest_topapp(u64 window_start)
 			 * least_pipeline_demand: tracks smallest pipeline task, this is used
 			 * for calculation of penalty during pipeline task selection.
 			 */
-			pipeline_demand(heavy_wts[i], &gold_demand_heavy, &prime_demand_heavy);
+			pipeline_demand_heavy = pipeline_demand(heavy_wts[i]);
 			/* pipeline selection count is only applied if task is big enough */
-			if (gold_demand_heavy > min_demand_for_activity_cnt)
+			if (pipeline_demand_heavy > min_demand_for_activity_cnt)
 				heavy_wts[i]->pipeline_activity_cnt += DEFAULT_BONUS;
-			if (gold_demand_heavy <= least_pipeline_demand)
-				least_pipeline_demand = gold_demand_heavy;
+			if (pipeline_demand_heavy <= least_pipeline_demand)
+				least_pipeline_demand = pipeline_demand_heavy;
 
 		}
 	}
@@ -710,12 +696,8 @@ static int find_heaviest_topapp(u64 window_start)
 static inline void swap_pipeline_with_prime_locked(struct walt_task_struct *prime_wts,
 						   struct walt_task_struct *other_wts)
 {
-	u64 gold_demand_1 = 0, prime_demand_1 = 0, gold_demand_2 = 0, prime_demand_2 = 0;
-
 	if (prime_wts && other_wts) {
-		pipeline_demand(prime_wts, &gold_demand_1, &prime_demand_1);
-		pipeline_demand(other_wts, &gold_demand_2, &prime_demand_2);
-		if (prime_demand_1 < prime_demand_2) {
+		if (pipeline_demand(prime_wts) < pipeline_demand(other_wts)) {
 			int cpu;
 
 			cpu = other_wts->pipeline_cpu;
@@ -760,8 +742,7 @@ static inline void find_prime_and_max_tasks(struct walt_task_struct **wts_list,
 					    struct walt_task_struct **other_wts)
 {
 	int i;
-	int max_demand = 0;
-	u64 gold_demand = 0, prime_demand = 0;
+	int max_demand = 0, demand;
 
 	for (i = 0; i < MAX_NR_PIPELINE; i++) {
 		struct walt_task_struct *wts = wts_list[i];
@@ -776,9 +757,9 @@ static inline void find_prime_and_max_tasks(struct walt_task_struct **wts_list,
 			if (prime_wts)
 				*prime_wts = wts;
 		} else {
-			pipeline_demand(wts, &gold_demand, &prime_demand);
-			if (other_wts && prime_demand > max_demand) {
-				max_demand = prime_demand;
+			demand = pipeline_demand(wts);
+			if (other_wts && demand > max_demand) {
+				max_demand = demand;
 				*other_wts = wts;
 			}
 		}
@@ -811,7 +792,7 @@ static void rearrange_heavy_le2(u64 window_start, bool force)
 	struct walt_task_struct *other_wts = NULL;
 	bool prime_wts_fits_lower = true;
 	bool rearranged = false;
-	u64 primewts_prime_demand = 0, otherwts_prime_demand = 0, gold_demand = 0;
+	u32 primewts_demand, otherwts_demand;
 
 	if (!pipeline_in_progress())
 		return;
@@ -886,12 +867,12 @@ static void rearrange_heavy_le2(u64 window_start, bool force)
 	find_prime_and_max_tasks(heavy_wts, &prime_wts, &other_wts);
 
 	if (prime_wts) {
-		pipeline_demand(prime_wts, &gold_demand, &primewts_prime_demand);
+		primewts_demand = pipeline_demand(prime_wts);
 		prime_wts_fits_lower = task_fits_capacity(wts_to_ts(prime_wts),
 					cpumask_last(&cpu_array[0][pipeline_lower_cluster_id]));
 	}
 	if (other_wts)
-		pipeline_demand(other_wts, &gold_demand, &otherwts_prime_demand);
+		otherwts_demand = pipeline_demand(other_wts);
 
 	/*
 	 * default behavior if pipeline_swap_util_th == 0 is to swap gold and prime pipeline
@@ -902,8 +883,8 @@ static void rearrange_heavy_le2(u64 window_start, bool force)
 	 *		util for task on Gold > util of task on prime + pipeline_swap_util_th
 	 */
 	if (!pipeline_swap_util_th || (prime_wts_fits_lower &&
-					((primewts_prime_demand + pipeline_swap_util_th) <
-					 otherwts_prime_demand)))
+			((primewts_demand + pipeline_swap_util_th) <
+							 otherwts_demand)))
 		swap_pipeline_with_prime_locked(prime_wts, other_wts);
 }
 
@@ -941,8 +922,7 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 	u64 gold_energy, prime_energy;
 	u64 config1, config2;
 	u64 cur_cpu_util;
-	u64 t0_util, t1_util, t2_util;
-	u64 t0_gold, t1_gold, t2_gold, t0_prime, t1_prime, t2_prime;
+	u32 t0_util, t1_util, t2_util;
 	u64 non_pipeline_cluster_util[MAX_CLUSTERS];
 	u64 non_pipeline_cluster_max_util[MAX_CLUSTERS];
 	struct walt_sched_cluster *cluster;
@@ -1026,13 +1006,15 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 	prime_cpu = cpumask_first(&sched_cluster[pipeline_higher_cluster_id]->cpus);
 
 	/* Config #1 */
-	pipeline_demand(heavy_wts[0], &t0_gold, &t0_prime);
-	pipeline_demand(heavy_wts[1], &t1_gold, &t1_prime);
-	pipeline_demand(heavy_wts[2], &t2_gold, &t2_prime);
-
-	t0_util = t0_prime;
-	t1_util = t1_gold;
-	t2_util = t2_gold;
+	/* NOTE: pipeline demand only returns demand scaled to gold so t0/t1/t2 are all
+	 * gold demand.
+	 * This is intentional as next path will remove pipeline EAS thus we don't need
+	 * demand scaled to prime.
+	 * Till next patch EAS is broken.
+	 */
+	t0_util = pipeline_demand(heavy_wts[0]);
+	t1_util = pipeline_demand(heavy_wts[1]);
+	t2_util = pipeline_demand(heavy_wts[2]);
 
 	gold_energy = walt_cpu_energy(gold_cpu,
 				      max(max(t1_util, t2_util), non_pipeline_cluster_max_util[0]),
@@ -1055,15 +1037,6 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 	    cpumask_test_cpu(heavy_wts[2]->pipeline_cpu,
 			     &sched_cluster[pipeline_higher_cluster_id]->cpus))
 		t2_is_prime = true;
-
-
-	pipeline_demand(heavy_wts[0], &t0_gold, &t0_prime);
-	pipeline_demand(heavy_wts[1], &t1_gold, &t1_prime);
-	pipeline_demand(heavy_wts[2], &t2_gold, &t2_prime);
-
-	t0_util = t0_prime;
-	t1_util = t1_prime;
-	t2_util = t2_gold;
 
 	if (t0_is_prime && !t1_is_prime)
 		t0_util = mult_frac(t0_util, IPC_DEGRADATION_FACTOR, 100);
@@ -1228,7 +1201,7 @@ static void rearrange_pipeline_preferred_cpus(u64 window_start)
 	static int assign_cpu = -1;
 	static bool last_set_unisolation;
 	int i;
-	u64 gold_demand = 0, prime_demand = 0;
+	u32 demand;
 
 	if (sysctl_sched_heavy_nr || sysctl_sched_pipeline_util_thres)
 		return;
@@ -1279,9 +1252,9 @@ static void rearrange_pipeline_preferred_cpus(u64 window_start)
 				/* assumes just one prime */
 				prime_wts = wts;
 			} else {
-				pipeline_demand(wts, &gold_demand, &prime_demand);
-				if (prime_demand > max_demand) {
-					max_demand = prime_demand;
+				demand = pipeline_demand(wts);
+				if (demand > max_demand) {
+					max_demand = demand;
 					other_wts = wts;
 				}
 			}

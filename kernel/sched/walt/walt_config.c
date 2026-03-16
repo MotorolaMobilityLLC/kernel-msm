@@ -20,7 +20,8 @@ int soc_sched_lib_name_capacity;
 #define PIPELINE_BUSY_THRESH_16MS_WINDOW 15
 unsigned int soc_cluster_freq_table_size[MAX_CLUSTERS];
 unsigned int soc_cluster_freq_table[MAX_CLUSTERS][MAX_FREQ_TABLE_ENTRIES];
-unsigned int demand_scaling_factor;
+int pipeline_demand_scaling_factor[MAX_CLUSTERS];
+bool pipeline_demand_scaling;
 unsigned int min_demand_for_activity_cnt;
 u8 trailblazer_sync_cluster_a, trailblazer_sync_cluster_b;
 u8 trailblazer_spread_cluster_a, trailblazer_spread_cluster_b;
@@ -61,7 +62,6 @@ void walt_config(void)
 
 	/* pipeline defaults */
 	pipeline_sync_cpus = CPU_MASK_NONE;
-	demand_scaling_factor = 100;
 	min_demand_for_activity_cnt = 50;
 
 	for_each_possible_cpu(cpu) {
@@ -189,7 +189,14 @@ void walt_config(void)
 				1;
 		}
 		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
-		demand_scaling_factor = 70;
+		/*
+		 * Scaling factor for pipeline:
+		 *  L -> M/ML = +70%
+		 */
+		pipeline_demand_scaling_factor[0] = 0;
+		pipeline_demand_scaling_factor[1] = 0;
+		pipeline_demand_scaling_factor[2] = 70;
+		pipeline_demand_scaling = true;
 
 		/* sync MLP and M during trailblazer */
 		trailblazer_sync_cluster_a = 0;
@@ -260,8 +267,15 @@ void walt_config(void)
 				1;
 		}
 		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
-		if (strcmp(name, "ALOR_INTERPOSER") && strcmp(name, "ALOR"))
-			demand_scaling_factor = 70;
+		if (strcmp(name, "ALOR_INTERPOSER") && strcmp(name, "ALOR")) {
+			/*
+			 * Scaling factor for pipeline:
+			 * M  <-> L = 70%
+			 */
+			pipeline_demand_scaling_factor[0] = 0;
+			pipeline_demand_scaling_factor[1] = 70;
+			pipeline_demand_scaling = true;
+		}
 
 		/*
 		 * By default this SOC flag will be disabled. Enable this only
@@ -295,6 +309,7 @@ void walt_config(void)
 			cpumask_or(&pipeline_sync_cpus,
 				&pipeline_sync_cpus, &cpu_array[0][3]);
 		}
+
 
 	} else if (!strcmp(name, "TUNA") || !strcmp(name, "TUNA7") || !strcmp(name, "TUNAP")) {
 		soc_feat_set(SOC_ENABLE_SILVER_RT_SPREAD_BIT);
@@ -330,6 +345,7 @@ void walt_config(void)
 		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
 
 		sysctl_sched_suppress_region2 = 1;
+
 	} else if (!strcmp(name, "KERA")) {
 		soc_sched_lib_name_capacity = 3;
 		/*
@@ -400,6 +416,7 @@ void walt_config(void)
 		 * Do not put the whole cluster at Fmin during thermal halt condition.
 		 */
 		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
+
 	} else if (!strcmp(name, "X1E80100")) {
 		/*
 		 * By default this SOC flag will be disabled. Enable this only
