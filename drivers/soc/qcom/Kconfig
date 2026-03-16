@@ -45,6 +45,12 @@ config MOT_OIS_AFTER_SALES_SERVICE
 	help
 	  This is enabling OIS_AFTER_SALES_SERVICE.
 
+config MOT_DRV_STREAMOFF_CHECK
+	default n
+	bool "enable stream off process check"
+	help
+	  This is enabling stream off process check for eiger.
+
 config MOT_OIS_EARLY_UPGRADE_FW
 	default n
 	bool "enable OIS upgrade FW early"
