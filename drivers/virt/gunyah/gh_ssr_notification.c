@@ -253,7 +253,7 @@ static int gh_ssr_notification_probe(struct platform_device *pdev)
 	return 0;
 }
 
-void gh_ssr_notification_remove(struct platform_device *pdev)
+static void gh_ssr_notification_remove(struct platform_device *pdev)
 {
 	struct gh_ssr_notif_dev *ssr_dev;
 

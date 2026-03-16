@@ -450,7 +450,7 @@ struct votable *halt_votable[WALT_NR_CPUS];
  *               +------------------+
  *
  */
-void walt_init_halt_voter(void)
+static void walt_init_halt_voter(void)
 {
 	int i, cpu;
 

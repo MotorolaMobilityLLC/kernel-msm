@@ -422,6 +422,8 @@ struct gh_sgl_desc *gh_rm_mem_accept(gh_memparcel_handle_t handle, u8 mem_type,
 				     struct gh_sgl_desc *sgl_desc,
 				     struct gh_mem_attr_desc *mem_attr_desc,
 				     u16 map_vmid);
+int gh_rm_mem_append(gh_memparcel_handle_t handle, u8 flags,
+		    struct gh_sgl_entry *sgl_entries, u32 n_sgl_entries);
 int ghd_rm_mem_share(u8 mem_type, u8 flags, gh_label_t label,
 		    struct gh_acl_desc *acl_desc, struct gh_sgl_desc *sgl_desc,
 		    struct gh_mem_attr_desc *mem_attr_desc,
@@ -683,6 +685,12 @@ static inline struct gh_sgl_desc *gh_rm_mem_accept(gh_memparcel_handle_t handle,
 				     u16 map_vmid)
 {
 	return ERR_PTR(-EINVAL);
+}
+
+static inline int gh_rm_mem_append(gh_memparcel_handle_t handle, u8 flags,
+			    struct gh_sgl_entry *sgl_entries, u32 n_sgl_entries)
+{
+	return -EINVAL;
 }
 
 static inline int ghd_rm_mem_share(u8 mem_type, u8 flags, gh_label_t label,

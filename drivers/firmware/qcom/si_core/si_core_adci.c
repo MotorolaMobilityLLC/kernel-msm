@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/kthread.h>
 
 #include "si_core.h"
+#include "si_core_adci.h"
 
 static struct task_struct *adci_task;
 static struct si_object_invoke_ctx oic;

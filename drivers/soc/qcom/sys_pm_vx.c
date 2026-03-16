@@ -19,6 +19,7 @@
 #include <linux/uaccess.h>
 #include <linux/soc/qcom/qcom_aoss.h>
 #include <soc/qcom/qcom_stats.h>
+#include <soc/qcom/sys_pm_vx.h>
 
 #define MAX_QMP_MSG_SIZE	96
 #define MODE_AOSS		0xaa

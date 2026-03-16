@@ -1324,7 +1324,7 @@ static void __tmc_etr_qmi_disable_hw(struct tmc_drvdata *drvdata)
 	coresight_qmi_tmc_disable(drvdata->tmc_id);
 }
 
-void tmc_etr_qmi_disable_hw(struct tmc_drvdata *drvdata)
+static void tmc_etr_qmi_disable_hw(struct tmc_drvdata *drvdata)
 {
 	__tmc_etr_qmi_disable_hw(drvdata);
 	/* Reset the ETR buf used by hardware */

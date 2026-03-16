@@ -8,12 +8,4 @@
 
 #include "cqhci-crypto.h"
 
-#if IS_ENABLED(CONFIG_MMC_CRYPTO_QTI)
-int cqhci_qti_crypto_init(struct cqhci_host *cq_host);
-#else
-int cqhci_qti_crypto_init(struct cqhci_host *cq_host)
-{
-	return 0;
-}
-#endif /* CONFIG_MMC_CRYPTO_QTI) */
 #endif /* _UFSHCD_ICE_QTI_H */

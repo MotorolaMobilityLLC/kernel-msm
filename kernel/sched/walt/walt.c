@@ -847,7 +847,7 @@ unsigned long max_util_prime, max_nl_prime, max_pl_prime;
 unsigned long max_util_other, max_nl_other, max_pl_other;
 int mpct_other, mpct_prime;
 
-void prepare_sync(void)
+static void prepare_sync(void)
 {
 	int i;
 	unsigned int reason;

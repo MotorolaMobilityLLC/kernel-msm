@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2018, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 /*
@@ -631,7 +631,7 @@ static struct attribute_group smmu_pmu_cpumask_group = {
 
 /* Events */
 
-ssize_t smmu_pmu_event_show(struct device *dev,
+static ssize_t smmu_pmu_event_show(struct device *dev,
 			    struct device_attribute *attr, char *page)
 {
 	struct perf_pmu_events_attr *pmu_attr;

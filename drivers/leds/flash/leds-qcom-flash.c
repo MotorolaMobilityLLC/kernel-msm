@@ -13,6 +13,7 @@
 #include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/soc/qcom/battery_charger.h>
+#include <linux/soc/qcom/leds-qcom-flash.h>
 #include <media/v4l2-flash-led-class.h>
 
 /* registers definitions */

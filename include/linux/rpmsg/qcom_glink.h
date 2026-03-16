@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef _LINUX_RPMSG_QCOM_GLINK_H
@@ -50,7 +50,7 @@ static inline void qcom_glink_smem_unregister(struct qcom_glink_smem *glink) {}
 static inline void qcom_glink_early_ssr_notify(void *data) {}
 static inline void qcom_glink_smem_early_ssr_notify(void *data) {}
 
-int qcom_glink_smem_start(struct qcom_glink_smem *glink)
+static int qcom_glink_smem_start(struct qcom_glink_smem *glink)
 {
 	return -ENXIO;
 }

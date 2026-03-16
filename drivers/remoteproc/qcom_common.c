@@ -943,7 +943,7 @@ static void rproc_recovery_notifier(void *data, struct rproc *rproc)
 }
 #endif
 
-int qcom_common_init(void)
+static int qcom_common_init(void)
 {
 	int ret = 0;
 
@@ -997,7 +997,7 @@ remove_kobject:
 }
 module_init(qcom_common_init);
 
-void qcom_common_exit(void)
+static void qcom_common_exit(void)
 {
 	sysfs_remove_file(sysfs_kobject, &both_coredumps_attr.attr);
 	sysfs_remove_file(sysfs_kobject, &shutdown_requested_attr.attr);

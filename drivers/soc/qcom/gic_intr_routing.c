@@ -355,7 +355,7 @@ static bool gic_need_class_update(u32 bitpos, bool is_class0, bool is_class1)
 	return true;
 }
 
-void gic_do_class_update_virtual(
+static void gic_do_class_update_virtual(
 		void __iomem *base, u32 hwirq,
 		bool is_class0, bool is_class1)
 {
@@ -370,7 +370,7 @@ void gic_do_class_update_virtual(
 	writel_relaxed(val, reg);
 }
 
-void gic_do_class_update_physical(
+static void gic_do_class_update_physical(
 		void __iomem *base, u32 hwirq,
 		bool is_class0, bool is_class1)
 {
@@ -393,7 +393,7 @@ void gic_do_class_update_physical(
 	pr_debug("Set class of hwirq: %u class: %#x\n", hwirq, val);
 }
 
-void gic_do_class_update(
+static void gic_do_class_update(
 	void __iomem *base, u32 hwirq, bool is_class0,
 	bool is_class1)
 {
@@ -758,7 +758,7 @@ static int gic_affinity_cpu_offline(unsigned int cpu)
 	return 0;
 }
 
-void gic_irq_handler_entry_notifer(void *ignore, int irq,
+static void gic_irq_handler_entry_notifer(void *ignore, int irq,
 					struct irqaction *action)
 {
 	struct irq_chip *gic_chip = NULL;

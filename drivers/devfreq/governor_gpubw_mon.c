@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2014-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/devfreq.h>
@@ -325,13 +325,13 @@ static struct devfreq_governor devfreq_gpubw = {
 	.flags = DEVFREQ_GOV_FLAG_IMMUTABLE,
 };
 
-int devfreq_gpubw_init(void)
+static int devfreq_gpubw_init(void)
 {
 	return devfreq_add_governor(&devfreq_gpubw);
 }
 subsys_initcall(devfreq_gpubw_init);
 
-void devfreq_gpubw_exit(void)
+static void devfreq_gpubw_exit(void)
 {
 	int ret;
 

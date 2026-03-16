@@ -37,4 +37,6 @@
 #define PCIE_PHY_QSERDES_RX0_IA_ERROR_COUNTER_LOW	0x5C4
 #define PCIE_PHY_QSERDES_RX0_IA_ERROR_COUNTER_HIGH	0x5C8
 
+int phy_pcie_eom_sequence(struct eom_lane *lane);
+
 #endif
