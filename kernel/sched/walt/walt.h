@@ -159,6 +159,8 @@ struct load_subtractions {
 	u64			window_start;
 	u64			subs;
 	u64			new_subs;
+	u64			grp_subs;
+	u64			grp_new_subs;
 };
 
 /* ========================= SMART FREQ config =====================*/

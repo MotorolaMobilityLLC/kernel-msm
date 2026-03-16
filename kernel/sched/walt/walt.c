@@ -975,6 +975,18 @@ static inline void account_load_subtractions(struct rq *rq)
 					"for ws=%llu i=%d wrq->nt_curr_runnable_sum=%llu is lesser than ls[i].new_subs=%llu",
 					ws, i, wrq->nt_curr_runnable_sum, ls[i].new_subs);
 			}
+			if (wrq->grp_time.curr_runnable_sum < ls[i].grp_subs) {
+				WALT_BUG(WALT_BUG_WALT, NULL,
+					"for ws=%llu i=%d wrq->grp_time.curr_runnable_sum=%llu is lesser than ls[i].grp_subs=%llu",
+					ws, i, wrq->grp_time.curr_runnable_sum,
+					ls[i].grp_subs);
+			}
+			if (wrq->grp_time.nt_curr_runnable_sum < ls[i].grp_new_subs) {
+				WALT_BUG(WALT_BUG_WALT, NULL,
+					"for ws=%llu i=%d wrq->grp_time.nt_curr_runnable_sum=%llu is lesser than ls[i].grp_new_subs=%llu",
+					ws, i, wrq->grp_time.nt_curr_runnable_sum,
+					ls[i].grp_new_subs);
+			}
 		} else if (ls[i].window_start == prev_ws) {
 			if (wrq->prev_runnable_sum < ls[i].subs) {
 				WALT_BUG(WALT_BUG_WALT, NULL,
@@ -986,6 +998,18 @@ static inline void account_load_subtractions(struct rq *rq)
 					"for prev_ws=%llu i=%d wrq->nt_prev_runnable_sum=%llu is lesser than ls[i].new_subs=%llu",
 					prev_ws, i, wrq->nt_prev_runnable_sum, ls[i].new_subs);
 			}
+			if (wrq->grp_time.prev_runnable_sum < ls[i].grp_subs) {
+				WALT_BUG(WALT_BUG_WALT, NULL,
+					"for prev_ws=%llu i=%d wrq->grp_time.prev_runnable_sum=%llu is lesser than ls[i].grp_subs=%llu",
+					prev_ws, i, wrq->grp_time.prev_runnable_sum,
+					ls[i].grp_subs);
+			}
+			if (wrq->grp_time.nt_prev_runnable_sum < ls[i].grp_new_subs) {
+				WALT_BUG(WALT_BUG_WALT, NULL,
+					"for prev_ws=%llu i=%d wrq->grp_time.nt_prev_runnable_sum=%llu is lesser than ls[i].grp_new_subs=%llu",
+					prev_ws, i, wrq->grp_time.nt_prev_runnable_sum,
+					ls[i].grp_new_subs);
+			}
 		}
 	}
 	/* busy time checks ends */
@@ -995,14 +1019,24 @@ static inline void account_load_subtractions(struct rq *rq)
 			wrq->curr_runnable_sum = sub_clamp(wrq->curr_runnable_sum, ls[i].subs);
 			wrq->nt_curr_runnable_sum =
 				sub_clamp(wrq->nt_curr_runnable_sum, ls[i].new_subs);
+			wrq->grp_time.curr_runnable_sum =
+				sub_clamp(wrq->grp_time.curr_runnable_sum, ls[i].grp_subs);
+			wrq->grp_time.nt_curr_runnable_sum =
+				sub_clamp(wrq->grp_time.nt_curr_runnable_sum, ls[i].grp_new_subs);
 		} else if (ls[i].window_start == prev_ws) {
 			wrq->prev_runnable_sum = sub_clamp(wrq->prev_runnable_sum, ls[i].subs);
 			wrq->nt_prev_runnable_sum =
 				sub_clamp(wrq->nt_prev_runnable_sum, ls[i].new_subs);
+			wrq->grp_time.prev_runnable_sum =
+				sub_clamp(wrq->grp_time.prev_runnable_sum, ls[i].grp_subs);
+			wrq->grp_time.nt_prev_runnable_sum =
+				sub_clamp(wrq->grp_time.nt_prev_runnable_sum, ls[i].grp_new_subs);
 		}
 
 		ls[i].subs = 0;
 		ls[i].new_subs = 0;
+		ls[i].grp_subs = 0;
+		ls[i].grp_new_subs = 0;
 	}
 }
 
@@ -1013,6 +1047,8 @@ static inline void create_subtraction_entry(struct rq *rq, u64 ws, int index)
 	wrq->load_subs[index].window_start = ws;
 	wrq->load_subs[index].subs = 0;
 	wrq->load_subs[index].new_subs = 0;
+	wrq->load_subs[index].grp_subs = 0;
+	wrq->load_subs[index].grp_new_subs = 0;
 }
 
 static int get_top_index(unsigned long *bitmap, unsigned long old_top)
@@ -1058,6 +1094,16 @@ static void update_rq_load_subtractions(int index, struct rq *rq,
 		wrq->load_subs[index].new_subs += sub_load;
 }
 
+static void update_rq_grp_load_subtractions(int index, struct rq *rq,
+					u32 sub_load, bool new_task)
+{
+	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
+
+	wrq->load_subs[index].grp_subs += sub_load;
+	if (new_task)
+		wrq->load_subs[index].grp_new_subs += sub_load;
+}
+
 static void update_cluster_load_subtractions(struct task_struct *p,
 					int cpu, u64 ws, bool new_task)
 {
@@ -1085,6 +1131,41 @@ static void update_cluster_load_subtractions(struct task_struct *p,
 		if (wts->prev_window_cpu[i]) {
 			index = get_subtraction_index(rq, prev_ws);
 			update_rq_load_subtractions(index, rq,
+				wts->prev_window_cpu[i], new_task);
+			wts->prev_window_cpu[i] = 0;
+		}
+	}
+
+	raw_spin_unlock(&cluster->load_lock);
+}
+
+static __attribute__((unused)) void update_cluster_grp_load_subtractions(struct task_struct *p,
+					int cpu, u64 ws, bool new_task)
+{
+	struct walt_sched_cluster *cluster = cpu_cluster(cpu);
+	struct cpumask cluster_cpus = cluster->cpus;
+	struct walt_rq *wrq = &per_cpu(walt_rq, cpu);
+	u64 prev_ws = ws - wrq->prev_window_size;
+	int i;
+	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
+
+	cpumask_clear_cpu(cpu, &cluster_cpus);
+	raw_spin_lock(&cluster->load_lock);
+
+	for_each_cpu(i, &cluster_cpus) {
+		struct rq *rq = cpu_rq(i);
+		int index;
+
+		if (wts->curr_window_cpu[i]) {
+			index = get_subtraction_index(rq, ws);
+			update_rq_grp_load_subtractions(index, rq,
+				wts->curr_window_cpu[i], new_task);
+			wts->curr_window_cpu[i] = 0;
+		}
+
+		if (wts->prev_window_cpu[i]) {
+			index = get_subtraction_index(rq, prev_ws);
+			update_rq_grp_load_subtractions(index, rq,
 				wts->prev_window_cpu[i], new_task);
 			wts->prev_window_cpu[i] = 0;
 		}
