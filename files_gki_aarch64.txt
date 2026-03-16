@@ -1825,9 +1825,9 @@ drivers/spi/spi.c
 drivers/spmi/spmi-devres.c
 drivers/spmi/spmi.c
 drivers/staging/android/ashmem.h
+drivers/staging/android/ashmem.rs
+drivers/staging/android/ashmem_exports.c
 drivers/staging/android/ashmem_range.rs
-drivers/staging/android/ashmem_rust.rs
-drivers/staging/android/ashmem_rust_exports.c
 drivers/staging/android/ashmem_shrinker.rs
 drivers/staging/android/ashmem_toggle.rs
 drivers/staging/android/shmem.rs
@@ -3779,6 +3779,8 @@ include/linux/personality.h
 include/linux/pfn.h
 include/linux/pgalloc.h
 include/linux/pgalloc_tag.h
+include/linux/pgsize_migration.h
+include/linux/pgsize_migration_inline.h
 include/linux/pgtable.h
 include/linux/pgtable_api.h
 include/linux/phonet.h
@@ -6291,6 +6293,7 @@ mm/percpu-internal.h
 mm/percpu-vm.c
 mm/percpu.c
 mm/pgalloc-track.h
+mm/pgsize_migration.c
 mm/pgtable-generic.c
 mm/process_vm_access.c
 mm/ptdump.c
