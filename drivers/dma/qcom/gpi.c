@@ -1405,16 +1405,26 @@ static void gpi_process_xfer_compl_event(struct gchan *gchan,
 	chid = compl_event->chid;
 
 	/*
-	 * If unlock tre is present, don't send transfer callback on IEOT,
-	 * wait for unlock IEOB and free the respective channel descriptors.
+	 * If unlock tre is present (TX_Channel only), don't send transfer callback
+	 * on IEOT, wait for unlock IEOB and free the respective channel descriptors.
+	 * On IEOT, update DMA transfer completion Residue and return.
 	 *
 	 * If unlock is not present, IEOB indicates freeing the descriptor
 	 * and IEOT indicates channel transfer completion.
 	 */
-	if (gpii->unlock_tre_set) {
+	if (gpii->unlock_tre_set && chid == GPI_TX_CHAN) {
 		if (compl_event->code == MSM_GPI_TCE_EOT) {
+			result.residue = gpi_desc->len - compl_event->length;
+			GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+				    "Residue %d\n", result.residue);
 			gpii->unlock_tre_set = false;
 			return;
+		}
+	} else {
+		if (compl_event->code != MSM_GPI_TCE_EOB) {
+			result.residue = gpi_desc->len - compl_event->length;
+			GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+				    "Residue %d\n", result.residue);
 		}
 	}
 
@@ -1432,8 +1442,6 @@ static void gpi_process_xfer_compl_event(struct gchan *gchan,
 		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Transaction Success\n");
 		result.result = DMA_TRANS_NOERROR;
 	}
-	result.residue = gpi_desc->len - compl_event->length;
-	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Residue %d\n", result.residue);
 
 	dma_cookie_complete(&vd->tx);
 	dmaengine_desc_get_callback_invoke(&vd->tx, &result);
@@ -2173,6 +2181,7 @@ static int gpi_create_i3c_tre(struct gchan *chan, struct gpi_desc *desc,
 		tre->dword[2] = 0x00000000;
 		tre->dword[3] = u32_encode_bits(0x31, TRE_FLAGS_TYPE);
 		tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_IEOB);
+		chan->gpii->unlock_tre_set = true;
 	}
 
 	for (i = 0; i < tre_idx; i++)
