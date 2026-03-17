@@ -918,17 +918,8 @@ static void assign_single_cluster_pipeline_cpus(void)
 
 void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 {
-	int i, gold_cpu, prime_cpu, cpu;
-	u64 gold_energy, prime_energy;
-	u64 config1, config2;
-	u64 cur_cpu_util;
-	u32 t0_util, t1_util, t2_util;
-	u64 non_pipeline_cluster_util[MAX_CLUSTERS];
-	u64 non_pipeline_cluster_max_util[MAX_CLUSTERS];
-	struct walt_sched_cluster *cluster;
-	bool t0_is_prime = false, t1_is_prime = false, t2_is_prime = false;
-	static int prev_config;
-	u64 prev_energy = 0;
+	int i;
+	static int prev_config = CONFIG1;
 
 	if (found_topapp == FIND_HEAVY_FAIL)
 		return;
@@ -981,117 +972,29 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 	if (found_topapp == FIND_HEAVY_WAIT)
 		goto unlock;
 
-	for_each_sched_cluster(cluster) {
-		if (cluster->id != pipeline_lower_cluster_id &&
-						cluster->id != pipeline_higher_cluster_id)
-			continue;
-
-		non_pipeline_cluster_util[cluster->id] = 0;
-		non_pipeline_cluster_max_util[cluster->id] = 0;
-
-		for_each_cpu(cpu, &cluster->cpus) {
-			if (cpumask_test_cpu(cpu, &cpus_for_pipeline))
-				continue;
-			wrq = &per_cpu(walt_rq, cpu);
-			cur_cpu_util =  wrq->prev_runnable_sum +
-				wrq->grp_time.prev_runnable_sum;
-			cur_cpu_util = scale_time_to_util(cur_cpu_util);
-			non_pipeline_cluster_util[cluster->id] += cur_cpu_util;
-			non_pipeline_cluster_max_util[cluster->id] =
-				max(non_pipeline_cluster_max_util[cluster->id], cur_cpu_util);
-		}
-	}
-
-	gold_cpu = cpumask_first(&sched_cluster[pipeline_lower_cluster_id]->cpus);
-	prime_cpu = cpumask_first(&sched_cluster[pipeline_higher_cluster_id]->cpus);
-
-	/* Config #1 */
-	/* NOTE: pipeline demand only returns demand scaled to gold so t0/t1/t2 are all
-	 * gold demand.
-	 * This is intentional as next path will remove pipeline EAS thus we don't need
-	 * demand scaled to prime.
-	 * Till next patch EAS is broken.
-	 */
-	t0_util = pipeline_demand(heavy_wts[0]);
-	t1_util = pipeline_demand(heavy_wts[1]);
-	t2_util = pipeline_demand(heavy_wts[2]);
-
-	gold_energy = walt_cpu_energy(gold_cpu,
-				      max(max(t1_util, t2_util), non_pipeline_cluster_max_util[0]),
-				      non_pipeline_cluster_util[0] + t1_util + t2_util);
-	prime_energy = walt_cpu_energy(prime_cpu,
-				       max(t0_util, non_pipeline_cluster_max_util[1]),
-				       non_pipeline_cluster_util[1] + t0_util);
-	config1 = gold_energy + prime_energy;
-
-	/* Config #2 */
-	if (heavy_wts[0]->pipeline_cpu >= 0 &&
-	    cpumask_test_cpu(heavy_wts[0]->pipeline_cpu,
-			     &sched_cluster[pipeline_higher_cluster_id]->cpus))
-		t0_is_prime = true;
-	if (heavy_wts[1]->pipeline_cpu >= 0 &&
-	    cpumask_test_cpu(heavy_wts[1]->pipeline_cpu,
-			     &sched_cluster[pipeline_higher_cluster_id]->cpus))
-		t1_is_prime = true;
-	if (heavy_wts[2]->pipeline_cpu >= 0 &&
-	    cpumask_test_cpu(heavy_wts[2]->pipeline_cpu,
-			     &sched_cluster[pipeline_higher_cluster_id]->cpus))
-		t2_is_prime = true;
-
-	if (t0_is_prime && !t1_is_prime)
-		t0_util = mult_frac(t0_util, IPC_DEGRADATION_FACTOR, 100);
-	if (!t0_is_prime && t1_is_prime)
-		t1_util = mult_frac(t1_util, IPC_DEGRADATION_FACTOR, 100);
-	if (!t0_is_prime && !t1_is_prime)
-		t0_util = mult_frac(t0_util, IPC_DEGRADATION_FACTOR, 100);
-
-
-	gold_energy = walt_cpu_energy(gold_cpu,
-				      max(t2_util, non_pipeline_cluster_max_util[0]),
-				      non_pipeline_cluster_util[0] + t2_util);
-	prime_energy = walt_cpu_energy(prime_cpu,
-				       max(max(t0_util, t1_util), non_pipeline_cluster_max_util[1]),
-				       non_pipeline_cluster_util[1] + t0_util + t1_util);
-
-	prime_energy = mult_frac(prime_energy, PIPELINE_2L_FACTOR, 100);
-
-	config2 = gold_energy + prime_energy;
-
-	if (prev_config == CONFIG1)
-		prev_energy = config1;
-	else
-		prev_energy = config2;
-	prev_energy = mult_frac(prev_energy, 100 - PIPELINE_ENERGY_BAND, 100);
-	if (!prev_energy)
-		prev_energy = ULONG_MAX;
-
-	if ((((prev_config == CONFIG1 && prev_energy < config2) ||
-	      (prev_config == CONFIG2 && config1 < prev_energy) ||
-	      (!prev_config && config1 < config2) ||
-	      should_pipeline_pin_special()) && !sysctl_pipeline_force_config) ||
-	     (sysctl_pipeline_force_config == CONFIG1)) {
-		if (heavy_wts[2]->pipeline_cpu != -1 &&
+	if (sysctl_pipeline_force_config == CONFIG1) {
+		if (heavy_wts[2] && heavy_wts[2]->pipeline_cpu != -1 &&
 		    cpumask_test_cpu(heavy_wts[2]->pipeline_cpu,
 				     &sched_cluster[pipeline_higher_cluster_id]->cpus)) {
 			cpumask_set_cpu(heavy_wts[2]->pipeline_cpu, &available_prime_cpus);
 			heavy_wts[2]->pipeline_cpu = -1;
 		}
 
-		if (heavy_wts[1]->pipeline_cpu != -1 &&
+		if (heavy_wts[1] && heavy_wts[1]->pipeline_cpu != -1 &&
 		    cpumask_test_cpu(heavy_wts[1]->pipeline_cpu,
 				     &sched_cluster[pipeline_higher_cluster_id]->cpus)) {
 			cpumask_set_cpu(heavy_wts[1]->pipeline_cpu, &available_prime_cpus);
 			heavy_wts[1]->pipeline_cpu = -1;
 		}
 
-		if (heavy_wts[0]->pipeline_cpu != -1 &&
+		if (heavy_wts[0] && heavy_wts[0]->pipeline_cpu != -1 &&
 		    cpumask_test_cpu(heavy_wts[0]->pipeline_cpu,
 				     &sched_cluster[pipeline_lower_cluster_id]->cpus)) {
 			cpumask_set_cpu(heavy_wts[0]->pipeline_cpu, &available_gold_cpus);
 			heavy_wts[0]->pipeline_cpu = -1;
 		}
 
-		if (heavy_wts[2]->pipeline_cpu == -1) {
+		if (heavy_wts[2] && heavy_wts[2]->pipeline_cpu == -1) {
 			int cpu = cpumask_first(&available_gold_cpus);
 
 			if (cpu < nr_cpu_ids) {
@@ -1100,7 +1003,7 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 			}
 		}
 
-		if (heavy_wts[1]->pipeline_cpu == -1) {
+		if (heavy_wts[1] && heavy_wts[1]->pipeline_cpu == -1) {
 			int cpu = cpumask_first(&available_gold_cpus);
 
 			if (cpu < nr_cpu_ids) {
@@ -1109,7 +1012,7 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 			}
 		}
 
-		if (heavy_wts[0]->pipeline_cpu == -1) {
+		if (heavy_wts[0] && heavy_wts[0]->pipeline_cpu == -1) {
 			int cpu = cpumask_first(&available_prime_cpus);
 
 			if (cpu < nr_cpu_ids) {
@@ -1119,29 +1022,29 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 		}
 
 		prev_config = CONFIG1;
-	} else {
-		if (heavy_wts[2]->pipeline_cpu != -1 &&
+	} else if (sysctl_pipeline_force_config == CONFIG2) {
+		if (heavy_wts[2] && heavy_wts[2]->pipeline_cpu != -1 &&
 		    cpumask_test_cpu(heavy_wts[2]->pipeline_cpu,
 				     &sched_cluster[pipeline_higher_cluster_id]->cpus)) {
 			cpumask_set_cpu(heavy_wts[2]->pipeline_cpu, &available_prime_cpus);
 			heavy_wts[2]->pipeline_cpu = -1;
 		}
 
-		if (heavy_wts[0]->pipeline_cpu != -1 &&
+		if (heavy_wts[0] && heavy_wts[0]->pipeline_cpu != -1 &&
 		    cpumask_test_cpu(heavy_wts[0]->pipeline_cpu,
 				     &sched_cluster[pipeline_lower_cluster_id]->cpus)) {
 			cpumask_set_cpu(heavy_wts[0]->pipeline_cpu, &available_gold_cpus);
 			heavy_wts[0]->pipeline_cpu = -1;
 		}
 
-		if (heavy_wts[1]->pipeline_cpu != -1 &&
+		if (heavy_wts[1] && heavy_wts[1]->pipeline_cpu != -1 &&
 		    cpumask_test_cpu(heavy_wts[1]->pipeline_cpu,
 				     &sched_cluster[pipeline_lower_cluster_id]->cpus)) {
 			cpumask_set_cpu(heavy_wts[1]->pipeline_cpu, &available_gold_cpus);
 			heavy_wts[1]->pipeline_cpu = -1;
 		}
 
-		if (heavy_wts[2]->pipeline_cpu == -1) {
+		if (heavy_wts[2] && heavy_wts[2]->pipeline_cpu == -1) {
 			int cpu = cpumask_first(&available_gold_cpus);
 
 			if (cpu < nr_cpu_ids) {
@@ -1150,7 +1053,7 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 			}
 		}
 
-		if (heavy_wts[0]->pipeline_cpu == -1) {
+		if (heavy_wts[0] && heavy_wts[0]->pipeline_cpu == -1) {
 			int cpu = cpumask_first(&available_prime_cpus);
 
 			if (cpu < nr_cpu_ids) {
@@ -1159,7 +1062,7 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 			}
 		}
 
-		if (heavy_wts[1]->pipeline_cpu == -1) {
+		if (heavy_wts[1] && heavy_wts[1]->pipeline_cpu == -1) {
 			int cpu = cpumask_first(&available_prime_cpus);
 
 			if (cpu < nr_cpu_ids) {
