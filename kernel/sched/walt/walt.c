@@ -22,6 +22,7 @@
 #include <trace/hooks/cpufreq.h>
 #include <trace/hooks/power.h>
 #include <trace/events/power.h>
+#include "voter.h"
 #include "walt.h"
 #include "trace.h"
 #include "sysctl_walt_stats.h"
@@ -4749,11 +4750,15 @@ static void check_obet_set_boost(void)
 {
 	static bool prev_is_obet;
 	bool now_is_obet;
+	int cpu;
 
 	//Determine if core_ctl boost is needed
 	now_is_obet = is_obet;
-	if (prev_is_obet != now_is_obet)
-		core_ctl_set_cluster_boost(num_sched_clusters - 1, is_obet);
+	if (prev_is_obet != now_is_obet) {
+		for_each_cpu(cpu, &sched_cluster[num_sched_clusters - 1]->cpus)
+			vote(unhalt_votable[cpu], UNHALT_OBET, 1, is_obet ? UNHALT : HALT);
+	}
+
 	prev_is_obet = now_is_obet;
 }
 

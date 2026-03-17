@@ -13,7 +13,7 @@
 #include <linux/sched/task.h>
 
 enum pause_client {
-	PAUSE_CORE_CTL,
+	PAUSE_INDIRECT,
 	PAUSE_THERMAL,
 	PAUSE_HYP,
 	PAUSE_SBT,
@@ -211,7 +211,6 @@ extern int set_task_boost(int boost, u64 period);
 struct notifier_block;
 extern void core_ctl_notifier_register(struct notifier_block *n);
 extern void core_ctl_notifier_unregister(struct notifier_block *n);
-extern int core_ctl_set_boost(bool boost);
 extern int walt_set_cpus_taken(struct cpumask *set);
 extern int walt_unset_cpus_taken(struct cpumask *unset);
 extern cpumask_t walt_get_cpus_taken(void);
@@ -251,11 +250,6 @@ static inline int sched_set_wake_up_idle(struct task_struct *p, bool wake_up_idl
 
 static inline void set_wake_up_idle(bool wake_up_idle)
 {
-}
-
-static inline int core_ctl_set_boost(bool boost)
-{
-	return 0;
 }
 
 static inline void core_ctl_notifier_register(struct notifier_block *n)

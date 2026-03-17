@@ -379,8 +379,6 @@ extern struct completion walt_get_cycle_counts_cb_completion;
 extern bool use_cycle_counter;
 extern struct walt_sched_cluster *sched_cluster[WALT_NR_CPUS];
 extern cpumask_t part_haltable_cpus;
-extern cpumask_t cpus_paused_by_us;
-extern cpumask_t cpus_part_paused_by_us;
 /*END SCHED.H PORT*/
 
 extern u64 (*walt_get_cycle_counts_cb)(int cpu, u64 wc);
@@ -1960,5 +1958,18 @@ enum halt_type {
 	MAX_HALT_TYPE
 };
 
+enum corectl_client {
+	UNHALT_CORECTL,
+	UNHALT_BOOST_FT,
+	UNHALT_BOOST_STORAGE,
+	UNHALT_BOOST_BALANCE,
+	UNHALT_PIPELINE,
+	UNHALT_OBET,
+
+	MAX_CORECTL_CLIENT,
+};
+
+extern int walt_init_unhalt_voter(void);
 extern struct votable *halt_votable[WALT_NR_CPUS];
+extern struct votable *unhalt_votable[WALT_NR_CPUS];
 #endif /* _WALT_H */
