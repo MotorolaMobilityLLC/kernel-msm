@@ -77,6 +77,7 @@ struct qcom_cpucp_fast {
 };
 
 #define FAST_VERSION_MIN 0x10000
+#define FAST_VERSION_V2 0x20000
 #define FAST_MAX_POLICIES 3
 #define FAST_MBOX_CPUMASK 0xFF
 
@@ -92,19 +93,37 @@ static void qcom_cpucp_fast_rx(struct mbox_client *cl, void *msg)
 {
 	struct qcom_cpucp_fast *data = &fast_data;
 	uint64_t mbox_rx_data = *((uint64_t *)msg);
-	int logical_cpu, cpu = mbox_rx_data & FAST_MBOX_CPUMASK;
+	int logical_cpu = -1;
 
 	if (!cpumask_weight(&data->fast_cpus)) {
 		dev_dbg(cl->dev, "No CPUS are enabled for FAST\n");
 		return;
 	}
 
-	logical_cpu = cpu;
-	if (cpu != FAST_MBOX_CPUMASK)
-		logical_cpu = cpu_phys_to_logical(cpu);
+	if (data->version == FAST_VERSION_V2) {
+		u64 mpidr = mbox_rx_data & MPIDR_HWID_BITMASK; /* mpidr masked with MPIDR.Aff* */
+		u8 cpu_id = mpidr & FAST_MBOX_CPUMASK;
+
+		if (cpu_id == FAST_MBOX_CPUMASK) {
+			logical_cpu = FAST_MBOX_CPUMASK;
+		} else {
+			int phys_cpu = get_cpu_logical_index(mpidr);
+
+			if (phys_cpu < 0) {
+				dev_err(cl->dev, "Invalid MPIDR=0x%llx\n", mpidr);
+				return;
+			}
+			logical_cpu = cpu_phys_to_logical(phys_cpu);
+		}
+
+	} else if (data->version == FAST_VERSION_MIN) {
+		int cpu = mbox_rx_data & FAST_MBOX_CPUMASK;
+
+		logical_cpu = (cpu != FAST_MBOX_CPUMASK) ? cpu_phys_to_logical(cpu) : cpu;
+	}
 
 	if (logical_cpu < 0) {
-		dev_err(cl->dev, "Invalid cpu=%d logical=%d\n", cpu, logical_cpu);
+		dev_err(cl->dev, "Invalid cpu=%d rx_data=0x%llx\n", logical_cpu, mbox_rx_data);
 		return;
 	}
 
