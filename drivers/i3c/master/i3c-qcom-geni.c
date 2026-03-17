@@ -359,6 +359,7 @@ struct geni_i3c_dev {
 	bool cur_is_write;
 	u32 cur_len;
 	u32 cur_idx;
+	u32 read_len;
 	DECLARE_BITMAP(newaddrslots, (I3C_ADDR_MASK + 1));
 	const struct geni_i3c_clk_settings *clk_cfg;
 	const struct geni_i3c_clk_settings *clk_od_cfg;
@@ -433,6 +434,7 @@ static void i3c_log_fn(struct device *dev, const char *fmt, ...)
 #define SE_DMA_RX_IRQ_EN		(0xD48)
 
 static void qcom_geni_i3c_ibi_conf(struct geni_i3c_dev *gi3c);
+static void geni_i3c_handle_err(struct geni_i3c_dev *gi3c, u32 status);
 
 static void geni_i3c_dump_dbg_regs(struct geni_i3c_dev *gi3c, void __iomem *base)
 {
@@ -454,8 +456,15 @@ static void i3c_gpi_cb_result(void *cb, const struct dmaengine_result *result)
 		      result->result, result->residue);
 
 	if (result->result != DMA_TRANS_NOERROR) {
-		i3c_trace_log(gi3c->se.dev, "DMA txn failed:0x%x\n", result->result);
-		gi3c->err = -EIO;
+		struct dmaengine_result local_result = *result;
+		u16 status;
+
+		status = FIELD_GET(GPI_RESULT_STATUS, local_result.residue) << GPI_GP_IRQ_BIT;
+		local_result.residue = FIELD_GET(GPI_RESULT_RESIDUE, local_result.residue);
+		gi3c->read_len = gi3c->cur_len - local_result.residue;
+		geni_i3c_handle_err(gi3c, status);
+		i3c_trace_log(gi3c->se.dev, "DMA txn failed:0x%x gi3c->err:%d read_len:%d\n",
+			      result->result, gi3c->err, gi3c->read_len);
 	} else if (result->residue) {
 		i3c_trace_log(gi3c->se.dev, "DMA xfer has pending: 0x%x\n", result->residue);
 	}

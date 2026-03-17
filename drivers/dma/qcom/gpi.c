@@ -1460,11 +1460,16 @@ static void gpi_process_xfer_compl_event(struct gchan *gchan,
 
 	if (compl_event->code == MSM_GPI_TCE_UNEXP_ERR) {
 		GPI_DBG_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev, "Error in Transaction\n");
+		result.residue = FIELD_PREP(GPI_RESULT_RESIDUE,
+					    gpi_desc->len - compl_event->length) |
+				 FIELD_PREP(GPI_RESULT_STATUS,
+					    FIELD_GET(GPI_COMPL_STATUS_BITS, compl_event->status));
 		result.result = DMA_TRANS_ABORTED;
 	} else {
 		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Transaction Success\n");
 		result.result = DMA_TRANS_NOERROR;
 	}
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Residue %d\n", result.residue);
 
 	dma_cookie_complete(&vd->tx);
 	dmaengine_desc_get_callback_invoke(&vd->tx, &result);

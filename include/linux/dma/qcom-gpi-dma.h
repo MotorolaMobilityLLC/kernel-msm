@@ -7,6 +7,11 @@
 #ifndef QCOM_GPI_DMA_H
 #define QCOM_GPI_DMA_H
 
+#define GPI_RESULT_RESIDUE	GENMASK(23, 0)
+#define GPI_RESULT_STATUS	GENMASK(31, 24)
+#define GPI_COMPL_STATUS_BITS	GENMASK(12, 5)
+#define GPI_GP_IRQ_BIT		9
+
 /**
  * struct gpi_i2c_config1 - I2C High-Speed mode timing configuration
  * @tcycle_cnt: I2C HS mode TCYCLE counter value
