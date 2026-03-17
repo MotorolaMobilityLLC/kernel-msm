@@ -11,6 +11,7 @@
 #include <linux/mutex.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
+#include <linux/pm_runtime.h>
 #include <linux/property.h>
 #include <linux/rpmsg.h>
 #include <linux/slab.h>
@@ -432,6 +433,17 @@ static int pmic_glink_debug_add_i2c_bus(struct pmic_glink_debug_dev *gd,
 		dev_err(gd->dev, "Add i2c adapter failed, ret=%d\n", ret);
 		return ret;
 	}
+
+	/*
+	 * This is a virtual I2C adapter without real hardware, relying on
+	 * pmic-glink for communication. Since there's no hardware power
+	 * management:
+	 * 1. Disable async_suspend to avoid suspend state inconsistency
+	 *    (device has no PM noirq callbacks)
+	 * 2. Disable runtime PM as there's no hardware to power manage
+	 */
+	device_disable_async_suspend(&adap->dev);
+	pm_runtime_disable(&adap->dev);
 
 	gd->i2c_gctrl[gd->i2c_bus_count++] = i2c_gctrl;
 	return devm_of_platform_populate(gd->dev);
