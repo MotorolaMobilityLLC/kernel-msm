@@ -4,6 +4,8 @@ load(":configs/art_consolidate.bzl", "art_consolidate_config")
 load(":configs/art_perf.bzl", "art_perf_config")
 load(":configs/art_tuivm.bzl", "art_tuivm_config")
 load(":configs/art_tuivm_debug.bzl", "art_tuivm_debug_config")
+load(":configs/ext_config/moto_perf_config.bzl", "moto_perf_config")
+load(":configs/ext_config/moto_consolidate_config.bzl", "moto_consolidate_config")
 load(":kleaf-scripts/android_16k_build.bzl", "define_16k_abl_alias", "define_16k_alias", "define_typical_16k_android_build")
 load(":kleaf-scripts/android_build.bzl", "define_typical_abl", "define_typical_android_build")
 load(":kleaf-scripts/vm_build.bzl", "define_typical_vm_build")
@@ -16,10 +18,15 @@ def define_art():
         define_typical_abl(target_name, variant)
         define_16k_abl_alias(target_name, variant)
 
+    build_perf_config = art_perf_config | moto_perf_config
+    build_consolidate_config = art_consolidate_config | moto_consolidate_config
+
     define_typical_android_build(
         name = "art",
-        consolidate_config = art_consolidate_config,
-        perf_config = art_perf_config,
+        #consolidate_config = art_consolidate_config,
+        #perf_config = art_perf_config,
+        consolidate_config = build_consolidate_config,
+        perf_config = build_perf_config,
         consolidate_kwargs = {
             "config_path": "configs/art_consolidate.bzl",
         },
@@ -30,10 +37,13 @@ def define_art():
 
     define_16k_alias(target_name)
 
+    build_consolidate16k_config = art_perf_config | art_consolidate_config | moto_consolidate_config
     define_typical_16k_android_build(
         name = "art16k",
-        consolidate_config = art_perf_config | art_consolidate_config,
-        perf_config = art_perf_config,
+        #consolidate_config = art_perf_config | art_consolidate_config,
+        #perf_config = art_perf_config,
+        consolidate_config = build_consolidate16k_config,
+        perf_config = build_perf_config,
     )
 
 def define_art_tuivm():
