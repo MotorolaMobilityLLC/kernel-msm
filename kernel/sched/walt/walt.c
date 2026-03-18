@@ -26,6 +26,7 @@
 #include "walt.h"
 #include "trace.h"
 #include "sysctl_walt_stats.h"
+#include "voter.h"
 
 const char *task_event_names[] = {
 	"PUT_PREV_TASK",
@@ -6132,6 +6133,29 @@ bool walt_disabled = true;
 bool walt_quiet_state;
 bool cpu_has_amu_support;
 
+/* load_sync[i][j]: SET_ANY votable indicating whether clust i should sync its load from clust j. */
+struct votable *load_sync[MAX_CLUSTERS][MAX_CLUSTERS];
+
+static void walt_load_sync_init(void)
+{
+	int i, j;
+	char name[32];
+	struct votable *v;
+
+	for (i = 0; i < num_sched_clusters; i++) {
+		for (j = 0; j < num_sched_clusters; j++) {
+			if (i == j)
+				continue;
+			snprintf(name, sizeof(name), "LOAD_SYNC_%d_%d", i, j);
+			v = create_votable(name, VOTE_SET_ANY, NULL, NULL, NULL);
+			if (IS_ERR(v))
+				load_sync[i][j] = NULL;
+			else
+				load_sync[i][j] = v;
+		}
+	}
+}
+
 static int walt_init_stop_handler(void *data)
 {
 	int cpu;
@@ -6253,6 +6277,7 @@ static void walt_init(struct work_struct *work)
 	}
 
 	walt_update_cluster_topology();
+	walt_load_sync_init();
 	walt_remove_cpufreq_efficiencies_available();
 	walt_config();
 	walt_init_cycle_counter();
