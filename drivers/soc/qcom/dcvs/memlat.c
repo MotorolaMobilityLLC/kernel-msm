@@ -32,6 +32,7 @@
 #include <soc/qcom/pmu_lib.h>
 #include <linux/scmi_protocol.h>
 #include <linux/sched/clock.h>
+#include <linux/sort.h>
 #include <linux/qcom_scmi_vendor.h>
 #include <linux/cpu_phys_log_map.h>
 #include "trace-dcvs.h"
@@ -44,6 +45,7 @@
 #define INVALID_IDX		0xFF
 #define MAX_NAME_LEN		20
 #define MAX_MAP_ENTRIES 14
+#define MEMLAT_MAX_MONS	6
 
 enum scmi_memlat_protocol_cmd {
 	MEMLAT_SET_LOG_LEVEL = SCMI_VENDOR_MSG_START,
@@ -74,6 +76,9 @@ enum scmi_memlat_protocol_cmd {
 	MEMLAT_SET_EFFECTIVE_FREQ_METHOD,
 	MEMLAT_ADAPTIVE_LEVEL_1,
 	MEMLAT_SET_SUBSAMPLING_ENABLED,
+	MEMLAT_ENABLE_FREQ_STATS,
+	MEMLAT_GET_FREQ_STATS,
+	MEMLAT_RESET_FREQ_STATS,
 	MEMLAT_MAX_MSG
 };
 
@@ -218,6 +223,10 @@ struct memlat_group {
 	struct memlat_mon		*mons;
 	u32				num_mons;
 	u32				num_inited_mons;
+	const char			*mon_names[MEMLAT_MAX_MONS];
+	u32				*supported_freqs;
+	u32				num_supported_freqs;
+	bool				freq_stats_enabled;
 	struct mutex			mons_lock;
 	struct mutex			sysfs_lock;
 	struct kobject			kobj;
@@ -248,6 +257,12 @@ struct memlat_dev_data {
 	bool				subsampling_enabled;
 	u32				cpucp_log_level;
 };
+
+struct freq_bucket {
+	u32 freq_mhz;
+	u64 total_ms;
+	u64 mon_ms[MEMLAT_MAX_MONS];
+} __packed;
 
 static struct memlat_dev_data		*memlat_data;
 static DEFINE_PER_CPU(struct cpu_stats *, sampling_stats);
@@ -646,6 +661,241 @@ static ssize_t show_subsampling_enabled(struct kobject *kobj,
 	return ret;
 }
 
+static ssize_t memlat_show_freq_stats(char *buf, size_t size,
+					struct memlat_group *grp)
+{
+	const struct qcom_scmi_vendor_ops *ops = memlat_data->ops;
+	ssize_t len = 0;
+	int ret;
+	u32 i, c, target_freq;
+	uint8_t scmibuf[256] = { 0 };
+	struct freq_bucket bucket;
+	struct scalar_param_msg msg;
+
+	if (!ops)
+		return scnprintf(buf, size, "SCMI ops is not available\n");
+
+	if (!grp->supported_freqs || grp->num_supported_freqs == 0)
+		return scnprintf(buf, size, "No supported freqs found for this group\n");
+
+	len += scnprintf(buf + len, size - len, "%-12s%-18s", "Freq(MHz)", "Total(ms)");
+
+	for (c = 0; c < grp->num_inited_mons && len < size; c++) {
+		char tmp_name[32];
+
+		snprintf(tmp_name, sizeof(tmp_name), "%s(ms)", grp->mon_names[c]);
+		len += scnprintf(buf + len, size - len, "%-20s", tmp_name);
+	}
+	len += scnprintf(buf + len, size - len, "\n");
+
+	for (i = 0; i < grp->num_supported_freqs && len < size; i++) {
+		target_freq = grp->supported_freqs[i];
+
+		msg.hw_type = grp->hw_type;
+		msg.val = target_freq;
+		memcpy(scmibuf, &msg, sizeof(msg));
+
+		ret = ops->get_param(memlat_data->ph, scmibuf, MEMLAT_ALGO_STR,
+				MEMLAT_GET_FREQ_STATS, sizeof(msg), sizeof(bucket));
+
+		len += scnprintf(buf + len, size - len, "%-12u", target_freq);
+
+		if (ret == 0) {
+			memcpy(&bucket, scmibuf, sizeof(bucket));
+			len += scnprintf(buf + len, size - len, "%-18llu",
+					(unsigned long long)bucket.total_ms);
+			for (c = 0; c < grp->num_inited_mons && len < size; c++) {
+				len += scnprintf(buf + len, size - len, "%-20llu",
+						(unsigned long long)bucket.mon_ms[c]);
+			}
+		} else {
+			len += scnprintf(buf + len, size - len, "%-18s", "0");
+			for (c = 0; c < grp->num_inited_mons && len < size; c++)
+				len += scnprintf(buf + len, size - len, "%-20s", "0");
+		}
+		len += scnprintf(buf + len, size - len, "\n");
+	}
+
+	return len;
+}
+
+static ssize_t show_freq_stats(struct kobject *kobj,
+					struct attribute *attr, char *buf)
+{
+	struct memlat_group *grp = to_memlat_grp(kobj);
+
+	if (grp->hw_type > DCVS_LLCC)
+		return scnprintf(buf, PAGE_SIZE, "Group is unsupported\n");
+
+	if (!grp->freq_stats_enabled)
+		return scnprintf(buf, PAGE_SIZE, "Group is not enabled\n");
+
+	return memlat_show_freq_stats(buf, PAGE_SIZE, grp);
+}
+
+static int memlat_set_enable_freq_stats(enum dcvs_hw_type hw_type, u32 val)
+{
+	const struct qcom_scmi_vendor_ops *ops = memlat_data->ops;
+	struct scalar_param_msg msg;
+
+	if (!ops)
+		return -ENODEV;
+
+	if (hw_type > DCVS_LLCC)
+		return -EINVAL;
+
+	msg.hw_type = hw_type;
+	msg.val = val;
+	return ops->set_param(memlat_data->ph, &msg,
+			MEMLAT_ALGO_STR, MEMLAT_ENABLE_FREQ_STATS, sizeof(msg));
+
+}
+
+static ssize_t store_enable_freq_stats(struct kobject *kobj,
+					struct attribute *attr,
+					const char *buf, size_t count)
+{
+	struct memlat_group *grp = to_memlat_grp(kobj);
+	int ret;
+	bool val;
+
+	if (kstrtobool(buf, &val))
+		return -EINVAL;
+
+	ret = memlat_set_enable_freq_stats(grp->hw_type, val);
+	if (ret < 0)
+		pr_err("%s failed to enable freq stats\n",
+					(strrchr(dev_name(grp->dev), ':') + 1));
+	else
+		grp->freq_stats_enabled = val;
+
+	return count;
+}
+
+static ssize_t show_enable_freq_stats(struct kobject *kobj,
+					struct attribute *attr, char *buf)
+{
+	struct memlat_group *grp = to_memlat_grp(kobj);
+
+	if (grp->hw_type > DCVS_LLCC)
+		return scnprintf(buf, PAGE_SIZE, "Group is unsupported\n");
+
+	return scnprintf(buf, PAGE_SIZE, "%d\n", grp->freq_stats_enabled);
+}
+
+static ssize_t store_enable_all_freq_stats(struct kobject *kobj,
+					struct attribute *attr,
+					const char *buf, size_t count)
+{
+	bool val;
+	int ret, i;
+
+	if (kstrtobool(buf, &val))
+		return -EINVAL;
+
+	for (i = 0; i <= DCVS_LLCC; i++) {
+		ret = memlat_set_enable_freq_stats(i, val);
+		if (ret < 0)
+			pr_err("Group %d failed to enable freq stats\n", i);
+		else
+			memlat_data->groups[i]->freq_stats_enabled = val;
+	}
+
+	return count;
+}
+
+static ssize_t show_enable_all_freq_stats(struct kobject *kobj,
+				struct attribute *attr, char *buf)
+{
+	bool val = false;
+	int i;
+
+	for (i = 0; i <= DCVS_LLCC; i++) {
+		if (memlat_data->groups[i]->freq_stats_enabled) {
+			val = true;
+			break;
+		}
+	}
+
+	return scnprintf(buf, PAGE_SIZE, "%d\n", val);
+}
+
+static int memlat_reset_freq_stats(enum dcvs_hw_type hw_type)
+{
+	const struct qcom_scmi_vendor_ops *ops = memlat_data->ops;
+	struct scalar_param_msg msg;
+
+	if (!ops)
+		return -ENODEV;
+
+	if (hw_type > DCVS_LLCC)
+		return -EINVAL;
+
+	msg.hw_type = hw_type;
+	return ops->set_param(memlat_data->ph, &msg,
+			MEMLAT_ALGO_STR, MEMLAT_RESET_FREQ_STATS, sizeof(msg));
+}
+
+static ssize_t store_reset_freq_stats(struct kobject *kobj,
+					struct attribute *attr,
+					const char *buf, size_t count)
+{
+	struct memlat_group *grp = to_memlat_grp(kobj);
+	bool val;
+	int ret;
+
+	if (kstrtobool(buf, &val))
+		return -EINVAL;
+
+	if (!val)
+		return -EINVAL;
+
+	ret = memlat_reset_freq_stats(grp->hw_type);
+	return (ret < 0) ? ret : count;
+}
+
+static ssize_t show_reset_freq_stats(struct kobject *kobj,
+				struct attribute *attr, char *buf)
+{
+	struct memlat_group *grp = to_memlat_grp(kobj);
+
+	if (grp->hw_type > DCVS_LLCC)
+		return scnprintf(buf, PAGE_SIZE, "Group is unsupported\n");
+
+	return scnprintf(buf, PAGE_SIZE,
+			"Write \"1\" to reset %s freq stats\n",
+					(strrchr(dev_name(grp->dev), ':') + 1));
+}
+
+static ssize_t store_reset_all_freq_stats(struct kobject *kobj,
+					struct attribute *attr,
+					const char *buf, size_t count)
+{
+	bool val;
+	int ret, i;
+
+	if (kstrtobool(buf, &val))
+		return -EINVAL;
+
+	if (!val)
+		return -EINVAL;
+
+	for (i = 0; i <= DCVS_LLCC; i++) {
+		ret = memlat_reset_freq_stats(i);
+		if (ret < 0)
+			pr_err("Group %d failed to enable freq stats\n", i);
+	}
+
+	return count;
+}
+
+static ssize_t show_reset_all_freq_stats(struct kobject *kobj,
+				struct attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE,
+			"Write \"1\" to reset all freq stats\n");
+}
+
 static ssize_t show_cur_freq(struct kobject *kobj,
 			     struct attribute *attr, char *buf)
 {
@@ -731,12 +981,17 @@ MEMLAT_ATTR_RW(cpucp_log_level);
 MEMLAT_ATTR_RW(flush_cpucp_log);
 MEMLAT_ATTR_RO(hlos_cpucp_offset);
 MEMLAT_ATTR_RW(subsampling_enabled);
+MEMLAT_ATTR_RW(enable_all_freq_stats);
+MEMLAT_ATTR_RW(reset_all_freq_stats);
 
 MEMLAT_ATTR_RO(sampling_cur_freq);
 MEMLAT_ATTR_RO(adaptive_cur_freq);
 MEMLAT_ATTR_RW(adaptive_low_freq);
 MEMLAT_ATTR_RW(adaptive_high_freq);
 MEMLAT_ATTR_RW(adaptive_level_1);
+MEMLAT_ATTR_RO(freq_stats);
+MEMLAT_ATTR_RW(enable_freq_stats);
+MEMLAT_ATTR_RW(reset_freq_stats);
 
 MEMLAT_ATTR_RW(min_freq);
 MEMLAT_ATTR_RW(max_freq);
@@ -757,6 +1012,8 @@ static struct attribute *memlat_settings_attrs[] = {
 	&flush_cpucp_log.attr,
 	&hlos_cpucp_offset.attr,
 	&subsampling_enabled.attr,
+	&enable_all_freq_stats.attr,
+	&reset_all_freq_stats.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(memlat_settings);
@@ -767,6 +1024,9 @@ static struct attribute *memlat_grp_attrs[] = {
 	&adaptive_high_freq.attr,
 	&adaptive_low_freq.attr,
 	&adaptive_level_1.attr,
+	&freq_stats.attr,
+	&enable_freq_stats.attr,
+	&reset_freq_stats.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(memlat_grp);
@@ -1307,6 +1567,62 @@ static int get_mask_and_mpidr_from_pdev(struct platform_device *pdev,
 	}
 
 	return ret;
+}
+
+static int cmp_u32(const void *a, const void *b)
+{
+	return (*(u32 *)a - *(u32 *)b);
+}
+
+static void memlat_init_group_freqs(struct device *dev,
+					struct memlat_group *grp)
+{
+	u32 *temp_freqs, freq_mhz;
+	int m, f, i;
+	int count = 0;
+
+	if (!grp || grp->supported_freqs)
+		return;
+
+	temp_freqs = kcalloc(MAX_MAP_ENTRIES, sizeof(u32), GFP_KERNEL);
+	if (!temp_freqs)
+		return;
+
+	for (m = 0; m < grp->num_inited_mons; m++) {
+		struct memlat_mon *mon = &grp->mons[m];
+
+		if (!mon->freq_map)
+			continue;
+
+		for (f = 0; f < mon->freq_map_len; f++) {
+			freq_mhz = mon->freq_map[f].memfreq_khz / 1000;
+
+			if (freq_mhz > 0 && count < MAX_MAP_ENTRIES) {
+				for (i = 0; i < count; i++) {
+					if (freq_mhz == temp_freqs[i])
+						break;
+				}
+
+				if (i == count)
+					temp_freqs[count++] = freq_mhz;
+			}
+		}
+	}
+
+	if (count == 0)
+		goto out;
+
+	sort(temp_freqs, count, sizeof(u32), cmp_u32, NULL);
+
+	grp->supported_freqs = devm_kzalloc(dev, count * sizeof(u32), GFP_KERNEL);
+	if (!grp->supported_freqs)
+		goto out;
+
+	memcpy(grp->supported_freqs, temp_freqs, count * sizeof(u32));
+	grp->num_supported_freqs = count;
+
+out:
+	kfree(temp_freqs);
 }
 
 #define COREDEV_TBL_PROP	"qcom,cpufreq-memfreq-tbl"
@@ -1990,7 +2306,7 @@ static int memlat_grp_probe(struct platform_device *pdev)
 static int memlat_mon_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
-	int ret = 0;
+	int ret, i;
 	struct memlat_group *memlat_grp;
 	struct memlat_mon *mon;
 	struct device_node *of_tbl_node, *of_node = dev->of_node;
@@ -2110,6 +2426,7 @@ static int memlat_mon_probe(struct platform_device *pdev)
 	}
 
 	mon->index = memlat_grp->num_inited_mons++;
+	memlat_grp->mon_names[mon->index] = kstrdup_const(dev->of_node->name, GFP_KERNEL);
 	mutex_init(&mon->sysfs_lock);
 unlock_out_init:
 	if (memlat_grps_and_mons_inited()) {
@@ -2125,8 +2442,10 @@ unlock_out_init:
 				dev_err(dev, "Err during cpucp_memlat_init: %d\n", cpucp_ret);
 		}
 #endif
-	}
 
+		for (i = 0; i < MAX_MEMLAT_GRPS; i++)
+			memlat_init_group_freqs(dev, memlat_data->groups[i]);
+	}
 unlock_out:
 	mutex_unlock(&memlat_grp->mons_lock);
 	return ret;
