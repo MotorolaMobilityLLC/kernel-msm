@@ -1360,15 +1360,9 @@ static int register_vmap_mem(const char *name, void *virual_addr, size_t dump_le
 	return 0;
 }
 
-struct module_sect_attr {
-	struct bin_attribute battr;
-	unsigned long address;
-};
-
 struct module_sect_attrs {
 	struct attribute_group grp;
-	unsigned int nsections;
-	struct module_sect_attr attrs[];
+	struct bin_attribute attrs[];
 };
 
 static int md_module_process(struct module *mod)
@@ -1377,6 +1371,7 @@ static int md_module_process(struct module *mod)
 	bool is_key_module = false;
 	unsigned long sec_addr, base_addr;
 	unsigned long dump_start, dump_end;
+	const struct bin_attribute *const *bin_attr;
 
 	for (i = 0; i < n_modump; i++) {
 		if (strcmp(key_modules[i], mod->name) == 0)
@@ -1393,11 +1388,12 @@ static int md_module_process(struct module *mod)
 			dump_end = dump_start + mod->mem[MOD_DATA].size;
 			if (((dump_end - dump_start) / PAGE_SIZE) <
 				msm_minidump_get_available_region()) {
-				for (i = 0; i < mod->sect_attrs->nsections ; i++) {
-					sec_addr = mod->sect_attrs->attrs[i].address;
+				bin_attr = mod->sect_attrs->grp.bin_attrs;
+				for (; *bin_attr; bin_attr++) {
+					sec_addr = (unsigned long)(*bin_attr)->private;
 					if (sec_addr >= dump_start && sec_addr < dump_end) {
 						seq_buf_printf(md_mod_info_seq_buf, ", %s: %lx",
-							mod->sect_attrs->attrs[i].battr.attr.name,
+							(*bin_attr)->attr.name,
 									sec_addr);
 					}
 				}
