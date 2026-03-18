@@ -10,6 +10,7 @@
 #include <linux/mod_devicetable.h>
 #include <linux/overflow.h>
 #include <linux/sahara_image_table_ops.h>
+#include <linux/string.h>
 #include <linux/types.h>
 #include <linux/vmalloc.h>
 #include <linux/workqueue.h>
@@ -58,6 +59,8 @@
 #define SAHARA_RESET_LENGTH		0x8
 #define SAHARA_MEM_DEBUG64_LENGTH	0x18
 #define SAHARA_MEM_READ64_LENGTH	0x18
+
+#define SAHARA_COREDUMP_DEFAULT_TIMEOUT_SEC 7200 /* 2 hours */
 
 struct sahara_packet {
 	__le32 cmd;
@@ -631,6 +634,46 @@ static void sahara_parse_dump_table(struct sahara_context *context)
 		dev_err(&context->mhi_dev->dev, "Unable to send read for dump content %d\n", ret);
 }
 
+static ssize_t sahara_coredump_read(char *buffer, loff_t offset, size_t count, void *data,
+		size_t datalen)
+{
+	return memory_read_from_buffer(buffer, count, &offset, data, datalen);
+}
+
+static void sahara_coredump_free(void *data)
+{
+	vfree(data);
+}
+
+static void sahara_dump_core(struct sahara_context *context)
+{
+	void *buf;
+	size_t size;
+
+	if (!context->mem_dump || !context->mem_dump_sz) {
+		dev_err(&context->mhi_dev->dev, "Invalid coredump\n");
+		return;
+	}
+
+	/*
+	 * Take ownership of the coredump buffer for use with the dev_coredump
+	 * subsystem
+	 */
+	buf = context->mem_dump;
+	size = context->mem_dump_sz;
+	context->mem_dump = NULL;
+	context->mem_dump_sz = 0;
+
+	dev_coredumpm_timeout(context->mhi_dev->mhi_cntrl->cntrl_dev,
+			THIS_MODULE,
+			buf,
+			size,
+			GFP_KERNEL,
+			sahara_coredump_read,
+			sahara_coredump_free,
+			secs_to_jiffies(SAHARA_COREDUMP_DEFAULT_TIMEOUT_SEC));
+}
+
 static void sahara_parse_dump_image(struct sahara_context *context)
 {
 	u64 dump_length;
@@ -647,11 +690,7 @@ static void sahara_parse_dump_image(struct sahara_context *context)
 
 		if (!context->dump_images_left) {
 			/* Dump done */
-			dev_coredumpv(context->mhi_dev->mhi_cntrl->cntrl_dev,
-				      context->mem_dump,
-				      context->mem_dump_sz,
-				      GFP_KERNEL);
-			context->mem_dump = NULL;
+			sahara_dump_core(context);
 			sahara_send_reset(context);
 			return;
 		}
