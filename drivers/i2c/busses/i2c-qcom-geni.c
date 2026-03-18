@@ -919,6 +919,13 @@ static int geni_i2c_gpi(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[],
 	dma_cookie_t cookie;
 	u32 msg_idx;
 
+	if (!dma_chan) {
+		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev,
+			    "DMA channel not available for op:%d\n", op);
+		ret = -ENODEV;
+		goto out;
+	}
+
 	peripheral = config->peripheral_config;
 	gi2c_gpi_xfer = &gi2c->i2c_multi_desc_config;
 	msg_idx = gi2c_gpi_xfer->msg_idx_cnt;
@@ -1345,6 +1352,7 @@ static int setup_gpi_dma(struct geni_i2c_dev *gi2c)
 	if (IS_ERR(gi2c->tx_c)) {
 		ret = dev_err_probe(gi2c->se.dev, PTR_ERR(gi2c->tx_c),
 				    "Failed to get tx DMA ch\n");
+		gi2c->tx_c = NULL;
 		goto err_tx;
 	}
 
@@ -1354,6 +1362,7 @@ static int setup_gpi_dma(struct geni_i2c_dev *gi2c)
 	if (IS_ERR(gi2c->rx_c)) {
 		ret = dev_err_probe(gi2c->se.dev, PTR_ERR(gi2c->rx_c),
 				    "Failed to get rx DMA ch\n");
+		gi2c->rx_c = NULL;
 		goto err_rx;
 	}
 
@@ -1362,6 +1371,7 @@ static int setup_gpi_dma(struct geni_i2c_dev *gi2c)
 
 err_rx:
 	dma_release_channel(gi2c->tx_c);
+	gi2c->tx_c = NULL;
 err_tx:
 	return ret;
 }
