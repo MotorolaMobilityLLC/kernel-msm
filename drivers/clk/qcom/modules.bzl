@@ -3078,6 +3078,23 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/clk/qcom/debugcc-pebble",
+        out = "debugcc-pebble.ko",
+        config = "CONFIG_SM_DEBUGCC_PEBBLE",
+        srcs = [
+            # do not sort
+            "drivers/clk/qcom/clk-debug.h",
+            "drivers/clk/qcom/common.h",
+            "drivers/clk/qcom/debugcc-pebble.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/clk/qcom/clk-dummy",
+            "drivers/clk/qcom/clk-qcom",
+        ],
+    )
+
+    registry.register(
         name = "drivers/clk/qcom/virtio_clk",
         out = "virtio_clk.ko",
         config = "CONFIG_VIRTIO_CLK",
