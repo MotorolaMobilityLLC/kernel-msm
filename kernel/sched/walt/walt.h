@@ -1750,6 +1750,9 @@ extern unsigned int sysctl_cluster30_load_sync[NUM_LOAD_SYNC_SETTINGS];
 extern unsigned int sysctl_cluster31_load_sync[NUM_LOAD_SYNC_SETTINGS];
 extern unsigned int sysctl_cluster32_load_sync[NUM_LOAD_SYNC_SETTINGS];
 struct votable;
+enum load_sync_client {
+	PIPELINE_SYNC,
+};
 extern struct votable *load_sync[MAX_CLUSTERS][MAX_CLUSTERS];
 extern unsigned int load_sync_util_thres[MAX_CLUSTERS][MAX_CLUSTERS];
 extern unsigned int load_sync_util_thres_60fps[MAX_CLUSTERS][MAX_CLUSTERS];

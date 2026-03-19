@@ -59,6 +59,60 @@ void pipeline_demand(struct walt_task_struct *wts, u64 *scaled_gold_demand,
 	}
 }
 
+/*
+ * Vote on load_sync votables based on which clusters have active pipeline
+ * tasks.  For every pair of distinct clusters (i, j), enable
+ * load_sync[i][j] if and only if both cluster i and cluster j currently
+ * host a pipeline task (i.e. a task with a valid pipeline_cpu in that
+ * cluster).  This ensures that clusters actively participating in the
+ * pipeline workload sync their loads from each other.
+ */
+static void pipeline_update_load_sync_votes(void)
+{
+	static unsigned long old_clusters;
+	bool cluster_has_pipeline[MAX_CLUSTERS] = {};
+	unsigned long new_clusters = 0;
+	unsigned long flags;
+	int i, j;
+
+	raw_spin_lock_irqsave(&heavy_lock, flags);
+
+	/* Only enable load sync when there are 3 or more auto pipeline tasks */
+	if (have_heavy_list < MAX_NR_PIPELINE) {
+		raw_spin_unlock_irqrestore(&heavy_lock, flags);
+		if (old_clusters == 0)
+			return;
+		/* removing votes */
+		goto vote;
+	}
+
+	for (i = 0; i < MAX_NR_PIPELINE; i++) {
+		if (heavy_wts[i] && heavy_wts[i]->pipeline_cpu >= 0) {
+			int cluster_id = cpu_cluster(heavy_wts[i]->pipeline_cpu)->id;
+
+			new_clusters |= BIT(cluster_id);
+			cluster_has_pipeline[cluster_id] = true;
+		}
+	}
+	raw_spin_unlock_irqrestore(&heavy_lock, flags);
+
+	if (old_clusters == new_clusters)
+		return;
+
+vote:
+	/* Vote on each cluster-pair votable */
+	for (i = 0; i < num_sched_clusters; i++) {
+		for (j = 0; j < num_sched_clusters; j++) {
+			if (i == j || !load_sync[i][j])
+				continue;
+			vote(load_sync[i][j], PIPELINE_SYNC,
+			     cluster_has_pipeline[i] && cluster_has_pipeline[j], 0);
+		}
+	}
+
+	old_clusters = new_clusters;
+}
+
 int add_pipeline(struct walt_task_struct *wts)
 {
 	int i, pos = -1, ret = -ENOSPC;
@@ -335,6 +389,7 @@ static int find_heaviest_topapp(u64 window_start)
 			raw_spin_unlock_irqrestore(&heavy_lock, flags);
 
 			pipeline_set_unisolation(false, AUTO_PIPELINE);
+			pipeline_update_load_sync_votes();
 		}
 		last_rearrange_ns = window_start;
 		least_pipeline_demand = 0;
@@ -1123,6 +1178,7 @@ out:
 
 unlock:
 	raw_spin_unlock(&heavy_lock);
+	pipeline_update_load_sync_votes();
 }
 
 static void rearrange_pipeline_preferred_cpus(u64 window_start)

@@ -6150,8 +6150,11 @@ static void walt_load_sync_init(void)
 			v = create_votable(name, VOTE_SET_ANY, NULL, NULL, NULL);
 			if (IS_ERR(v))
 				load_sync[i][j] = NULL;
-			else
+			else {
 				load_sync[i][j] = v;
+				/* initialize votes from clients */
+				vote(load_sync[i][j], PIPELINE_SYNC, 0, 0);
+			}
 		}
 	}
 }
