@@ -2584,6 +2584,34 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/clk/qcom/videocc-pebble",
+        out = "videocc-pebble.ko",
+        config = "CONFIG_SM_VIDEOCC_PEBBLE",
+        srcs = [
+            # do not sort
+            "drivers/clk/qcom/videocc-pebble.c",
+            "drivers/clk/qcom/clk-alpha-pll.h",
+            "drivers/clk/qcom/clk-branch.h",
+            "drivers/clk/qcom/clk-pll.h",
+            "drivers/clk/qcom/clk-rcg.h",
+            "drivers/clk/qcom/clk-regmap-divider.h",
+            "drivers/clk/qcom/clk-regmap-mux.h",
+            "drivers/clk/qcom/clk-regmap.h",
+            "drivers/clk/qcom/common.h",
+            "drivers/clk/qcom/reset.h",
+            "drivers/clk/qcom/vdd-class.h",
+            "drivers/clk/qcom/vdd-level.h",
+            "drivers/clk/qcom/gdsc.h",
+        ],
+        deps = [
+            # do not sort
+            "drivers/clk/qcom/clk-qcom",
+            "drivers/regulator/debug-regulator",
+            "drivers/regulator/proxy-consumer",
+        ],
+    )
+
+    registry.register(
         name = "drivers/clk/qcom/videocc-sm8550",
         out = "videocc-sm8550.ko",
         config = "CONFIG_SM_VIDEOCC_8550",
@@ -2744,6 +2772,37 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/clk/qcom/evacc-pebble",
+        out = "evacc-pebble.ko",
+        config = "CONFIG_SM_EVACC_PEBBLE",
+        srcs = [
+            # do not sort
+            "drivers/clk/qcom/clk-alpha-pll.h",
+            "drivers/clk/qcom/clk-branch.h",
+            "drivers/clk/qcom/clk-pll.h",
+            "drivers/clk/qcom/clk-rcg.h",
+            "drivers/clk/qcom/clk-regmap-divider.h",
+            "drivers/clk/qcom/clk-regmap-mux.h",
+            "drivers/clk/qcom/clk-regmap.h",
+            "drivers/clk/qcom/common.h",
+            "drivers/clk/qcom/evacc-pebble.c",
+            "drivers/clk/qcom/gdsc.h",
+            "drivers/clk/qcom/reset.h",
+            "drivers/clk/qcom/vdd-class.h",
+            "drivers/clk/qcom/vdd-level.h",
+        ],
+        deps = [
+            # do not sort
+            "drivers/clk/qcom/clk-qcom",
+            "drivers/clk/qcom/gdsc-regulator",
+            "drivers/regulator/debug-regulator",
+            "drivers/regulator/proxy-consumer",
+            "drivers/soc/qcom/crm-v2",
+            "kernel/trace/qcom_ipc_logging",
+        ],
+    )
+
+    registry.register(
         name = "drivers/clk/qcom/gcc-art",
         out = "gcc-art.ko",
         config = "CONFIG_SM_GCC_ART",
@@ -2871,6 +2930,36 @@ def register_modules(registry):
         srcs = [
             # do not sort
             "drivers/clk/qcom/camcc-art.c",
+            "drivers/clk/qcom/clk-alpha-pll.h",
+            "drivers/clk/qcom/clk-branch.h",
+            "drivers/clk/qcom/clk-pll.h",
+            "drivers/clk/qcom/clk-rcg.h",
+            "drivers/clk/qcom/clk-regmap-divider.h",
+            "drivers/clk/qcom/clk-regmap-mux.h",
+            "drivers/clk/qcom/clk-regmap.h",
+            "drivers/clk/qcom/common.h",
+            "drivers/clk/qcom/reset.h",
+            "drivers/clk/qcom/vdd-class.h",
+            "drivers/clk/qcom/vdd-level.h",
+            "drivers/clk/qcom/gdsc.h",
+        ],
+        deps = [
+            # do not sort
+            "drivers/clk/qcom/clk-qcom",
+            "drivers/regulator/debug-regulator",
+            "drivers/regulator/proxy-consumer",
+            "drivers/soc/qcom/crm-v2",
+            "kernel/trace/qcom_ipc_logging",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/clk/qcom/camcc-pebble",
+        out = "camcc-pebble.ko",
+        config = "CONFIG_SM_CAMCC_PEBBLE",
+        srcs = [
+            # do not sort
+            "drivers/clk/qcom/camcc-pebble.c",
             "drivers/clk/qcom/clk-alpha-pll.h",
             "drivers/clk/qcom/clk-branch.h",
             "drivers/clk/qcom/clk-pll.h",

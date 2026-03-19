@@ -1081,4 +1081,31 @@ config SM_GCC_PEBBLE
 	  Say Y if you want to use peripheral devices such as UART,
 	  SPI, I2C, USB, SD/UFS, PCIe etc.
 
+config SM_VIDEOCC_PEBBLE
+	tristate "PEBBLE Video Clock Controller"
+	depends on SM_GCC_PEBBLE
+	help
+	  Support for the video clock controller on Qualcomm Technologies, Inc
+	  Pebble devices.
+	  Say Y if you want to support video devices and functionality such as
+	  video encode/decode.
+
+config SM_EVACC_PEBBLE
+	tristate "PEBBLE EVA Clock Controller"
+	depends on SM_GCC_PEBBLE
+	help
+	  Support for the EVA clock controller on Qualcomm Technologies, Inc
+	  PEBBLE devices.
+	  Say Y if you want to support EVA devices to get better
+	  visual analysis.
+
+config SM_CAMCC_PEBBLE
+	tristate "PEBBLE Camera Clock Controller"
+	depends on SM_GCC_PEBBLE
+	help
+	  Support for the camera clock controller on Qualcomm Technologies, Inc
+	  Pebble devices.
+	  Say Y if you want to support camera devices and functionality such as
+	  capturing pictures.
+
 endif

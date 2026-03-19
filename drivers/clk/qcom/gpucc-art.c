@@ -55,7 +55,7 @@ static const struct pll_vco taycan_eha_t_vco[] = {
 };
 
 /* 788.0 MHz Configuration */
-static const struct alpha_pll_config gpu_cc_pll0_config = {
+static struct alpha_pll_config gpu_cc_pll0_config = {
 	.l = 0x29,
 	.cal_l = 0x48,
 	.alpha = 0xaaa,
@@ -540,9 +540,27 @@ static const struct qcom_cc_desc gx_clkctl_art_desc = {
 
 static const struct of_device_id gpu_cc_art_match_table[] = {
 	{ .compatible = "qcom,art-gpucc" },
+	{ .compatible = "qcom,pebble-gpucc" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, gpu_cc_art_match_table);
+
+static int gpu_cc_art_fixup(struct platform_device *pdev)
+{
+	const char *compat = NULL;
+	int compatlen = 0;
+
+	compat = of_get_property(pdev->dev.of_node, "compatible", &compatlen);
+	if (!compat || compatlen <= 0)
+		return -EINVAL;
+
+	if (!strcmp(compat, "qcom,pebble-gpucc")) {
+		gpu_cc_pll0_config.config_ctl_hi1_val = 0xf51dea20;
+		gpu_cc_pll0_config.config_ctl_hi_val = 0x0a806160;
+		gpu_cc_pll0.clkr.vdd_data.rate_max[VDD_LOWER_D2] = 1600000000;
+	}
+	return 0;
+}
 
 static int gpu_cc_art_probe(struct platform_device *pdev)
 {
@@ -552,6 +570,10 @@ static int gpu_cc_art_probe(struct platform_device *pdev)
 	regmap = qcom_cc_map(pdev, &gpu_cc_art_desc);
 	if (IS_ERR(regmap))
 		return PTR_ERR(regmap);
+
+	ret = gpu_cc_art_fixup(pdev);
+	if (ret)
+		return ret;
 
 	clk_taycan_eha_t_pll_configure(&gpu_cc_pll0, regmap, &gpu_cc_pll0_config);
 
