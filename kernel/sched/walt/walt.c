@@ -881,6 +881,28 @@ static void prepare_sync(void)
 	mpct_prime = prime_sync_pct(max_util_prime);
 }
 
+static bool enable_load_sync(int cpu)
+{
+	struct walt_sched_cluster *cluster = cpu_cluster(cpu);
+	int i = cluster->id;
+	int j;
+
+	/*
+	 * Check if this cpu's cluster needs to sync with any other cluster by
+	 * inspecting the load_sync votables. Use get_effective_result_locked()
+	 * here - the "locked" variant actually skips grabbing the lock and must
+	 * be used in this hotpath to avoid lock contention.
+	 */
+	for (j = 0; j < num_sched_clusters; j++) {
+		if (j == i || !load_sync[i][j])
+			continue;
+		if (get_effective_result_locked(load_sync[i][j]) > 0)
+			return true;
+	}
+
+	return false;
+}
+
 unsigned long
 cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *reason)
 {

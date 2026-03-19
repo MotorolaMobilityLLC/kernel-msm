@@ -1313,37 +1313,6 @@ int pipeline_check(struct walt_rq *wrq)
 	return found_topapp;
 }
 
-bool enable_load_sync(int cpu)
-{
-	if (!cpumask_test_cpu(cpu, &pipeline_sync_cpus))
-		return false;
-
-	if (!pipeline_in_progress())
-		return false;
-
-	if (sysctl_single_thread_pipeline)
-		return false;
-
-	/*
-	 * Under manual pipeline, only load sync between the pipeline_sync_cpus, if at least one
-	 * of the CPUs userspace has allocated for pipeline tasks corresponds to the
-	 * pipeline_sync_cpus
-	 */
-	if (!sysctl_sched_heavy_nr && !sysctl_sched_pipeline_util_thres &&
-			!cpumask_intersects(&pipeline_sync_cpus, &cpus_for_pipeline))
-		return false;
-
-	/* Ensure to load sync only if there are 3 auto pipeline tasks */
-	if (have_heavy_list)
-		return have_heavy_list == MAX_NR_PIPELINE;
-
-	/*
-	 * If auto pipeline is disabled, manual must be on. Ensure to load sync under manual
-	 * pipeline only if there are 3 or more pipeline tasks
-	 */
-	return pipeline_nr >= MAX_NR_PIPELINE;
-}
-
 /*
  * pipeline_fits_smaller_cpus evaluates if a pipeline task should be treated as a misfit.
  * There are three possible outcomes:
