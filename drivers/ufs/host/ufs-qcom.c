@@ -5993,7 +5993,7 @@ static void ufs_qcom_config_scsi_dev(struct scsi_device *sdev)
 }
 
 static int ufs_qcom_host_eom_config(struct ufs_hba *hba, int lane,
-				    const struct ufs_eom_coord *eom_coord,
+				    struct ufs_eom_coord *eom_coord,
 				    u32 target_test_count)
 {
 	enum ufs_eom_eye_mask eye_mask = eom_coord->eye_mask;
@@ -6129,10 +6129,57 @@ static int ufs_qcom_host_eom_may_stop(struct ufs_hba *hba, int lane,
 	return 0;
 }
 
+static int ufs_qcom_adjust_v_step(struct ufs_hba *hba, int lane,
+				  const struct ufs_eom_coord *eom_coord,
+				  struct ufs_eom_coord *eom_coord_per_lane)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	int vth;
+
+	if (!eom_coord_per_lane)
+		return -EINVAL;
+
+	if (lane > PA_MAXDATALANES)
+		return -ERANGE;
+
+	memcpy(eom_coord_per_lane, eom_coord, sizeof(*eom_coord_per_lane));
+
+	/* No need to adjust voltage step */
+	if (!eom_coord->v_step_relative_to_vth ||
+	    eom_coord->eye_mask == UFS_EOM_EYE_MASK_M)
+		return 0;
+
+	switch (eom_coord->eye_mask) {
+	case UFS_EOM_EYE_MASK_U:
+		if (host->rx_vth[lane].h_vth <= UFS_QCOM_H_VTH_BOUND) {
+			dev_err(hba->dev, "Invalid H_VTH: %d\n",
+				host->rx_vth[lane].h_vth);
+			return -ERANGE;
+		}
+		vth = host->rx_vth[lane].h_vth;
+		break;
+	case UFS_EOM_EYE_MASK_L:
+		if (host->rx_vth[lane].l_vth >= UFS_QCOM_L_VTH_BOUND) {
+			dev_err(hba->dev, "Invalid L_VTH: %d\n",
+				host->rx_vth[lane].l_vth);
+			return -ERANGE;
+		}
+		vth = host->rx_vth[lane].l_vth;
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	eom_coord_per_lane->v_step += vth;
+
+	return 0;
+}
+
 static int ufs_qcom_host_eom_scan(struct ufs_hba *hba, int num_lanes,
 				  const struct ufs_eom_coord *eom_coord,
 				  u32 target_test_count, u32 *err_count)
 {
+	struct ufs_eom_coord eom_coord_per_lane[PA_MAXDATALANES] = {};
 	bool eom_stopped[PA_MAXDATALANES] = { 0 };
 	int lane, ret;
 	u32 setting;
@@ -6147,7 +6194,14 @@ static int ufs_qcom_host_eom_scan(struct ufs_hba *hba, int num_lanes,
 	}
 
 	for (lane = 0; lane < num_lanes; lane++) {
-		ret = ufs_qcom_host_eom_config(hba, lane, eom_coord,
+		ret = ufs_qcom_adjust_v_step(hba, lane, eom_coord,
+					     &eom_coord_per_lane[lane]);
+		if (ret) {
+			dev_err(hba->dev, "Failed to adjust v_step: %d\n", ret);
+			return ret;
+		}
+
+		ret = ufs_qcom_host_eom_config(hba, lane, &eom_coord_per_lane[lane],
 					       target_test_count);
 		if (ret) {
 			dev_err(hba->dev, "Failed to config Host RX EOM: %d\n", ret);
@@ -6197,12 +6251,26 @@ more_burst:
 static int ufs_qcom_host_sw_rx_fom(struct ufs_hba *hba, int num_lanes, u32 *fom)
 {
 	const struct ufs_eom_coord *eom_coord = sw_rx_fom_eom_coords_g6;
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct phy *phy = host->generic_phy;
 	u32 eom_err_count[PA_MAXDATALANES] = { 0 };
-	u32 curr_ahit;
+	u32 curr_ahit, setting, vth;
 	int lane, i, ret;
 
 	if (!fom)
 		return -EINVAL;
+
+	/* Create burst on Host RX Lane before reading VTH status */
+	ufshcd_dme_peer_get(hba, UIC_ARG_MIB(PA_LOCALVERINFO), &setting);
+
+	for (i = 0; i < num_lanes; i++) {
+		host->rx_vth[i].h_vth = ufs_qcom_phy_get_vth_status(phy, i, UFS_EOM_EYE_U);
+		vth = ufs_qcom_phy_get_vth_status(phy, i, UFS_EOM_EYE_L);
+		host->rx_vth[i].l_vth = -(int)vth;
+
+		dev_err(hba->dev, "Host RX Lane %d H_VTH = %d, L_VTH = %d\n", i,
+			host->rx_vth[i].h_vth, host->rx_vth[i].l_vth);
+	}
 
 	/* Stop the auto hibernate idle timer */
 	curr_ahit = ufshcd_readl(hba, REG_AUTO_HIBERNATE_IDLE_TIMER);
