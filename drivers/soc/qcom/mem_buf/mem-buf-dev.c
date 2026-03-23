@@ -15,8 +15,6 @@
 #include <soc/qcom/secure_buffer.h>
 #include <linux/memory_hotplug.h>
 #include <linux/memory.h>
-#include <linux/genalloc.h>
-#include <linux/mem-buf-altmap.h>
 #include <linux/gunyah/gh_rm_heap_manager.h>
 
 #include <linux/mem-buf.h>
@@ -29,15 +27,10 @@ EXPORT_SYMBOL_GPL(mem_buf_dev);
 unsigned char mem_buf_capability;
 EXPORT_SYMBOL_GPL(mem_buf_capability);
 
-struct gen_pool *dmabuf_mem_pool;
-EXPORT_SYMBOL_GPL(dmabuf_mem_pool);
-
 struct dentry *mem_buf_debugfs_root;
 EXPORT_SYMBOL_GPL(mem_buf_debugfs_root);
 
 static DEFINE_MUTEX(mem_buf_heap_lock);
-
-#define POOL_MIN_ALLOC_ORDER SECTION_SIZE_BITS
 
 int mem_buf_hyp_assign_table(struct sg_table *sgt, u32 *src_vmid, int source_nelems,
 			     int *dest_vmids, int *dest_perms, int dest_nelems)
@@ -173,18 +166,6 @@ static int mem_buf_reserve_ipa(struct device *dev)
 	if (ret) {
 		if (ret != -EPROBE_DEFER)
 			dev_err(dev, "Hypervisor ipa reserve not supported %d\n", ret);
-		return ret;
-	}
-
-	dmabuf_mem_pool = gen_pool_create(POOL_MIN_ALLOC_ORDER, -1);
-	if (!dmabuf_mem_pool) {
-		dev_err(dev, "gen_pool_create create failed %d\n", ret);
-		return -ENOMEM;
-	}
-
-	ret = gen_pool_add(dmabuf_mem_pool, ipa_base, size, -1);
-	if (ret) {
-		dev_err(dev, "gen_pool_add create failed %d\n", ret);
 		return ret;
 	}
 
