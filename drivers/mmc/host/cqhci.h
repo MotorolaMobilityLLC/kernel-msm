@@ -307,9 +307,7 @@ struct cqhci_host_ops {
 	void (*enhanced_strobe_mask)(struct mmc_host *mmc, bool set);
 	void (*set_tran_desc)(struct cqhci_host *cq_host, u8 **desc,
 			      dma_addr_t addr, int len, bool end, bool dma64);
-#ifdef CONFIG_MMC_CRYPTO
-	bool uses_custom_crypto_profile;
-#endif
+
 };
 
 static inline void cqhci_writel(struct cqhci_host *host, u32 val, int reg)
