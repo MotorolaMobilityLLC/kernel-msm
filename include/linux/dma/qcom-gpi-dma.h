@@ -70,7 +70,6 @@ enum i2c_op {
  * @shared_se: bus is shared between subsystems
  * @first_msg: use it for tracking multimessage xfer
  * @last_msg: use it for tracking multimessage xfer
- * @is_le_vm: use it for LE-VM functionality
  */
 struct gpi_i2c_config {
 	u8 set_config;
@@ -88,7 +87,6 @@ struct gpi_i2c_config {
 	bool shared_se;
 	bool first_msg;
 	bool last_msg;
-	bool is_le_vm;
 };
 
 /**
