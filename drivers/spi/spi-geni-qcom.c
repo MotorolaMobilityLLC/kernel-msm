@@ -803,6 +803,7 @@ static int setup_gsi_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas
 	config.peripheral_config = &peripheral;
 	config.peripheral_size = sizeof(peripheral);
 	peripheral.set_config = true;
+	peripheral.is_le_vm = mas->is_le_vm;
 
 	if (xfer->bits_per_word != mas->cur_bits_per_word ||
 	    xfer->speed_hz != mas->cur_speed_hz) {
@@ -862,11 +863,6 @@ static int setup_gsi_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas
 		peripheral.clk_src = readl(se->base + SE_GENI_CLK_SEL);
 		peripheral.clk_div = (readl(se->base + GENI_SER_M_CLK_CFG) & CLK_DIV_MSK)
 								>> CLK_DIV_SHFT;
-		/* Set to help GPI driver take lock/unlock TREs */
-		peripheral.first_xfer = list_is_first(&xfer->transfer_list,
-						     &spi->cur_msg->transfers);
-		peripheral.last_xfer = list_is_last(&xfer->transfer_list,
-						   &spi->cur_msg->transfers);
 	} else {
 		ret = get_spi_clk_cfg(mas->cur_speed_hz, mas,
 				      &peripheral.clk_src, &peripheral.clk_div);
@@ -903,6 +899,13 @@ static int setup_gsi_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas
 		}
 	}
 
+	if (mas->is_le_vm) {
+		/* Set to help GPI driver take lock/unlock TREs */
+		peripheral.first_xfer = list_is_first(&xfer->transfer_list,
+						     &spi->cur_msg->transfers);
+		peripheral.last_xfer = list_is_last(&xfer->transfer_list,
+						   &spi->cur_msg->transfers);
+	}
 	/*
 	 * Prepare the TX always, even for RX or tx_buf being null, we would
 	 * need TX to be prepared per GSI spec
