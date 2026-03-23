@@ -5,7 +5,7 @@ def register_modules(registry):
         config = "CONFIG_ZSMALLOC",
         srcs = [
             # do not sort
-            "mm/qti_zsmalloc.c",
+            "mm/zsmalloc.c",
             "mm/zpdesc.h",
         ],
     )
