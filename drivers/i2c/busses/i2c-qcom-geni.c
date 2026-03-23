@@ -723,13 +723,13 @@ static void geni_i2c_gpi_unmap(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "Entry - unmapping GPI DMA buffers len=%d\n",
 		    msg->len);
 
-	if (tx_buf && tx_addr) {
+	if (tx_buf) {
 		dma_unmap_single(gi2c->se.dev->parent, tx_addr, msg->len, DMA_TO_DEVICE);
 		i2c_put_dma_safe_msg_buf(tx_buf, msg, !gi2c->err);
 		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "TX buffer unmapped successfully\n");
 	}
 
-	if (rx_buf && rx_addr) {
+	if (rx_buf) {
 		dma_unmap_single(gi2c->se.dev->parent, rx_addr, msg->len, DMA_FROM_DEVICE);
 		i2c_put_dma_safe_msg_buf(rx_buf, msg, !gi2c->err);
 		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "RX buffer unmapped successfully\n");
@@ -749,8 +749,8 @@ static void geni_i2c_gpi_multi_desc_unmap(struct geni_i2c_dev *gi2c, struct i2c_
 	struct geni_i2c_gpi_multi_desc_xfer *tx_multi_xfer = &gi2c->i2c_multi_desc_config;
 
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev,
-		    "Entry - unmapping multi descriptor buffers err=%d unmap_cnt=%d freed_cnt=%d\n",
-		    gi2c->err, tx_multi_xfer->unmap_msg_cnt, tx_multi_xfer->freed_msg_cnt);
+		    "Entry - unmapping multi descriptor buffers err=%d\n",
+		    gi2c->err);
 
 	/*
 	 * In error case, need to unmap all messages based on the msg_idx_cnt.
@@ -766,22 +766,14 @@ static void geni_i2c_gpi_multi_desc_unmap(struct geni_i2c_dev *gi2c, struct i2c_
 
 	/* Unmap the processed DMA buffers based on the received interrupt count */
 	for (; tx_multi_xfer->unmap_msg_cnt < msg_xfer_cnt; tx_multi_xfer->unmap_msg_cnt++) {
-		if (tx_multi_xfer->unmap_msg_cnt >= gi2c->num_msgs)
+		if (tx_multi_xfer->unmap_msg_cnt == gi2c->num_msgs)
 			break;
 		wr_idx = tx_multi_xfer->unmap_msg_cnt % QCOM_I2C_GPI_MAX_NUM_MSGS;
-
-		/* Only unmap if buffer and address are valid to prevent double-free */
-		if (tx_multi_xfer->dma_buf[wr_idx] && tx_multi_xfer->dma_addr[wr_idx]) {
-			geni_i2c_gpi_unmap(gi2c, &msgs[tx_multi_xfer->unmap_msg_cnt],
-					   tx_multi_xfer->dma_buf[wr_idx],
-					   tx_multi_xfer->dma_addr[wr_idx],
-					   NULL, (dma_addr_t)NULL);
-
-			tx_multi_xfer->dma_buf[wr_idx] = NULL;
-			tx_multi_xfer->dma_addr[wr_idx] = 0;
-
-			tx_multi_xfer->freed_msg_cnt++;
-		}
+		geni_i2c_gpi_unmap(gi2c, &msgs[tx_multi_xfer->unmap_msg_cnt],
+				   tx_multi_xfer->dma_buf[wr_idx],
+				   tx_multi_xfer->dma_addr[wr_idx],
+				   NULL, (dma_addr_t)NULL);
+		tx_multi_xfer->freed_msg_cnt++;
 	}
 
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "Multi descriptor unmap completed - freed=%d\n",
@@ -967,7 +959,8 @@ skip_dma:
 				I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev,
 					    "I2C multi write msg transfer timeout: %d\n",
 					    ret);
-				goto out;
+				gi2c->err = ret;
+				goto err_config;
 			}
 		}
 	} else {

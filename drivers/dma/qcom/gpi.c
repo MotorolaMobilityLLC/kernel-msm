@@ -2275,18 +2275,6 @@ static int gpi_create_spi_tre(struct gchan *chan, struct gpi_desc *desc,
 
 	GPI_DBG_LOG(LOG_LVL_DEBUG, dev,
 		"creating SPI TRE: direction=%d, sg_len=%u\n", direction, sg_dma_len(sgl));
-	/* create lock tre for first transfer */
-	if (spi->first_xfer && spi->is_le_vm) {
-		tre = &desc->tre[tre_idx];
-		tre_idx++;
-
-		tre->dword[0] = 0;
-		tre->dword[1] = 0;
-		tre->dword[2] = 0;
-		tre->dword[3] = u32_encode_bits(1, TRE_FLAGS_CHAIN);
-		tre->dword[3] |= u32_encode_bits(0, TRE_MINOR_TYPE);
-		tre->dword[3] |= u32_encode_bits(3, TRE_MAJOR_TYPE);
-	}
 
 	/* first create config tre if applicable */
 	if (direction == DMA_MEM_TO_DEV && spi->set_config) {
@@ -2363,21 +2351,6 @@ static int gpi_create_spi_tre(struct gchan *chan, struct gpi_desc *desc,
 
 	tre->dword[3] |= u32_encode_bits(direction == DMA_MEM_TO_DEV,
 					 TRE_FLAGS_IEOT);
-
-	/* Unlock tre for last transfer */
-	if (spi->last_xfer && spi->is_le_vm) {
-		tre = &desc->tre[tre_idx];
-		tre_idx++;
-
-		tre->dword[0] = 0;
-		tre->dword[1] = 0;
-		tre->dword[2] = 0;
-		tre->dword[3] = u32_encode_bits(1, TRE_FLAGS_IEOB);
-		tre->dword[3] |= u32_encode_bits(1, TRE_MINOR_TYPE);
-		tre->dword[3] |= u32_encode_bits(3, TRE_MAJOR_TYPE);
-
-		chan->gpii->unlock_tre_set = true;
-	}
 
 	for (i = 0; i < tre_idx; i++)
 		GPI_DBG_LOG(LOG_LVL_DEBUG, dev, "TRE:%d %x:%x:%x:%x\n", i, desc->tre[i].dword[0],
