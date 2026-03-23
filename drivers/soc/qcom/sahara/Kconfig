@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# QCOM Soc drivers sahara
+#
+config QCOM_SAHARA_PROTOCOL
+	tristate "Qualcomm Sahara protocol"
+	depends on MHI_BUS
+	select FW_LOADER_COMPRESS
+	select FW_LOADER_COMPRESS_XZ
+	select FW_LOADER_COMPRESS_ZSTD
+	help
+	  The sahara protocol is primarily designed for transferring software
+	  images from a host device to a target device using a simplified data
+	  transfer mechanism over any physical link. However, the sahara
+	  protocol does not support any authentication/validation of data sent
+	  between devices. Such mechanism is beyond the scope of protocol.
+
+	  If unsure, say N.
+
+	  To compile this driver as a module, choose M here: the module will be
+	  called qcom_sahara.

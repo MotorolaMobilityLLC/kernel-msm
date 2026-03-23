@@ -323,9 +323,12 @@ static int walt_proc_pipeline_cpus_handler(const struct ctl_table *table,
 	unsigned int old_value;
 	unsigned long bitmask;
 	const unsigned long *bitmaskp = &bitmask;
+	cpumask_t tmp;
 	static bool written_once;
 	static DEFINE_MUTEX(mutex);
 	struct ctl_table local_table = *table;
+	struct walt_sched_cluster *cluster;
+	int idx = 0;
 
 	mutex_lock(&mutex);
 
@@ -341,8 +344,27 @@ static int walt_proc_pipeline_cpus_handler(const struct ctl_table *table,
 
 	bitmask = (unsigned long)sysctl_sched_pipeline_cpus;
 	bitmap_copy(sysctl_bitmap, bitmaskp, WALT_NR_CPUS);
-	cpumask_copy(&cpus_for_pipeline, to_cpumask(sysctl_bitmap));
+	cpumask_copy(&tmp, to_cpumask(sysctl_bitmap));
+	for_each_sched_cluster(cluster) {
+		if (cpumask_intersects(&cluster->cpus, &tmp)) {
+			if (!idx)
+				pipeline_lower_cluster_id = cluster->id;
+			else
+				pipeline_higher_cluster_id = cluster->id;
+			idx++;
+		}
+	}
+	/* Pipeline is confined within two clusters only */
+	if (idx > 2) {
+		sysctl_sched_pipeline_cpus = old_value;
+		ret = -EINVAL;
+		goto unlock;
+	}
 
+	if (idx == 1)
+		single_cluster_pipeline = true;
+
+	cpumask_copy(&cpus_for_pipeline, &tmp);
 	written_once = true;
 unlock:
 	mutex_unlock(&mutex);
@@ -372,12 +394,19 @@ static int walt_features_handler(const struct ctl_table *table,
 
 	sysctl_walt_features = val;
 
+#ifdef WALT_UNMET_DEPENDENCY
+	/* TODO whene dependency is met, one tim enable */
+	if (sysctl_walt_features & WALT_FEAT_PROXY_EXECUTION)
+		static_branch_enable(&__sched_proxy_exec);
+#endif
+
 unlock:
 	mutex_unlock(&mutex);
 	return ret;
 }
 
 struct task_struct *pipeline_special_task;
+EXPORT_SYMBOL_GPL(pipeline_special_task);
 static int sched_pipeline_special_handler(const struct ctl_table *table,
 					   int write, void __user *buffer, size_t *lenp,
 					   loff_t *ppos)
@@ -464,7 +493,8 @@ static int sched_ravg_window_handler(const struct ctl_table *table,
 	if (ret || !write || (val == sysctl_sched_ravg_window_nr_ticks))
 		goto unlock;
 
-	if (val != 2 && val != 3 && val != 4 && val != 5 && val != 8) {
+	if (val != 2 && val != 3 && val != 4 && val != 5 && val != 8 && val != 16 && val != 32 &&
+	    val != 64) {
 		ret = -EINVAL;
 		goto unlock;
 	}
@@ -718,7 +748,7 @@ static void sched_update_updown_migrate_values(bool up)
 }
 
 static DEFINE_MUTEX(sysctl_cgroup_mutex);
-int sched_updown_migrate_handler(const struct ctl_table *table, int write,
+static int sched_updown_migrate_handler(const struct ctl_table *table, int write,
 				void __user *buffer, size_t *lenp,
 				loff_t *ppos)
 {
@@ -792,8 +822,7 @@ unlock_mutex:
 	return ret;
 }
 
-
-int sched_cgroup_updown_migrate_handler(const struct ctl_table *table, int write,
+static int sched_cgroup_updown_migrate_handler(const struct ctl_table *table, int write,
 				void __user *buffer, size_t *lenp,
 				loff_t *ppos)
 {
@@ -923,7 +952,7 @@ static void sched_update_updown_early_migrate_values(bool up)
 	}
 }
 
-int sched_updown_early_migrate_handler(const struct ctl_table *table, int write,
+static int sched_updown_early_migrate_handler(const struct ctl_table *table, int write,
 				void __user *buffer, size_t *lenp,
 				loff_t *ppos)
 {
@@ -995,7 +1024,7 @@ unlock_mutex:
 	return ret;
 }
 
-int sched_freq_cap_handler(const struct ctl_table *table, int write,
+static int sched_freq_cap_handler(const struct ctl_table *table, int write,
 		void __user *buffer, size_t *lenp,
 		loff_t *ppos)
 {
@@ -1040,7 +1069,7 @@ unlock_mutex:
 
 static DEFINE_MUTEX(idle_enough_mutex);
 
-int sched_idle_enough_handler(const struct ctl_table *table, int write,
+static int sched_idle_enough_handler(const struct ctl_table *table, int write,
 			      void __user *buffer, size_t *lenp,
 			      loff_t *ppos)
 {
@@ -1063,7 +1092,7 @@ unlock_mutex:
 	return ret;
 }
 
-int sched_idle_enough_clust_handler(const struct ctl_table *table, int write,
+static int sched_idle_enough_clust_handler(const struct ctl_table *table, int write,
 				    void __user *buffer, size_t *lenp,
 				    loff_t *ppos)
 {
@@ -1103,7 +1132,7 @@ unlock_mutex:
 
 static DEFINE_MUTEX(util_thres_mutex);
 
-int sched_cluster_util_thres_pct_handler(const struct ctl_table *table, int write,
+static int sched_cluster_util_thres_pct_handler(const struct ctl_table *table, int write,
 					 void __user *buffer, size_t *lenp,
 					 loff_t *ppos)
 {
@@ -1126,7 +1155,7 @@ unlock_mutex:
 	return ret;
 }
 
-int sched_cluster_util_thres_pct_clust_handler(const struct ctl_table *table, int write,
+static int sched_cluster_util_thres_pct_clust_handler(const struct ctl_table *table, int write,
 					       void __user *buffer, size_t *lenp,
 					       loff_t *ppos)
 {
@@ -1165,7 +1194,7 @@ unlock_mutex:
 }
 
 static DEFINE_MUTEX(load_sync_mutex);
-int sched_load_sync_handler(const struct ctl_table *table, int write,
+static int sched_load_sync_handler(const struct ctl_table *table, int write,
 					       void __user *buffer, size_t *lenp,
 					       loff_t *ppos)
 {

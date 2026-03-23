@@ -3059,8 +3059,20 @@ static const struct msm_pinctrl_soc_data pebble_tlmm = {
 	.egpio_func = 11,
 };
 
+static const struct msm_pinctrl_soc_data pebble_vm_tlmm = {
+	.pins = pebble_pins,
+	.npins = ARRAY_SIZE(pebble_pins),
+	.functions = pebble_functions,
+	.nfunctions = ARRAY_SIZE(pebble_functions),
+	.groups = pebble_groups,
+	.ngroups = ARRAY_SIZE(pebble_groups),
+	.ngpios = 227,
+	.egpio_func = 11,
+};
+
 static const struct of_device_id pebble_tlmm_of_match[] = {
 	{ .compatible = "qcom,pebble-tlmm", .data = &pebble_tlmm },
+	{ .compatible = "qcom,pebble-vm-tlmm", .data = &pebble_vm_tlmm },
 	{},
 };
 

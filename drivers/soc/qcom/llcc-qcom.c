@@ -1023,83 +1023,6 @@ static const struct llcc_slice_config alor_data[] = {
 							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,  0},
 };
 
-static const struct llcc_slice_config art_data[] = {
-	{LLCC_CPUSS,                   1, 5120, 1, 0, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 1, 0, 0, 1, 0,
-		1, 0, 0, 0, 0, 1, 1, 1},
-	{LLCC_VIDSC0,                  2,  512, 4, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		1, 0, 0, 0, 0, 1, 0, 0},
-	{LLCC_AUDIO,                  35,  512, 1, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		1, 0, 0, 0, 0, 1, 0, 0},
-	{LLCC_MDMHPGRW,               25, 1024, 5, 0, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		1, 0, 0, 0, 0, 1, 0, 0},
-	{LLCC_CMPT,                   34, 4096, 1, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		1, 0, 0, 0, 0, 1, 0, 0},
-	{LLCC_GPUHTW,                 11,  512, 1, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		1, 0, 0, 0, 0, 1, 0, 0},
-	{LLCC_GPU,                     9, 5632, 1, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 0, 1, 1, 0, 0,
-		1, 0, 0, 0, 0, 1, 0, 0},
-	{LLCC_MMUHWT,                 18,  768, 1, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 1, 0, 0, 0, 0,
-		1, 0, 0, 0, 0, 1, 1, 0},
-	{LLCC_DISP,                   16, 7168, 1, 1, 0xFFFFFFFF, 0x0, 2, 0, 0, 0, 0, 0, 0, 1, 0,
-		1, 0, 0, 0, 0, 1, 0, 0},
-	{LLCC_MDMHPFX,                24, 1024, 5, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		1, 0, 0, 0, 0, 1, 0, 0},
-	{LLCC_MDMPNG,                 27,  256, 5, 0,  0xFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
-		0, 0, 0, 0, 1, 0, 0},
-	{LLCC_CVP,                     8,  800, 5, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		1, 0, 1, 1, 0, 1, 0, 33},
-	{LLCC_MODPE,                  29,  256, 1, 1, 0xF0000000, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		1, 0, 0, 0, 0, 1, 0, 0},
-	{LLCC_WRCACHE,                31,  512, 1, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 1, 0, 0, 0, 0,
-		1, 0, 0, 0, 0, 1, 1, 0},
-	{LLCC_CVPFW,                  19,  512, 5, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		1, 0, 0, 0, 0, 1, 0, 33},
-	{LLCC_CPU_MTE,                 7,  256, 1, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		1, 0, 0, 0, 0, 1, 0, 0},
-	{LLCC_CMPTHCP,                15,  256, 4, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		1, 0, 0, 0, 0, 1, 0, 0},
-	{LLCC_LCPDARE,                30,  128, 5, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 1, 0, 0, 0, 0,
-		1, 0, 0, 0, 0, 1, 1, 0},
-	{LLCC_AENPU,                   3, 3072, 1, 1, 0xFFFFFFFF, 0x0, 2, 0, 0, 0, 0, 0, 0, 0, 0,
-		1, 0, 0, 0, 0, 1, 0, 0},
-	{LLCC_ISLAND1,                12, 7937, 7, 1, 0x7FFFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		1, 0, 0, 0, 0, 1, 0, 0},
-	{LLCC_DISP_WB,                23,  512, 4, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		1, 0, 0, 0, 0, 1, 0, 0},
-	{LLCC_VIDVSP,                  4,  256, 4, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		1, 0, 0, 0, 0, 1, 0, 0},
-	{LLCC_VIDDEC,                  5,  512, 4, 1, 0xFFFFFFFF, 0x0, 2, 0, 0, 0, 0, 0, 0, 0, 0,
-		1, 0, 1, 1, 0, 1, 0, 33},
-	{LLCC_CAMOFE,                 33, 6144, 4, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 1, 0,
-		1, 0, 1, 1, 0, 1, 0, 33},
-	{LLCC_CAMRTIP,                13, 6144, 4, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 1, 0,
-		1, 0, 1, 1, 0, 1, 0, 33},
-	{LLCC_CAMRTRF,                10, 3584, 3, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 1, 0,
-		1, 0, 1, 1, 0, 1, 0, 33},
-	{LLCC_CAMSRTRF,               21, 6144, 1, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 1, 0,
-		1, 0, 1, 1, 0, 1, 0, 33},
-	{LLCC_VIDEO_APV,               6,  768, 4, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		1, 0, 0, 0, 0, 1, 0, 0},
-	{LLCC_COMPUTE1,               22, 4096, 1, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-		1, 0, 0, 0, 0, 1, 0, 0},
-	{LLCC_CPUSS_OPP,              32,    0, 0, 1,      0x0, 0x0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
-		0, 0, 0, 0, 1, 1, 0},
-	{LLCC_CPUSS_MPAM1,            17, 2048, 1, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 1, 0, 0, 1, 0,
-		1, 0, 0, 0, 0, 1, 1, 0},
-	{LLCC_CAM_IPE_STROV, 14,  400, 5, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1,
-		1, 0, 1, 0, 33},
-	{LLCC_CAM_OFE_STROV,       20,  400, 5, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
-		0, 1, 1, 0, 1, 0, 33},
-	{LLCC_CPUSS_HEU,        28,    0, 0, 1,      0x0, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1,
-		1, 0, 1, 0, 0},
-	{LLCC_QPACE_DECOMPRESSION,    36,   64, 4, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 1, 0, 0, 0, 0,
-		1, 0, 0, 0, 0, 1, 1, 0},
-	{LLCC_QPACE_COMPRESSION,      37, 1536, 1, 1, 0xFFFFFFFF, 0x0, 0, 0, 0, 0, 1, 0, 0, 0, 0,
-		1, 0, 0, 0, 0, 1, 1, 1},
-	{LLCC_MDM_PNG_FIXED,     26,  256, 5, 1, 0xFF000000, 0x0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
-		0, 0, 0, 0, 1, 0, 0},
-};
-
 static const struct llcc_edac_reg_offset llcc_v1_edac_reg_offset = {
 	.trp_ecc_error_status0 = 0x20344,
 	.trp_ecc_error_status1 = 0x20348,
@@ -1478,9 +1401,19 @@ static const struct qcom_llcc_config alor_cfg[] = {
 
 static const struct qcom_llcc_config art_cfg[] = {
 	{
-		.sct_data       = art_data,
-		.size           = ARRAY_SIZE(art_data),
-		.need_llcc_cfg  = true,
+		.sct_data       = NULL,
+		.size           = 0,
+		.need_llcc_cfg  = false,
+		.reg_offset = llcc_v6_reg_offset,
+		.edac_reg_offset = &llcc_v6_edac_reg_offset,
+	},
+};
+
+static const struct qcom_llcc_config pebble_cfg[] = {
+	{
+		.sct_data       = NULL,
+		.size           = 0,
+		.need_llcc_cfg  = false,
 		.reg_offset = llcc_v6_reg_offset,
 		.edac_reg_offset = &llcc_v6_edac_reg_offset,
 	},
@@ -1612,6 +1545,11 @@ static const struct qcom_sct_config art_cfgs = {
 	.num_config = ARRAY_SIZE(art_cfg),
 };
 
+static const struct qcom_sct_config pebble_cfgs = {
+	.llcc_config    = pebble_cfg,
+	.num_config = ARRAY_SIZE(pebble_cfg),
+};
+
 static struct llcc_drv_data *drv_data = (void *) -EPROBE_DEFER;
 static struct slc_tcm_mem *slc_tcm_shmem = (void *) -EPROBE_DEFER;
 
@@ -1686,6 +1624,14 @@ static int qcom_llcc_tcm_init(struct platform_device *pdev,
 			}
 		}
 		tcm_drv_data->tcm_data->mem_size = tcm_drv_data->tcm_slice->slice_size * SZ_1K;
+
+		tcm_drv_data->tcm_data->virt_addr = ioremap(tcm_drv_data->tcm_data->phys_addr,
+				tcm_drv_data->tcm_data->mem_size);
+
+		if (IS_ERR_OR_NULL(tcm_drv_data->tcm_data->virt_addr)) {
+			ret = -ENOMEM;
+			goto slice_cfg_err;
+		}
 	} else {
 		if (IS_ERR_OR_NULL(slc_tcm_shmem)) {
 			pr_err("Failed to get slc tcm region\n");
@@ -1720,19 +1666,15 @@ static int qcom_llcc_tcm_init(struct platform_device *pdev,
 			goto cfg_err;
 		}
 	}
-	tcm_drv_data->tcm_data->virt_addr = ioremap(tcm_drv_data->tcm_data->phys_addr,
-			tcm_drv_data->tcm_data->mem_size);
-
-	if (IS_ERR_OR_NULL(tcm_drv_data->tcm_data->virt_addr)) {
-		ret = -ENOMEM;
-		goto slice_cfg_err;
-	}
 
 	mutex_init(&tcm_drv_data->lock);
 
 	return 0;
 
 slice_cfg_err:
+	if (!drv_data->sct_initialized && tcm_drv_data->tcm_data &&
+			tcm_drv_data->tcm_data->virt_addr)
+		iounmap(tcm_drv_data->tcm_data->virt_addr);
 	llcc_slice_putd(tcm_drv_data->tcm_slice);
 cfg_err:
 	tcm_drv_data = ERR_PTR(-ENODEV);
@@ -1748,6 +1690,7 @@ cfg_err:
 struct llcc_tcm_data *llcc_tcm_activate(void)
 {
 	int ret;
+	void __iomem *virt_addr;
 
 	if (IS_ERR(tcm_drv_data))
 		return ERR_PTR(-EPROBE_DEFER);
@@ -1768,6 +1711,20 @@ struct llcc_tcm_data *llcc_tcm_activate(void)
 			goto act_err;
 		else
 			goto act_err_deact;
+	}
+
+	if (drv_data->sct_initialized) {
+		virt_addr = ioremap(tcm_drv_data->tcm_data->phys_addr,
+				tcm_drv_data->tcm_data->mem_size);
+
+		if (IS_ERR_OR_NULL(virt_addr)) {
+			ret = -ENOMEM;
+			goto act_err_deact;
+		}
+
+		memset(virt_addr, 0xFF, tcm_drv_data->tcm_data->mem_size);
+		iounmap(virt_addr);
+		virt_addr = NULL;
 	}
 
 	tcm_drv_data->is_active = true;
@@ -1817,7 +1774,7 @@ EXPORT_SYMBOL_GPL(llcc_tcm_deactivate);
  */
 phys_addr_t llcc_tcm_get_phys_addr(struct llcc_tcm_data *tcm_data)
 {
-	if (IS_ERR_OR_NULL(tcm_data))
+	if (IS_ERR_OR_NULL(drv_data) || drv_data->sct_initialized || IS_ERR_OR_NULL(tcm_data))
 		return 0;
 
 	return tcm_data->phys_addr;
@@ -1832,7 +1789,7 @@ EXPORT_SYMBOL_GPL(llcc_tcm_get_phys_addr);
  */
 void __iomem *llcc_tcm_get_virt_addr(struct llcc_tcm_data *tcm_data)
 {
-	if (IS_ERR_OR_NULL(tcm_data))
+	if (IS_ERR_OR_NULL(drv_data) || drv_data->sct_initialized || IS_ERR_OR_NULL(tcm_data))
 		return NULL;
 
 	return tcm_data->virt_addr;
@@ -2620,6 +2577,8 @@ static int qcom_llcc_mem_based_init(struct platform_device *pdev)
 	u32 i, sz;
 	struct slc_sct_slice_desc *memslice;
 	struct device *dev = &pdev->dev;
+	struct device_node *tcm_memory_node;
+	const struct llcc_slice_config *llcc_cfg = NULL;
 	struct resource *res;
 	struct slc_sct_mem __iomem *slc_mem = NULL;
 
@@ -2700,6 +2659,14 @@ static int qcom_llcc_mem_based_init(struct platform_device *pdev)
 	drv_data->cfg = NULL;
 	drv_data->cfg_size = sz;
 	drv_data->max_slices = slc_mem->scid_max;
+
+	tcm_memory_node = of_parse_phandle(dev->of_node, "memory-region", 0);
+	if (tcm_memory_node) {
+		ret = qcom_llcc_tcm_init(pdev, llcc_cfg, sz, tcm_memory_node, drv_data);
+		of_node_put(tcm_memory_node);
+		if (ret)
+			dev_err(dev, "Failed to probe TCM manager\n");
+	}
 
 	dev_warn(dev, "llcc slice size not supported and is set to 0\n");
 end:
@@ -2870,6 +2837,12 @@ static int qcom_llcc_probe(struct platform_device *pdev)
 		if (ret)
 			goto err;
 
+		tcm_memory_node = of_parse_phandle(dev->of_node, "memory-region", 0);
+		if (tcm_memory_node) {
+			ret = qcom_llcc_tcm_init(pdev, llcc_cfg, sz, tcm_memory_node, drv_data);
+			if (ret)
+				dev_err(dev, "Failed to probe TCM manager\n");
+		}
 	}
 
 	drv_data->ecc_irq = platform_get_irq_optional(pdev, 0);
@@ -2890,13 +2863,6 @@ static int qcom_llcc_probe(struct platform_device *pdev)
 
 	if (of_platform_populate(dev->of_node, NULL, NULL, dev) < 0)
 		dev_err(dev, "llcc populate failed!!\n");
-
-	tcm_memory_node = of_parse_phandle(dev->of_node, "memory-region", 0);
-	if (tcm_memory_node) {
-		ret = qcom_llcc_tcm_init(pdev, llcc_cfg, sz, tcm_memory_node, drv_data);
-		if (ret)
-			dev_err(dev, "Failed to probe TCM manager\n");
-	}
 
 	return 0;
 err:
@@ -2930,6 +2896,7 @@ static const struct of_device_id qcom_llcc_of_match[] = {
 	{ .compatible = "qcom,vienna-llcc", .data = &vienna_cfgs },
 	{ .compatible = "qcom,alor-llcc", .data = &alor_cfgs },
 	{ .compatible = "qcom,art-llcc", .data = &art_cfgs },
+	{ .compatible = "qcom,pebble-llcc", .data = &pebble_cfgs },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, qcom_llcc_of_match);

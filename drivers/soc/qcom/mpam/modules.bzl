@@ -8,6 +8,7 @@ def register_modules(registry):
             "drivers/soc/qcom/mpam/mpam.c",
             "drivers/soc/qcom/mpam/mpam_rpmsg.c",
             "drivers/soc/qcom/mpam/mpam_dsp.h",
+            "drivers/soc/qcom/mpam/mpam_notifier.c",
         ],
         deps = [
             # do not sort
@@ -22,10 +23,12 @@ def register_modules(registry):
         srcs = [
             # do not sort
             "drivers/soc/qcom/mpam/cpu_mpam.c",
+            "kernel/sched/walt/walt.h",
         ],
         deps = [
             # do not sort
             "drivers/soc/qcom/mpam/mpam",
+            "kernel/sched/walt/sched-walt",
         ],
     )
 
@@ -80,5 +83,6 @@ def register_modules(registry):
             # do not sort
             "drivers/soc/qcom/mpam/mpam_msc",
             "drivers/soc/qcom/mpam/platform_mpam",
+            "drivers/soc/qcom/mpam/mpam",
         ],
     )

@@ -31,6 +31,7 @@
 #define TRE_TYPE_IMMEDIATE_DMA	0x11
 #define TRE_TYPE_GO		0x20
 #define TRE_TYPE_CONFIG0	0x22
+#define TRE_TYPE_CONFIG1	0x23
 
 /* TRE flags */
 #define TRE_FLAGS_CHAIN		BIT(0)
@@ -68,9 +69,14 @@
 #define TRE_I2C_C0_TX_PACK	BIT(24)
 #define TRE_I2C_C0_RX_PACK      BIT(25)
 
+/* I2C Config1 WD0 */
+#define TRE_I2C_C1_TLOW		GENMASK(9, 0)
+#define TRE_I2C_C1_TCYCLE	GENMASK(19, 10)
+
 /* I2C GO WD0 */
 #define TRE_I2C_GO_CMD          GENMASK(4, 0)
 #define TRE_I2C_GO_ADDR		GENMASK(14, 8)
+#define TRE_I2C_GO_MASTER_CODE	GENMASK(17, 15)
 #define TRE_I2C_GO_STRETCH	BIT(26)
 
 /* I3C Config0 WD0 */
@@ -1450,6 +1456,8 @@ static void gpi_process_events(struct gpii *gpii)
 	u32 chid, type;
 
 	cntxt_rp = gpi_read_reg(gpii, gpii->ev_ring_rp_lsb_reg);
+	/* make sure event_ring rp updates before proceeding */
+	mb();
 	rp = to_virtual(ev_ring, cntxt_rp);
 	local_rp = to_physical(ev_ring, ev_ring->rp);
 
@@ -1458,6 +1466,8 @@ static void gpi_process_events(struct gpii *gpii)
 		    &cntxt_rp, &local_rp, rp, ev_ring->rp);
 	do {
 		while (rp != ev_ring->rp) {
+			/* make sure event_ring rp updates before proceeding */
+			mb();
 			gpi_event = ev_ring->rp;
 			chid = gpi_event->xfer_compl_event.chid;
 			type = gpi_event->xfer_compl_event.type;
@@ -1492,6 +1502,8 @@ static void gpi_process_events(struct gpii *gpii)
 					    "not supported event type:0x%x\n", type);
 			}
 			gpi_ring_recycle_ev_element(ev_ring);
+			/* make sure event_ring rp updates before proceeding */
+			mb();
 		}
 		gpi_write_ev_db(gpii, ev_ring, ev_ring->wp);
 
@@ -1499,6 +1511,8 @@ static void gpi_process_events(struct gpii *gpii)
 		gpi_write_reg(gpii, gpii->ieob_clr_reg, BIT(0));
 
 		cntxt_rp = gpi_read_reg(gpii, gpii->ev_ring_rp_lsb_reg);
+		/* make sure event_ring rp updates before proceeding */
+		mb();
 		rp = to_virtual(ev_ring, cntxt_rp);
 
 	} while (rp != ev_ring->rp);
@@ -2063,6 +2077,17 @@ static int gpi_create_i3c_tre(struct gchan *chan, struct gpi_desc *desc,
 	struct gpi_tre *tre;
 	unsigned int i;
 
+	/* LOCK TRE */
+	if (i3c->set_lock_tre) {
+		tre = &desc->tre[tre_idx];
+		tre_idx++;
+		tre->dword[0] = 0x10000000;
+		tre->dword[1] = 0x00000000;
+		tre->dword[2] = 0x00000000;
+		tre->dword[3] = u32_encode_bits(0x30, TRE_FLAGS_TYPE);
+		tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_CHAIN);
+	}
+
 	/* CONFIG TRE */
 	if (i3c->set_config_tre) {
 		tre = &desc->tre[tre_idx];
@@ -2138,6 +2163,17 @@ static int gpi_create_i3c_tre(struct gchan *chan, struct gpi_desc *desc,
 			tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_BEI);
 	}
 
+	/* UNLOCK TRE */
+	if (i3c->set_unlock_tre) {
+		tre = &desc->tre[tre_idx];
+		tre_idx++;
+		tre->dword[0] = 0x20000000;
+		tre->dword[1] = 0x00000000;
+		tre->dword[2] = 0x00000000;
+		tre->dword[3] = u32_encode_bits(0x31, TRE_FLAGS_TYPE);
+		tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_IEOB);
+	}
+
 	for (i = 0; i < tre_idx; i++)
 		GPI_DBG_LOG(LOG_LVL_DEBUG, dev,
 			    "TRE:i3c %d dword[0]:0x%x dword[1]:0%x dword[2]:0x%x dword[3]:0x%x\n",
@@ -2160,20 +2196,22 @@ static int gpi_create_i2c_tre(struct gchan *chan, struct gpi_desc *desc,
 	GPI_DBG_LOG(LOG_LVL_DEBUG, dev,
 		"creating I2C TRE: direction=%d, sg_len=%u\n", direction, sg_dma_len(sgl));
 
-	/* create lock tre for first tranfser */
-	if (i2c->shared_se && i2c->first_msg) {
+	/* create lock tre for first transfer */
+	if (i2c->first_msg && (i2c->is_le_vm && i2c->shared_se)) {
 		tre = &desc->tre[tre_idx];
 		tre_idx++;
 
 		tre->dword[0] = 0;
 		tre->dword[1] = 0;
 		tre->dword[2] = 0;
-		tre->dword[3] = u32_encode_bits(1, TRE_FLAGS_CHAIN);
+		/* For LE-VM: Lock TRE uses IEOB flag instead of CHAIN */
+		tre->dword[3] = u32_encode_bits(1, TRE_FLAGS_IEOB);
 		tre->dword[3] |= u32_encode_bits(0, TRE_MINOR_TYPE);
 		tre->dword[3] |= u32_encode_bits(3, TRE_MAJOR_TYPE);
+
 	}
 
-	/* first create config tre if applicable */
+	/* first create config0 tre if applicable */
 	if (i2c->set_config) {
 		tre = &desc->tre[tre_idx];
 		tre_idx++;
@@ -2187,20 +2225,48 @@ static int gpi_create_i2c_tre(struct gchan *chan, struct gpi_desc *desc,
 		tre->dword[1] = 0;
 
 		tre->dword[2] = u32_encode_bits(i2c->clk_div, TRE_C0_CLK_DIV);
+		tre->dword[2] |= u32_encode_bits(i2c->clk_src, TRE_C0_CLK_SRC);
 
 		tre->dword[3] = u32_encode_bits(TRE_TYPE_CONFIG0, TRE_FLAGS_TYPE);
 		tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_CHAIN);
 	}
 
-	/* create the GO tre for Tx */
-	if (i2c->op == I2C_WRITE) {
+	/* Create CONFIG1 TRE if requested */
+	if (i2c->set_config1) {
 		tre = &desc->tre[tre_idx];
 		tre_idx++;
 
+		/* CONFIG1 TRE with timing parameters */
+		tre->dword[0] = u32_encode_bits(i2c->config1.tlow_cnt, TRE_I2C_C1_TLOW);
+		tre->dword[0] |= u32_encode_bits(i2c->config1.tcycle_cnt, TRE_I2C_C1_TCYCLE);
+		tre->dword[1] = 0;
+		tre->dword[2] = 0;
+		tre->dword[3] = u32_encode_bits(TRE_TYPE_CONFIG1, TRE_FLAGS_TYPE);
+		tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_CHAIN);
+	}
+
+	/* create the GO tre for Tx */
+	if (i2c->op == I2C_WRITE || i2c->op == I2C_HS_WRITE) {
+		u8 master_code = 0; /* Default master code for Linux EE */
+		u32 cmd_opcode;
+		bool is_hs_mode = false;
+
+		tre = &desc->tre[tre_idx];
+		tre_idx++;
+
+		is_hs_mode = (i2c->op == I2C_HS_WRITE || i2c->op == I2C_HS_READ);
+
+		/* Determine the command opcode based on HS mode and multi_msg flag */
 		if (i2c->multi_msg)
-			tre->dword[0] = u32_encode_bits(I2C_READ, TRE_I2C_GO_CMD);
+			cmd_opcode = is_hs_mode ? I2C_HS_READ : I2C_READ;
 		else
-			tre->dword[0] = u32_encode_bits(i2c->op, TRE_I2C_GO_CMD);
+			/* I2C HS write vs Regular I2C write */
+			cmd_opcode = is_hs_mode ? I2C_HS_WRITE : i2c->op;
+
+		tre->dword[0] = u32_encode_bits(cmd_opcode, TRE_I2C_GO_CMD);
+
+		if (is_hs_mode)
+			tre->dword[0] |= u32_encode_bits(master_code, TRE_I2C_GO_MASTER_CODE);
 
 		tre->dword[0] |= u32_encode_bits(i2c->addr, TRE_I2C_GO_ADDR);
 		tre->dword[0] |= u32_encode_bits(i2c->stretch, TRE_I2C_GO_STRETCH);
@@ -2216,7 +2282,7 @@ static int gpi_create_i2c_tre(struct gchan *chan, struct gpi_desc *desc,
 			tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_CHAIN);
 	}
 
-	if (i2c->op == I2C_READ || i2c->multi_msg == false) {
+	if (i2c->op == I2C_READ || i2c->op == I2C_HS_READ || i2c->multi_msg == false) {
 		/* create the DMA TRE */
 		tre = &desc->tre[tre_idx];
 		tre_idx++;
@@ -2238,7 +2304,7 @@ static int gpi_create_i2c_tre(struct gchan *chan, struct gpi_desc *desc,
 	}
 
 	/* Unlock tre for last transfer */
-	if (i2c->shared_se && i2c->last_msg && i2c->op != I2C_READ) {
+	if (i2c->shared_se && i2c->op != I2C_READ && i2c->last_msg) {
 		tre = &desc->tre[tre_idx];
 		tre_idx++;
 
@@ -2249,7 +2315,8 @@ static int gpi_create_i2c_tre(struct gchan *chan, struct gpi_desc *desc,
 		tre->dword[3] |= u32_encode_bits(1, TRE_MINOR_TYPE);
 		tre->dword[3] |= u32_encode_bits(3, TRE_MAJOR_TYPE);
 
-		chan->gpii->unlock_tre_set = true;
+		if (!i2c->is_le_vm)
+			chan->gpii->unlock_tre_set = true;
 	}
 
 	for (i = 0; i < tre_idx; i++)
@@ -2272,6 +2339,18 @@ static int gpi_create_spi_tre(struct gchan *chan, struct gpi_desc *desc,
 
 	GPI_DBG_LOG(LOG_LVL_DEBUG, dev,
 		"creating SPI TRE: direction=%d, sg_len=%u\n", direction, sg_dma_len(sgl));
+	/* create lock tre for first transfer */
+	if (spi->first_xfer && spi->is_le_vm) {
+		tre = &desc->tre[tre_idx];
+		tre_idx++;
+
+		tre->dword[0] = 0;
+		tre->dword[1] = 0;
+		tre->dword[2] = 0;
+		tre->dword[3] = u32_encode_bits(1, TRE_FLAGS_CHAIN);
+		tre->dword[3] |= u32_encode_bits(0, TRE_MINOR_TYPE);
+		tre->dword[3] |= u32_encode_bits(3, TRE_MAJOR_TYPE);
+	}
 
 	/* first create config tre if applicable */
 	if (direction == DMA_MEM_TO_DEV && spi->set_config) {
@@ -2349,6 +2428,21 @@ static int gpi_create_spi_tre(struct gchan *chan, struct gpi_desc *desc,
 	tre->dword[3] |= u32_encode_bits(direction == DMA_MEM_TO_DEV,
 					 TRE_FLAGS_IEOT);
 
+	/* Unlock tre for last transfer */
+	if (spi->last_xfer && spi->is_le_vm) {
+		tre = &desc->tre[tre_idx];
+		tre_idx++;
+
+		tre->dword[0] = 0;
+		tre->dword[1] = 0;
+		tre->dword[2] = 0;
+		tre->dword[3] = u32_encode_bits(1, TRE_FLAGS_IEOB);
+		tre->dword[3] |= u32_encode_bits(1, TRE_MINOR_TYPE);
+		tre->dword[3] |= u32_encode_bits(3, TRE_MAJOR_TYPE);
+
+		chan->gpii->unlock_tre_set = true;
+	}
+
 	for (i = 0; i < tre_idx; i++)
 		GPI_DBG_LOG(LOG_LVL_DEBUG, dev, "TRE:%d %x:%x:%x:%x\n", i, desc->tre[i].dword[0],
 			    desc->tre[i].dword[1], desc->tre[i].dword[2], desc->tre[i].dword[3]);
@@ -2395,6 +2489,14 @@ gpi_prep_slave_sg(struct dma_chan *chan, struct scatterlist *sgl,
 		nr_tre = 2;
 	if (direction == DMA_DEV_TO_MEM) /* rx */
 		nr_tre = 1;
+
+	/* Check if CONFIG1 TRE is needed (set_config1 is second byte) */
+	if (set_config) {
+		u8 *config_flags = (u8 *)gchan->config;
+
+		if (config_flags[1])
+			nr_tre++;
+	}
 
 	/* calculate # of elements required & available */
 	nr = gpi_ring_num_elements_avail(ch_ring);
@@ -2733,7 +2835,6 @@ static struct dma_chan *gpi_of_dma_xlate(struct of_phandle_args *args,
 	}
 
 	seid = args->args[1];
-
 	/* find next available gpii to use */
 	gpii = gpi_find_avail_gpii(gpi_dev, seid);
 	if (gpii < 0) {

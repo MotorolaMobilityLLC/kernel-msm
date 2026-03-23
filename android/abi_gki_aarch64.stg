@@ -326086,9 +326086,18 @@ function {
   parameter_id: 0x3b461cc8
 }
 function {
+  id: 0x4a1e1291
+  return_type_id: 0x00c83ba6
+  parameter_id: 0x00c83ba6
+}
+function {
   id: 0x4a279a3e
   return_type_id: 0x3d4280e0
   parameter_id: 0x3fc475cd
+}
+function {
+  id: 0x4a2c1c78
+  return_type_id: 0x00c83ba6
 }
 function {
   id: 0x4a3be804
@@ -381490,6 +381499,26 @@ elf_symbol {
   full_name: "dma_buf_get_flags"
 }
 elf_symbol {
+  id: 0x7245b740
+  name: "dma_buf_iter_begin"
+  is_defined: true
+  symbol_type: FUNCTION
+  crc: 0xde207b75
+  namespace: "DMA_BUF"
+  type_id: 0x4a2c1c78
+  full_name: "dma_buf_iter_begin"
+}
+elf_symbol {
+  id: 0xcaf9806d
+  name: "dma_buf_iter_next"
+  is_defined: true
+  symbol_type: FUNCTION
+  crc: 0xc9c668e2
+  namespace: "DMA_BUF"
+  type_id: 0x4a1e1291
+  full_name: "dma_buf_iter_next"
+}
+elf_symbol {
   id: 0xb3e02cd2
   name: "dma_buf_map_attachment"
   is_defined: true
@@ -410452,6 +410481,15 @@ elf_symbol {
   full_name: "rpmsg_find_device"
 }
 elf_symbol {
+  id: 0x006a385d
+  name: "rpmsg_get_mtu"
+  is_defined: true
+  symbol_type: FUNCTION
+  crc: 0xb8dddbb5
+  type_id: 0x1ba136c5
+  full_name: "rpmsg_get_mtu"
+}
+elf_symbol {
   id: 0x1bdc5aa0
   name: "rpmsg_poll"
   is_defined: true
@@ -428899,6 +428937,8 @@ interface {
   symbol_id: 0xffba4af1
   symbol_id: 0xa892e5b6
   symbol_id: 0xda3a8347
+  symbol_id: 0x7245b740
+  symbol_id: 0xcaf9806d
   symbol_id: 0xb3e02cd2
   symbol_id: 0x25104c49
   symbol_id: 0xc99a7edf
@@ -432114,6 +432154,7 @@ interface {
   symbol_id: 0xa3ee1393
   symbol_id: 0x492407e0
   symbol_id: 0x988f4d92
+  symbol_id: 0x006a385d
   symbol_id: 0x1bdc5aa0
   symbol_id: 0x8b5859cf
   symbol_id: 0x7c2a2a37

@@ -11,6 +11,7 @@
 #include <linux/qcom_scmi_vendor.h>
 #include <linux/scmi_protocol.h>
 #include <soc/qcom/mpam.h>
+#include <soc/qcom/mpam_notifier.h>
 
 #define MPAM_ALGO_STR	0x4D50414D4558544E  /* "MPAMEXTN" */
 
@@ -22,14 +23,16 @@ enum mpam_set_param_ids {
 	PARAM_SET_CAPTURE_ALL_MONITOR = 3,
 	/*PLATFORM MPAM ID - NOC */
 	PARAM_SET_PLATFORM_BW_CTRL = 4,
-	PARAM_SET_PLATFORM_BW_MONITOR = 5
+	PARAM_SET_PLATFORM_BW_MONITOR = 5,
+	PARAM_SET_PLATFORM_BW_LIMIT = 6
 };
 
 /* Parameter IDs for GET */
 enum mpam_get_param_ids {
 	PARAM_GET_MPAM_VERSION = 1,
 	PARAM_GET_CACHE_PARTITION = 2,
-	PARAM_GET_PLATFORM_BW_CTRL_CONFIG = 3
+	PARAM_GET_PLATFORM_BW_CTRL_CONFIG = 3,
+	PARAM_GET_PLATFORM_BW_LIMIT_CONFIG = 4
 };
 
 static struct scmi_protocol_handle *ph;
@@ -124,6 +127,39 @@ int qcom_mpam_get_platform_bw_ctrl(struct platform_mpam_read_bw_ctrl *param,
 }
 EXPORT_SYMBOL_GPL(qcom_mpam_get_platform_bw_ctrl);
 
+int qcom_mpam_set_platform_bw_limit(struct platform_mpam_bw_limit_cfg *param)
+{
+	if (!ops)
+		return -EPERM;
+
+	return ops->set_param(ph, param, MPAM_ALGO_STR,
+			PARAM_SET_PLATFORM_BW_LIMIT,
+			sizeof(struct platform_mpam_bw_limit_cfg));
+}
+EXPORT_SYMBOL_GPL(qcom_mpam_set_platform_bw_limit);
+
+int qcom_mpam_get_platform_bw_limit(struct platform_mpam_read_bw_ctrl *param,
+						struct platform_mpam_bw_limit_config *val)
+{
+	int ret;
+	uint8_t buf[32];
+
+	if (!ops)
+		return -EPERM;
+
+	memcpy(buf, param, sizeof(struct platform_mpam_read_bw_ctrl));
+	ret = ops->get_param(ph, buf, MPAM_ALGO_STR,
+			PARAM_GET_PLATFORM_BW_LIMIT_CONFIG,
+			sizeof(struct platform_mpam_read_bw_ctrl),
+			sizeof(struct platform_mpam_bw_limit_config));
+
+	if (!ret)
+		memcpy(val, buf, sizeof(struct platform_mpam_bw_limit_config));
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(qcom_mpam_get_platform_bw_limit);
+
 int qcom_mpam_set_platform_bw_monitor(struct platform_mpam_bw_monitor_cfg *param)
 {
 	if (!ops)
@@ -186,6 +222,8 @@ static int __init qcom_mpam_init(void)
 		pr_err("Failed to register qcom_mpam platform driver %d\n", rc);
 		return rc;
 	}
+
+	qcom_mpam_notifier_init();
 
 	return qcom_mpam_rpmsg_init();
 }

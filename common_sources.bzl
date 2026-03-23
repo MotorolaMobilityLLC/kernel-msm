@@ -78,6 +78,7 @@ COPY_FILES = [
     # cfg80211.ko files end
     "drivers/mfd/qcom-pm8008.c",
     "drivers/regulator/qcom-pm8008-regulator.c",
+    "drivers/tty/rpmsg_tty.c",
     #zram.ko files begin
     "drivers/block/zram/zram_drv.c",
     "drivers/block/zram/zram_drv.h",
@@ -99,6 +100,12 @@ COPY_FILES = [
     "drivers/block/zram/backend_zstd.h",
     "drivers/block/zram/zram_ioctl.c",
     "drivers/block/zram/zram_ioctl.h",
+    "drivers/mmc/host/sdhci-msm.c",
+    "drivers/mmc/host/sdhci.h",
+    "drivers/mmc/host/sdhci-cqhci.h",
+    "drivers/mmc/host/sdhci-pltfm.h",
+    "drivers/mmc/host/cqhci-crypto.c",
+    "drivers/mmc/host/cqhci-crypto.h",
     #zram.ko files end
     #zsmalloc.ko file begin
     "mm/zsmalloc.c",
@@ -154,6 +161,26 @@ def define_common_upstream_files():
         ],
         outs = ["drivers/block/zram/zram_drv_qti.h"],
         cmd = "patch --follow-symlinks -o $@ -i $(execpath :drivers/block/zram/zram_drv_header.diff) $(execpath //common:drivers/block/zram/zram_drv.h)",
+    )
+
+    native.genrule(
+        name = "patched-mm/zsmalloc.c",
+        srcs = [
+            "//common:mm/zsmalloc.c",
+            ":mm/zsmalloc.diff",
+        ],
+        outs = ["mm/qti_zsmalloc.c"],
+        cmd = "patch --follow-symlinks -o $@ -i $(execpath :mm/zsmalloc.diff) $(execpath //common:mm/zsmalloc.c)",
+    )
+
+    native.genrule(
+        name = "patched-drivers/block/zram/zcomp.c",
+        srcs = [
+            "//common:drivers/block/zram/zcomp.c",
+            ":drivers/block/zram/zcomp.diff",
+        ],
+        outs = ["drivers/block/zram/zcomp_qti.c"],
+        cmd = "patch --follow-symlinks -o $@ -i $(execpath :drivers/block/zram/zcomp.diff) $(execpath //common:drivers/block/zram/zcomp.c)",
     )
 
 def _unpack_archive_impl(ctx):

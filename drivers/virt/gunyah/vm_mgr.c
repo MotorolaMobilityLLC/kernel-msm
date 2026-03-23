@@ -19,14 +19,14 @@
 #include "vm_mgr.h"
 
 #define GUNYAH_VM_ADDRSPACE_LABEL 0
-// "To" extent for memory private to guest
-#define GUNYAH_VM_MEM_EXTENT_GUEST_PRIVATE_LABEL 0
+// "To" extent for main memory of the guest
+#define GUNYAH_VM_MEM_EXTENT_GUEST_PAGED_LABEL 0
 // "From" extent for memory shared with guest
-#define GUNYAH_VM_MEM_EXTENT_HOST_SHARED_LABEL 1
-// "To" extent for memory shared with the guest
-#define GUNYAH_VM_MEM_EXTENT_GUEST_SHARED_LABEL 3
+#define GUNYAH_VM_MEM_EXTENT_HOST_UNPROTECTED_LABEL 1
 // "From" extent for memory private to guest
-#define GUNYAH_VM_MEM_EXTENT_HOST_PRIVATE_LABEL 2
+#define GUNYAH_VM_MEM_EXTENT_HOST_PROTECTED_LABEL 2
+// "To" extent for memory shared with the protected guest
+#define GUNYAH_VM_MEM_EXTENT_GUEST_PROTECTED_SHARED_LABEL 3
 
 #define BOOT_CONTEXT_REG_MASK	GUNYAH_VM_BOOT_CONTEXT_REG(0xff, 0xff)
 
@@ -584,11 +584,19 @@ static int gunyah_vm_rm_notification_status(struct gunyah_vm *ghvm, void *data)
 		return NOTIFY_OK;
 
 	/* All other state transitions are synchronous to a corresponding RM call */
-	if (payload->vm_status == GUNYAH_RM_VM_STATUS_RESET) {
+	switch (payload->vm_status) {
+	case GUNYAH_RM_VM_STATUS_RESET_FAILED:
+		dev_warn(ghvm->parent, "VM: %u RESET failed with status %u\n",
+			 ghvm->vmid, payload->vm_status);
+		fallthrough;
+	case GUNYAH_RM_VM_STATUS_RESET:
 		down_write(&ghvm->status_lock);
 		ghvm->vm_status = payload->vm_status;
 		up_write(&ghvm->status_lock);
 		wake_up(&ghvm->vm_status_wait);
+		break;
+	default:
+		break;
 	}
 
 	return NOTIFY_DONE;
@@ -716,14 +724,14 @@ static __must_check struct gunyah_vm *gunyah_vm_alloc(struct gunyah_rm *rm)
 		gunyah_vm_resource_ticket_unpopulate_noop;
 	gunyah_vm_add_resource_ticket(ghvm, &ghvm->addrspace_ticket);
 
-	setup_extent_ticket(ghvm, &ghvm->host_private_extent_ticket,
-			    GUNYAH_VM_MEM_EXTENT_HOST_PRIVATE_LABEL);
-	setup_extent_ticket(ghvm, &ghvm->host_shared_extent_ticket,
-			    GUNYAH_VM_MEM_EXTENT_HOST_SHARED_LABEL);
-	setup_extent_ticket(ghvm, &ghvm->guest_private_extent_ticket,
-			    GUNYAH_VM_MEM_EXTENT_GUEST_PRIVATE_LABEL);
-	setup_extent_ticket(ghvm, &ghvm->guest_shared_extent_ticket,
-			    GUNYAH_VM_MEM_EXTENT_GUEST_SHARED_LABEL);
+	setup_extent_ticket(ghvm, &ghvm->host_protected_extent_ticket,
+			    GUNYAH_VM_MEM_EXTENT_HOST_PROTECTED_LABEL);
+	setup_extent_ticket(ghvm, &ghvm->host_unprotected_extent_ticket,
+			    GUNYAH_VM_MEM_EXTENT_HOST_UNPROTECTED_LABEL);
+	setup_extent_ticket(ghvm, &ghvm->guest_paged_extent_ticket,
+			    GUNYAH_VM_MEM_EXTENT_GUEST_PAGED_LABEL);
+	setup_extent_ticket(ghvm, &ghvm->guest_protected_shared_extent_ticket,
+			    GUNYAH_VM_MEM_EXTENT_GUEST_PROTECTED_SHARED_LABEL);
 
 	ghvm->auth = GUNYAH_RM_VM_AUTH_NONE;
 	ghvm->auth_vm_mgr_ops = &generic_vm_ops;
@@ -792,7 +800,7 @@ out:
 
 static int gunyah_vm_start(struct gunyah_vm *ghvm)
 {
-	struct gunyah_rm_hyp_resources *resources;
+	struct gunyah_rm_hyp_resources *resources = NULL;
 	struct gunyah_resource *ghrsc;
 	int ret, i, n;
 	u16 vmid = 0;
@@ -820,6 +828,10 @@ static int gunyah_vm_start(struct gunyah_vm *ghvm)
 	gunyah_uevent_notify_change(GUNYAH_EVENT_CREATE_VM, ghvm);
 
 	ret = gunyah_vm_pre_vm_configure(ghvm);
+	if (ret)
+		goto err_dealloc_vmid;
+
+	ret = gunyah_vm_set_protected(ghvm);
 	if (ret)
 		goto err_dealloc_vmid;
 
@@ -907,6 +919,10 @@ static int gunyah_vm_start(struct gunyah_vm *ghvm)
 	if (ret)
 		goto err;
 
+	if (ghvm->fw.config.size > 0 && ghvm->auth == GUNYAH_RM_VM_AUTH_QCOM_TRUSTED_VM)
+		trace_android_rvh_gh_note_fw_parcel(ghvm, ghvm->vmid,
+						    ghvm->fw.parcel.parcel.mem_handle);
+
 	ret = gunyah_rm_vm_start(ghvm->rm, ghvm->vmid);
 	if (ret) {
 		dev_warn(ghvm->parent, "Failed to start VM: %d\n", ret);
@@ -915,6 +931,7 @@ static int gunyah_vm_start(struct gunyah_vm *ghvm)
 
 	ghvm->vm_status = GUNYAH_RM_VM_STATUS_RUNNING;
 	up_write(&ghvm->status_lock);
+	kfree(resources);
 	return ret;
 err_dealloc_vmid:
 	ret = gunyah_rm_dealloc_vmid(ghvm->rm, ghvm->vmid);
@@ -927,6 +944,7 @@ err:
 	/* gunyah_vm_free will handle releasing resources and reclaiming memory */
 	gunyah_vm_start_fail(ghvm);
 	up_write(&ghvm->status_lock);
+	kfree(resources);
 	return ret;
 }
 
@@ -1129,10 +1147,10 @@ static void _gunyah_vm_put(struct kref *kref)
 
 	/* clang-format off */
 	gunyah_vm_remove_resource_ticket(ghvm, &ghvm->addrspace_ticket);
-	gunyah_vm_remove_resource_ticket(ghvm, &ghvm->host_shared_extent_ticket);
-	gunyah_vm_remove_resource_ticket(ghvm, &ghvm->host_private_extent_ticket);
-	gunyah_vm_remove_resource_ticket(ghvm, &ghvm->guest_shared_extent_ticket);
-	gunyah_vm_remove_resource_ticket(ghvm, &ghvm->guest_private_extent_ticket);
+	gunyah_vm_remove_resource_ticket(ghvm, &ghvm->host_unprotected_extent_ticket);
+	gunyah_vm_remove_resource_ticket(ghvm, &ghvm->host_protected_extent_ticket);
+	gunyah_vm_remove_resource_ticket(ghvm, &ghvm->guest_protected_shared_extent_ticket);
+	gunyah_vm_remove_resource_ticket(ghvm, &ghvm->guest_paged_extent_ticket);
 	/* clang-format on */
 
 	ret = gunyah_vm_pre_vm_reset(ghvm);
@@ -1148,7 +1166,8 @@ static void _gunyah_vm_put(struct kref *kref)
 		/* clang-format off */
 		if (!ret)
 			wait_event(ghvm->vm_status_wait,
-				   ghvm->vm_status == GUNYAH_RM_VM_STATUS_RESET);
+				   (ghvm->vm_status == GUNYAH_RM_VM_STATUS_RESET) ||
+				   (ghvm->vm_status == GUNYAH_RM_VM_STATUS_RESET_FAILED));
 		else
 			dev_err(ghvm->parent, "Failed to reset the vm: %d\n", ret);
 

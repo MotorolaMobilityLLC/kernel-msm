@@ -170,6 +170,11 @@ void ufs_qcom_phy_qmp_v5_power_control(struct ufs_qcom_phy *phy,
 	int err;
 
 	if (!power_ctrl) {
+		writel(0x8, phy->mmio + QSERDES_L0_CDR_RESET_OVERRIDE);
+		writel(0x8, phy->mmio + QSERDES_L1_CDR_RESET_OVERRIDE);
+		/* Make sure DFE_RESET_MUX is set before going power OFF. */
+		mb();
+
 		/* apply analog power collapse */
 		writel_relaxed(0x0, phy->mmio + UFS_PHY_POWER_DOWN_CONTROL);
 		/*
@@ -208,6 +213,11 @@ void ufs_qcom_phy_qmp_v5_power_control(struct ufs_qcom_phy *phy,
 		 * Before any transactions involving PHY, ensure PHY knows
 		 * that it's analog rail is powered ON.
 		 */
+		mb();
+
+		writel(0x0, phy->mmio + QSERDES_L0_CDR_RESET_OVERRIDE);
+		writel(0x0, phy->mmio + QSERDES_L1_CDR_RESET_OVERRIDE);
+		/* Make sure DFE_RESET_MUX is cleared before hibern8 exit. */
 		mb();
 	}
 }
@@ -332,6 +342,29 @@ void ufs_qcom_phy_qmp_v5_eom_vstep_set(struct ufs_qcom_phy *phy, u32 lane, u32 d
 	writel(phy_vstep_val, phy->mmio + UFS_MEM_QSERDES_AUXDATA_TB(lane));
 }
 
+static
+u32 ufs_qcom_phy_qmp_v5_get_vth_status(struct ufs_qcom_phy *phy, u32 lane,
+				       enum ufs_eom_eye_pos eye_pos)
+{
+	u32 reg = 0;
+
+	switch (eye_pos) {
+	case UFS_EOM_EYE_U:
+		reg = FIELD_GET(PAM4_EYE_IDATA_VTH_MASK,
+			readl_relaxed(phy->mmio + UFS_MEM_QSERDES_IDATA_H_VTH_STATUS(lane)));
+		break;
+	case UFS_EOM_EYE_L:
+		reg = FIELD_GET(PAM4_EYE_IDATA_VTH_MASK,
+			readl_relaxed(phy->mmio + UFS_MEM_QSERDES_IDATA_L_VTH_STATUS(lane)));
+		break;
+	default:
+		dev_err(phy->dev, "%s: Invalid eye position %d\n", __func__, eye_pos);
+		break;
+	}
+
+	return reg;
+}
+
 static const struct phy_ops ufs_qcom_phy_qmp_v5_phy_ops = {
 	.init		= ufs_qcom_phy_qmp_v5_init,
 	.exit		= ufs_qcom_phy_qmp_v5_exit,
@@ -352,6 +385,7 @@ static struct ufs_qcom_phy_specific_ops phy_v5_ops = {
 	.dbg_register_save	= ufs_qcom_phy_qmp_v5_dbg_register_save,
 	.eom_pam4_eye_sel	= ufs_qcom_phy_qmp_v5_eom_pam4_eye_sel,
 	.eom_vstep_set		= ufs_qcom_phy_qmp_v5_eom_vstep_set,
+	.get_vth_status		= ufs_qcom_phy_qmp_v5_get_vth_status,
 };
 
 static int ufs_qcom_phy_qmp_v5_probe(struct platform_device *pdev)

@@ -1321,7 +1321,6 @@ static int adsp_attach(struct rproc *rproc)
 
 	if (adsp->q6v5.early_boot) {
 		timer_setup(&adsp->boot_timer, read_early_boot_register, 0);
-		init_completion(&adsp->q6v5.subsys_booted);
 
 		read_early_boot_register(&(adsp->boot_timer));
 
@@ -1924,20 +1923,6 @@ static int adsp_probe(struct platform_device *pdev)
 	}
 
 	qcom_add_ssr_subdev(rproc, &adsp->ssr_subdev, desc->ssr_name);
-
-	/*
-	 * Read back the smp2p slave bits to check if the Subsystem has been
-	 * brought out of reset by another entitiy before kernel entry
-	 */
-	if (adsp->q6v5.early_boot) {
-		adsp->rproc->state = RPROC_DETACHED;
-		ret = ping_subsystem_init(&adsp->q6v5, pdev);
-		if (ret) {
-			dev_err(&pdev->dev, "Unable to find ping/pong bits\n");
-			qcom_remove_sysmon_subdev(adsp->sysmon);
-			return ret;
-		}
-	}
 
 	ret = rproc_add(rproc);
 	if (ret)
@@ -2930,6 +2915,20 @@ static const struct adsp_data alor_wpss_resource = {
 	.ssctl_id = 0x19,
 };
 
+static const struct adsp_data pebble_wpss_resource = {
+	.crash_reason_smem = 626,
+	.firmware_name = "wpss.mdt",
+	.dtb_firmware_name = "wpss_dtb.mdt",
+	.pas_id = 6,
+	.dtb_pas_id = 85,
+	.minidump_id = 4,
+	.load_state = "wpss",
+	.uses_elf64 = true,
+	.ssr_name = "wpss",
+	.sysmon_name = "wpss",
+	.ssctl_id = 0x19,
+};
+
 static const struct adsp_data alor_mpss_resource = {
 	.crash_reason_smem = 421,
 	.firmware_name = "modem.mdt",
@@ -3063,6 +3062,71 @@ static const struct adsp_data art_soccp_resource = {
 	.early_boot = true,
 };
 
+static const struct adsp_data pebble_adsp_resource = {
+	.crash_reason_smem = 423,
+	.firmware_name = "adsp.mdt",
+	.dtb_firmware_name = "adsp_dtb.mdt",
+	.pas_id = 1,
+	.dtb_pas_id = 0x24,
+	.minidump_id = 5,
+	.load_state = "adsp",
+	.ssr_name = "lpass",
+	.sysmon_name = "adsp",
+	.ssctl_id = 0x14,
+	.uses_elf64 = true,
+	.crash_reason_stack = 660,
+	.smem_host_id = 2,
+};
+
+static const struct adsp_data pebble_cdsp_resource = {
+	.crash_reason_smem = 601,
+	.firmware_name = "cdsp.mdt",
+	.dtb_firmware_name = "cdsp_dtb.mdt",
+	.pas_id = 18,
+	.dtb_pas_id = 0x25,
+	.minidump_id = 7,
+	.load_state = "cdsp",
+	.ssr_name = "cdsp",
+	.sysmon_name = "cdsp",
+	.ssctl_id = 0x17,
+	.uses_elf64 = true,
+	.crash_reason_stack = 660,
+	.smem_host_id = 5,
+};
+
+static const struct adsp_data pebble_mpss_resource = {
+	.crash_reason_smem = 421,
+	.firmware_name = "modem.mdt",
+	.dtb_firmware_name = "modem_dtb.mdt",
+	.pas_id = 4,
+	.dtb_pas_id = 0x26,
+	.minidump_id = 3,
+	.decrypt_shutdown = true,
+	.load_state = "modem",
+	.ssr_name = "mpss",
+	.uses_elf64 = true,
+	.sysmon_name = "modem",
+	.ssctl_id = 0x12,
+	.region_assign_idx = 3,
+	.region_assign_count = 3,
+	.region_assign_vmid = QCOM_SCM_VMID_MSS_MSA,
+	.dma_phys_below_32b = true,
+	.both_dumps = true,
+};
+
+static const struct adsp_data pebble_soccp_resource = {
+	.crash_reason_smem = 656,
+	.firmware_name = "soccp.mbn",
+	.dtb_firmware_name = "soccp_dtb.mbn",
+	.pas_id = 51,
+	.dtb_pas_id = 0x41,
+	.minidump_id = 24,
+	.uses_elf64 = true,
+	.ssr_name = "soccp",
+	.sysmon_name = "soccp",
+	.early_boot = true,
+};
+
 static const struct of_device_id adsp_of_match[] = {
 	{ .compatible = "qcom,msm8226-adsp-pil", .data = &adsp_resource_init},
 	{ .compatible = "qcom,msm8953-adsp-pil", .data = &msm8996_adsp_resource},
@@ -3158,6 +3222,11 @@ static const struct of_device_id adsp_of_match[] = {
 	{ .compatible = "qcom,art-cdsp-pas", .data = &art_cdsp_resource},
 	{ .compatible = "qcom,art-modem-pas", .data = &art_mpss_resource},
 	{ .compatible = "qcom,art-soccp-pas", .data = &art_soccp_resource},
+	{ .compatible = "qcom,pebble-wpss-pas", .data = &pebble_wpss_resource},
+	{ .compatible = "qcom,pebble-adsp-pas", .data = &pebble_adsp_resource},
+	{ .compatible = "qcom,pebble-cdsp-pas", .data = &pebble_cdsp_resource},
+	{ .compatible = "qcom,pebble-modem-pas", .data = &pebble_mpss_resource},
+	{ .compatible = "qcom,pebble-soccp-pas", .data = &pebble_soccp_resource},
 	{ },
 };
 MODULE_DEVICE_TABLE(of, adsp_of_match);

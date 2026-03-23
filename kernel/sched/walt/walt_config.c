@@ -17,7 +17,6 @@ int soc_sched_lib_name_capacity;
 #define PIPELINE_BUSY_THRESH_8MS_WINDOW 7
 #define PIPELINE_BUSY_THRESH_12MS_WINDOW 11
 #define PIPELINE_BUSY_THRESH_16MS_WINDOW 15
-unsigned int gold_cluster_id, prime_cluster_id;
 unsigned int soc_cluster_freq_table_size[MAX_CLUSTERS];
 unsigned int soc_cluster_freq_table[MAX_CLUSTERS][MAX_FREQ_TABLE_ENTRIES];
 unsigned int demand_scaling_factor;
@@ -32,7 +31,7 @@ void walt_config(void)
 	sysctl_sched_task_unfilter_period = 100000000;
 	sysctl_sched_window_stats_policy = WINDOW_STATS_MAX_RECENT_AVG;
 	sysctl_sched_ravg_window_nr_ticks = (HZ / NR_WINDOWS_PER_SEC);
-	sched_load_granule = DEFAULT_SCHED_RAVG_WINDOW / NUM_LOAD_INDICES;
+	sched_load_granule = MAX_SCHED_RAVG_WINDOW / NUM_LOAD_INDICES;
 	sysctl_sched_coloc_busy_hyst_enable_cpus = 112;
 	sysctl_sched_util_busy_hyst_enable_cpus = 255;
 	sysctl_sched_coloc_busy_hyst_max_ms = 5000;
@@ -115,8 +114,6 @@ void walt_config(void)
 	soc_feat_set(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
 
 	pipeline_swap_util_th = 0;
-	prime_cluster_id = num_sched_clusters - 1;
-	gold_cluster_id = num_sched_clusters > 2 ? 1 : 0;
 
 	/* Initialize smart freq configurations */
 	smart_freq_init(name);
@@ -124,7 +121,8 @@ void walt_config(void)
 	if (!name)
 		return;
 
-	if (!strcmp(name, "ART") || !strcmp(name, "ARTP")) {
+	if (!strcmp(name, "ART") || !strcmp(name, "ARTP") || !strcmp(name, "ARTL")
+			|| !strcmp(name, "ARTH") || !strcmp(name, "PEBBLE")) {
 		sysctl_sched_suppress_region2		= 1;
 		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_TOPAPP_BIT);
 		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_FG_BIT);
@@ -484,7 +482,8 @@ void early_walt_config(void)
 		soc_cluster_freq_table[1][29] = 8680;
 		soc_cluster_freq_table[1][30] = 9099;
 		soc_cluster_freq_table[1][31] = 9502;
-	} else if (!strcmp(name, "ART") || !strcmp(name, "ARTP")) {
+	} else if (!strcmp(name, "ART") || !strcmp(name, "ARTP") || !strcmp(name, "ARTL")
+			|| !strcmp(name, "ARTH") || !strcmp(name, "PEBBLE")) {
 		soc_cluster_freq_table_size[0] = 35;
 		soc_cluster_freq_table_size[1] = 38;
 		soc_cluster_freq_table_size[2] = 40;

@@ -12,6 +12,7 @@
 #include "gdsc-debug.h"
 
 #define HW_CONTROL_MASK		BIT(1)
+#define domain_to_gdsc(domain) container_of(domain, struct gdsc, pd)
 
 static int gdsc_genpd_hwctrl_get(void *data, u64 *val)
 {
@@ -240,3 +241,106 @@ static int __init gdsc_genpd_debug_init(void)
 	return 0;
 }
 late_initcall_sync(gdsc_genpd_debug_init);
+
+static void genpd_dump(struct generic_pm_domain *genpd)
+{
+	static const char * const status_lookup[] = {
+		[RPM_ACTIVE] = "active",
+		[RPM_RESUMING] = "resuming",
+		[RPM_SUSPENDED] = "suspended",
+		[RPM_SUSPENDING] = "suspending"
+	};
+	struct pm_domain_data *pm_data;
+	const char *rpm_status = "";
+	struct gpd_link *link;
+	struct device *dev;
+	struct gdsc *sc;
+	int ret = 0;
+
+	if (mutex_lock_interruptible(&genpd->mlock)) {
+		pr_err("Failed to acquire %s genpd lock\n", genpd->name);
+		return;
+	}
+
+	pr_info("%-30s  %-50s\n", genpd->name, genpd->status ? "off" : "on");
+
+	if (!list_empty(&genpd->dev_list)) {
+		pr_info("Consumers:\n");
+		list_for_each_entry(pm_data, &genpd->dev_list, list_node) {
+
+			dev = pm_data->dev;
+
+			if (dev->power.runtime_error)
+				rpm_status = "error";
+			else if (dev->power.disable_depth)
+				rpm_status = "unsupported";
+			else if (dev->power.runtime_status < ARRAY_SIZE(status_lookup))
+				rpm_status = status_lookup[dev->power.runtime_status];
+
+			pr_info("%-30s %-15s\n", dev_name(dev), rpm_status);
+		}
+	}
+
+	pr_info("device_count: %d\n", genpd->device_count);
+	pr_info("prepared_count: %d\n", genpd->prepared_count);
+	pr_info("suspended_count: %d\n", genpd->suspended_count);
+	pr_info("sd_count: %d\n", atomic_read(&genpd->sd_count));
+
+	sc = domain_to_gdsc(genpd);
+	pr_info("Dumping %s registers\n", sc->pd.name);
+
+	if (sc->rsupply) {
+		ret = regulator_enable(sc->rsupply);
+		if (ret) {
+			pr_warn("Failed to enable parent-supply for %s (ret=%d)\n",
+							sc->pd.name, ret);
+			mutex_unlock(&genpd->mlock);
+			return;
+		}
+	}
+
+	gdsc_genpd_print_regs(sc);
+
+	if (sc->rsupply) {
+		ret = regulator_disable(sc->rsupply);
+		if (ret)
+			pr_warn("Failed to disable parent-supply for %s (ret=%d)\n",
+							sc->pd.name, ret);
+	}
+
+	mutex_unlock(&genpd->mlock);
+
+	if (!list_empty(&genpd->parent_links)) {
+		pr_info("Child_domains:\n");
+		list_for_each_entry(link, &genpd->parent_links, parent_node)
+			genpd_dump(link->child);
+	}
+}
+
+/**
+ * qcom_gdsc_genpd_dump - dump the GDSC voting info and GDSC registers
+ * @device: GDSC GenPD device handle. In case of single power domain
+ *	    this should be the consumer device handle. In case of multiple
+ *          power domains, this should be virtual GDSC GenPD device handle.
+ *
+ * This function attempts to print all the GDSC consumers info and their
+ * corresponding votes, GDSC sub-domains info and GDSC registers.
+ */
+void qcom_gdsc_genpd_dump(struct device *device)
+{
+	struct generic_pm_domain *genpd;
+
+	if (!device || IS_ERR_OR_NULL(device->pm_domain)) {
+		pr_err("Null device or No pm_domain linked to device\n");
+		return;
+	}
+
+	genpd = pd_to_genpd(device->pm_domain);
+	if (IS_ERR_OR_NULL(genpd)) {
+		pr_err("No pd linked to device\n");
+		return;
+	}
+
+	genpd_dump(genpd);
+}
+EXPORT_SYMBOL_GPL(qcom_gdsc_genpd_dump);

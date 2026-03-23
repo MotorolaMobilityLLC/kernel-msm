@@ -282,7 +282,7 @@ static const char *match_function(u32 addr)
 static void symbol_loader_work(struct work_struct *work)
 {
 	size_t len;
-	char *buf, *cur, *msg, *end, *token;
+	char *buf, *cur, *msg, *end, *token, *callstack_entry, *addr_start;
 	const char *func;
 	char uuid[UUID_LEN + 1];
 	char path[LINE_LEN];
@@ -322,8 +322,14 @@ static void symbol_loader_work(struct work_struct *work)
 		end = msg + len;
 		token = strsep(&cur, "|");	/* do this once to get rid of the header */
 		dev_err(q6v5->dev, "Stack Trace:\n");
-		while (cur < end && (token = strpbrk(strsep(&cur, "|"), ")")) != NULL) {
-			token++;	/* we want the character after what we got from token */
+		while (cur && cur < end) {
+			callstack_entry = strsep(&cur, "|");
+			if (!callstack_entry)
+				break;
+			addr_start = strpbrk(callstack_entry, ")");
+			if (!addr_start)
+				break;
+			token = addr_start + 1;
 			if (token[0] == '\0')
 				continue;
 
@@ -376,12 +382,10 @@ static irqreturn_t q6v5_wdog_interrupt(int irq, void *data)
 	if (q6v5->ssr_subdev)
 		qcom_notify_early_ssr_clients(q6v5->ssr_subdev);
 
-	if (q6v5->rproc->recovery_disabled) {
+	if (q6v5->rproc->recovery_disabled)
 		queue_work(system_unbound_wq, &q6v5->crash_handler);
-	} else {
-		__pm_stay_awake(q6v5->ws);
+	else
 		rproc_report_crash(q6v5->rproc, RPROC_WATCHDOG);
-	}
 
 	return IRQ_HANDLED;
 }
@@ -433,12 +437,10 @@ static irqreturn_t q6v5_fatal_interrupt(int irq, void *data)
 	if (q6v5->ssr_subdev)
 		qcom_notify_early_ssr_clients(q6v5->ssr_subdev);
 
-	if (q6v5->rproc->recovery_disabled) {
+	if (q6v5->rproc->recovery_disabled)
 		queue_work(system_unbound_wq, &q6v5->crash_handler);
-	} else {
-		__pm_stay_awake(q6v5->ws);
+	else
 		rproc_report_crash(q6v5->rproc, RPROC_FATAL_ERROR);
-	}
 
 	return IRQ_HANDLED;
 }
@@ -451,9 +453,6 @@ static irqreturn_t q6v5_ready_interrupt(int irq, void *data)
 
 	if (q6v5->early_boot && !completion_done(&q6v5->subsys_booted))
 		complete(&q6v5->subsys_booted);
-
-	if (!q6v5->rproc->recovery_disabled)
-		__pm_relax(q6v5->ws);
 
 	return IRQ_HANDLED;
 }
@@ -670,10 +669,19 @@ int qcom_q6v5_init(struct qcom_q6v5 *q6v5, struct platform_device *pdev,
 
 	init_completion(&q6v5->start_done);
 	init_completion(&q6v5->stop_done);
-	q6v5->ws = wakeup_source_register(q6v5->dev, "remoteproc SSR wake lock");
-	if (!q6v5->ws) {
-		dev_err(&pdev->dev, "failed to allocate wakeup source\n");
-		return -ENOMEM;
+
+	/*
+	 * Read back the smp2p slave bits to check if the Subsystem has been
+	 * brought out of reset by another entitiy before kernel entry
+	 */
+	if (q6v5->early_boot) {
+		init_completion(&q6v5->subsys_booted);
+		rproc->state = RPROC_DETACHED;
+		ret = ping_subsystem_init(q6v5, pdev);
+		if (ret) {
+			dev_err(&pdev->dev, "Unable to find ping/pong bits\n");
+			return ret;
+		}
 	}
 
 	q6v5->wdog_irq = platform_get_irq_byname(pdev, "wdog");
@@ -796,7 +804,6 @@ EXPORT_SYMBOL_GPL(qcom_q6v5_init);
  */
 void qcom_q6v5_deinit(struct qcom_q6v5 *q6v5)
 {
-	wakeup_source_unregister(q6v5->ws);
 	qmp_put(q6v5->qmp);
 }
 EXPORT_SYMBOL_GPL(qcom_q6v5_deinit);

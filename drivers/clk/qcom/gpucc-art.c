@@ -396,7 +396,7 @@ static struct gdsc gpu_cc_cx_gdsc = {
 		.name = "gpu_cc_cx_gdsc",
 	},
 	.pwrsts = PWRSTS_OFF_ON,
-	.flags = POLL_CFG_GDSCR | RETAIN_FF_ENABLE,
+	.flags = RETAIN_FF_ENABLE | VOTABLE,
 	.supply = "vdd_cx",
 };
 
@@ -417,7 +417,7 @@ static struct gdsc gpu_cc_cx_smmu_gdsc = {
 		.power_off = gdsc_cx_do_nothing,
 	},
 	.pwrsts = PWRSTS_OFF_ON,
-	.flags = POLL_CFG_GDSCR | RETAIN_FF_ENABLE,
+	.flags = RETAIN_FF_ENABLE | VOTABLE,
 	.parent = &gpu_cc_cx_gdsc.pd,
 };
 
@@ -433,7 +433,7 @@ static struct gdsc gpu_cc_cx_gmu_gdsc = {
 		.power_off = gdsc_cx_do_nothing,
 	},
 	.pwrsts = PWRSTS_OFF_ON,
-	.flags = POLL_CFG_GDSCR | RETAIN_FF_ENABLE,
+	.flags = RETAIN_FF_ENABLE | VOTABLE,
 	.parent = &gpu_cc_cx_gdsc.pd,
 };
 
@@ -574,9 +574,6 @@ static int gpu_cc_art_probe(struct platform_device *pdev)
 	regmap_update_bits(regmap, 0x93e8, BIT(0), BIT(0));
 	regmap_update_bits(regmap, 0x9004, BIT(0), BIT(0));
 	regmap_update_bits(regmap, 0x90cc, BIT(0), BIT(0));
-
-	/* Disable CX,MXG gdsc coupled mode*/
-	regmap_update_bits(regmap, 0x4010, BIT(0), 0);
 
 	ret = qcom_cc_really_probe(&pdev->dev, &gpu_cc_art_desc, regmap);
 	if (ret)

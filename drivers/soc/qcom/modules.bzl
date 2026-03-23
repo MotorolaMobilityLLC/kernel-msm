@@ -4,6 +4,7 @@ load(":drivers/soc/qcom/mem_buf/modules.bzl", register_mem_buf = "register_modul
 load(":drivers/soc/qcom/memshare/modules.bzl", register_memshare = "register_modules")
 load(":drivers/soc/qcom/mpam/modules.bzl", register_mpam = "register_modules")
 load(":drivers/soc/qcom/qpace/modules.bzl", register_qpace = "register_modules")
+load(":drivers/soc/qcom/sahara/modules.bzl", register_sahara = "register_modules")
 load(":drivers/soc/qcom/sps/modules.bzl", register_sps = "register_modules")
 
 def register_modules(registry):
@@ -14,6 +15,7 @@ def register_modules(registry):
     register_qpace(registry)
     register_mpam(registry)
     register_hab(registry)
+    register_sahara(registry)
 
     registry.register(
         name = "drivers/soc/qcom/mem-prot",
@@ -601,10 +603,13 @@ def register_modules(registry):
         srcs = [
             # do not sort
             "drivers/soc/qcom/qcom_sdei.c",
+            "drivers/soc/qcom/debug_symbol.h",
         ],
         deps = [
             # do not sort
             "drivers/soc/qcom/minidump",
+            "drivers/soc/qcom/debug_symbol",
+            "drivers/virt/gunyah/gunyah_crash_cleaner",
         ],
     )
 

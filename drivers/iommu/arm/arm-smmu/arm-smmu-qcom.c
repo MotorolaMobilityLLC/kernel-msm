@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2019-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * All rights reserved.
  */
 
 #include <linux/acpi.h>
@@ -1995,9 +1996,10 @@ static int qcom_def_domain_type(struct device *dev)
 	if (of_property_read_string(np, "qcom,iommu-dma", &str))
 		str = "default";
 
-	if (!strcmp(str, "fastmap") &&
+	if (!strcmp(str, "fastmap") && IS_ENABLED(CONFIG_ARM64_4K_PAGES) &&
 	     IS_ENABLED(CONFIG_IOMMU_IO_PGTABLE_FAST))
 		return IOMMU_DOMAIN_UNMANAGED;
+
 	if (!strcmp(str, "bypass"))
 		return IOMMU_DOMAIN_UNMANAGED;
 	if (!strcmp(str, "atomic"))

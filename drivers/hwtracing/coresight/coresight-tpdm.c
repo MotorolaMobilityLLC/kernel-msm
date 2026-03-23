@@ -1915,29 +1915,42 @@ static int static_tpdm_probe(struct platform_device *pdev)
 	if (!drvdata)
 		return -ENOMEM;
 
+	if (fwnode_device_is_compatible(dev->fwnode, "qcom,coresight-tpdm-qdcp")) {
+		if (!is_qdcp_service_connected()) {
+			ret = -EPROBE_DEFER;
+			return ret;
+		}
+
+		ret = fwnode_property_read_u64(dev->fwnode, "qcom,trace-source-id",
+					&drvdata->trace_source_id);
+		if (ret)
+			return ret;
+	}
+
+	drvdata->pclk = coresight_get_enable_apb_pclk(dev);
+	if (IS_ERR(drvdata->pclk)) {
+		ret = -ENODEV;
+		return ret;
+	}
+
+	drvdata->atclk = devm_clk_get_optional_enabled(dev, "atclk"); /* optional */
+	if (IS_ERR(drvdata->atclk)) {
+		ret = PTR_ERR(drvdata->atclk);
+		dev_err(dev, "enable/get atclk fail, ret = %d\n", ret);
+		if (ret == -ETIMEDOUT)
+			ret = -EPROBE_DEFER;
+		clk_disable_unprepare(drvdata->pclk);
+		return ret;
+	}
+
 	drvdata->dev = &pdev->dev;
 	platform_set_drvdata(pdev, drvdata);
 
 	pm_runtime_get_noresume(dev);
 	pm_runtime_set_active(dev);
 	pm_runtime_enable(dev);
-	drvdata->pclk = coresight_get_enable_apb_pclk(dev);
-	if (IS_ERR(drvdata->pclk)) {
-		ret = -ENODEV;
-		goto out;
-	}
 
-	if (fwnode_device_is_compatible(dev->fwnode, "qcom,coresight-tpdm-qdcp")) {
-		if (!is_qdcp_service_connected()) {
-			ret = -EPROBE_DEFER;
-			goto out;
-		}
-
-		ret = fwnode_property_read_u64(dev->fwnode, "qcom,trace-source-id",
-					&drvdata->trace_source_id);
-		if (ret)
-			goto out;
-
+	if (drvdata->trace_source_id) {
 		drvdata->qdcp_static = of_property_read_bool(dev->of_node, "qcom,qdcp-static-tpdm");
 		if (!drvdata->qdcp_static) {
 			ret = tpdm_datasets_setup(drvdata);

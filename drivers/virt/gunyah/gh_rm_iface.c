@@ -13,6 +13,7 @@
 
 #include <linux/gunyah/gh_msgq.h>
 #include <linux/gunyah/gh_common.h>
+#include <linux/gunyah/gh_rm_polling.h>
 #include <linux/mm.h>
 
 #define CREATE_TRACE_POINTS
@@ -119,6 +120,10 @@ void gh_reset_vm_prop_table_entry(gh_vmid_t vmid)
 
 	for (vm_name = GH_SELF_VM + 1; vm_name < GH_VM_MAX; vm_name++) {
 		if (vmid == gh_vm_table[vm_name].vmid) {
+			kfree(gh_vm_table[vm_name].uri);
+			kfree(gh_vm_table[vm_name].guid);
+			kfree(gh_vm_table[vm_name].name);
+			kfree(gh_vm_table[vm_name].sign_auth);
 			gh_vm_table[vm_name].vmid = GH_VMID_INVAL;
 			gh_vm_table[vm_name].uri = NULL;
 			gh_vm_table[vm_name].guid = NULL;
@@ -1640,7 +1645,10 @@ static void *gh_rm_alloc_mem_request_buf(u32 fn_id, size_t n_acl_entries,
 				     attr_entries[n_mem_attr_entries]);
 	req_payload_size += req_acl_size + req_sgl_size + req_mem_attr_size;
 
-	req_buf = kzalloc(req_payload_size, GFP_KERNEL);
+	if (gh_rm_polling_is_enabled())
+		req_buf = kzalloc(req_payload_size, GFP_ATOMIC);
+	else
+		req_buf = kzalloc(req_payload_size, GFP_KERNEL);
 	if (!req_buf)
 		return ERR_PTR(-ENOMEM);
 
@@ -2558,7 +2566,11 @@ int gh_rm_mem_notify(gh_memparcel_handle_t handle, u8 flags,
 	}
 
 	req_payload_size = sizeof(*req_payload_hdr) + req_vmid_desc_size;
-	req_buf = kzalloc(req_payload_size, GFP_KERNEL);
+	if (gh_rm_polling_is_enabled())
+		req_buf = kzalloc(req_payload_size, GFP_ATOMIC);
+	else
+		req_buf = kzalloc(req_payload_size, GFP_KERNEL);
+
 	if (!req_buf)
 		return -ENOMEM;
 

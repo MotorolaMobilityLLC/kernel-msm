@@ -35,7 +35,8 @@
 #endif
 
 /* Max window size (in ns) = 1s */
-#define MAX_SCHED_RAVG_WINDOW 1000000000
+#define MIN_SCHED_RAVG_WINDOW 8000000
+#define MAX_SCHED_RAVG_WINDOW 256000000
 
 #define SCHED_RAVG_8MS_WINDOW 8000000
 #define SCHED_RAVG_12MS_WINDOW 12000000
@@ -102,6 +103,7 @@ extern int soc_sched_lib_name_capacity;
 #define WALT_FEAT_UCLAMP_FREQ_BIT	BIT_ULL(1)
 #define WALT_FEAT_SYNC_FREQ_CAP_BIT	BIT_ULL(2)
 #define WALT_FEAT_TOPAPP_BASED_HISPEED	BIT_ULL(3)
+#define WALT_FEAT_PROXY_EXECUTION	BIT_ULL(4)
 
 extern unsigned int trailblazer_floor_freq[MAX_CLUSTERS];
 
@@ -142,7 +144,9 @@ struct walt_sched_stats {
 };
 
 #define NUM_TRACKED_WINDOWS 2
-#define NUM_LOAD_INDICES 1000
+#define MIN_NUM_LOAD_INDICES 100
+#define MIN_LOAD_SLICE (MIN_SCHED_RAVG_WINDOW / MIN_NUM_LOAD_INDICES)
+#define NUM_LOAD_INDICES (MAX_SCHED_RAVG_WINDOW / MIN_LOAD_SLICE)
 
 struct group_cpu_time {
 	u64			curr_runnable_sum;
@@ -183,6 +187,7 @@ enum smart_freq_ipc_reason {
 };
 #define IPC_PARTICIPATION	(BIT(IPC_A) | BIT(IPC_B) | BIT(IPC_C) | BIT(IPC_D) | BIT(IPC_E))
 
+extern bool cpu_has_amu_support;
 DECLARE_PER_CPU(unsigned int, ipc_level);
 DECLARE_PER_CPU(unsigned long, ipc_cnt);
 DECLARE_PER_CPU(unsigned long, intr_cnt);
@@ -242,6 +247,7 @@ struct walt_sched_cluster {
 	u64			found_ts;
 	struct smart_freq_cluster_info *smart_freq_info;
 	int8_t			sibling_cluster;
+	bool			notif_pending;
 	u64			cal_freq_begin[2];
 	bool			cal_freq_flag[2];
 };
@@ -270,16 +276,24 @@ struct walt_rq {
 	struct group_cpu_time	grp_time;
 	struct load_subtractions load_subs[NUM_TRACKED_WINDOWS];
 	DECLARE_BITMAP_ARRAY(top_tasks_bitmap,
-			NUM_TRACKED_WINDOWS, NUM_LOAD_INDICES);
+			NUM_TRACKED_WINDOWS, NUM_LOAD_INDICES + 1);
 	u8			*top_tasks[NUM_TRACKED_WINDOWS];
 	u8			curr_table;
 	int			prev_top;
 	int			curr_top;
-	bool			notif_pending;
 	bool			high_irqload;
 	u64			last_cc_update;
 	u64			cycles;
-	u64			util;
+	/* last util reported to gov from this cpu , scaled to 1024*/
+	unsigned long		util;
+	/* last util determined during recent walt_irq_work (rollover,IC migration), 1024 scaled*/
+	unsigned long		recent_util;
+	 /*
+	  * last non boosted util (sans aggr_en) determined during recent
+	  * walt_irq_work (rollover,IC migration), 1024 scaled
+	  */
+	unsigned long		recent_non_boosted_util;
+	unsigned int		recent_util_reason; /* reason for recent_util */
 	/* MVP */
 	struct list_head	mvp_tasks;
 	int                     num_mvp_tasks;
@@ -592,11 +606,13 @@ extern unsigned int sysctl_sched_sbt_enable;
 extern unsigned int sysctl_sched_sbt_delay_windows;
 
 extern cpumask_t cpus_for_pipeline;
+extern cpumask_t nonpreferred_cpu_mask;
 extern unsigned int pipeline_swap_util_th;
+extern bool single_cluster_pipeline;
 
 /* WALT cpufreq interface */
 #define WALT_CPUFREQ_ROLLOVER_BIT		BIT(0)
-#define WALT_CPUFREQ_CONTINUE_BIT		BIT(1)
+#define WALT_CPUFREQ_CONTINUE_BIT		BIT(1)   /* unused */
 #define WALT_CPUFREQ_IC_MIGRATION_BIT		BIT(2)
 #define WALT_CPUFREQ_PL_BIT			BIT(3)
 #define WALT_CPUFREQ_EARLY_DET_BIT		BIT(4)
@@ -665,7 +681,8 @@ struct sched_avg_stats {
 };
 
 struct waltgov_callback {
-	void (*func)(struct waltgov_callback *cb, u64 time, unsigned int flags);
+	void (*func)(struct waltgov_callback *cb, u64 time, unsigned int flags,
+			struct cpumask *cpus);
 };
 
 struct waltgov_cpu {
@@ -687,7 +704,7 @@ DECLARE_PER_CPU(struct waltgov_tunables *, cached_tunables);
 
 static inline void waltgov_add_callback(int cpu, struct waltgov_callback *cb,
 			void (*func)(struct waltgov_callback *cb, u64 time,
-			unsigned int flags))
+			unsigned int flags, struct cpumask *cpus))
 {
 	if (WARN_ON(!cb || !func))
 		return;
@@ -704,7 +721,7 @@ static inline void waltgov_remove_callback(int cpu)
 	rcu_assign_pointer(per_cpu(waltgov_cb_data, cpu), NULL);
 }
 
-extern void waltgov_run_callback(struct rq *rq, unsigned int flags);
+extern void waltgov_run_callback(struct rq *rq, unsigned int flags, struct cpumask *cpus);
 
 extern unsigned long cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load,
 		unsigned int *reason);
@@ -791,6 +808,20 @@ static inline bool walt_pipeline_low_latency_task(struct task_struct *p)
 
 	return wts->low_latency & WALT_LOW_LATENCY_BIT_MASK;
 }
+
+/*
+ * TODO: Need to check low_latency flag in addition as old pipeline
+ * tasks are left with valid pipeline_cpus
+ */
+static inline bool is_pipeline_task(struct task_struct *p)
+{
+	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
+
+	return (walt_pipeline_low_latency_task(p) && (wts->pipeline_cpu != -1));
+}
+
+#define is_pipeline_special_task(p) \
+	((p) == (pipeline_special_task))
 
 static inline unsigned int walt_get_idle_exit_latency(struct rq *rq)
 {
@@ -1627,6 +1658,8 @@ extern int stop_walt_lb_active_migration(void *data);
 extern void walt_detach_task(struct task_struct *p, struct rq *src_rq, struct rq *dst_rq);
 extern void walt_attach_task(struct task_struct *p, struct rq *rq);
 
+extern void remove_heavy(struct walt_task_struct *wts);
+
 #define MAX_NR_PIPELINE 3
 /* smart freq */
 #define SMART_FREQ_LEGACY_TUPLE_SIZE		3
@@ -1733,7 +1766,7 @@ extern void pipeline_demand(struct walt_task_struct *wts, u64 *scaled_gold_deman
 extern unsigned int sysctl_pipeline_force_config;
 extern unsigned long walt_cpu_energy(int cpu,
 				     unsigned long max_util, unsigned long sum_util);
-extern unsigned int gold_cluster_id, prime_cluster_id;
+extern unsigned int pipeline_lower_cluster_id, pipeline_higher_cluster_id;
 extern unsigned int soc_cluster_freq_table_size[MAX_CLUSTERS];
 extern unsigned int soc_cluster_freq_table[MAX_CLUSTERS][MAX_FREQ_TABLE_ENTRIES];
 struct waltgov_policy;
@@ -1750,6 +1783,10 @@ extern u64 oscillate_ts_ns;
  */
 #define GIANT_UTIL_THRESH_PCT 700
 extern u64 walt_rotation_stop_hyst_start_ts;
+
+DECLARE_PER_CPU(int, aff_nr_running);
+DECLARE_PER_CPU(int, unaff_nr_running);
+DECLARE_PER_CPU(int, misfit_nr_running);
 
 enum trace_type {
 	INVALID,

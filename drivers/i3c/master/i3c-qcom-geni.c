@@ -376,6 +376,7 @@ struct geni_i3c_dev {
 	u32 tx_irq_cnt;
 	struct geni_i3c_gpi_multi_desc_xfer i3c_multi_desc_config;
 	enum i3c_op op;
+	bool is_shared;
 };
 
 struct geni_i3c_i2c_dev_data {
@@ -568,11 +569,11 @@ static const struct geni_i3c_clk_settings geni_i3c_clk_map[] = {
 		.clk_freq_out = 5300 * HZ_PER_KHZ,
 		.clk_src_freq = 48000 * HZ_PER_KHZ,
 		.clk_div = 1,
-		.i2c_t_high_cnt = 32,
-		.i2c_t_low_cnt = 62,
+		.i2c_t_high_cnt = 13,
+		.i2c_t_low_cnt = 24,
 		.i3c_t_high_cnt = 3,
 		.i3c_t_cycle_cnt = 7,
-		.i2c_t_cycle_cnt = 125
+		.i2c_t_cycle_cnt = 48
 	},
 	{
 		.clk_freq_out = 8300 * HZ_PER_KHZ,
@@ -1036,8 +1037,6 @@ static int geni_i3c_gpi_multi_xfer_timeout_handler(struct geni_i3c_dev *gi3c,
 
 	i3c_trace_log(gi3c->se.dev, "Total irq count expected:%d\n", max_irq_cnt);
 	for (i = 0; i < max_irq_cnt; i++) {
-		reinit_completion(transfer_comp);
-
 		if (max_irq_cnt != multi_xfer->irq_cnt) {
 			time_left = wait_for_completion_timeout(transfer_comp,
 								transfer_timeout_msecs);
@@ -1072,6 +1071,45 @@ static void geni_i3c_abort_xfer(struct geni_i3c_dev *gi3c)
 		dev_err(gi3c->se.dev, "Timeout abort_m_cmd\n");
 		geni_i3c_dump_dbg_regs(gi3c, gi3c->se.base);
 	}
+}
+
+static int geni_i3c_prep_multi_desc_buf_and_submit(struct geni_i3c_dev *gi3c, void *dma_buf,
+						   dma_addr_t addr, int len)
+{
+	struct geni_i3c_gpi_multi_desc_xfer *gi3c_gpi_xfer = NULL;
+	int ret;
+	u32 msg_idx;
+
+	gi3c_gpi_xfer = &gi3c->i3c_multi_desc_config;
+	msg_idx = gi3c_gpi_xfer->msg_idx_cnt;
+	i3c_trace_log(gi3c->se.dev, "buf_idx:%d cnt:%d\n", gi3c_gpi_xfer->buf_idx,
+		      gi3c_gpi_xfer->msg_idx_cnt);
+	gi3c_gpi_xfer->dma_buf[gi3c_gpi_xfer->buf_idx] = dma_buf;
+	gi3c_gpi_xfer->dma_addr[gi3c_gpi_xfer->buf_idx] = addr;
+	gi3c_gpi_xfer->dma_len[gi3c_gpi_xfer->buf_idx] = len;
+	gi3c_gpi_xfer->msg_idx_cnt++;
+	gi3c_gpi_xfer->buf_idx = (msg_idx + 1) % QCOM_I3C_GPI_MAX_NUM_MSGS;
+
+	if ((msg_idx == (gi3c->num_msgs - 1)) ||
+	    (msg_idx && (((msg_idx + 1) % QCOM_I3C_GPI_NUM_MSGS_PER_IRQ) == 0)))
+		reinit_completion(&gi3c->done);
+
+	dma_async_issue_pending(gi3c->tx_c);
+	if ((msg_idx == (gi3c->num_msgs - 1)) || (gi3c_gpi_xfer->msg_idx_cnt >=
+	     QCOM_I3C_GPI_MAX_NUM_MSGS + gi3c_gpi_xfer->freed_msg_cnt)) {
+		ret = geni_i3c_gpi_multi_xfer_timeout_handler(gi3c, gi3c_gpi_xfer, XFER_TIMEOUT,
+							      &gi3c->done);
+		if (ret) {
+			gi3c->err = ret;
+			dev_err(gi3c->se.dev,
+				"I3C multi write msg transfer timeout: %d\n", ret);
+			i3c_trace_log(gi3c->se.dev, "Error:%d msg_idx_cnt:%d\n",
+				      ret, gi3c_gpi_xfer->msg_idx_cnt);
+			return ret;
+		}
+	}
+
+	return 0;
 }
 
 static int geni_i3c_gpi_exec_xfer(struct geni_i3c_dev *gi3c, struct geni_i3c_xfer_ccc_params *xfers,
@@ -1165,12 +1203,6 @@ static int geni_i3c_gpi_exec_xfer(struct geni_i3c_dev *gi3c, struct geni_i3c_xfe
 		break;
 	}
 
-	if (gi3c->is_tx_multi_desc_xfer) {
-		gi3c_gpi_xfer = &gi3c->i3c_multi_desc_config;
-		msg_idx = gi3c_gpi_xfer->msg_idx_cnt;
-		i3c_trace_log(gi3c->se.dev, "msg_idx:%d\n", msg_idx);
-	}
-
 	if (!dma_buf)
 		return -ENOMEM;
 
@@ -1183,6 +1215,10 @@ static int geni_i3c_gpi_exec_xfer(struct geni_i3c_dev *gi3c, struct geni_i3c_xfe
 	}
 
 	if (gi3c->is_tx_multi_desc_xfer) {
+		gi3c_gpi_xfer = &gi3c->i3c_multi_desc_config;
+		msg_idx = gi3c_gpi_xfer->msg_idx_cnt;
+		i3c_trace_log(gi3c->se.dev, "msg_idx:%d\n", msg_idx);
+
 		if (((msg_idx + 1) % QCOM_I3C_GPI_NUM_MSGS_PER_IRQ))
 			peripheral->dma_flags = DMA_CTRL_ACK;
 		else
@@ -1231,29 +1267,9 @@ static int geni_i3c_gpi_exec_xfer(struct geni_i3c_dev *gi3c, struct geni_i3c_xfe
 	}
 
 	if (gi3c->is_tx_multi_desc_xfer) {
-		i3c_trace_log(gi3c->se.dev, "buf_idx:%d cnt:%d\n",
-			      gi3c_gpi_xfer->buf_idx, gi3c_gpi_xfer->msg_idx_cnt);
-		gi3c_gpi_xfer->dma_buf[gi3c_gpi_xfer->buf_idx] = dma_buf;
-		gi3c_gpi_xfer->dma_addr[gi3c_gpi_xfer->buf_idx] = addr;
-		gi3c_gpi_xfer->dma_len[gi3c_gpi_xfer->buf_idx] = len;
-		gi3c_gpi_xfer->msg_idx_cnt++;
-		gi3c_gpi_xfer->buf_idx = (msg_idx + 1) % QCOM_I3C_GPI_MAX_NUM_MSGS;
-
-		dma_async_issue_pending(gi3c->tx_c);
-		if ((msg_idx == (gi3c->num_msgs - 1)) || (gi3c_gpi_xfer->msg_idx_cnt >=
-		     QCOM_I3C_GPI_MAX_NUM_MSGS + gi3c_gpi_xfer->freed_msg_cnt)) {
-			ret = geni_i3c_gpi_multi_xfer_timeout_handler(gi3c, gi3c_gpi_xfer,
-								      XFER_TIMEOUT,
-								      &gi3c->done);
-			if (ret) {
-				gi3c->err = ret;
-				dev_err(gi3c->se.dev,
-					"I3C multi write msg transfer timeout: %d\n", ret);
-				i3c_trace_log(gi3c->se.dev, "Error:%d msg_idx_cnt:%d\n",
-					      ret, gi3c_gpi_xfer->msg_idx_cnt);
-				goto err_unmap;
-			}
-		}
+		ret = geni_i3c_prep_multi_desc_buf_and_submit(gi3c, dma_buf, addr, len);
+		if (ret)
+			goto err_unmap;
 	} else {
 		/* Non multi descriptor message transfer */
 		*buf = dma_buf;
@@ -1325,8 +1341,16 @@ static void geni_i3c_prepare_peripheral(struct geni_i3c_dev *gi3c,
 			peripheral->stop_stretch = 1;
 		}
 	} else {
-		peripheral->set_config_tre = 1;
 		peripheral->set_go_tre = 1;
+		/*
+		 * For multi descriptor sending config TRE only for first message.
+		 * For rest all messages do not send config TRE.
+		 */
+		if (gi3c->is_tx_multi_desc_xfer && gi3c->i3c_multi_desc_config.msg_idx_cnt)
+			peripheral->set_config_tre = 0;
+		else
+			peripheral->set_config_tre = 1;
+
 		if (len)
 			peripheral->set_dma_tre = 1;
 
@@ -1378,6 +1402,13 @@ static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 
 		gi3c->err = 0;
 		peripheral.stop_stretch = (i < num_xfers - 1);
+
+		/* Set LOCK and UNLOCK flags for shared SE */
+		if (gi3c->is_shared) {
+			peripheral.set_lock_tre = (i == 0);
+			peripheral.set_unlock_tre = (i == num_xfers - 1);
+		}
+
 		switch (ops_xfers->is_cmd_xfer) {
 		case I3C_XFER: {
 			struct i3c_priv_xfer *pxfer = &ops_xfers->priv_xfers[i];
@@ -2066,6 +2097,27 @@ err_unmap:
 	return ret;
 }
 
+static int geni_i3c_check_cmd_wait_completion(struct geni_i3c_dev *gi3c, u8 cmd_id)
+{
+	unsigned long time_left;
+	int ret;
+
+	time_left = wait_for_completion_timeout(&gi3c->done, XFER_TIMEOUT);
+	if (!time_left)
+		gi3c->err = -ETIMEDOUT;
+
+	if (gi3c->err) {
+		ret = gi3c->err;
+		geni_i3c_dump_dbg_regs(gi3c, gi3c->se.base);
+		return ret;
+	}
+
+	if (cmd_id == I3C_CCC_ENTDAA)
+		geni_i3c_perform_daa(gi3c);
+
+	return 0;
+}
+
 static int geni_i3c_gpi_send_prep_cmd(struct geni_i3c_dev *gi3c,
 				      struct geni_i3c_xfer_ccc_params *ops_xfers,
 				      u8 dyn_addr, int num_xfers)
@@ -2076,7 +2128,6 @@ static int geni_i3c_gpi_send_prep_cmd(struct geni_i3c_dev *gi3c,
 	struct gpi_i3c_config peripheral = {};
 	struct i3c_ccc_cmd *cmd;
 	dma_addr_t tx_addr = 0, rx_addr = 0;
-	unsigned long time_left;
 	unsigned int op;
 	int i, ret = 0;
 	bool is_write;
@@ -2139,6 +2190,11 @@ static int geni_i3c_gpi_send_prep_cmd(struct geni_i3c_dev *gi3c,
 	for (i = 0; i < num_xfers; i++) {
 		cmd = &ops_xfers->ccc_cmds[i];
 		stall = (cmd->id == I3C_CCC_ENTDAA) || (i < (cmd->ndests - 1));
+		if (cmd->id == I3C_CCC_ENTDAA) {
+			peripheral.i2c_t_low_cnt = 44;
+			peripheral.i2c_t_high_cnt = 3;
+		}
+
 		is_write = !cmd->rnw;
 		len = cmd->dests[i].payload.len;
 		buf = (u8 *)cmd->dests[i].payload.data;
@@ -2222,18 +2278,9 @@ static int geni_i3c_gpi_send_prep_cmd(struct geni_i3c_dev *gi3c,
 			dma_async_issue_pending(gi3c->tx_c);
 		}
 
-		time_left = wait_for_completion_timeout(&gi3c->done, XFER_TIMEOUT);
-		if (!time_left)
-			gi3c->err = -ETIMEDOUT;
-
-		if (gi3c->err) {
-			ret = gi3c->err;
-			geni_i3c_dump_dbg_regs(gi3c, gi3c->se.base);
+		ret = geni_i3c_check_cmd_wait_completion(gi3c, cmd->id);
+		if (ret)
 			goto err;
-		}
-
-		if (cmd->id == I3C_CCC_ENTDAA)
-			geni_i3c_perform_daa(gi3c);
 	}
 
 	if (gi3c->err) {
@@ -2276,13 +2323,6 @@ static int geni_i3c_master_send_ccc_cmd(struct i3c_master_controller *m, struct 
 	ret = i3c_geni_runtime_get_mutex_lock(gi3c);
 	if (ret)
 		return ret;
-
-	geni_write_reg(0x7f, gi3c->se.base, GENI_OUTPUT_CTRL);
-	geni_read_reg(gi3c->se.base, GENI_OUTPUT_CTRL);
-	/* make sure write value reflected properly */
-	mb();
-	/* Added 10 us delay to settle the write of the register as per h/w spec */
-	udelay(10);
 
 	/* store i3c_ccc_cmd * to process further as ccc_cmd */
 	ops_xfers.ccc_cmds = cmd;
@@ -2769,8 +2809,8 @@ static void qcom_geni_i3c_ibi_conf(struct geni_i3c_dev *gi3c)
 	gi3c->ibi.err = 0;
 	reinit_completion(&gi3c->ibi.done);
 	/* set the default configuration for 400Khz OD speed */
-	writel_relaxed(0x5fd74321, gi3c->ibi.ibi_base + IBI_SCL_OD_TYPE);
-	writel_relaxed(0x57, gi3c->ibi.ibi_base + IBI_SCL_PP_TIMING_CONFIG);
+	writel_relaxed(0x5fd74322, gi3c->ibi.ibi_base + IBI_SCL_OD_TYPE);
+	writel_relaxed(0x32, gi3c->ibi.ibi_base + IBI_SCL_PP_TIMING_CONFIG);
 
 	geni_i3c_enable_ibi_ctrl(gi3c, true);
 	geni_i3c_enable_ibi_irq(gi3c, true);
@@ -2843,6 +2883,7 @@ static int setup_gpi_dma(struct geni_i3c_dev *gi3c)
 	if (IS_ERR(gi3c->tx_c)) {
 		ret = dev_err_probe(gi3c->se.dev, PTR_ERR(gi3c->tx_c),
 				    "Failed to get tx DMA ch\n");
+		gi3c->tx_c = NULL;
 		goto err_tx;
 	}
 
@@ -2850,6 +2891,7 @@ static int setup_gpi_dma(struct geni_i3c_dev *gi3c)
 	if (IS_ERR(gi3c->rx_c)) {
 		ret = dev_err_probe(gi3c->se.dev, PTR_ERR(gi3c->rx_c),
 				    "Failed to get rx DMA ch\n");
+		gi3c->rx_c = NULL;
 		goto err_rx;
 	}
 
@@ -2977,7 +3019,7 @@ static int i3c_geni_resources_init(struct geni_i3c_dev *gi3c, struct platform_de
 		return ret;
 
 	/* Set the bus quota to a reasonable value for register access */
-	gi3c->se.icc_paths[GENI_TO_CORE].avg_bw = 200000;
+	gi3c->se.icc_paths[GENI_TO_CORE].avg_bw = I3C_CORE2X_VOTE;
 	gi3c->se.icc_paths[CPU_TO_GENI].avg_bw = GENI_DEFAULT_BW;
 	gi3c->se.icc_paths[GENI_TO_DDR].avg_bw = Bps_to_icc(GENI_DEFAULT_BW * 8);
 	ret = geni_icc_set_bw(&gi3c->se);
@@ -3048,6 +3090,7 @@ static int geni_i3c_probe(struct platform_device *pdev)
 		if (ret) {
 			dev_err(gi3c->se.dev, "Failed to setup GPI DMA mode:%d ret\n", ret);
 			geni_se_resources_off(&gi3c->se);
+			goto err_dma;
 		}
 
 		dev_dbg(gi3c->se.dev, "Using GPI DMA mode for I3C\n");
@@ -3058,6 +3101,20 @@ static int geni_i3c_probe(struct platform_device *pdev)
 		geni_se_init(&gi3c->se, gi3c->tx_wm, tx_depth);
 		geni_se_config_packing(&gi3c->se, BITS_PER_BYTE, PACKING_BYTES_PER_WORD,
 				       true, true, true);
+	}
+
+	/* Check for shared SE property */
+	if (of_property_read_bool(pdev->dev.of_node, "qcom,shared-se")) {
+		gi3c->is_shared = true;
+		dev_info(&pdev->dev, "SE being used by two EEs.\n");
+		/* shared SE is not allowed for non GSI Mode. */
+		if (!gi3c->gpi_mode) {
+			dev_err(&pdev->dev, "Shared SE not supported in FIFO mode\n");
+			ret = -EINVAL;
+			goto err_dma;
+		}
+	} else {
+		gi3c->is_shared = false;
 	}
 
 	ret = geni_se_resources_off(&gi3c->se);
@@ -3192,13 +3249,6 @@ static int geni_i3c_runtime_resume(struct device *dev)
 	ret = geni_se_resources_on(&gi3c->se);
 	if (ret)
 		goto out;
-
-	geni_write_reg(0x7f, gi3c->se.base, GENI_OUTPUT_CTRL);
-	geni_read_reg(gi3c->se.base, GENI_OUTPUT_CTRL);
-	/* make sure write value reflected properly */
-	mb();
-	/* Added 10 us delay to settle the write of the register as per h/w spec */
-	udelay(10);
 
 	if (gi3c->gpi_mode) {
 		ret = geni_i3c_gpi_pause_resume(gi3c, false);

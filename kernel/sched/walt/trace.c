@@ -3,6 +3,7 @@
  * Copyright (c) 2019-2021, The Linux Foundation. All rights reserved.
  */
 
+#include "trace.h"
 #include "walt.h"
 
 static inline void __window_data(u32 *dst, u32 *src)

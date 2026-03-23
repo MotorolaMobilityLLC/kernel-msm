@@ -1203,6 +1203,7 @@ struct msm_pcie_dev_t {
 	bool linkdown_recovery_enable;
 	bool gdsc_clk_drv_ss_nonvotable;
 	bool bdf_change_halt_en;
+	bool eq_time_conf_min;
 
 	uint32_t pcie_parf_cesta_config;
 
@@ -2165,8 +2166,9 @@ static void msm_pcie_show_status(struct msm_pcie_dev_t *dev)
 		dev->eq_pset_req_vec);
 	PCIE_DBG_FS(dev, "core_preset: 0x%x\n",
 		dev->core_preset);
-	PCIE_DBG_FS(dev, "eq_fmdc_t_min_phase23: 0x%x\n",
-		dev->eq_fmdc_t_min_phase23);
+	if (dev->eq_time_conf_min)
+		PCIE_DBG_FS(dev, "eq_fmdc_t_min_phase23: 0x%x\n",
+			dev->eq_fmdc_t_min_phase23);
 	PCIE_DBG_FS(dev, "cpl_timeout: 0x%x\n",
 		dev->cpl_timeout);
 	PCIE_DBG_FS(dev, "current_bdf: 0x%x\n",
@@ -4979,10 +4981,11 @@ static void msm_pcie_config_controller_phy(struct msm_pcie_dev_t *pcie_dev)
 		msm_pcie_write_mask(pcie_dev->dm_core +
 					PCIE_GEN3_RELATED, BIT(0), 0);
 
-		msm_pcie_write_reg_field(pcie_dev->dm_core,
-				PCIE_GEN3_EQ_FB_MODE_DIR_CHANGE,
-				PCIE_GEN3_EQ_FMDC_T_MIN_PHASE23_MASK,
-				pcie_dev->eq_fmdc_t_min_phase23);
+		if (pcie_dev->eq_time_conf_min)
+			msm_pcie_write_reg_field(pcie_dev->dm_core,
+					PCIE_GEN3_EQ_FB_MODE_DIR_CHANGE,
+					PCIE_GEN3_EQ_FMDC_T_MIN_PHASE23_MASK,
+					pcie_dev->eq_fmdc_t_min_phase23);
 	}
 }
 
@@ -8627,11 +8630,16 @@ static void msm_pcie_read_dt(struct msm_pcie_dev_t *pcie_dev, int rc_idx,
 	PCIE_DBG(pcie_dev, "RC%d: core-preset: 0x%x.\n",
 		pcie_dev->rc_idx, pcie_dev->core_preset);
 
-	of_property_read_u32(pdev->dev.of_node,
+	ret = of_property_read_u32(pdev->dev.of_node,
 				"qcom,eq-fmdc-t-min-phase23",
 				&pcie_dev->eq_fmdc_t_min_phase23);
-	PCIE_DBG(pcie_dev, "RC%d: qcom,eq-fmdc-t-min-phase23: 0x%x.\n",
-		pcie_dev->rc_idx, pcie_dev->eq_fmdc_t_min_phase23);
+	if (ret) {
+		pcie_dev->eq_time_conf_min = false;
+	} else {
+		pcie_dev->eq_time_conf_min = true;
+		PCIE_DBG(pcie_dev, "RC%d: qcom,eq-fmdc-t-min-phase23: 0x%x.\n",
+			pcie_dev->rc_idx, pcie_dev->eq_fmdc_t_min_phase23);
+	}
 
 	of_property_read_u32(of_node, "qcom,cpl-timeout",
 				&pcie_dev->cpl_timeout);
@@ -9170,6 +9178,7 @@ int msm_pcie_prevent_l1(struct pci_dev *pci_dev)
 {
 	struct pci_dev *root_pci_dev;
 	struct msm_pcie_dev_t *pcie_dev;
+	uint32_t val;
 	u32 cnt = 0;
 	u32 cnt_max = 1000; /* 100ms timeout */
 	int ret = 0;
@@ -9214,6 +9223,11 @@ int msm_pcie_prevent_l1(struct pci_dev *pci_dev)
 	if (pcie_dev->prevent_l1++)
 		goto out;
 
+	val =  readl_relaxed(pcie_dev->elbi + PCIE20_ELBI_SYS_STTS);
+	PCIE_DBG2(pcie_dev,  "PCIe: RC%d: %02x:%02x.%01x: request l1 exit (LTSSM: %s)\n",
+		pcie_dev->rc_idx, pci_dev->bus->number,
+		PCI_SLOT(pci_dev->devfn), PCI_FUNC(pci_dev->devfn),
+		TO_LTSSM_STR((val >> 12) & 0x3f));
 	msm_pcie_write_mask(pcie_dev->parf + PCIE20_PARF_PM_CTRL, 0, BIT(5));
 
 	/* confirm link is in L0/L0s */
@@ -9221,6 +9235,11 @@ int msm_pcie_prevent_l1(struct pci_dev *pci_dev)
 		!msm_pcie_check_ltssm_state(pcie_dev, MSM_PCIE_LTSSM_L0S)) {
 		/* Exiting early if linkdown happens */
 		if (pcie_dev->link_status == MSM_PCIE_LINK_DOWN) {
+			PCIE_ERR(pcie_dev,
+				"PCIe RC%d: %02x:%02x.%01x: failed on linkdown\n",
+				pcie_dev->rc_idx, pci_dev->bus->number,
+				PCI_SLOT(pci_dev->devfn),
+				PCI_FUNC(pci_dev->devfn));
 			ret = -EIO;
 			goto err;
 		}
@@ -10175,7 +10194,7 @@ static int msm_pcie_drv_send_rpmsg(struct msm_pcie_dev_t *pcie_dev,
 				   struct msm_pcie_drv_msg *msg)
 {
 	struct msm_pcie_drv_info *drv_info = pcie_dev->drv_info;
-	int ret, re_try = 5; /* sleep 5 ms per re-try */
+	int ret, re_try = 20; /* sleep 5 ms per re-try */
 	struct rpmsg_device *rpdev;
 
 	/* This function becomes a dummy call when CESTA support is present */

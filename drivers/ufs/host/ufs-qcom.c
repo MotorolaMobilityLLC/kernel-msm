@@ -211,6 +211,7 @@ static int ufs_qcom_core_clk_ctrl(struct ufs_hba *hba, bool is_scale_up, unsigne
 static void ufs_qcom_parse_limits(struct ufs_qcom_host *host);
 static void ufs_qcom_parse_lpm(struct ufs_qcom_host *host);
 static void ufs_qcom_parse_wb(struct ufs_qcom_host *host);
+static void ufs_qcom_parse_ber_monitor(struct ufs_qcom_host *host);
 static int ufs_qcom_set_dme_vs_core_clk_ctrl_max_freq_mode(struct ufs_hba *hba);
 static int ufs_qcom_init_sysfs(struct ufs_hba *hba);
 static int ufs_qcom_update_qos_constraints(struct qos_cpu_group *qcg,
@@ -292,6 +293,17 @@ static int ufs_qcom_ber_duration_set(const char *val, const struct kernel_param 
 		override_ber_duration = false;
 
 	return param_set_int(val, kp);
+}
+
+static inline bool ufs_qcom_no_ah8_while_pmc(struct ufs_hba *hba)
+{
+	struct ufs_pa_layer_attr *pwr_info = &hba->max_pwr_info.info;
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct ufs_qcom_dev_params *host_pwr_cap = &host->host_pwr_cap;
+
+	return host->hw_ver.major == 0x7 && host->hw_ver.minor <= 0x1 &&
+	       host_pwr_cap->hs_tx_gear > UFS_HS_G5 &&
+	       pwr_info->gear_tx > UFS_HS_G5;
 }
 
 /**
@@ -2413,6 +2425,16 @@ static int ufs_qcom_pwr_change_notify(struct ufs_hba *hba,
 			ufs_qcom_set_tx_hs_equalizer(hba,
 				dev_req_params->gear_tx, dev_req_params->lane_tx);
 
+		if (ufshcd_is_auto_hibern8_supported(hba) && ufs_qcom_no_ah8_while_pmc(hba)) {
+			val = ufshcd_readl(hba, REG_AUTO_HIBERNATE_IDLE_TIMER);
+			if (val)
+				host->recover_ah8_post_pmc = true;
+			/* Stop AH8 idle timer */
+			ufshcd_writel(hba, 0, REG_AUTO_HIBERNATE_IDLE_TIMER);
+			/* Do a DME peer get to activate the link to be on the safe side */
+			ufshcd_dme_peer_get(hba, UIC_ARG_MIB(PA_CONNECTEDTXDATALANES), &val);
+		}
+
 		break;
 	case POST_CHANGE:
 		if (ufs_qcom_cfg_timers(hba, false)) {
@@ -2442,6 +2464,13 @@ static int ufs_qcom_pwr_change_notify(struct ufs_hba *hba,
 		/* update BER threshold depends on gear mode */
 		if (!override_ber_threshold && !ret)
 			ber_threshold = ber_table[dev_req_params->gear_rx].ber_threshold;
+
+		/* Recover AH8 idle timer */
+		if (ufshcd_is_auto_hibern8_supported(hba) && host->recover_ah8_post_pmc) {
+			ufshcd_writel(hba, hba->ahit, REG_AUTO_HIBERNATE_IDLE_TIMER);
+			host->recover_ah8_post_pmc = false;
+		}
+
 		break;
 	default:
 		ret = -EINVAL;
@@ -2568,6 +2597,283 @@ static void ufs_qcom_override_pa_tx_hsg1_sync_len(struct ufs_hba *hba)
 			     err, sync_len_val);
 }
 
+/**
+ * ufs_qcom_double_t_adapt_l0l1l2l3 - Create a new adapt that doubles the
+ * adaptation duration TADAPT_L0_L1_L2_L3 derived from the old adapt.
+ *
+ * @old_adapt: Original ADAPT_L0_L1_L2_L3 capability
+ *
+ * ADAPT_length_L0_L1_L2_L3 formula from M-PHY spec:
+ * if (ADAPT_range_L0_L1_L2_L3 == COARSE) {
+ *	ADAPT_length_L0_L1_L2_L3 = [0, 12]
+ *	TADAPT_L0_L1_L2_L3 = 215 × 2 ^ ADAPT_length_L0_L1_L2_L3
+ * } else if (ADAPT_range_L0_L1_L2_L3 == FINE) {
+ *	ADAPT_length_L0_L1_L2_L3 = [0, 127]
+ *	TADAPT_L0_L1_L2_L3 = 215 * (ADAPT_length_L0_L1_L2_L3 + 1)
+ * }
+ *
+ * To double the adaptation duration TADAPT_L0_L1_L2_L3:
+ * 1. If adapt range is COARSE (1'b1), new adapt = old adapt + 1.
+ * 2. If adapt range is FINE (1'b0):
+ *	a) If old adapt length is < 64, (new adapt + 1) = 2 * (old adapt + 1).
+ *	b) If old adapt length is >= 64, set new adapt to 0x88 using COARSE
+ *	   range, because new adapt get from equation in a) shall exceed 127.
+ *
+ * Examples:
+ * ADAPT_range_L0_L1_L2_L3 | ADAPT_length_L0_L1_L2_L3 | TADAPT_L0_L1_L2_L3 (PAM-4 UI)
+ *		0			3			131072
+ *		0			7			262144
+ *		0			63			2097152
+ *		0			64			2129920
+ *		0			127			4194304
+ *		1			8			8388608
+ *		1			9			16777216
+ *		1			10			33554432
+ *		1			11			67108864
+ *		1			12			134217728
+ *
+ * Return: new adapt.
+ */
+static inline u32 ufs_qcom_double_t_adapt_l0l1l2l3(u32 old_adapt)
+{
+	u32 adapt_length = old_adapt & 0x7F;
+	u32 new_adapt;
+
+	/* Adapt range == COARSE */
+	if (old_adapt & 0x80) {
+		new_adapt = (adapt_length + 1) | 0x80;
+	} else {
+		if (adapt_length < 64)
+			new_adapt = (adapt_length << 1) + 1;
+		else
+			new_adapt = 0x88;
+	}
+
+	return new_adapt;
+}
+
+static inline void ufs_qcom_limit_max_gear(struct ufs_hba *hba,
+					   enum ufs_hs_gear_tag gear)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct ufs_pa_layer_attr *pwr_info = &hba->max_pwr_info.info;
+	struct ufs_qcom_dev_params *host_pwr_cap = &host->host_pwr_cap;
+
+	host_pwr_cap->hs_tx_gear = gear;
+	host_pwr_cap->hs_rx_gear = gear;
+	pwr_info->gear_tx = gear;
+	pwr_info->gear_rx = gear;
+
+	dev_warn(hba->dev, "Limited max gear of both sides to HS-G%d\n", gear);
+}
+
+static void ufs_qcom_fixup_tx_adapt_l0l1l2l3(struct ufs_hba *hba)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct ufs_pa_layer_attr *pwr_info = &hba->max_pwr_info.info;
+	struct ufs_qcom_dev_params *host_pwr_cap = &host->host_pwr_cap;
+	u32 adapt_l0l1l2l3, new_adapt, actual_adapt;
+	bool limit_speed = false;
+	int err;
+
+	if (host->hw_ver.major != 0x7 || host->hw_ver.minor > 0x1 ||
+	    host_pwr_cap->hs_tx_gear <= UFS_HS_G5 ||
+	    pwr_info->gear_tx <= UFS_HS_G5)
+		return;
+
+	err = ufshcd_dme_get(hba, UIC_ARG_MIB(PA_PEERRXHSG6ADAPTINITIALL0L1L2L3), &adapt_l0l1l2l3);
+	if (err)
+		goto out;
+
+	if (adapt_l0l1l2l3 > ADAPT_L0L1L2L3_LENGTH_MAX) {
+		dev_err(hba->dev, "PA_PeerRxHsG6AdaptInitialL0L1L2L3 value (0x%x) exceeds max.\n",
+			adapt_l0l1l2l3);
+		err = -EINVAL;
+		goto out;
+	}
+
+	new_adapt = ufs_qcom_double_t_adapt_l0l1l2l3(adapt_l0l1l2l3);
+	dev_dbg(hba->dev, "Original PA_PeerRxHsG6AdaptInitialL0L1L2L3 value = 0x%x, new value = 0x%x\n",
+		adapt_l0l1l2l3, new_adapt);
+
+	/*
+	 * 0x8C is the max possible value allowed by UniPro v3.0 spec, some HWs
+	 * can accept 0x8D but some cannot.
+	 */
+	if (new_adapt <= ADAPT_L0L1L2L3_LENGTH_MAX ||
+	    (new_adapt == 0x8D && host->hw_ver.minor == 0x1)) {
+		err = ufshcd_dme_set(hba, UIC_ARG_MIB(PA_PEERRXHSG6ADAPTINITIALL0L1L2L3),
+				     new_adapt);
+		if (err)
+			goto out;
+
+		err = ufshcd_dme_get(hba, UIC_ARG_MIB(PA_PEERRXHSG6ADAPTINITIALL0L1L2L3),
+				     &actual_adapt);
+		if (err)
+			goto out;
+
+		if (actual_adapt != new_adapt) {
+			limit_speed = true;
+			dev_info(hba->dev, "Failed to update host PA_PeerRxHsG6AdaptInitialL0L1L2L3 to new value 0x%x, actual value = 0x%x\n",
+				 new_adapt, actual_adapt);
+		}
+	} else {
+		limit_speed = true;
+		dev_info(hba->dev, "New PA_PeerRxHsG6AdaptInitialL0L1L2L3 value (0x%x) is too large!\n",
+			 new_adapt);
+	}
+
+	err = ufshcd_dme_get(hba, UIC_ARG_MIB(PA_PEERRXHSG6ADAPTREFRESHL0L1L2L3), &adapt_l0l1l2l3);
+	if (err)
+		goto out;
+
+	if (adapt_l0l1l2l3 > ADAPT_L0L1L2L3_LENGTH_MAX) {
+		dev_err(hba->dev, "PA_PeerRxHsG6AdaptRefreshL0L1L2L3 value (0x%x) exceeds max.\n",
+			adapt_l0l1l2l3);
+		err = -EINVAL;
+		goto out;
+	}
+
+	new_adapt = ufs_qcom_double_t_adapt_l0l1l2l3(adapt_l0l1l2l3);
+	dev_dbg(hba->dev, "Original PA_PeerRxHsG6AdaptRefreshL0L1L2L3 value = 0x%x, new value = 0x%x\n",
+		adapt_l0l1l2l3, new_adapt);
+
+	/*
+	 * 0x8C is the max possible value allowed by UniPro v3.0 spec, some HWs
+	 * can accept 0x8D but some cannot.
+	 */
+	if (new_adapt <= ADAPT_L0L1L2L3_LENGTH_MAX ||
+	    (new_adapt == 0x8D && host->hw_ver.minor == 0x1)) {
+		err = ufshcd_dme_set(hba, UIC_ARG_MIB(PA_PEERRXHSG6ADAPTREFRESHL0L1L2L3),
+				     new_adapt);
+		if (err)
+			goto out;
+
+		err = ufshcd_dme_get(hba, UIC_ARG_MIB(PA_PEERRXHSG6ADAPTREFRESHL0L1L2L3),
+				     &actual_adapt);
+		if (err)
+			goto out;
+
+		if (actual_adapt != new_adapt) {
+			limit_speed = true;
+			dev_info(hba->dev, "Failed to update host PA_PeerRxHsG6AdaptRefreshL0L1L2L3 to new value 0x%x, actual value = 0x%x\n",
+				 new_adapt, actual_adapt);
+		}
+	} else {
+		limit_speed = true;
+		dev_info(hba->dev, "New PA_PeerRxHsG6AdaptRefreshL0L1L2L3 value (0x%x) is too large!\n",
+			 new_adapt);
+	}
+
+out:
+	if (limit_speed || err)
+		ufs_qcom_limit_max_gear(hba, UFS_HS_G5);
+}
+
+static void ufs_qcom_apply_static_txeq_settings(struct ufs_hba *hba)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct ufs_pa_layer_attr *pwr_info = &hba->max_pwr_info.info;
+	struct ufs_qcom_dev_params *host_pwr_cap = &host->host_pwr_cap;
+	u32 lpd = hba->lanes_per_direction;
+	u32 *host_txeq, *device_txeq;
+	u32 local_precodeen = 0;
+	u32 peer_precodeen = 0;
+	u32 setting = 0;
+	int lane, err = 0;
+
+	if (host->hw_ver.major < 0x7 ||
+	    host_pwr_cap->hs_tx_gear <= UFS_HS_G5 ||
+	    pwr_info->gear_tx <= UFS_HS_G5 ||
+	    !host->txeq_settings_g6)
+		return;
+
+	if (pwr_info->lane_tx > lpd || pwr_info->lane_rx > lpd) {
+		err = -EINVAL;
+		dev_err(hba->dev, "Lane numbers mismatch, cannot apply static TX EQ settings\n");
+		goto out;
+	}
+
+	host_txeq = host->txeq_settings_g6;
+	device_txeq = host_txeq + lpd * TXEQ_SETTINGS_TUPLE_SZ;
+
+	for (lane = 0; lane < pwr_info->lane_tx; lane++) {
+		setting |= TX_HS_PRESHOOT_BITS(lane, host_txeq[0]);
+		setting |= TX_HS_DEEMPHASIS_BITS(lane, host_txeq[1]);
+
+		if (host_txeq[2]) {
+			local_precodeen |= PRECODEEN_TX_BIT(lane);
+			peer_precodeen |= PRECODEEN_RX_BIT(lane);
+		}
+
+		host_txeq += TXEQ_SETTINGS_TUPLE_SZ;
+	}
+
+	err = ufshcd_dme_set(hba, UIC_ARG_MIB(PA_TXEQG6SETTING), setting);
+	if (err)
+		goto out;
+
+	setting = 0;
+	for (lane = 0; lane < pwr_info->lane_rx; lane++) {
+		setting |= TX_HS_PRESHOOT_BITS(lane, device_txeq[0]);
+		setting |= TX_HS_DEEMPHASIS_BITS(lane, device_txeq[1]);
+
+		if (device_txeq[2]) {
+			peer_precodeen |= PRECODEEN_TX_BIT(lane);
+			local_precodeen |= PRECODEEN_RX_BIT(lane);
+		}
+
+		device_txeq += TXEQ_SETTINGS_TUPLE_SZ;
+	}
+
+	err = ufshcd_dme_peer_set(hba, UIC_ARG_MIB(PA_TXEQG6SETTING), setting);
+	if (err)
+		goto out;
+
+	if (!local_precodeen && !peer_precodeen) {
+		dev_dbg(hba->dev, "Pre-Coding is not required for either sides\n");
+		goto out;
+	}
+
+	/* Set local PA_PreCodeEn */
+	err = ufshcd_dme_set(hba, UIC_ARG_MIB(PA_PRECODEEN), local_precodeen);
+	if (err) {
+		dev_err(hba->dev, "Failed to set local PA_PreCodeEn: %d\n",
+			err);
+		goto out;
+	}
+
+	/* Set peer PA_PreCodeEn */
+	err = ufshcd_dme_peer_set(hba, UIC_ARG_MIB(PA_PRECODEEN), peer_precodeen);
+	if (err) {
+		dev_err(hba->dev, "Failed to set peer PA_PreCodeEn: %d\n",
+			err);
+		goto out;
+	}
+
+out:
+	if (err) {
+		ufs_qcom_limit_max_gear(hba, UFS_HS_G5);
+	} else {
+		host_txeq = host->txeq_settings_g6;
+		device_txeq = host_txeq + lpd * TXEQ_SETTINGS_TUPLE_SZ;
+
+		for (lane = 0; lane < pwr_info->lane_tx; lane++) {
+			dev_info(hba->dev, "%s: Applied static Host TX EQ settings: Lane %u - PreShoot %u, DeEmphasis %u, PreCodeEn %d\n",
+				 __func__, lane, host_txeq[0], host_txeq[1],
+				 host_txeq[2]);
+			host_txeq += TXEQ_SETTINGS_TUPLE_SZ;
+		}
+
+		for (lane = 0; lane < pwr_info->lane_rx; lane++) {
+			dev_info(hba->dev, "%s: Applied static Device TX EQ settings: Lane %u - PreShoot %u, DeEmphasis %u, PreCodeEn %d\n",
+				 __func__, lane, device_txeq[0], device_txeq[1],
+				 device_txeq[2]);
+			device_txeq += TXEQ_SETTINGS_TUPLE_SZ;
+		}
+	}
+}
+
 static int ufs_qcom_apply_dev_quirks(struct ufs_hba *hba)
 {
 	unsigned long flags;
@@ -2580,6 +2886,10 @@ static int ufs_qcom_apply_dev_quirks(struct ufs_hba *hba)
 	/* Set the clock gating delay to performance mode */
 	hba->clk_gating.delay_ms = UFS_QCOM_CLK_GATING_DELAY_MS_PERF;
 	spin_unlock_irqrestore(hba->host->host_lock, flags);
+
+	ufs_qcom_fixup_tx_adapt_l0l1l2l3(hba);
+
+	ufs_qcom_apply_static_txeq_settings(hba);
 
 	if (hba->dev_quirks & UFS_DEVICE_QUIRK_HOST_PA_SAVECONFIGTIME)
 		err = ufs_qcom_quirk_host_pa_saveconfigtime(hba);
@@ -2599,6 +2909,12 @@ static int ufs_qcom_apply_dev_quirks(struct ufs_hba *hba)
 static u32 ufs_qcom_get_ufs_hci_version(struct ufs_hba *hba)
 {
 	return ufshci_version(2, 0);
+}
+
+/* smmu has a 36-bit dma address range limitation */
+static int ufs_qcom_set_dma_mask(struct ufs_hba *hba)
+{
+	return dma_set_mask_and_coherent(hba->dev, DMA_BIT_MASK(36));
 }
 
 static int ufs_qcom_icc_init(struct ufs_qcom_host *host)
@@ -3874,6 +4190,64 @@ static void ufs_qcom_parse_broken_ahit_workaround_flag(struct ufs_qcom_host *hos
 	host->broken_ahit_wa = of_property_read_bool(np, str);
 }
 
+static void ufs_qcom_parse_static_txeq_settings(struct ufs_qcom_host *host)
+{
+	struct ufs_hba *hba = host->hba;
+	struct device *dev = hba->dev;
+	u32 num_lanes = hba->lanes_per_direction * 2;
+	size_t count = num_lanes * TXEQ_SETTINGS_TUPLE_SZ;
+	char prop_name[MAX_PROP_SIZE];
+	const u32 *prop;
+	int slen = 0, i, err;
+
+	if (!hba->lanes_per_direction ||
+	    hba->lanes_per_direction > PA_MAXDATALANES) {
+		dev_err(dev, "Invalid number of lanes per direction: %u\n",
+			hba->lanes_per_direction);
+		return;
+	}
+
+	snprintf(prop_name, MAX_PROP_SIZE, "qcom,txeq-settings-g6-0x%04X",
+		 host->device_id);
+	prop = of_get_property(dev->of_node, prop_name, &slen);
+	if (prop)
+		goto skip_default_lookup;
+
+	/* Fallback to search for default settings */
+	snprintf(prop_name, MAX_PROP_SIZE, "qcom,txeq-settings-g6");
+	prop = of_get_property(dev->of_node, prop_name, &slen);
+	if (!prop)
+		return;
+
+skip_default_lookup:
+	if (slen != sizeof(u32) * count) {
+		dev_err(dev, "Invalid property %s provided.\n", prop_name);
+		return;
+	}
+
+	host->txeq_settings_g6 = devm_kzalloc(dev, slen, GFP_KERNEL);
+	if (!host->txeq_settings_g6)
+		return;
+
+	err = of_property_read_u32_array(dev->of_node, prop_name,
+					 host->txeq_settings_g6, count);
+	if (err) {
+		host->txeq_settings_g6 = NULL;
+		dev_err(dev, "Failed to read property %s: %d\n", prop_name,
+			err);
+		return;
+	}
+
+	for (i = 0; i < count; i++) {
+		if (host->txeq_settings_g6[i] > 7) {
+			dev_err(dev, "Invalid TX EQ setting (%d) provided in property %s.\n",
+				host->txeq_settings_g6[i], prop_name);
+			host->txeq_settings_g6 = NULL;
+			break;
+		}
+	}
+}
+
 /*
  * Read sdam register for ufs device identification using
  * nvmem interface and accordingly set phy submode.
@@ -4114,6 +4488,8 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	ufs_qcom_parse_max_cpus(host);
 	ufs_qcom_parse_storage_boost_flag(host);
 	ufs_qcom_parse_broken_ahit_workaround_flag(host);
+	ufs_qcom_parse_ber_monitor(host);
+	ufs_qcom_parse_static_txeq_settings(host);
 	ufs_qcom_set_caps(hba);
 	ufs_qcom_advertise_quirks(hba);
 
@@ -4553,6 +4929,9 @@ static bool ufs_qcom_update_ber_event(struct ufs_qcom_host *host,
 	u32 mode = ber_table[gear].mode;
 	bool rc = false;
 
+	if (host->disable_ber_mon)
+		return false;
+
 	/* Check if the gear mode is valid */
 	if (mode >= UFS_QCOM_BER_MODE_MAX) {
 		dev_err(host->hba->dev, "%s: Invalid gear mode: %d\n", __func__, mode);
@@ -4609,25 +4988,16 @@ static void ufs_qcom_save_all_regs(struct ufs_qcom_host *host)
 	ufs_qcom_phy_dbg_register_save(phy);
 }
 
-static void ufs_qcom_event_notify(struct ufs_hba *hba,
-								  enum ufs_event_type evt,
-								  void *data)
+static void ufs_qcom_event_notify(struct ufs_hba *hba, enum ufs_event_type evt, void *data)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	struct phy *phy = host->generic_phy;
-	bool ber_th_exceeded = false;
-	bool disable_ber = true;
+	bool ber_th_exceeded;
 
 	switch (evt) {
 	case UFS_EVT_PA_ERR:
-		if (disable_ber) {
-			dev_err(hba->dev, "%s: BER is disabled.\n", __func__);
-			return;
-		}
-
 		ber_th_exceeded = ufs_qcom_update_ber_event(host, *(u32 *)data,
-								hba->pwr_info.gear_rx);
-
+							    hba->pwr_info.gear_rx);
 		if (ber_th_exceeded) {
 			host->ber_th_exceeded = true;
 			ufs_qcom_save_all_regs(host);
@@ -5217,6 +5587,19 @@ static void ufs_qcom_parse_wb(struct ufs_qcom_host *host)
 		pr_info("%s: WB support disabled\n", __func__);
 }
 
+/*
+ * ufs_qcom_parse_ber_monitor - read from DTS whether BER monitor should be disabled.
+ */
+static void ufs_qcom_parse_ber_monitor(struct ufs_qcom_host *host)
+{
+	struct device_node *node = host->hba->dev->of_node;
+
+	host->disable_ber_mon = of_property_read_bool(node, "qcom,disable-ber-mon");
+	if (host->disable_ber_mon)
+		dev_info(host->hba->dev, "%s: BER monitor is disabled\n",
+			 __func__);
+}
+
 /**
  * ufs_qcom_device_reset() - toggle the (optional) device reset line
  * @hba: per-adapter instance
@@ -5304,11 +5687,6 @@ static struct ufs_dev_quirk ufs_qcom_dev_fixups[] = {
 	  .quirk = UFS_DEVICE_QUIRK_PA_TX_HSG1_SYNC_LENGTH |
 			UFS_DEVICE_QUIRK_PA_TX_DEEMPHASIS_TUNING },
 	{ .wmanufacturerid = UFS_VENDOR_SAMSUNG,
-	  .model = UFS_ANY_MODEL,
-	  .quirk = UFS_DEVICE_QUIRK_PA_HIBER8TIME |
-			UFS_DEVICE_QUIRK_PA_TX_HSG1_SYNC_LENGTH |
-			UFS_DEVICE_QUIRK_DELAY_AFTER_LPM },
-	{ .wmanufacturerid = UFS_VENDOR_SAMSUNG,
 	  .model = "KLUEG4RHHD-B0G1",
 	  .quirk = UFS_DEVICE_QUIRK_PA_TX_DEEMPHASIS_TUNING },
 	{ .wmanufacturerid = UFS_VENDOR_SAMSUNG,
@@ -5338,9 +5716,6 @@ static struct ufs_dev_quirk ufs_qcom_dev_fixups[] = {
 	{ .wmanufacturerid = UFS_VENDOR_WDC,
 	  .model = UFS_ANY_MODEL,
 	  .quirk = UFS_DEVICE_QUIRK_HOST_PA_TACTIVATE },
-	{ .wmanufacturerid = UFS_VENDOR_TOSHIBA,
-	  .model = UFS_ANY_MODEL,
-	  .quirk = UFS_DEVICE_QUIRK_DELAY_AFTER_LPM },
 	{}
 };
 
@@ -5522,8 +5897,9 @@ static unsigned long ufs_qcom_opp_freq_to_clk_freq(struct ufs_hba *hba,
 	bool found = false;
 
 	opp = dev_pm_opp_find_freq_exact_indexed(hba->dev, freq, 0, true);
-	if (IS_ERR(opp)) {
-		dev_err(hba->dev, "Failed to find OPP for exact frequency %lu\n", freq);
+	if (IS_ERR_OR_NULL(opp)) {
+		dev_err(hba->dev, "%s: Failed to find OPP for exact frequency %lu\n",
+			__func__, freq);
 		return 0;
 	}
 
@@ -5551,12 +5927,32 @@ static unsigned long ufs_qcom_opp_freq_to_clk_freq(struct ufs_hba *hba,
 
 static u32 ufs_qcom_freq_to_gear_speed(struct ufs_hba *hba, unsigned long freq)
 {
-	u32 gear = UFS_HS_DONT_CHANGE;
+	struct dev_pm_opp *opp;
 	unsigned long unipro_freq;
+	u32 gear = UFS_HS_DONT_CHANGE;
 
 	if (!hba->use_pm_opp)
 		return gear;
 
+	opp = dev_pm_opp_find_freq_exact_indexed(hba->dev, freq, 0, true);
+	if (IS_ERR_OR_NULL(opp)) {
+		dev_err(hba->dev, "%s: Failed to find OPP for exact frequency %lu\n",
+			__func__, freq);
+		return gear;
+	}
+
+	/* Get HS gear speed from 'opp-level' */
+	gear = dev_pm_opp_get_level(opp);
+	dev_pm_opp_put(opp);
+
+	/*
+	 * Greater than max gear means that there is no specified gear configured in DT
+	 * or the specified gear is invalid.
+	 */
+	if (gear <= hba->max_pwr_info.info.gear_rx)
+		return gear;
+
+	gear = UFS_HS_DONT_CHANGE;
 	unipro_freq = ufs_qcom_opp_freq_to_clk_freq(hba, freq, "core_clk_unipro");
 	switch (unipro_freq) {
 	case 403000000:
@@ -5577,11 +5973,17 @@ static u32 ufs_qcom_freq_to_gear_speed(struct ufs_hba *hba, unsigned long freq)
 		gear = UFS_HS_G1;
 		break;
 	default:
-		dev_err(hba->dev, "%s: Unsupported clock freq : %lu\n", __func__, freq);
+		dev_err(hba->dev, "%s: Unsupported clock freq [sys_clk: %lu, unipro_clk: %lu]\n",
+			__func__, freq, unipro_freq);
 		return UFS_HS_DONT_CHANGE;
 	}
 
 	return min_t(u32, gear, hba->max_pwr_info.info.gear_rx);
+}
+
+static void ufs_qcom_config_scsi_dev(struct scsi_device *sdev)
+{
+	sdev->broken_fua = 1;
 }
 
 /*
@@ -5595,6 +5997,7 @@ static const struct ufs_hba_variant_ops ufs_hba_qcom_vops = {
 	.init                   = ufs_qcom_init,
 	.exit                   = ufs_qcom_exit,
 	.get_ufs_hci_version	= ufs_qcom_get_ufs_hci_version,
+	.set_dma_mask		= ufs_qcom_set_dma_mask,
 	.clk_scale_notify	= ufs_qcom_clk_scale_notify,
 	.event_notify           = ufs_qcom_event_notify,
 	.setup_clocks           = ufs_qcom_setup_clocks,
@@ -5615,6 +6018,7 @@ static const struct ufs_hba_variant_ops ufs_hba_qcom_vops = {
 	.get_outstanding_cqs	= ufs_qcom_get_outstanding_cqs,
 	.config_esi		= ufs_qcom_config_esi,
 	.freq_to_gear_speed	= ufs_qcom_freq_to_gear_speed,
+	.config_scsi_dev	= ufs_qcom_config_scsi_dev,
 };
 
 /**
@@ -6140,6 +6544,141 @@ static ssize_t eom_vstep_store(struct device *dev,
 
 static DEVICE_ATTR_RW(eom_vstep);
 
+static ssize_t err_hist_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct ufs_hba *hba = dev_get_drvdata(dev);
+	int i, j, len = 0;
+	const struct ufs_event_hist *e;
+	unsigned long flags;
+	const char *evt_name;
+
+	for (i = 0; i < UFS_EVT_CNT; i++) {
+		switch (i) {
+		case UFS_EVT_PA_ERR:
+			evt_name = "pa_err";
+			break;
+		case UFS_EVT_DL_ERR:
+			evt_name = "dl_err";
+			break;
+		case UFS_EVT_NL_ERR:
+			evt_name = "nl_err";
+			break;
+		case UFS_EVT_TL_ERR:
+			evt_name = "tl_err";
+			break;
+		case UFS_EVT_DME_ERR:
+			evt_name = "dme_err";
+			break;
+		case UFS_EVT_AUTO_HIBERN8_ERR:
+			evt_name = "auto_hibern8_err";
+			break;
+		case UFS_EVT_FATAL_ERR:
+			evt_name = "fatal_err";
+			break;
+		case UFS_EVT_LINK_STARTUP_FAIL:
+			evt_name = "link_startup_fail";
+			break;
+		case UFS_EVT_RESUME_ERR:
+			evt_name = "resume_fail";
+			break;
+		case UFS_EVT_SUSPEND_ERR:
+			evt_name = "suspend_fail";
+			break;
+		case UFS_EVT_WL_SUSP_ERR:
+			evt_name = "wlun suspend_fail";
+			break;
+		case UFS_EVT_WL_RES_ERR:
+			evt_name = "wlun resume_fail";
+			break;
+		case UFS_EVT_DEV_RESET:
+			evt_name = "dev_reset";
+			break;
+		case UFS_EVT_HOST_RESET:
+			evt_name = "host_reset";
+			break;
+		case UFS_EVT_ABORT:
+			evt_name = "task_abort";
+			break;
+		default:
+			evt_name = "unknown_error";
+			break;
+		}
+
+		e = &hba->ufs_stats.event[i];
+
+		len += scnprintf(buf + len, PAGE_SIZE - len,
+				"%s: total cnt=%llu\n", evt_name, e->cnt);
+
+		spin_lock_irqsave(hba->host->host_lock, flags);
+		for (j = 0; j < UFS_EVENT_HIST_LENGTH; j++) {
+			int p = (j + e->pos) % UFS_EVENT_HIST_LENGTH;
+
+			if (e->tstamp[p] == 0)
+				continue;
+
+			len += scnprintf(buf + len, PAGE_SIZE - len,
+					"  %s[%d] = 0x%x at %lld us\n", evt_name, p,
+					e->val[p], ktime_to_us(e->tstamp[p]));
+		}
+		spin_unlock_irqrestore(hba->host->host_lock, flags);
+	}
+
+	return len;
+}
+
+static DEVICE_ATTR_RO(err_hist);
+
+static ssize_t eom_eye_h_vth_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	struct ufs_hba *hba = dev_get_drvdata(dev);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct phy *phy = host->generic_phy;
+	u32 vth;
+	int i, ret = 0;
+
+	pm_runtime_get_sync(hba->dev);
+	ufshcd_hold(hba);
+
+	for (i = 0; i < hba->lanes_per_direction; i++) {
+		vth = ufs_qcom_phy_get_vth_status(phy, i, UFS_EOM_EYE_U);
+		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "Lane%d_EYE_H_VTH = %u\n", i, vth);
+	}
+
+	ufshcd_release(hba);
+	pm_runtime_put_sync(hba->dev);
+
+	return ret;
+}
+
+static DEVICE_ATTR_RO(eom_eye_h_vth);
+
+static ssize_t eom_eye_l_vth_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	struct ufs_hba *hba = dev_get_drvdata(dev);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct phy *phy = host->generic_phy;
+	u32 vth;
+	int i, ret = 0;
+
+	pm_runtime_get_sync(hba->dev);
+	ufshcd_hold(hba);
+
+	for (i = 0; i < hba->lanes_per_direction; i++) {
+		vth = ufs_qcom_phy_get_vth_status(phy, i, UFS_EOM_EYE_L);
+		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "Lane%d_EYE_L_VTH = %u\n", i, vth);
+	}
+
+	ufshcd_release(hba);
+	pm_runtime_put_sync(hba->dev);
+
+	return ret;
+}
+
+static DEVICE_ATTR_RO(eom_eye_l_vth);
+
 static struct attribute *ufs_qcom_sysfs_attrs[] = {
 	&dev_attr_err_state.attr,
 	&dev_attr_power_mode.attr,
@@ -6158,6 +6697,9 @@ static struct attribute *ufs_qcom_sysfs_attrs[] = {
 	&dev_attr_ufs_pm_mode.attr,
 	&dev_attr_eom_pam4_eye_sel.attr,
 	&dev_attr_eom_vstep.attr,
+	&dev_attr_err_hist.attr,
+	&dev_attr_eom_eye_h_vth.attr,
+	&dev_attr_eom_eye_l_vth.attr,
 	NULL
 };
 

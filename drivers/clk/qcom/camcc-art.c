@@ -40,6 +40,20 @@ static struct clk_vdd_class *cam_cc_art_regulators_1[] = {
 	&vdd_mxc,
 };
 
+static struct clk_crm cam_crm = {
+	.name = "cam_crm",
+	.num_perf_ol = 8,
+	.regs = {
+		.cfg_rcgr = 0x13a4,
+		.l_val = 0x13a8,
+		.curr_perf = 0x6c,
+	},
+	.offsets = {
+		.vcd = 0x84,
+		.level = 0x8,
+	},
+};
+
 enum {
 	P_BI_TCXO,
 	P_CAM_CC_PLL0_OUT_EVEN,
@@ -79,6 +93,7 @@ static struct clk_alpha_pll cam_cc_pll0 = {
 	.vco_table = taycan_eha_t_vco,
 	.num_vco = ARRAY_SIZE(taycan_eha_t_vco),
 	.regs = clk_alpha_pll_regs[CLK_ALPHA_PLL_TYPE_TAYCAN_EHA_T],
+	.flags = ENABLE_IN_PREPARE,
 	.clkr = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "cam_cc_pll0",
@@ -301,7 +316,7 @@ static struct clk_alpha_pll cam_cc_pll3 = {
 				.fw_name = "bi_tcxo",
 			},
 			.num_parents = 1,
-			.ops = &clk_alpha_pll_taycan_eha_t_ops,
+			.ops = &clk_alpha_pll_crm_taycan_eha_t_ops,
 		},
 		.vdd_data = {
 			.vdd_class = &vdd_mxc,
@@ -337,7 +352,7 @@ static struct clk_alpha_pll_postdiv cam_cc_pll3_out_even = {
 		},
 		.num_parents = 1,
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_alpha_pll_postdiv_taycan_eha_t_ops,
+		.ops = &clk_alpha_pll_crm_postdiv_taycan_eha_t_ops,
 	},
 };
 
@@ -365,7 +380,7 @@ static struct clk_alpha_pll cam_cc_pll4 = {
 				.fw_name = "bi_tcxo",
 			},
 			.num_parents = 1,
-			.ops = &clk_alpha_pll_taycan_eha_t_ops,
+			.ops = &clk_alpha_pll_crm_taycan_eha_t_ops,
 		},
 		.vdd_data = {
 			.vdd_class = &vdd_mxc,
@@ -401,7 +416,7 @@ static struct clk_alpha_pll_postdiv cam_cc_pll4_out_even = {
 		},
 		.num_parents = 1,
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_alpha_pll_postdiv_taycan_eha_t_ops,
+		.ops = &clk_alpha_pll_crm_postdiv_taycan_eha_t_ops,
 	},
 };
 
@@ -429,7 +444,7 @@ static struct clk_alpha_pll cam_cc_pll5 = {
 				.fw_name = "bi_tcxo",
 			},
 			.num_parents = 1,
-			.ops = &clk_alpha_pll_taycan_eha_t_ops,
+			.ops = &clk_alpha_pll_crm_taycan_eha_t_ops,
 		},
 		.vdd_data = {
 			.vdd_class = &vdd_mxc,
@@ -465,7 +480,7 @@ static struct clk_alpha_pll_postdiv cam_cc_pll5_out_even = {
 		},
 		.num_parents = 1,
 		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_alpha_pll_postdiv_taycan_eha_t_ops,
+		.ops = &clk_alpha_pll_crm_postdiv_taycan_eha_t_ops,
 	},
 };
 
@@ -486,6 +501,7 @@ static struct clk_alpha_pll cam_cc_pll6 = {
 	.vco_table = taycan_eha_t_vco,
 	.num_vco = ARRAY_SIZE(taycan_eha_t_vco),
 	.regs = clk_alpha_pll_regs[CLK_ALPHA_PLL_TYPE_TAYCAN_EHA_T],
+	.flags = ENABLE_IN_PREPARE,
 	.clkr = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "cam_cc_pll6",
@@ -804,12 +820,17 @@ static struct clk_rcg2 cam_cc_camnoc_rt_axi_clk_src = {
 	.freq_tbl = ftbl_cam_cc_camnoc_rt_axi_clk_src,
 	.enable_safe_config = true,
 	.flags = HW_CLK_CTRL_MODE,
+	.clkr = {
+		.crm = &cam_crm,
+		.crm_vcd = 8,
+		.crm_num_node = 2,
+	},
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "cam_cc_camnoc_rt_axi_clk_src",
 		.parent_data = cam_cc_parent_data_1,
 		.num_parents = ARRAY_SIZE(cam_cc_parent_data_1),
-		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
+		.flags = CLK_GET_RATE_NOCACHE | CLK_SET_RATE_PARENT,
+		.ops = &clk_rcg2_crmb_ops,
 	},
 	.clkr.vdd_data = {
 		.vdd_classes = cam_cc_art_regulators_1,
@@ -912,12 +933,16 @@ static struct clk_rcg2 cam_cc_cphy_rx_clk_src = {
 	.freq_tbl = ftbl_cam_cc_cphy_rx_clk_src,
 	.enable_safe_config = true,
 	.flags = HW_CLK_CTRL_MODE,
+	.clkr = {
+		.crm = &cam_crm,
+		.crm_vcd = 7,
+	},
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "cam_cc_cphy_rx_clk_src",
 		.parent_data = cam_cc_parent_data_0,
 		.num_parents = ARRAY_SIZE(cam_cc_parent_data_0),
-		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
+		.flags = CLK_GET_RATE_NOCACHE | CLK_SET_RATE_PARENT,
+		.ops = &clk_rcg2_crmc_ops,
 	},
 	.clkr.vdd_data = {
 		.vdd_classes = cam_cc_art_regulators,
@@ -1119,12 +1144,16 @@ static struct clk_rcg2 cam_cc_csid_clk_src = {
 	.freq_tbl = ftbl_cam_cc_cphy_rx_clk_src,
 	.enable_safe_config = true,
 	.flags = HW_CLK_CTRL_MODE,
+	.clkr = {
+		.crm = &cam_crm,
+		.crm_vcd = 6,
+	},
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "cam_cc_csid_clk_src",
 		.parent_data = cam_cc_parent_data_0,
 		.num_parents = ARRAY_SIZE(cam_cc_parent_data_0),
-		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
+		.flags = CLK_GET_RATE_NOCACHE | CLK_SET_RATE_PARENT,
+		.ops = &clk_rcg2_crmc_ops,
 	},
 	.clkr.vdd_data = {
 		.vdd_classes = cam_cc_art_regulators_1,
@@ -1528,12 +1557,16 @@ static struct clk_rcg2 cam_cc_tfe_0_clk_src = {
 	.freq_tbl = ftbl_cam_cc_tfe_0_clk_src,
 	.enable_safe_config = true,
 	.flags = HW_CLK_CTRL_MODE,
+	.clkr = {
+		.crm = &cam_crm,
+		.crm_vcd = 0,
+	},
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "cam_cc_tfe_0_clk_src",
 		.parent_data = cam_cc_parent_data_6,
 		.num_parents = ARRAY_SIZE(cam_cc_parent_data_6),
-		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
+		.flags = CLK_GET_RATE_NOCACHE | CLK_SET_RATE_PARENT,
+		.ops = &clk_rcg2_crmc_ops,
 	},
 	.clkr.vdd_data = {
 		.vdd_classes = cam_cc_art_regulators_1,
@@ -1567,12 +1600,16 @@ static struct clk_rcg2 cam_cc_tfe_1_clk_src = {
 	.freq_tbl = ftbl_cam_cc_tfe_1_clk_src,
 	.enable_safe_config = true,
 	.flags = HW_CLK_CTRL_MODE,
+	.clkr = {
+		.crm = &cam_crm,
+		.crm_vcd = 1,
+	},
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "cam_cc_tfe_1_clk_src",
 		.parent_data = cam_cc_parent_data_7,
 		.num_parents = ARRAY_SIZE(cam_cc_parent_data_7),
-		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
+		.flags = CLK_GET_RATE_NOCACHE | CLK_SET_RATE_PARENT,
+		.ops = &clk_rcg2_crmc_ops,
 	},
 	.clkr.vdd_data = {
 		.vdd_classes = cam_cc_art_regulators_1,
@@ -1606,12 +1643,16 @@ static struct clk_rcg2 cam_cc_tfe_2_clk_src = {
 	.freq_tbl = ftbl_cam_cc_tfe_2_clk_src,
 	.enable_safe_config = true,
 	.flags = HW_CLK_CTRL_MODE,
+	.clkr = {
+		.crm = &cam_crm,
+		.crm_vcd = 2,
+	},
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "cam_cc_tfe_2_clk_src",
 		.parent_data = cam_cc_parent_data_8,
 		.num_parents = ARRAY_SIZE(cam_cc_parent_data_8),
-		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_rcg2_ops,
+		.flags = CLK_GET_RATE_NOCACHE | CLK_SET_RATE_PARENT,
+		.ops = &clk_rcg2_crmc_ops,
 	},
 	.clkr.vdd_data = {
 		.vdd_classes = cam_cc_art_regulators_1,
@@ -2118,7 +2159,7 @@ static struct clk_branch cam_cc_csid_clk = {
 			},
 			.num_parents = 1,
 			.flags = CLK_SET_RATE_PARENT,
-			.ops = &clk_branch2_ops,
+			.ops = &clk_branch2_crm_ops,
 		},
 	},
 };
@@ -3388,7 +3429,7 @@ static int cam_cc_art_probe(struct platform_device *pdev)
 	regmap_update_bits(regmap, 0x213a0, BIT(0), BIT(0));
 
 	/* Enable camnoc nrt axi dcd */
-	regmap_write(regmap, 0x212f4, 0xc1);
+	regmap_update_bits(regmap, 0x212f4, BIT(0), BIT(0));
 
 	ret = qcom_cc_really_probe(&pdev->dev, &cam_cc_art_desc, regmap);
 	if (ret) {

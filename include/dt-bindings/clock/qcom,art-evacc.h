@@ -27,6 +27,7 @@
 #define EVA_CC_TS_XO_CLK					17
 #define EVA_CC_XO_CLK						18
 #define EVA_CC_XO_CLK_SRC					19
+#define EVA_CC_MVS0_FREERUN_CLK					20
 
 /* EVA_CC power domains */
 #define EVA_CC_AXI0_CX_INT_GDSC					0

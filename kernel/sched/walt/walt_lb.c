@@ -167,10 +167,13 @@ static void walt_lb_check_for_rotation(struct rq *src_rq)
 		if (is_reserved(i))
 			continue;
 
-		if (!rq->misfit_task_load || !walt_fair_task(rq->curr))
+		if (!walt_fair_task(rq->curr))
 			continue;
 
 		wts = (struct walt_task_struct *)android_task_vendor_data(rq->curr);
+		if (!wts->misfit)
+			continue;
+
 		wait = wc - wts->last_enqueued_ts;
 		if (wait > max_wait) {
 			max_wait = wait;
@@ -245,8 +248,12 @@ static inline bool _walt_can_migrate_task(struct task_struct *p, int dst_cpu,
 {
 	struct walt_rq *wrq = &per_cpu(walt_rq, task_cpu(p));
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
+	struct rq *rq = task_rq(p);
 
 	if (p->se.sched_delayed)
+		return false;
+
+	if (task_is_blocked(p) || (task_current_donor(rq, p) ^ task_current(rq, p)))
 		return false;
 
 	/* Don't detach task if it is under active migration */
@@ -718,7 +725,7 @@ void walt_lb_tick(struct rq *rq)
 	if (!walt_fair_task(p))
 		return;
 
-	if (!rq->misfit_task_load || storage_balance)
+	if (!wts->misfit || storage_balance)
 		return;
 
 	if (READ_ONCE(p->__state) != TASK_RUNNING || p->nr_cpus_allowed == 1)
@@ -749,6 +756,11 @@ void walt_lb_tick(struct rq *rq)
 
 	/* Confirm task is still running */
 	if (READ_ONCE(p->__state) != TASK_RUNNING) {
+		raw_spin_unlock(&rq->__lock);
+		goto out_unlock;
+	}
+
+	if (task_current_donor(rq, p) ^ task_current(rq, p)) {
 		raw_spin_unlock(&rq->__lock);
 		goto out_unlock;
 	}
@@ -869,6 +881,106 @@ static bool should_help_min_cap(int this_cpu)
 	return false;
 }
 
+
+
+static inline bool walt_should_skip_newidle_pre(struct rq *this_rq, int this_cpu)
+{
+	int cpu;
+	int flag = 0;
+
+	if (!cpu_active(this_cpu))
+		return true;
+
+	if (cpu_halted(this_cpu))
+		return true;
+
+	if (is_reserved(this_cpu))
+		return true;
+
+	/* if cpu entering idle with high irq load skip pulling task */
+	if (sched_cpu_high_irqload(this_cpu))
+		return true;
+
+	/* Decide if there is any system condition that warrants balancing */
+	if (!is_min_possible_cluster_cpu(this_cpu)) {
+		for_each_possible_cpu(cpu) {
+			if (per_cpu(misfit_nr_running, cpu)) {
+				flag = 1;
+				break;
+			}
+		}
+	}
+	if (flag == 0) {
+		for_each_possible_cpu(cpu) {
+			if (per_cpu(unaff_nr_running, cpu) >= 2 ||
+			    (per_cpu(aff_nr_running, cpu) &&
+			     per_cpu(unaff_nr_running, cpu))) {
+				flag = 1;
+				break;
+			}
+		}
+	}
+
+	/* No need to proceed if none of the gating conditions are present */
+	return !flag;
+}
+
+/* Determine the busiest CPU to pull from, respecting cluster order and policies */
+static int walt_select_busy_cpu_for_newidle(struct rq *this_rq, int this_cpu,
+					    int order_index, bool enough_idle,
+					    int *has_misfit)
+{
+	int i;
+	int busy_cpu = -1;
+	int first_idle;
+	struct walt_rq *wrq = &per_cpu(walt_rq, this_cpu);
+
+	for (i = 0; i < num_sched_clusters; i++) {
+		int first_cpu = cpumask_first(&cpu_array[order_index][i]);
+		struct walt_rq *src_wrq = &per_cpu(walt_rq, first_cpu);
+		int src_cluster_id = src_wrq->cluster->id;
+
+		busy_cpu = walt_lb_find_busiest_cpu(this_cpu, &cpu_array[order_index][i],
+						    has_misfit, true);
+		if (busy_cpu == -1)
+			continue;
+
+		/*
+		 * when not enough idle
+		 *   Small should not help big.
+		 *   Big should help small ONLY if misfit is present.
+		 *   Same capacity cpus should help each other
+		 */
+		if (!enough_idle &&
+		    (capacity_orig_of(this_cpu) < capacity_orig_of(busy_cpu) ||
+		     (capacity_orig_of(this_cpu) > capacity_orig_of(busy_cpu) &&
+		      !*has_misfit)))
+			continue;
+
+		/* if helping farthest cluster, kick a middle */
+		if (num_sched_clusters > 2 &&
+		    ((wrq->cluster->id == 0 && src_cluster_id == num_sched_clusters - 1) ||
+		     (wrq->cluster->id == num_sched_clusters - 1 && src_cluster_id == 0))) {
+			first_idle = find_first_idle_if_others_are_busy();
+			if (first_idle != -1) {
+				walt_kick_cpu(first_idle);
+				/* Try next cluster iteration */
+				busy_cpu = -1;
+				continue;
+			} else {
+				if (walt_rotation_enabled &&
+				    capacity_orig_of(this_cpu) > capacity_orig_of(busy_cpu)) {
+					/* When BTR active help smallest immediately */
+					return busy_cpu;
+				}
+			}
+		} else {
+			return busy_cpu;
+		}
+	}
+	return -1;
+}
+
 /* similar to sysctl_sched_migration_cost */
 #define NEWIDLE_BALANCE_THRESHOLD	500000
 static void walt_newidle_balance(struct rq *this_rq,
@@ -877,13 +989,11 @@ static void walt_newidle_balance(struct rq *this_rq,
 {
 	int this_cpu = this_rq->cpu;
 	struct walt_rq *wrq = &per_cpu(walt_rq, this_cpu);
-	int order_index;
-	int busy_cpu = -1;
 	bool enough_idle = (this_rq->avg_idle > NEWIDLE_BALANCE_THRESHOLD);
-	bool help_min_cap = false;
-	int first_idle;
+	int busy_cpu = -1;
 	int has_misfit = 0;
-	int i;
+	int order_index;
+	bool help_min_cap = false;
 	struct task_struct *pulled_task_struct = NULL;
 
 	if (unlikely(walt_disabled))
@@ -891,6 +1001,7 @@ static void walt_newidle_balance(struct rq *this_rq,
 
 	if (walt_quiet_state)
 		return;
+
 	/*
 	 * newly idle load balance is completely handled here, so
 	 * set done to skip the load balance by the caller.
@@ -905,29 +1016,12 @@ static void walt_newidle_balance(struct rq *this_rq,
 	this_rq->misfit_task_load = 0;
 	this_rq->idle_stamp = rq_clock(this_rq);
 
-	if (!cpu_active(this_cpu))
+	if (walt_should_skip_newidle_pre(this_rq, this_cpu))
 		return;
-
-	if (cpu_halted(this_cpu))
-		return;
-
-	if (is_reserved(this_cpu))
-		return;
-
-	/* if cpu entering idle with high irq load skip pulling task */
-	if (sched_cpu_high_irqload(this_cpu))
-		return;
-
-	/*Cluster isn't initialized until after WALT is enabled*/
-	order_index = wrq->cluster->id;
 
 	rq_unpin_lock(this_rq, rf);
 
-	/*
-	 * Since we drop rq lock while doing RT balance,
-	 * check if any tasks are queued on this and bail out
-	 * early.
-	 */
+	/* Since we drop rq lock while doing RT balance, bail out early if needed */
 	if (walt_balance_rt(this_rq) || this_rq->nr_running)
 		goto rt_pulled;
 
@@ -938,71 +1032,35 @@ static void walt_newidle_balance(struct rq *this_rq,
 		goto repin;
 
 	help_min_cap = should_help_min_cap(this_cpu);
-	raw_spin_unlock(&this_rq->__lock);
 
 	/*
-	 * careful, we dropped the lock, and has to be acquired
+	 * Drop this rq's lock -
+	 * walt_lb_pull_tasks holds other cpus rqlock to detach and this cpus rq lock to attach
+	 * Besides there is a possilble lenghty scan of other cpus.
+	 */
+	raw_spin_unlock(&this_rq->__lock);
+
+	order_index = wrq->cluster->id;
+
+	/* Select a suitable busy CPU to pull from, respecting policies */
+	busy_cpu = walt_select_busy_cpu_for_newidle(this_rq, this_cpu, order_index,
+						    enough_idle, &has_misfit);
+
+	/*
+	 * Careful, we dropped the lock, and has to be acquired
 	 * before returning. Since rq lock is dropped, tasks
 	 * can be queued remotely, so keep a check on nr_running
 	 * and bail out.
 	 */
-
-	order_index = wrq->cluster->id;
-	for (i = 0; i < num_sched_clusters; i++) {
-		int first_cpu = cpumask_first(&cpu_array[order_index][i]);
-		struct walt_rq *src_wrq = &per_cpu(walt_rq, first_cpu);
-		int src_cluster_id = src_wrq->cluster->id;
-
-		busy_cpu = walt_lb_find_busiest_cpu(this_cpu, &cpu_array[order_index][i],
-										&has_misfit, true);
-		if (busy_cpu == -1)
-			continue;
-		/* when not enough idle
-		 *   Small should not help big.
-		 *   Big should help small ONLY is mifit is present.
-		 *   Same capacity cpus should help each other
-		 */
-		if (!enough_idle &&
-			(capacity_orig_of(this_cpu) < capacity_orig_of(busy_cpu) ||
-			(capacity_orig_of(this_cpu) > capacity_orig_of(busy_cpu) &&
-			 !has_misfit)))
-			continue;
-
-		/* if helping farthest cluster,  kick a middle */
-		if (num_sched_clusters > 2 &&
-		    ((wrq->cluster->id == 0 && src_cluster_id == num_sched_clusters - 1) ||
-		    (wrq->cluster->id == num_sched_clusters - 1 && src_cluster_id == 0))) {
-			first_idle = find_first_idle_if_others_are_busy();
-			if (first_idle != -1) {
-				walt_kick_cpu(first_idle);
-			} else {
-				if (walt_rotation_enabled &&
-					capacity_orig_of(this_cpu) >
-					capacity_orig_of(busy_cpu)) {
-					/*
-					 * When BTR active help
-					 * smallest immediately
-					 */
-					goto found_busy_cpu;
-				}
-			}
-		} else {
-			goto found_busy_cpu;
-		}
+	if (this_rq->nr_running == 0 && busy_cpu != -1 && busy_cpu != this_cpu) {
+		*pulled_task = walt_lb_pull_tasks(this_cpu, busy_cpu, &pulled_task_struct);
 	}
-	goto unlock;
 
-found_busy_cpu:
-	/* sanity checks before attempting the pull */
-	if (this_rq->nr_running > 0 || (busy_cpu == this_cpu))
-		goto unlock;
-
-	*pulled_task = walt_lb_pull_tasks(this_cpu, busy_cpu, &pulled_task_struct);
-
-unlock:
+	/* Re-acquire this rq's lock to finalize */
 	raw_spin_lock(&this_rq->__lock);
+
 rt_pulled:
-	if (this_rq->cfs.h_nr_queued  && !*pulled_task)
+	if (this_rq->cfs.h_nr_queued && !*pulled_task)
 		*pulled_task = 1;
 
 	/* Is there a task of a high priority class? */
@@ -1021,7 +1079,7 @@ repin:
 }
 
 /* run newidle balance as a result of an unhalt operation */
-void walt_smp_newidle_balance(void *ignored)
+static void walt_smp_newidle_balance(void *ignored)
 {
 	int cpu = raw_smp_processor_id();
 	struct rq *rq = cpu_rq(cpu);
@@ -1056,7 +1114,6 @@ static void walt_find_busiest_queue(void *unused, int dst_cpu,
 				    struct cpumask *env_cpus,
 				    struct rq **busiest, int *done)
 {
-	int fsrc_cpu = cpumask_first(sched_group_span(group));
 	int busiest_cpu = -1;
 	struct cpumask src_mask;
 	int has_misfit;
@@ -1076,15 +1133,6 @@ static void walt_find_busiest_queue(void *unused, int dst_cpu,
 		goto out;
 
 	/*
-	 * same cluster means, there will only be 1
-	 * CPU in the busy group, so just select it.
-	 */
-	if (same_cluster(dst_cpu, fsrc_cpu)) {
-		busiest_cpu = fsrc_cpu;
-		goto done;
-	}
-
-	/*
 	 * We will allow inter cluster migrations
 	 * only if the source group is sufficiently
 	 * loaded. The upstream load balancer is a
@@ -1096,7 +1144,6 @@ static void walt_find_busiest_queue(void *unused, int dst_cpu,
 	 */
 	cpumask_and(&src_mask, sched_group_span(group), env_cpus);
 	busiest_cpu = walt_lb_find_busiest_cpu(dst_cpu, &src_mask, &has_misfit, false);
-done:
 	if (busiest_cpu != -1)
 		*busiest = cpu_rq(busiest_cpu);
 

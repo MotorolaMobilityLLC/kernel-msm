@@ -50,6 +50,7 @@
 #include "coresight-syscfg.h"
 #include "coresight-trace-id.h"
 #include "coresight-common.h"
+#include "coresight-qmi.h"
 
 static int boot_enable;
 module_param(boot_enable, int, 0444);
@@ -851,6 +852,13 @@ static int etm4_enable_sysfs(struct coresight_device *csdev)
 			return ret;
 	}
 
+	if (fwnode_property_present(dev_fwnode(csdev->dev.parent), "qcom,qdcp-support")) {
+		ret = coresight_qmi_trace_path_set(CORESIGHT_QDCP_TRACE_SOURCE_ETM_V01,
+					1, CORESIGHT_QDCP_STATE_ENABLED_V01);
+		if (ret)
+			return ret;
+	}
+
 	spin_lock(&drvdata->spinlock);
 
 	/* sysfs needs to read and allocate a trace ID */
@@ -1041,6 +1049,10 @@ static void etm4_disable_sysfs(struct coresight_device *csdev)
 	spin_unlock(&drvdata->spinlock);
 	cpus_read_unlock();
 
+	if (fwnode_property_present(dev_fwnode(csdev->dev.parent), "qcom,qdcp-support")) {
+		coresight_qmi_trace_path_set(CORESIGHT_QDCP_TRACE_SOURCE_ETM_V01,
+				1, CORESIGHT_QDCP_STATE_DISABLED_V01);
+	}
 	/*
 	 * we only release trace IDs when resetting sysfs.
 	 * This permits sysfs users to read the trace ID after the trace

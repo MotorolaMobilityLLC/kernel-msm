@@ -241,6 +241,34 @@ enum ufs_qcom_phy_init_type {
 #define UFS_QCOM_DBG_PRINT_REGS_EN	BIT(0)
 #define MASK_CLK_NS_REG			GENMASK(23, 10)
 
+#define TX_HS_PRESHOOT_SHIFT			4
+#define TX_HS_DEEMPHASIS_SHIFT			4
+#define TX_HS_PRESHOOT_OFFSET			0
+#define TX_HS_DEEMPHASIS_OFFSET			16
+
+#define TX_HS_PRESHOOT_LANE_SHIFT(lane) \
+	(TX_HS_PRESHOOT_OFFSET + (lane) * TX_HS_PRESHOOT_SHIFT)
+#define TX_HS_DEEMPHASIS_LANE_SHIFT(lane) \
+	(TX_HS_DEEMPHASIS_OFFSET + (lane) * TX_HS_DEEMPHASIS_SHIFT)
+
+#define TX_HS_PRESHOOT_BITS(lane, val) \
+	((val) << TX_HS_PRESHOOT_LANE_SHIFT(lane))
+#define TX_HS_DEEMPHASIS_BITS(lane, val) \
+	((val) << TX_HS_DEEMPHASIS_LANE_SHIFT(lane))
+
+#define PRECODEEN_TX_OFFSET			0
+#define PRECODEEN_RX_OFFSET			4
+
+#define PRECODEEN_TX_BIT(lane) (1 << (PRECODEEN_TX_OFFSET + (lane)))
+#define PRECODEEN_RX_BIT(lane) (1 << (PRECODEEN_RX_OFFSET + (lane)))
+
+#define ADAPT_L0L1L2L3_LENGTH_MAX		0x8C
+
+#define PA_PEERRXHSG6ADAPTREFRESHL0L1L2L3	0x15DE
+#define PA_PEERRXHSG6ADAPTINITIALL0L1L2L3	0x15E0
+#define PA_TXEQG6SETTING			0x15E6
+#define PA_PRECODEEN				0x15E9
+
 /* QUniPro Vendor specific attributes */
 #define PA_VS_CONFIG_REG1	0x9000
 #define BIT_TX_EOB_COND         BIT(23)
@@ -653,6 +681,10 @@ struct ufs_qcom_host {
 	u32 min_boost_thres;
 	u32 max_boost_thres;
 	u32 debug_spare_cfg_copy;
+	bool disable_ber_mon;
+#define TXEQ_SETTINGS_TUPLE_SZ		3
+	u32 *txeq_settings_g6;
+	bool recover_ah8_post_pmc;
 };
 
 static inline u32

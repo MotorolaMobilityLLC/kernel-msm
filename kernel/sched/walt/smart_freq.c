@@ -282,7 +282,7 @@ int sched_smart_freq_ipc_handler(const struct ctl_table *table, int write,
 	if (!smart_freq_init_done)
 		return -EINVAL;
 
-	if (!IS_ENABLED(CONFIG_ARM64_AMU_EXTN))
+	if (!cpu_has_amu_support)
 		return -EINVAL;
 
 	mutex_lock(&freq_reason_mutex);
@@ -510,7 +510,7 @@ static void smart_freq_update_one_cluster(struct walt_sched_cluster *cluster,
 	 * cpufreq smart freq doesn't call get_util for the cpu, hence
 	 * invoking callback without rq lock is safe.
 	 */
-	waltgov_run_callback(rq, WALT_CPUFREQ_SMART_FREQ_BIT);
+	waltgov_run_callback(rq, WALT_CPUFREQ_SMART_FREQ_BIT, NULL);
 }
 
 #define UNCAP_THRES		300000000
@@ -741,7 +741,8 @@ void smart_freq_init(const char *name)
 	/* initialize smart_freq with default values, if socinfo is not available */
 	if (!name)
 		goto done;
-	if (!strcmp(name, "ART") || !strcmp(name, "ARTP")) {
+	if (!strcmp(name, "ART") || !strcmp(name, "ARTP") || !strcmp(name, "ARTL")
+			|| !strcmp(name, "ARTH") || !strcmp(name, "PEBBLE")) {
 		for_each_sched_cluster(cluster) {
 			if (cluster->id == 0) {
 				/* Legacy */

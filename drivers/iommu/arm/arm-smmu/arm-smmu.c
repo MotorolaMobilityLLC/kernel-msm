@@ -1956,6 +1956,7 @@ static int arm_smmu_setup_default_domain(struct device *dev,
 
 	if (!strcmp(str, "bypass")) {
 		smmu_domain->mapping_cfg.s1_bypass = 1;
+		smmu_domain->mapping_cfg.atomic = 1;
 	} else if (!strcmp(str, "fastmap")) {
 		/*
 		 * Fallback to the upstream dma-allocator if fastmap is not enabled.
@@ -1964,7 +1965,7 @@ static int arm_smmu_setup_default_domain(struct device *dev,
 		 * use iommu apis from atomic context.
 		 */
 		smmu_domain->mapping_cfg.atomic = 1;
-		if (IS_ENABLED(CONFIG_IOMMU_IO_PGTABLE_FAST))
+		if (IS_ENABLED(CONFIG_IOMMU_IO_PGTABLE_FAST) && IS_ENABLED(CONFIG_ARM64_4K_PAGES))
 			smmu_domain->mapping_cfg.fast = 1;
 	} else if (!strcmp(str, "atomic")) {
 		smmu_domain->mapping_cfg.atomic = 1;

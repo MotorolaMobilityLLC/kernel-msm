@@ -1,5 +1,5 @@
 art_consolidate_config = {
-    # keep sorted",
+    # keep sorted
     "CONFIG_ATOMIC64_SELFTEST": "m",
     "CONFIG_CORESIGHT_SOURCE_ETM4X": "m",
     "CONFIG_CPU_IDLE_SIMPLE_GOV_QCOM_LPM": "m",
@@ -8,6 +8,7 @@ art_consolidate_config = {
     "CONFIG_DEBUG_SPINLOCK": "y",
     "CONFIG_DETECT_HUNG_TASK": "y",
     "CONFIG_LKDTM": "m",
+    "CONFIG_LOCK_TORTURE_TEST": "m",
     "CONFIG_MHI_BUS_DEBUG": "y",
     "CONFIG_PAGE_OWNER": "y",
     "CONFIG_QTI_PMIC_GLINK_CLIENT_DEBUG": "y",
@@ -15,5 +16,6 @@ art_consolidate_config = {
     "CONFIG_RUNTIME_TESTING_MENU": "y",
     "CONFIG_SCHED_WALT": "m",
     "CONFIG_SCHED_WALT_DEBUG": "m",
+    "CONFIG_TORTURE_TEST": "m",
     "CONFIG_UFS_DBG": "y",
 }

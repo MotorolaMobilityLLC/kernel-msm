@@ -39,32 +39,13 @@
 #define EUSB2_TUNE_EUSB_EQU		0x5A
 #define EUSB2_TUNE_EUSB_HS_COMP_CUR	0x5B
 
-enum eusb2_reg_layout {
-	TUNE_EUSB_HS_COMP_CUR,
-	TUNE_EUSB_EQU,
-	TUNE_EUSB_SLEW,
-	TUNE_USB2_HS_COMP_CUR,
-	TUNE_USB2_PREEM,
-	TUNE_USB2_EQU,
-	TUNE_USB2_SLEW,
-	TUNE_SQUELCH_U,
-	TUNE_HSDISC,
-	TUNE_RES_FSDIF,
-	TUNE_IUSB2,
-	TUNE_USB2_CROSSOVER,
-	NUM_TUNE_FIELDS,
-
-	FORCE_VAL_5 = NUM_TUNE_FIELDS,
-	FORCE_EN_5,
-
-	EN_CTL1,
-
-	RPTR_STATUS,
-	LAYOUT_SIZE,
+struct eusb2_repeater_init_tbl_reg {
+	unsigned int reg;
+	unsigned int value;
 };
 
 struct eusb2_repeater_cfg {
-	const u32 *init_tbl;
+	const struct eusb2_repeater_init_tbl_reg *init_tbl;
 	int init_tbl_num;
 	const char * const *vreg_list;
 	int num_vregs;
@@ -98,27 +79,35 @@ static const char * const pm8550b_vreg_l[] = {
 	"vdd18", "vdd3",
 };
 
-static const u32 pm8550b_init_tbl[NUM_TUNE_FIELDS] = {
-	[TUNE_IUSB2] = 0x8,
-	[TUNE_SQUELCH_U] = 0x3,
-	[TUNE_USB2_PREEM] = 0x5,
+static const struct eusb2_repeater_init_tbl_reg pm8550b_init_tbl[] = {
+	{ EUSB2_TUNE_IUSB2, 0x8 },
+	{ EUSB2_TUNE_SQUELCH_U, 0x3 },
+	{ EUSB2_TUNE_USB2_PREEM, 0x5 },
 };
 
-static const u32 smb2360_init_tbl[NUM_TUNE_FIELDS] = {
-	[TUNE_IUSB2] = 0x5,
-	[TUNE_SQUELCH_U] = 0x3,
-	[TUNE_USB2_PREEM] = 0x2,
+static const struct eusb2_repeater_init_tbl_reg smb2360_init_tbl[] = {
+	{ EUSB2_TUNE_IUSB2, 0x5 },
+	{ EUSB2_TUNE_SQUELCH_U, 0x3 },
+	{ EUSB2_TUNE_USB2_PREEM, 0x2 },
 };
 
-static const u32 pmih010x_init_tbl[NUM_TUNE_FIELDS] = {
-	[TUNE_IUSB2] = 0xa,
-	[TUNE_SQUELCH_U] = 0x3,
-	[TUNE_USB2_PREEM] = 0x3,
+static const struct eusb2_repeater_init_tbl_reg pmih010x_init_tbl[] = {
+	{ EUSB2_TUNE_IUSB2, 0xa },
+	{ EUSB2_TUNE_SQUELCH_U, 0x3 },
+	{ EUSB2_TUNE_USB2_PREEM, 0x3 },
 };
 
 static const struct eusb2_repeater_cfg pm8550b_eusb2_cfg = {
 	.init_tbl	= pm8550b_init_tbl,
 	.init_tbl_num	= ARRAY_SIZE(pm8550b_init_tbl),
+	.vreg_list	= pm8550b_vreg_l,
+	.num_vregs	= ARRAY_SIZE(pm8550b_vreg_l),
+};
+
+static const struct eusb2_repeater_cfg pmiv0104_eusb2_cfg = {
+	/* No PMIC-specific init sequence, only board level tuning via DT */
+	.init_tbl	= (struct eusb2_repeater_init_tbl_reg[]) {},
+	.init_tbl_num	= 0,
 	.vreg_list	= pm8550b_vreg_l,
 	.num_vregs	= ARRAY_SIZE(pm8550b_vreg_l),
 };
@@ -191,17 +180,10 @@ static int eusb2_repeater_init(struct phy *phy)
 	struct eusb2_repeater *rptr = phy_get_drvdata(phy);
 	struct device_node *np = rptr->dev->of_node;
 	struct regmap *regmap = rptr->regmap;
-	const u32 *init_tbl = rptr->cfg->init_tbl;
-	u8 tune_usb2_preem = init_tbl[TUNE_USB2_PREEM];
-	u8 tune_hsdisc = init_tbl[TUNE_HSDISC];
-	u8 tune_iusb2 = init_tbl[TUNE_IUSB2];
 	u32 base = rptr->base;
-	u32 val;
+	u32 poll_val;
 	int ret;
-
-	of_property_read_u8(np, "qcom,tune-usb2-amplitude", &tune_iusb2);
-	of_property_read_u8(np, "qcom,tune-usb2-disc-thres", &tune_hsdisc);
-	of_property_read_u8(np, "qcom,tune-usb2-preem", &tune_usb2_preem);
+	u8 val;
 
 	ret = regulator_bulk_enable(rptr->cfg->num_vregs, rptr->vregs);
 	if (ret)
@@ -209,52 +191,70 @@ static int eusb2_repeater_init(struct phy *phy)
 
 	regmap_write(regmap, base + EUSB2_EN_CTL1, EUSB2_RPTR_EN);
 
-	val = (rptr->eusb_hs_comp_current <= 0x3) ? rptr->eusb_hs_comp_current :
-			init_tbl[TUNE_EUSB_HS_COMP_CUR];
-	regmap_write(regmap, base + EUSB2_TUNE_EUSB_HS_COMP_CUR, val);
+	/* Write registers from init table */
+	for (int i = 0; i < rptr->cfg->init_tbl_num; i++)
+		regmap_write(regmap, base + rptr->cfg->init_tbl[i].reg,
+			     rptr->cfg->init_tbl[i].value);
 
-	val = (rptr->eusb_equ <= 0x3) ? rptr->eusb_equ :
-			init_tbl[TUNE_EUSB_EQU];
-	regmap_write(regmap, base + EUSB2_TUNE_EUSB_EQU, val);
+	/* Override registers from devicetree values */
+	if (!of_property_read_u8(np, "qcom,tune-usb2-preem", &val))
+		regmap_write(regmap, base + EUSB2_TUNE_USB2_PREEM, val);
 
-	val = (rptr->eusb_slew <= 0x3) ? rptr->eusb_slew :
-			init_tbl[TUNE_EUSB_SLEW];
-	regmap_write(regmap, base + EUSB2_TUNE_EUSB_SLEW, val);
+	if (!of_property_read_u8(np, "qcom,tune-usb2-disc-thres", &val))
+		regmap_write(regmap, base + EUSB2_TUNE_HSDISC, val);
 
-	val = (rptr->usb2_hs_comp_current <= 0x3) ? rptr->usb2_hs_comp_current :
-			init_tbl[TUNE_USB2_HS_COMP_CUR];
-	regmap_write(regmap, base + EUSB2_TUNE_USB2_HS_COMP_CUR, val);
+	if (!of_property_read_u8(np, "qcom,tune-usb2-amplitude", &val))
+		regmap_write(regmap, base + EUSB2_TUNE_IUSB2, val);
 
-	val = (rptr->usb2_equ <= 0x3) ? rptr->usb2_equ :
-			init_tbl[TUNE_USB2_EQU];
-	regmap_write(regmap, base + EUSB2_TUNE_USB2_EQU, val);
+	if (!of_property_read_u8(np, "qcom,tune-res-fsdif", &val))
+		regmap_write(regmap, base + EUSB2_TUNE_RES_FSDIF, val);
 
-	val = (rptr->usb2_slew <= 0x3) ? rptr->usb2_slew :
-			init_tbl[TUNE_USB2_SLEW];
-	regmap_write(regmap, base + EUSB2_TUNE_USB2_SLEW, val);
+	if (!of_property_read_u8(np, "qcom,tune-squelch", &val))
+		regmap_write(regmap, base + EUSB2_TUNE_SQUELCH_U, val);
 
-	val = (rptr->squelch_u <= 0x7) ? rptr->squelch_u :
-			init_tbl[TUNE_SQUELCH_U];
-	regmap_write(regmap, base + EUSB2_TUNE_SQUELCH_U, val);
+	/* Override registers from debugfs values */
+	if (rptr->eusb_hs_comp_current <= 0x3)
+		regmap_write(regmap, base + EUSB2_TUNE_EUSB_HS_COMP_CUR,
+			     rptr->eusb_hs_comp_current);
 
-	val = (rptr->res_fsdif <= 0x7) ? rptr->res_fsdif :
-			init_tbl[TUNE_RES_FSDIF];
-	regmap_write(regmap, base + EUSB2_TUNE_RES_FSDIF, val);
+	if (rptr->eusb_equ <= 0x3)
+		regmap_write(regmap, base + EUSB2_TUNE_EUSB_EQU, rptr->eusb_equ);
 
-	val = (rptr->usb2_crossover <= 0x7) ? rptr->usb2_crossover :
-			init_tbl[TUNE_USB2_CROSSOVER];
-	regmap_write(regmap, base + EUSB2_TUNE_USB2_CROSSOVER, val);
+	if (rptr->eusb_slew <= 0x3)
+		regmap_write(regmap, base + EUSB2_TUNE_EUSB_SLEW, rptr->eusb_slew);
 
-	val = (rptr->usb2_preem <= 0x7) ? rptr->usb2_preem : tune_usb2_preem;
-	regmap_write(regmap, base + EUSB2_TUNE_USB2_PREEM, val);
+	if (rptr->usb2_hs_comp_current <= 0x3)
+		regmap_write(regmap, base + EUSB2_TUNE_USB2_HS_COMP_CUR,
+			     rptr->usb2_hs_comp_current);
 
-	val = (rptr->hsdisc <= 0x7) ? rptr->hsdisc : tune_hsdisc;
-	regmap_write(regmap, base + EUSB2_TUNE_HSDISC, val);
+	if (rptr->usb2_equ <= 0x3)
+		regmap_write(regmap, base + EUSB2_TUNE_USB2_EQU, rptr->usb2_equ);
 
-	val = (rptr->iusb2 <= 0xf) ? rptr->iusb2 : tune_iusb2;
-	regmap_write(regmap, base + EUSB2_TUNE_IUSB2, val);
+	if (rptr->usb2_slew <= 0x3)
+		regmap_write(regmap, base + EUSB2_TUNE_USB2_SLEW, rptr->usb2_slew);
 
-	ret = regmap_read_poll_timeout(regmap, base + EUSB2_RPTR_STATUS, val, val & RPTR_OK, 10, 5);
+	if (rptr->squelch_u <= 0x7)
+		regmap_write(regmap, base + EUSB2_TUNE_SQUELCH_U, rptr->squelch_u);
+
+	if (rptr->res_fsdif <= 0x7)
+		regmap_write(regmap, base + EUSB2_TUNE_RES_FSDIF, rptr->res_fsdif);
+
+	if (rptr->usb2_crossover <= 0x7)
+		regmap_write(regmap, base + EUSB2_TUNE_USB2_CROSSOVER,
+			     rptr->usb2_crossover);
+
+	if (rptr->usb2_preem <= 0x7)
+		regmap_write(regmap, base + EUSB2_TUNE_USB2_PREEM, rptr->usb2_preem);
+
+	if (rptr->hsdisc <= 0x7)
+		regmap_write(regmap, base + EUSB2_TUNE_HSDISC, rptr->hsdisc);
+
+	if (rptr->iusb2 <= 0xf)
+		regmap_write(regmap, base + EUSB2_TUNE_IUSB2, rptr->iusb2);
+
+	/* Wait for status OK */
+	ret = regmap_read_poll_timeout(regmap, base + EUSB2_RPTR_STATUS, poll_val,
+				       poll_val & RPTR_OK, 10, 5);
 	if (ret)
 		dev_err(rptr->dev, "initialization timed-out\n");
 
@@ -359,8 +359,6 @@ static int eusb2_repeater_probe(struct platform_device *pdev)
 
 	eusb2_repeater_create_debugfs(rptr);
 
-	dev_info(dev, "Registered Qcom-eUSB2 repeater\n");
-
 	return 0;
 }
 
@@ -379,6 +377,10 @@ static const struct of_device_id eusb2_repeater_of_match_table[] = {
 	{
 		.compatible = "qcom,pm8550b-eusb2-repeater",
 		.data = &pm8550b_eusb2_cfg,
+	},
+	{
+		.compatible = "qcom,pmiv0104-eusb2-repeater",
+		.data = &pmiv0104_eusb2_cfg,
 	},
 	{
 		.compatible = "qcom,smb2360-eusb2-repeater",

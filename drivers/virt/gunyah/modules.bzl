@@ -145,6 +145,7 @@ def register_modules(registry):
             "drivers/virt/gunyah/gh_rm_drv_private.h",
             "drivers/virt/gunyah/rsc_mgr.h",
             "drivers/virt/gunyah/gh_rm_iface.c",
+            "drivers/virt/gunyah/gh_rm_polling.c",
         ],
         deps = [
             # do not sort
@@ -153,6 +154,7 @@ def register_modules(registry):
             "drivers/virt/gunyah/gunyah_rsc_mgr",
             "arch/arm64/gunyah/gh_arm_drv",
             "drivers/virt/gunyah/gunyah_qtvm",
+            "arch/arm64/gunyah/gunyah_hypercall",
         ],
     )
 
@@ -263,6 +265,23 @@ def register_modules(registry):
             "arch/arm64/gunyah/gh_arm_drv",
             "drivers/virt/gunyah/gunyah_rsc_mgr",
             "arch/arm64/gunyah/gunyah_hypercall",
+            "drivers/virt/gunyah/gh_dbl",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/virt/gunyah/gh_pvmfw_reclaim",
+        out = "gh_pvmfw_reclaim.ko",
+        config = "CONFIG_GH_PVMFW_MEM_RECLAIM",
+        srcs = [
+            # do not sort
+            "drivers/virt/gunyah/gh_pvmfw_reclaim.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/virt/gunyah/gh_mem_notifier",
+            "drivers/virt/gunyah/gh_rm_drv",
+            "drivers/virt/gunyah/gunyah_rsc_mgr",
         ],
     )
 
@@ -421,5 +440,20 @@ def register_modules(registry):
         deps = [
             "drivers/virt/gunyah/gh_dbl",
             "drivers/remoteproc/rproc_qcom_common",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/virt/gunyah/gunyah_crash_cleaner",
+        out = "gunyah_crash_cleaner.ko",
+        config = "CONFIG_GUNYAH_CRASH_CLEANER",
+        srcs = [
+            # do not sort
+            "drivers/virt/gunyah/gunyah_crash_cleaner.c",
+            "drivers/virt/gunyah/hcall_crash_cleaner.h",
+        ],
+        deps = [
+            # do not sort
+            "drivers/virt/gunyah/gh_rm_drv",
         ],
     )
