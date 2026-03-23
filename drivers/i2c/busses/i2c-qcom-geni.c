@@ -1615,13 +1615,12 @@ static int __maybe_unused geni_i2c_runtime_suspend(struct device *dev)
 			enable_irq(gi2c->irq);
 			return ret;
 		}
+		gi2c->suspended = 1;
 		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "SE resources turned off\n");
 	} else {
 		geni_se_clks_off(&gi2c->se);
 		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "SE clocks turned off (shared mode)\n");
 	}
-
-	gi2c->suspended = 1;
 
 	clk_disable_unprepare(gi2c->core_clk);
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "Core clock disabled\n");
