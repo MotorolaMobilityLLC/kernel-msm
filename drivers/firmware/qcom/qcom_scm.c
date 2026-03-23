@@ -732,7 +732,6 @@ void qcom_scm_phy_update_scm_level_shifter(u32 val)
 }
 EXPORT_SYMBOL_GPL(qcom_scm_phy_update_scm_level_shifter);
 
-struct qcom_scm_pas_metadata ipa_ctx;
 
 int qcom_scm_pas_init_image(u32 peripheral, const void *metadata, size_t size,
 			    struct qcom_scm_pas_metadata *ctx, struct device *dev_32bit)
@@ -749,7 +748,6 @@ int qcom_scm_pas_init_image(u32 peripheral, const void *metadata, size_t size,
 		.owner = ARM_SMCCC_OWNER_SIP,
 	};
 	struct qcom_scm_res res;
-	size_t page_aligned_size;
 
 	/*
 	 * Only use 32bit dma device for dma memory allocation but use
@@ -770,8 +768,7 @@ int qcom_scm_pas_init_image(u32 peripheral, const void *metadata, size_t size,
 	 * If we pass a buffer that is already part of an SHM Bridge to this
 	 * call, it will fail.
 	 */
-	page_aligned_size = PAGE_ALIGN(size + PAGE_SIZE);
-	mdata_buf = dma_alloc_coherent(dma_dev, page_aligned_size, &mdata_phys,
+	mdata_buf = dma_alloc_coherent(dma_dev, size, &mdata_phys,
 				       GFP_KERNEL);
 	if (!mdata_buf) {
 		dev_err(dma_dev, "Allocation of metadata buffer failed.\n");
@@ -797,17 +794,11 @@ disable_clk:
 
 out:
 	if (ret < 0 || !ctx) {
-		if (peripheral == 0xf && !ctx) {
-			ipa_ctx.ptr = mdata_buf;
-			ipa_ctx.phys = mdata_phys;
-			ipa_ctx.size = page_aligned_size;
-		} else {
-			dma_free_coherent(dma_dev, page_aligned_size, mdata_buf, mdata_phys);
-		}
+		dma_free_coherent(dma_dev, size, mdata_buf, mdata_phys);
 	} else if (ctx) {
 		ctx->ptr = mdata_buf;
 		ctx->phys = mdata_phys;
-		ctx->size = page_aligned_size;
+		ctx->size = size;
 	}
 
 	return ret ? : res.result[0];
@@ -910,10 +901,6 @@ int qcom_scm_pas_auth_and_reset(u32 peripheral)
 
 disable_clk:
 	qcom_scm_clk_disable();
-
-//	if (!ret && peripheral == 0xf) {
-//		dma_free_coherent(__scm->dev, ipa_ctx.size, ipa_ctx.ptr, ipa_ctx.phys);
-//	}
 
 	return ret ? : res.result[0];
 }

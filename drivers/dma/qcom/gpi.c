@@ -2160,19 +2160,17 @@ static int gpi_create_i2c_tre(struct gchan *chan, struct gpi_desc *desc,
 	GPI_DBG_LOG(LOG_LVL_DEBUG, dev,
 		"creating I2C TRE: direction=%d, sg_len=%u\n", direction, sg_dma_len(sgl));
 
-	/* create lock tre for first transfer */
-	if (i2c->first_msg && (i2c->is_le_vm && i2c->shared_se)) {
+	/* create lock tre for first tranfser */
+	if (i2c->shared_se && i2c->first_msg) {
 		tre = &desc->tre[tre_idx];
 		tre_idx++;
 
 		tre->dword[0] = 0;
 		tre->dword[1] = 0;
 		tre->dword[2] = 0;
-		/* For LE-VM: Lock TRE uses IEOB flag instead of CHAIN */
-		tre->dword[3] = u32_encode_bits(1, TRE_FLAGS_IEOB);
+		tre->dword[3] = u32_encode_bits(1, TRE_FLAGS_CHAIN);
 		tre->dword[3] |= u32_encode_bits(0, TRE_MINOR_TYPE);
 		tre->dword[3] |= u32_encode_bits(3, TRE_MAJOR_TYPE);
-
 	}
 
 	/* first create config tre if applicable */
@@ -2240,7 +2238,7 @@ static int gpi_create_i2c_tre(struct gchan *chan, struct gpi_desc *desc,
 	}
 
 	/* Unlock tre for last transfer */
-	if (i2c->shared_se && i2c->op != I2C_READ && i2c->last_msg) {
+	if (i2c->shared_se && i2c->last_msg && i2c->op != I2C_READ) {
 		tre = &desc->tre[tre_idx];
 		tre_idx++;
 
@@ -2251,8 +2249,7 @@ static int gpi_create_i2c_tre(struct gchan *chan, struct gpi_desc *desc,
 		tre->dword[3] |= u32_encode_bits(1, TRE_MINOR_TYPE);
 		tre->dword[3] |= u32_encode_bits(3, TRE_MAJOR_TYPE);
 
-		if (!i2c->is_le_vm)
-			chan->gpii->unlock_tre_set = true;
+		chan->gpii->unlock_tre_set = true;
 	}
 
 	for (i = 0; i < tre_idx; i++)
@@ -2736,6 +2733,7 @@ static struct dma_chan *gpi_of_dma_xlate(struct of_phandle_args *args,
 	}
 
 	seid = args->args[1];
+
 	/* find next available gpii to use */
 	gpii = gpi_find_avail_gpii(gpi_dev, seid);
 	if (gpii < 0) {
