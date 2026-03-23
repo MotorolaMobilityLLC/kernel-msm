@@ -127,13 +127,9 @@ struct spi_geni_master {
 	int cur_xfer_mode;
 	int max_data_dump_size;
 	spinlock_t data_dump_lock;
-	bool is_le_vm;
-	bool levm_gpi_ready;
 };
 
 static int log_level = -1; /* Default: disable geni_trace_log unless set */
-
-static int spi_geni_grab_gpi_chan(struct spi_geni_master *mas);
 
 static ssize_t spi_log_level_show(struct device *dev,
 				  struct device_attribute *attr, char *buf)
@@ -399,8 +395,7 @@ static void spi_geni_set_cs(struct spi_device *slv, bool set_flag)
 		return;
 	}
 
-	if (!mas->is_le_vm)
-		pm_runtime_get_sync(mas->dev);
+	pm_runtime_get_sync(mas->dev);
 
 	if (spi_geni_is_abort_still_pending(mas)) {
 		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Can't set chip select - abort pending\n");
@@ -436,8 +431,7 @@ static void spi_geni_set_cs(struct spi_device *slv, bool set_flag)
 	}
 
 exit:
-	if (!mas->is_le_vm)
-		pm_runtime_put(mas->dev);
+	pm_runtime_put(mas->dev);
 }
 
 static void spi_setup_word_len(struct spi_geni_master *mas, u16 mode,
@@ -715,25 +709,12 @@ static int setup_gsi_xfer(struct spi_transfer *xfer, struct spi_geni_master *mas
 	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "cmd=%u cs=%u loopback=%d cpol=%d cpha=%d\n",
 		    peripheral.cmd, peripheral.cs, peripheral.loopback_en,
 		    peripheral.clock_pol_high, peripheral.data_pol_high);
-	if (mas->is_le_vm) {
-		/* For LE VM, use existing clock configuration */
-		struct geni_se *se = &mas->se;
 
-		peripheral.clk_src = readl(se->base + SE_GENI_CLK_SEL);
-		peripheral.clk_div = (readl(se->base + GENI_SER_M_CLK_CFG) & CLK_DIV_MSK)
-								>> CLK_DIV_SHFT;
-		/* Set to help GPI driver take lock/unlock TREs */
-		peripheral.first_xfer = list_is_first(&xfer->transfer_list,
-						     &spi->cur_msg->transfers);
-		peripheral.last_xfer = list_is_last(&xfer->transfer_list,
-						   &spi->cur_msg->transfers);
-	} else {
-		ret = get_spi_clk_cfg(mas->cur_speed_hz, mas,
-				      &peripheral.clk_src, &peripheral.clk_div);
-		if (ret) {
-			SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Err in get_spi_clk_cfg() :%d\n", ret);
-			return ret;
-		}
+	ret = get_spi_clk_cfg(mas->cur_speed_hz, mas,
+			      &peripheral.clk_src, &peripheral.clk_div);
+	if (ret) {
+		SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Err in get_spi_clk_cfg() :%d\n", ret);
+		return ret;
 	}
 
 	if (!xfer->cs_change) {
@@ -829,24 +810,6 @@ static bool geni_can_dma(struct spi_controller *ctlr,
 	return can_dma;
 }
 
-static int spi_geni_levm_gpi_init(struct spi_geni_master *mas)
-{
-	struct geni_se *se = &mas->se;
-	int ret;
-
-	/* Setup GPI channels */
-	ret = spi_geni_grab_gpi_chan(mas);
-	if (ret)
-		return ret;
-
-	/* Select GPI DMA mode */
-	geni_se_select_mode(se, GENI_GPI_DMA);
-	mas->levm_gpi_ready = true;
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "LE-VM: Hardware initialization completed\n");
-
-	return 0;
-}
-
 static int spi_geni_prepare_message(struct spi_controller *spi,
 				    struct spi_message *spi_msg)
 {
@@ -867,17 +830,8 @@ static int spi_geni_prepare_message(struct spi_controller *spi,
 		return ret;
 
 	case GENI_GPI_DMA:
-		/* LE-VM: Initialize hardware on first transfer when resources are available */
-		if (mas->is_le_vm && !mas->levm_gpi_ready) {
-			ret = spi_geni_levm_gpi_init(mas);
-			if (ret) {
-				SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev,
-					    "Hardware init failed: %d\n", ret);
-				return ret;
-			}
-			SPI_INFO_LOG(LOG_LVL_DEBUG, mas->dev,
-				     "Hardware init completed successfully\n");
-		}
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "GPI DMA mode - nothing to do\n");
+		/* nothing to do for GPI DMA */
 		return 0;
 	}
 
@@ -947,12 +901,11 @@ static int spi_geni_init(struct spi_geni_master *mas)
 {
 	struct spi_controller *spi = dev_get_drvdata(mas->dev);
 	struct geni_se *se = &mas->se;
-	unsigned int proto, major = 0, minor = 0, ver;
+	unsigned int proto, major, minor, ver;
 	u32 spi_tx_cfg, fifo_disable;
 	int ret = -ENXIO;
 
-	if (!mas->is_le_vm)
-		pm_runtime_get_sync(mas->dev);
+	pm_runtime_get_sync(mas->dev);
 
 	proto = geni_se_read_proto(se);
 	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Protocol read: %u\n", proto);
@@ -970,36 +923,28 @@ static int spi_geni_init(struct spi_geni_master *mas)
 		goto out_pm;
 	}
 
-	if (!mas->is_le_vm) {
-		mas->tx_fifo_depth = geni_se_get_tx_fifo_depth(se);
-		/* Width of Tx and Rx FIFO is same */
-		mas->fifo_width_bits = geni_se_get_tx_fifo_width(se);
+	mas->tx_fifo_depth = geni_se_get_tx_fifo_depth(se);
+	/* Width of Tx and Rx FIFO is same */
+	mas->fifo_width_bits = geni_se_get_tx_fifo_width(se);
 
-		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "FIFO depth=%u width_bits=%u\n",
-			    mas->tx_fifo_depth, mas->fifo_width_bits);
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "FIFO depth=%u width_bits=%u\n",
+		    mas->tx_fifo_depth, mas->fifo_width_bits);
 
-		/*
-		 * Hardware programming guide suggests to configure
-		 * RX FIFO RFR level to fifo_depth-2.
-		 */
-		geni_se_init(se, mas->tx_fifo_depth - 3, mas->tx_fifo_depth - 2);
-		/* Transmit an entire FIFO worth of data per IRQ */
-		mas->tx_wm = 1;
-		/*
-		 * Bypass hw_version read for LE. QUP common registers should
-		 * not be accessed from SVM as that memory is assigned to PVM.
-		 * So, bypass the reading of hw version registers and rely on PVM
-		 * for the specific HW initialization done based on different hw versions.
-		 */
-		ver = geni_se_get_qup_hw_version(se);
-		major = GENI_SE_VERSION_MAJOR(ver);
-		minor = GENI_SE_VERSION_MINOR(ver);
+	/*
+	 * Hardware programming guide suggests to configure
+	 * RX FIFO RFR level to fifo_depth-2.
+	 */
+	geni_se_init(se, mas->tx_fifo_depth - 3, mas->tx_fifo_depth - 2);
+	/* Transmit an entire FIFO worth of data per IRQ */
+	mas->tx_wm = 1;
+	ver = geni_se_get_qup_hw_version(se);
+	major = GENI_SE_VERSION_MAJOR(ver);
+	minor = GENI_SE_VERSION_MINOR(ver);
 
-		if (major == 1 && minor == 0)
-			mas->oversampling = 2;
-		else
-			mas->oversampling = 1;
-	}
+	if (major == 1 && minor == 0)
+		mas->oversampling = 2;
+	else
+		mas->oversampling = 1;
 
 	fifo_disable = readl(se->base + GENI_IF_DISABLE_RO) & FIFO_IF_DISABLE;
 	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "QUP version %u.%u oversampling %u fifo_disable:%u\n",
@@ -1042,8 +987,7 @@ static int spi_geni_init(struct spi_geni_master *mas)
 	}
 
 out_pm:
-	if (!mas->is_le_vm)
-		pm_runtime_put(mas->dev);
+	pm_runtime_put(mas->dev);
 	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Exit ret=%d xfer_mode=%d\n", ret, mas->cur_xfer_mode);
 	return ret;
 }
@@ -1281,8 +1225,7 @@ static int spi_geni_transfer_one(struct spi_controller *spi,
 	if (spi_geni_is_abort_still_pending(mas))
 		return -EBUSY;
 
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "SPI Transfer for len:%d bytes mode:%s\n",
-		    xfer->len, mas->cur_xfer_mode == GENI_GPI_DMA ? "GPI" : "SE");
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "SPI Transfer for len:%d bytes\n", xfer->len);
 
 	/* Terminate and return success for 0 byte length transfer */
 	if (!xfer->len)
@@ -1298,11 +1241,9 @@ static int spi_geni_transfer_one(struct spi_controller *spi,
 			ret = 1;
 		if (xfer->rx_buf)
 			spi_dump_trace(mas, "SPI Rx", (char *)xfer->rx_buf, xfer->len);
-	} else {
-		ret = setup_gsi_xfer(xfer, mas, slv, spi);
+		return ret;
 	}
-
-	return ret;
+	return setup_gsi_xfer(xfer, mas, slv, spi);
 }
 
 static irqreturn_t geni_spi_isr(int irq, void *data)
@@ -1415,34 +1356,18 @@ static irqreturn_t geni_spi_isr(int irq, void *data)
 
 static int spi_geni_probe(struct platform_device *pdev)
 {
-	int ret, irq = 0;
+	int ret, irq;
 	struct spi_controller *spi;
 	struct spi_geni_master *mas;
 	void __iomem *base;
 	struct clk *clk;
 	struct device *dev = &pdev->dev;
 
-	spi = devm_spi_alloc_host(dev, sizeof(*mas));
-	if (!spi)
-		return -ENOMEM;
+	irq = platform_get_irq(pdev, 0);
+	if (irq < 0)
+		return irq;
 
-	platform_set_drvdata(pdev, spi);
-	mas = spi_controller_get_devdata(spi);
-
-	/* Check for LE VM property early to skip IRQ setup in TVM */
-	mas->is_le_vm = device_property_read_bool(&pdev->dev, "qcom,le-vm");
-	dev_info(dev, "LE-VM mode: %s\n", mas->is_le_vm ? "enabled" : "disabled");
-
-	if (!mas->is_le_vm) {
-		irq = platform_get_irq(pdev, 0);
-		if (irq < 0)
-			return irq;
-		mas->irq = irq;
-	} else {
-		dev_info(dev, "Skipping IRQ setup for LE-VM mode\n");
-	}
-
-	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(63));
+	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(64));
 	if (ret)
 		return dev_err_probe(dev, ret, "could not set DMA mask\n");
 
@@ -1450,33 +1375,31 @@ static int spi_geni_probe(struct platform_device *pdev)
 	if (IS_ERR(base))
 		return PTR_ERR(base);
 
-	if (!mas->is_le_vm) {
-		clk = devm_clk_get(dev, "se");
-		if (IS_ERR(clk))
-			return PTR_ERR(clk);
-	} else {
-		dev_info(dev, "Skipping SE clock setup for LE-VM mode\n");
-		clk = NULL;
-	}
+	clk = devm_clk_get(dev, "se");
+	if (IS_ERR(clk))
+		return PTR_ERR(clk);
 
+	spi = devm_spi_alloc_host(dev, sizeof(*mas));
+	if (!spi)
+		return -ENOMEM;
+
+	platform_set_drvdata(pdev, spi);
+	mas = spi_controller_get_devdata(spi);
+	mas->irq = irq;
 	mas->dev = dev;
 	mas->se.dev = dev;
 	mas->se.wrapper = dev_get_drvdata(dev->parent);
 	mas->se.base = base;
 	mas->se.clk = clk;
 
-	if (!mas->is_le_vm) {
-		ret = devm_pm_opp_set_clkname(&pdev->dev, "se");
-		if (ret)
-			return ret;
-
-		/* OPP table is optional */
-		ret = devm_pm_opp_of_add_table(&pdev->dev);
-		if (ret && ret != -ENODEV) {
-			SPI_ERR_LOG(LOG_LVL_ERROR, &pdev->dev,
-				    "invalid OPP table in device tree\n");
-			return ret;
-		}
+	ret = devm_pm_opp_set_clkname(&pdev->dev, "se");
+	if (ret)
+		return ret;
+	/* OPP table is optional */
+	ret = devm_pm_opp_of_add_table(&pdev->dev);
+	if (ret && ret != -ENODEV) {
+		SPI_ERR_LOG(LOG_LVL_ERROR, &pdev->dev, "invalid OPP table in device tree\n");
+		return ret;
 	}
 
 	spi->bus_num = -1;
@@ -1490,8 +1413,7 @@ static int spi_geni_probe(struct platform_device *pdev)
 	spi->transfer_one = spi_geni_transfer_one;
 	spi->can_dma = geni_can_dma;
 	spi->dma_map_dev = dev->parent;
-	if (!mas->is_le_vm)
-		spi->auto_runtime_pm = true;
+	spi->auto_runtime_pm = true;
 	spi->handle_err = spi_geni_handle_err;
 	spi->use_gpio_descriptors = true;
 
@@ -1503,15 +1425,12 @@ static int spi_geni_probe(struct platform_device *pdev)
 	spin_lock_init(&mas->lock);
 	spin_lock_init(&mas->data_dump_lock);
 
-	if (!mas->is_le_vm) {
-		ret = geni_icc_get(&mas->se, NULL);
-		if (ret)
-			return ret;
+	ret = geni_icc_get(&mas->se, NULL);
+	if (ret)
+		return ret;
 
-		pm_runtime_use_autosuspend(&pdev->dev);
-		pm_runtime_set_autosuspend_delay(&pdev->dev, 250);
-	}
-
+	pm_runtime_use_autosuspend(&pdev->dev);
+	pm_runtime_set_autosuspend_delay(&pdev->dev, 250);
 	ret = devm_pm_runtime_enable(dev);
 	if (ret)
 		return ret;
@@ -1527,17 +1446,9 @@ static int spi_geni_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	/* Initialize hardware resources for non-LEVM configurations */
-	if (!mas->is_le_vm) {
-		ret = spi_geni_init(mas);
-		if (ret)
-			return ret;
-	} else {
-		/* For LEVM, force GPI mode and skip hardware initialization */
-		mas->cur_xfer_mode = GENI_GPI_DMA;
-		SPI_DBG_LOG(LOG_LVL_DEBUG, dev,
-			    "LEVM mode: skipping hardware initialization, forcing GPI DMA\n");
-	}
+	ret = spi_geni_init(mas);
+	if (ret)
+		return ret;
 
 	if (device_create_file(mas->dev, &dev_attr_spi_max_dump_size))
 		dev_err(&pdev->dev, "Unable to create device file for max_dump_size\n");
@@ -1558,11 +1469,9 @@ static int spi_geni_probe(struct platform_device *pdev)
 	if (mas->cur_xfer_mode == GENI_GPI_DMA)
 		spi->flags = SPI_CONTROLLER_MUST_TX;
 
-	if (!mas->is_le_vm) {
-		ret = devm_request_irq(dev, mas->irq, geni_spi_isr, 0, dev_name(dev), spi);
-		if (ret)
-			return ret;
-	}
+	ret = devm_request_irq(dev, mas->irq, geni_spi_isr, 0, dev_name(dev), spi);
+	if (ret)
+		return ret;
 
 	ret = device_create_file(dev, &dev_attr_spi_log_level);
 	if (ret)
@@ -1580,9 +1489,6 @@ static int __maybe_unused spi_geni_runtime_suspend(struct device *dev)
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
 	int ret;
 
-	if (mas->is_le_vm)
-		return 0;
-
 	/* Drop the performance state vote */
 	dev_pm_opp_set_rate(dev, 0);
 
@@ -1599,9 +1505,6 @@ static int __maybe_unused spi_geni_runtime_resume(struct device *dev)
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
 	int ret;
 
-	if (mas->is_le_vm)
-		return 0;
-
 	ret = geni_icc_enable(&mas->se);
 	if (ret)
 		return ret;
@@ -1616,18 +1519,15 @@ static int __maybe_unused spi_geni_runtime_resume(struct device *dev)
 static int __maybe_unused spi_geni_suspend(struct device *dev)
 {
 	struct spi_controller *spi = dev_get_drvdata(dev);
-	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
 	int ret;
 
 	ret = spi_controller_suspend(spi);
 	if (ret)
 		return ret;
 
-	if (!mas->is_le_vm) {
-		ret = pm_runtime_force_suspend(dev);
-		if (ret)
-			spi_controller_resume(spi);
-	}
+	ret = pm_runtime_force_suspend(dev);
+	if (ret)
+		spi_controller_resume(spi);
 
 	return ret;
 }
@@ -1635,14 +1535,11 @@ static int __maybe_unused spi_geni_suspend(struct device *dev)
 static int __maybe_unused spi_geni_resume(struct device *dev)
 {
 	struct spi_controller *spi = dev_get_drvdata(dev);
-	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
 	int ret;
 
-	if (!mas->is_le_vm) {
-		ret = pm_runtime_force_resume(dev);
-		if (ret)
-			return ret;
-	}
+	ret = pm_runtime_force_resume(dev);
+	if (ret)
+		return ret;
 
 	ret = spi_controller_resume(spi);
 	if (ret)
