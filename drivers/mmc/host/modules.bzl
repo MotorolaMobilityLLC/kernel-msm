@@ -31,11 +31,6 @@ def register_modules(registry):
             # do not sort
             "drivers/mmc/host/cqhci.h",
             "drivers/mmc/host/sdhci-msm.c",
-            "drivers/mmc/host/sdhci.h",
-            "drivers/mmc/host/sdhci-cqhci.h",
-            "drivers/mmc/host/sdhci-pltfm.h",
-            "drivers/mmc/host/cqhci-crypto.c",
-            "drivers/mmc/host/cqhci-crypto.h",
         ],
         deps = [
             # do not sort
