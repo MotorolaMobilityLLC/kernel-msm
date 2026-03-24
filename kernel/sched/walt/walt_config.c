@@ -184,6 +184,11 @@ void walt_config(void)
 		}
 		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
 		demand_scaling_factor = 70;
+
+		/* sync MLP and M during trailblazer */
+		trailblazer_sync_cluster_a = 0;
+		trailblazer_sync_cluster_b = 1;
+
 	} else if (!strcmp(name, "SUN") || !strcmp(name, "SUNP") || !strcmp(name, "CANOE")
 			|| !strcmp(name, "ALOR_INTERPOSER") || !strcmp(name, "ALOR")
 			|| !strcmp(name, "WHALE") || !strcmp(name, "WHALEP")
