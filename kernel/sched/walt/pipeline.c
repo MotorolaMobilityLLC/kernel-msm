@@ -14,9 +14,12 @@ int pipeline_nr;
 static DEFINE_RAW_SPINLOCK(heavy_lock);
 static struct walt_task_struct *heavy_wts[MAX_NR_PIPELINE];
 unsigned int pipeline_swap_util_th;
-cpumask_t available_gold_cpus = CPU_MASK_NONE;
+cpumask_t available_pipeline_cpus[MAX_CLUSTERS] = { [0 ... MAX_CLUSTERS - 1] = CPU_MASK_NONE };
+
+/* TODO remove this once manual pipeline is move to new design */
 cpumask_t available_prime_cpus = CPU_MASK_NONE;
 unsigned int pipeline_lower_cluster_id, pipeline_higher_cluster_id;
+cpumask_t available_gold_cpus = CPU_MASK_NONE;
 int have_heavy_list;
 u32 total_util;
 u32 least_pipeline_demand;
@@ -31,6 +34,20 @@ bool single_cluster_pipeline;
 #define FIND_HEAVY_SUCCESS 1
 #define CONFIG1 1
 #define CONFIG2 2
+
+enum pipeline_cpu_action {
+	CPU_ALLOCATED, /* pipeline cpu is allocated for task */
+	DOWNGRADE, /* based on demand task is allocated a lower cluster */
+	UPGRADE, /* based on demand task is allocated a higher cluster */
+	NEW_TASK /* new task in heavy_wts */
+};
+
+struct pipeline_task_status {
+	uint cluster_id;
+	enum pipeline_cpu_action action;
+	u16  gold_demand;
+};
+struct pipeline_task_status status[MAX_NR_PIPELINE];
 
 /*
  * This function always returns demand scaled to one cluster
@@ -365,7 +382,7 @@ static int load_cmp_func(const void *tsk1, const void *tsk2)
 	if (unlikely(!wts1 || !wts2 || !*wts1 || !*wts2))
 		return -1;
 
-	return pipeline_demand(*wts2) - (pipeline_demand(*wts1) + pipeline_swap_util_th);
+	return pipeline_demand(*wts2) - (pipeline_demand(*wts1));
 }
 
 #define DEFAULT_PENALTY			10
@@ -720,6 +737,11 @@ static inline void find_prime_and_max_tasks(struct walt_task_struct **wts_list,
 	}
 }
 
+/*
+ * TODO: only used with manual pipeline NR <=2
+ * Use gold cluster ID to check prime worthiness, later will
+ * update this to use dynamic logic foe multicluster support.
+ */
 static inline bool is_prime_worthy(struct walt_task_struct *wts)
 {
 	struct task_struct *p;
@@ -740,108 +762,6 @@ static inline bool is_prime_worthy(struct walt_task_struct *wts)
 	return !task_fits_max(p, cpumask_last(&cpu_array[0][pipeline_lower_cluster_id]));
 }
 
-static void rearrange_heavy_le2(u64 window_start, bool force)
-{
-	struct walt_task_struct *prime_wts = NULL;
-	struct walt_task_struct *other_wts = NULL;
-	bool prime_wts_fits_lower = true;
-	bool rearranged = false;
-	u32 primewts_demand, otherwts_demand;
-
-	if (!pipeline_in_progress())
-		return;
-
-	if (sysctl_single_thread_pipeline)
-		return;
-
-	if (num_sched_clusters < 2)
-		return;
-
-	/* Ensure that special pipeline task remains pinned if it is the only pipeline thread */
-	if (should_pipeline_pin_special() && soc_feat(SOC_ENABLE_SINGLE_THREAD_PIPELINE_PINNING))
-		return;
-	/*
-	 * TODO: As primes are isolated under have_heavy_list < 3, and pipeline misfits are also
-	 * disabled, setting the prime worthy task's pipeline_cpu as CPU7 could lead to the
-	 * pipeline_cpu selection being ignored until the next run of find_heaviest_toppapp(),
-	 * and furthermore remove the task's current gold pipeline_cpu, which could cause the
-	 * task to start bouncing around on the golds, and ultimately lead to suboptimal behavior.
-	 */
-	if (have_heavy_list <= 2) {
-		for (int i = 0; i < MAX_NR_PIPELINE; i++) {
-			int pipeline_cpu;
-			int assign_cpu;
-
-			if (!heavy_wts[i])
-				continue;
-
-			pipeline_cpu = heavy_wts[i]->pipeline_cpu;
-			if (pipeline_cpu < 0) {
-				assign_cpu = cpumask_first(&available_gold_cpus);
-				if (assign_cpu < nr_cpu_ids) {
-					heavy_wts[i]->pipeline_cpu = assign_cpu;
-					cpumask_clear_cpu(assign_cpu, &available_gold_cpus);
-				}
-			} else if (cpumask_test_cpu(pipeline_cpu,
-					&sched_cluster[pipeline_higher_cluster_id]->cpus) &&
-					!is_prime_worthy(heavy_wts[i])) {
-				assign_cpu = cpumask_first(&available_gold_cpus);
-				if (assign_cpu < nr_cpu_ids) {
-					cpumask_set_cpu(pipeline_cpu, &available_prime_cpus);
-					heavy_wts[i]->pipeline_cpu = assign_cpu;
-					cpumask_clear_cpu(assign_cpu, &available_gold_cpus);
-				}
-			} else if (cpumask_test_cpu(pipeline_cpu,
-					&sched_cluster[pipeline_lower_cluster_id]->cpus) &&
-					!rearranged &&
-					is_prime_worthy(heavy_wts[i])) {
-				assign_cpu = cpumask_first(&available_prime_cpus);
-				if (assign_cpu < nr_cpu_ids) {
-					cpumask_set_cpu(pipeline_cpu, &available_gold_cpus);
-					heavy_wts[i]->pipeline_cpu = assign_cpu;
-					cpumask_clear_cpu(assign_cpu, &available_prime_cpus);
-					rearranged = true;
-				}
-			}
-		}
-		return;
-	}
-
-	/* Under pipeline pinning, do not swap for nr = 3*/
-	if (should_pipeline_pin_special())
-		return;
-
-	if (delay_rearrange(window_start, AUTO_PIPELINE, force))
-		return;
-
-	if (!soc_feat(SOC_ENABLE_PIPELINE_SWAPPING_BIT) && !force)
-		return;
-
-	/* swap prime for have_heavy_list >= 3 */
-	find_prime_and_max_tasks(heavy_wts, &prime_wts, &other_wts);
-
-	if (prime_wts) {
-		primewts_demand = pipeline_demand(prime_wts);
-		prime_wts_fits_lower = task_fits_capacity(wts_to_ts(prime_wts),
-					cpumask_last(&cpu_array[0][pipeline_lower_cluster_id]));
-	}
-	if (other_wts)
-		otherwts_demand = pipeline_demand(other_wts);
-
-	/*
-	 * default behavior if pipeline_swap_util_th == 0 is to swap gold and prime pipeline
-	 * tasks if task running on Gold has higher demand than prime.
-	 * But if pipeline_swap_util_th > 0 then swap only under following condition (strict
-	 * swapping):
-	 * - if task on prime can fit AND
-	 *		util for task on Gold > util of task on prime + pipeline_swap_util_th
-	 */
-	if (!pipeline_swap_util_th || (prime_wts_fits_lower &&
-			((primewts_demand + pipeline_swap_util_th) <
-							 otherwts_demand)))
-		swap_pipeline_with_prime_locked(prime_wts, other_wts);
-}
-
 static void assign_single_cluster_pipeline_cpus(void)
 {
 	int i, cpu;
@@ -851,7 +771,6 @@ static void assign_single_cluster_pipeline_cpus(void)
 		return;
 
 	cpumask_and(&available_cpus, &cpus_for_pipeline, cpu_online_mask);
-	cpumask_andnot(&available_cpus, &available_cpus, cpu_halt_mask);
 	have_heavy_list = 0;
 	for (i = 0; i < MAX_NR_PIPELINE; i++) {
 		if (heavy_wts[i]) {
@@ -870,12 +789,127 @@ static void assign_single_cluster_pipeline_cpus(void)
 	}
 }
 
+/*
+ * Initial allocation of pipeline cluster for task in heavy wts as per their demand.
+ * If the task gets same cluster as it's pipeline cpu then it maintains it's
+ * pipeline_cpu, otherwise based on it's cluster allocation it is marked as an
+ * upgrade or downgrade.
+ * Later this temporary allocation is evaluated by comparing task's demand
+ * with other tasks in the array and it there is a delta greater than swap threshold
+ * then only tasks are swapped.
+ */
+static void update_initial_pipeline_alloc(void)
+{
+	int i, num_cpus, cluster_id = 0;
+	int prev_cluster = -1;
+	u32 demand;
+	bool top_wts_assigned = false;
+
+	/* TODO: add t0-bias code if required here */
+
+	/* special task */
+	if (heavy_wts[0] && pipeline_special_task && special_pipeline_thres_valid()) {
+		/*
+		 * not checking fitness as this is special and has to be pinned
+		 * to max cap pipeline cpu.
+		 */
+		demand = pipeline_demand(heavy_wts[0]);
+		if (heavy_wts[0]->pipeline_cpu >= 0) {
+			cluster_id = cpu_cluster(heavy_wts[0]->pipeline_cpu)->id;
+			if (cpumask_test_cpu(heavy_wts[0]->pipeline_cpu,
+							&available_pipeline_cpus[cluster_id])) {
+				status[0].cluster_id = cluster_id;
+				status[0].action = CPU_ALLOCATED;
+				status[0].gold_demand = demand;
+				cpumask_clear_cpu(heavy_wts[0]->pipeline_cpu,
+							&available_pipeline_cpus[cluster_id]);
+			}
+
+		} else {
+			for (i = num_sched_clusters - 1; i >= 0; i--) {
+				if (cpumask_empty(&available_pipeline_cpus[i]))
+					continue;
+
+				status[0].cluster_id = i;
+				status[0].action = CPU_ALLOCATED;
+				status[0].gold_demand = demand;
+				heavy_wts[0]->pipeline_cpu =
+							cpumask_first(&available_pipeline_cpus[i]);
+				cpumask_clear_cpu(heavy_wts[0]->pipeline_cpu,
+							&available_pipeline_cpus[i]);
+				break;
+			}
+		}
+		top_wts_assigned = true;
+	}
+
+
+	cluster_id = 0;
+	for (i = MAX_NR_PIPELINE - 1; i >= top_wts_assigned ? 1 : 0; ) {
+		if (prev_cluster != cluster_id) {
+			num_cpus = cpumask_weight(&available_pipeline_cpus[cluster_id]);
+			prev_cluster = cluster_id;
+		}
+
+		if (!num_cpus) {
+			cluster_id = min(cluster_id + 1, num_sched_clusters);
+			if (cluster_id == num_sched_clusters)
+				break;
+
+			continue;
+		}
+
+		if (heavy_wts[i]) {
+			int cpu = heavy_wts[i]->pipeline_cpu;
+			int pipeline_cid = -1;
+
+			demand = pipeline_demand(heavy_wts[i]);
+			status[i].gold_demand = demand;
+			if (cpu >= 0) {
+				pipeline_cid = cpu_cluster(cpu)->id;
+				if (pipeline_cid == cluster_id) {
+					if (cpumask_test_cpu(cpu,
+						     &available_pipeline_cpus[cluster_id])) {
+						status[i].cluster_id = cluster_id;
+						status[i].action = CPU_ALLOCATED;
+						cpumask_clear_cpu(cpu,
+							  &available_pipeline_cpus[cluster_id]);
+					} else {
+						// treat task as new as cpu is not available in
+						// desired cluster.
+						status[i].cluster_id = cluster_id;
+						status[i].action = NEW_TASK;
+						heavy_wts[i]->pipeline_cpu = -1;
+					}
+					num_cpus--;
+				} else if (pipeline_cid > cluster_id) {
+					status[i].cluster_id = cluster_id;
+					status[i].action = DOWNGRADE;
+					num_cpus--;
+				} else {
+					status[i].cluster_id = cluster_id;
+					status[i].action = UPGRADE,
+					num_cpus--;
+				}
+			} else {
+				status[i].cluster_id = cluster_id;
+				status[i].action = NEW_TASK;
+				num_cpus--;
+			}
+		}
+
+		i--;
+	}
+}
+
 void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 {
-	int i;
+	int i, j, last_cluster = 0;
+	int cpu, prev_cluster;
 	static int prev_config = CONFIG1;
+	struct walt_sched_cluster *cluster;
 
-	if (found_topapp == FIND_HEAVY_FAIL)
+	if ((found_topapp == FIND_HEAVY_FAIL) || (found_topapp == FIND_HEAVY_WAIT))
 		return;
 
 	raw_spin_lock(&heavy_lock);
@@ -885,147 +919,105 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 		goto out;
 	}
 
-	/*
-	 * no need to filter halted cpu, PIPELINE_FASTPATH in placement logic already
-	 * handles halted cpus.
-	 * ensure pipeline_cpus are allocated (even halted cpu)  which is later used in unisoltaion
-	 * logic, to unisolate pipeline cpus.
-	 *
-	 * TODO: This logic will be updated later as part of config changes where isolation is
-	 * based on NR and config.
-	 */
-	if (found_topapp == FIND_HEAVY_SUCCESS && !sysctl_single_thread_pipeline) {
-		cpumask_and(&available_gold_cpus, cpu_online_mask,
-			    &sched_cluster[pipeline_lower_cluster_id]->cpus);
-		cpumask_and(&available_prime_cpus, cpu_online_mask,
-			    &sched_cluster[pipeline_higher_cluster_id]->cpus);
-		cpumask_and(&available_gold_cpus, &available_gold_cpus, &cpus_for_pipeline);
-		cpumask_and(&available_prime_cpus, &available_prime_cpus, &cpus_for_pipeline);
 
-		for (i = 0; i < MAX_NR_PIPELINE; i++) {
-			if (heavy_wts[i]) {
-				if (heavy_wts[i]->pipeline_cpu != -1) {
-					if (cpumask_test_cpu(heavy_wts[i]->pipeline_cpu,
-							     &available_gold_cpus))
-						cpumask_clear_cpu(heavy_wts[i]->pipeline_cpu,
-								  &available_gold_cpus);
-					else
-						cpumask_clear_cpu(heavy_wts[i]->pipeline_cpu,
-								  &available_prime_cpus);
+	/*
+	 * TODO: remove available_gold/prime_cpus once manual (preferred) pipeline is
+	 * moved to the new mask design.
+	 * The available_gold/prime_cpus may be used before initialization, fix it later.
+	 */
+	cpumask_and(&available_gold_cpus, cpu_online_mask,
+		    &sched_cluster[pipeline_lower_cluster_id]->cpus);
+	cpumask_and(&available_prime_cpus, cpu_online_mask,
+		    &sched_cluster[pipeline_higher_cluster_id]->cpus);
+	cpumask_and(&available_gold_cpus, &available_gold_cpus, &cpus_for_pipeline);
+	cpumask_and(&available_prime_cpus, &available_prime_cpus, &cpus_for_pipeline);
+
+	for_each_sched_cluster(cluster) {
+		cpumask_and(&available_pipeline_cpus[cluster->id], cpu_online_mask,
+			    &cluster->cpus);
+		cpumask_and(&available_pipeline_cpus[cluster->id],
+			    &available_pipeline_cpus[cluster->id], &cpus_for_pipeline);
+	}
+
+	update_initial_pipeline_alloc();
+
+	/* update unassigned tasks */
+	for (i = MAX_NR_PIPELINE - 1; i >= 0; i--) {
+		if (!heavy_wts[i])
+			continue;
+
+		if ((status[i].action == CPU_ALLOCATED) || (status[i].action == NEW_TASK))
+			continue;
+
+		cpu = heavy_wts[i]->pipeline_cpu;
+		prev_cluster = (cpu >= 0) ? cpu_cluster(cpu)->id : -1;
+		if (status[i].action == DOWNGRADE) {
+			for (j = i - 1; j >= 0; j--) {
+				if (!heavy_wts[j])
+					break;
+				if ((status[j].action == CPU_ALLOCATED) ||
+				    (prev_cluster != status[j].cluster_id))
+					continue;
+
+				break;
+			}
+
+			/* ignore downgrade if demand delta is not above 150 */
+			if ((j >= 0) && heavy_wts[j] &&
+			    (status[j].gold_demand <=
+			     (status[i].gold_demand + pipeline_swap_util_th))) {
+				if (cpumask_test_cpu(cpu,
+						     &available_pipeline_cpus[prev_cluster])) {
+					status[i].cluster_id = prev_cluster;
+					status[i].action = CPU_ALLOCATED;
+					cpumask_clear_cpu(cpu,
+							  &available_pipeline_cpus[prev_cluster]);
+				}
+			}
+		}
+
+		if (status[i].action == UPGRADE) {
+			for (j = i + 1; j < MAX_NR_PIPELINE; j++) {
+				if (!heavy_wts[j])
+					break;
+				if ((status[j].action == CPU_ALLOCATED) ||
+				    (prev_cluster != status[j].cluster_id))
+					continue;
+
+				break;
+			}
+
+			/* ignore downgrade if demand delta is not above 150 */
+			if ((j < MAX_NR_PIPELINE) && heavy_wts[j] &&
+			    ((status[j].gold_demand + pipeline_swap_util_th) >=
+			     status[i].gold_demand)) {
+				if (cpumask_test_cpu(cpu,
+						     &available_pipeline_cpus[prev_cluster])) {
+					status[i].cluster_id = prev_cluster;
+					status[i].action = CPU_ALLOCATED;
+					cpumask_clear_cpu(cpu,
+							  &available_pipeline_cpus[prev_cluster]);
 				}
 			}
 		}
 	}
 
-	if (!heavy_wts[MAX_NR_PIPELINE - 1] ||
-		cpumask_weight(&sched_cluster[pipeline_higher_cluster_id]->cpus) == 1) {
-		rearrange_heavy_le2(wrq->window_start, false);
-		goto out;
-	}
+	/* assign remaining cpus */
+	last_cluster = 0;
+	for (i = have_heavy_list - 1; i >= 0; i--) {
+		if (status[i].action != CPU_ALLOCATED) {
+			for (j = last_cluster; j < num_sched_clusters; j++) {
+				if (cpumask_empty(&available_pipeline_cpus[j]))
+					continue;
 
-	if (found_topapp == FIND_HEAVY_WAIT)
-		goto unlock;
-
-	if (sysctl_pipeline_force_config == CONFIG1) {
-		if (heavy_wts[2] && heavy_wts[2]->pipeline_cpu != -1 &&
-		    cpumask_test_cpu(heavy_wts[2]->pipeline_cpu,
-				     &sched_cluster[pipeline_higher_cluster_id]->cpus)) {
-			cpumask_set_cpu(heavy_wts[2]->pipeline_cpu, &available_prime_cpus);
-			heavy_wts[2]->pipeline_cpu = -1;
-		}
-
-		if (heavy_wts[1] && heavy_wts[1]->pipeline_cpu != -1 &&
-		    cpumask_test_cpu(heavy_wts[1]->pipeline_cpu,
-				     &sched_cluster[pipeline_higher_cluster_id]->cpus)) {
-			cpumask_set_cpu(heavy_wts[1]->pipeline_cpu, &available_prime_cpus);
-			heavy_wts[1]->pipeline_cpu = -1;
-		}
-
-		if (heavy_wts[0] && heavy_wts[0]->pipeline_cpu != -1 &&
-		    cpumask_test_cpu(heavy_wts[0]->pipeline_cpu,
-				     &sched_cluster[pipeline_lower_cluster_id]->cpus)) {
-			cpumask_set_cpu(heavy_wts[0]->pipeline_cpu, &available_gold_cpus);
-			heavy_wts[0]->pipeline_cpu = -1;
-		}
-
-		if (heavy_wts[2] && heavy_wts[2]->pipeline_cpu == -1) {
-			int cpu = cpumask_first(&available_gold_cpus);
-
-			if (cpu < nr_cpu_ids) {
-				heavy_wts[2]->pipeline_cpu = cpu;
-				cpumask_clear_cpu(cpu, &available_gold_cpus);
+				last_cluster = j;
+				heavy_wts[i]->pipeline_cpu = cpumask_first(
+								   &available_pipeline_cpus[j]);
+				cpumask_clear_cpu(heavy_wts[i]->pipeline_cpu,
+						  &available_pipeline_cpus[j]);
+				break;
 			}
 		}
-
-		if (heavy_wts[1] && heavy_wts[1]->pipeline_cpu == -1) {
-			int cpu = cpumask_first(&available_gold_cpus);
-
-			if (cpu < nr_cpu_ids) {
-				heavy_wts[1]->pipeline_cpu = cpu;
-				cpumask_clear_cpu(cpu, &available_gold_cpus);
-			}
-		}
-
-		if (heavy_wts[0] && heavy_wts[0]->pipeline_cpu == -1) {
-			int cpu = cpumask_first(&available_prime_cpus);
-
-			if (cpu < nr_cpu_ids) {
-				heavy_wts[0]->pipeline_cpu = cpu;
-				cpumask_clear_cpu(cpu, &available_prime_cpus);
-			}
-		}
-
-		prev_config = CONFIG1;
-	} else if (sysctl_pipeline_force_config == CONFIG2) {
-		if (heavy_wts[2] && heavy_wts[2]->pipeline_cpu != -1 &&
-		    cpumask_test_cpu(heavy_wts[2]->pipeline_cpu,
-				     &sched_cluster[pipeline_higher_cluster_id]->cpus)) {
-			cpumask_set_cpu(heavy_wts[2]->pipeline_cpu, &available_prime_cpus);
-			heavy_wts[2]->pipeline_cpu = -1;
-		}
-
-		if (heavy_wts[0] && heavy_wts[0]->pipeline_cpu != -1 &&
-		    cpumask_test_cpu(heavy_wts[0]->pipeline_cpu,
-				     &sched_cluster[pipeline_lower_cluster_id]->cpus)) {
-			cpumask_set_cpu(heavy_wts[0]->pipeline_cpu, &available_gold_cpus);
-			heavy_wts[0]->pipeline_cpu = -1;
-		}
-
-		if (heavy_wts[1] && heavy_wts[1]->pipeline_cpu != -1 &&
-		    cpumask_test_cpu(heavy_wts[1]->pipeline_cpu,
-				     &sched_cluster[pipeline_lower_cluster_id]->cpus)) {
-			cpumask_set_cpu(heavy_wts[1]->pipeline_cpu, &available_gold_cpus);
-			heavy_wts[1]->pipeline_cpu = -1;
-		}
-
-		if (heavy_wts[2] && heavy_wts[2]->pipeline_cpu == -1) {
-			int cpu = cpumask_first(&available_gold_cpus);
-
-			if (cpu < nr_cpu_ids) {
-				heavy_wts[2]->pipeline_cpu = cpu;
-				cpumask_clear_cpu(cpu, &available_gold_cpus);
-			}
-		}
-
-		if (heavy_wts[0] && heavy_wts[0]->pipeline_cpu == -1) {
-			int cpu = cpumask_first(&available_prime_cpus);
-
-			if (cpu < nr_cpu_ids) {
-				heavy_wts[0]->pipeline_cpu = cpu;
-				cpumask_clear_cpu(cpu, &available_prime_cpus);
-			}
-		}
-
-		if (heavy_wts[1] && heavy_wts[1]->pipeline_cpu == -1) {
-			int cpu = cpumask_first(&available_prime_cpus);
-
-			if (cpu < nr_cpu_ids) {
-				heavy_wts[1]->pipeline_cpu = cpu;
-				cpumask_clear_cpu(cpu, &available_prime_cpus);
-			}
-		}
-
-		prev_config = CONFIG2;
 	}
 
 out:
@@ -1034,13 +1026,12 @@ out:
 			if (heavy_wts[i])
 				trace_sched_pipeline_tasks(AUTO_PIPELINE, i, heavy_wts[i],
 							   have_heavy_list, total_util,
-							  should_pipeline_pin_special(),
-							  (have_heavy_list == MAX_NR_PIPELINE) ?
-							  prev_config : 0);
+							   should_pipeline_pin_special(),
+							   (have_heavy_list == MAX_NR_PIPELINE) ?
+							   prev_config : 0);
 		}
 	}
 
-unlock:
 	pipeline_set_unisolation(true, AUTO_PIPELINE);
 	pipeline_update_spread_votes(true);
 	raw_spin_unlock(&heavy_lock);
