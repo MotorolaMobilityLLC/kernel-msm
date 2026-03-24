@@ -1751,6 +1751,7 @@ extern unsigned int sysctl_cluster32_load_sync[NUM_LOAD_SYNC_SETTINGS];
 struct votable;
 enum load_sync_client {
 	PIPELINE_SYNC,
+	TRAILBLAZER_SYNC,
 };
 extern struct votable *load_sync[MAX_CLUSTERS][MAX_CLUSTERS];
 extern unsigned int load_sync_util_thres[MAX_CLUSTERS][MAX_CLUSTERS];
@@ -1787,6 +1788,8 @@ extern unsigned int sysctl_topapp_weight_pct;
 extern u64 trailblazer_boost_state_ns;
 extern unsigned int trailblazer_boost_thresh_ipc;
 extern u64 oscillate_ts_ns;
+extern u8 trailblazer_sync_cluster_a;
+extern u8 trailblazer_sync_cluster_b;
 
 /*
  * Multiply the pct value by 10 so that division by 100 can be converted

@@ -6187,6 +6187,7 @@ static void walt_load_sync_init(void)
 				load_sync[i][j] = v;
 				/* initialize votes from clients */
 				vote(load_sync[i][j], PIPELINE_SYNC, 0, 0);
+				vote(load_sync[i][j], TRAILBLAZER_SYNC, 0, 0);
 			}
 		}
 	}

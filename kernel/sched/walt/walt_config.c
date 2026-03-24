@@ -21,6 +21,8 @@ unsigned int soc_cluster_freq_table_size[MAX_CLUSTERS];
 unsigned int soc_cluster_freq_table[MAX_CLUSTERS][MAX_FREQ_TABLE_ENTRIES];
 unsigned int demand_scaling_factor;
 unsigned int min_demand_for_activity_cnt;
+u8 trailblazer_sync_cluster_a, trailblazer_sync_cluster_b;
+
 void walt_config(void)
 {
 	int i, j, cpu;
