@@ -42,6 +42,7 @@ def register_modules(registry):
         deps = [
             # do not sort
             "net/qrtr/qrtr",
+            "drivers/remoteproc/rproc_qcom_common",
         ],
     )
 

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved. */
+/*
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ */
 
+#include <linux/bitfield.h>
 #include <linux/genalloc.h>
 #include <linux/mailbox_client.h>
 #include <linux/module.h>
@@ -13,6 +16,7 @@
 #include <linux/spinlock.h>
 #include <linux/types.h>
 #include <linux/vmalloc.h>
+#include <linux/remoteproc/qcom_rproc.h>
 #include "qrtr.h"
 
 #define MAX_PKT_SZ		SZ_64K
@@ -23,9 +27,17 @@
 
 #define HDR_KEY_VALUE		0xdead
 
-#define MAGIC_KEY_VALUE		0x24495043 /* "$IPC" */
-#define MAGIC_KEY		0x0
-#define BUFFER_SIZE		0x4
+#define MAGIC_KEY_VALUE		0x495043	/* "IPC" in ASCII */
+#define VERSION_VALUE		2
+#define FEATURES_VALUE		0
+
+#define MAGIC_MASK		GENMASK(23, 0)
+#define VERSION_MASK		GENMASK(31, 24)
+#define SIZE_MASK		GENMASK(23, 0)
+#define FEATURES_MASK		GENMASK(31, 24)
+
+#define SRAM_HDR_WORD0		0x0
+#define SRAM_HDR_WORD1		0x4
 
 #define FIFO_0_START_OFFSET	0x1000
 #define FIFO_0_BASE		0x8
@@ -41,7 +53,10 @@
 #define FIFO_1_HEAD		0x28
 #define FIFO_1_NOTIFY		0x2c
 
-#define LOCAL_STATE		0x30
+#define HOST_STATE		0x30
+#define HOST_EPOCH		0x34
+#define DEVICE_STATE		0x38
+#define DEVICE_ACK_EPOCH	0x3c
 
 #define IRQ_SETUP_IDX		0
 #define IRQ_XFER_IDX		1
@@ -49,11 +64,13 @@
 #define STATE_WAIT_TIMEOUT	msecs_to_jiffies(1000)
 
 enum {
-	LOCAL_STATE_DEFAULT,
-	LOCAL_STATE_INIT,
-	LOCAL_STATE_START,
-	LOCAL_STATE_PREPARE_REBOOT,
-	LOCAL_STATE_REBOOT,
+	GENPOOL_STATE_STOP,
+	GENPOOL_STATE_START,
+};
+
+enum qrtr_genpool_stop_mode {
+	GENPOOL_STOP_NO_WAIT,
+	GENPOOL_STOP_SLEEP_WAIT,
 };
 
 struct qrtr_genpool_hdr {
@@ -102,7 +119,10 @@ struct qrtr_genpool_pipe {
  * @state: current state of the local side
  * @lock: lock for updating local state
  * @state_wait: wait queue for specific state
+ * @ss_name: subsystem name used for SSR notifier registration
  * @reboot_handler: handle for getting reboot notifications
+ * @ssr_handler: handle for getting ssr notifications
+ * @ssr_notifier_handle: handle returned from SSR registration
  */
 struct qrtr_genpool_dev {
 	struct qrtr_endpoint ep;
@@ -132,16 +152,33 @@ struct qrtr_genpool_dev {
 	char irq_xfer_label[LABEL_SIZE];
 
 	u32 state;
+	u32 epoch;
 	spinlock_t lock; /* lock for local state updates */
 	wait_queue_head_t state_wait;
 
 	struct notifier_block reboot_handler;
+
+	const char *ss_name;
+	struct notifier_block ssr_handler;
+	void *ssr_notifier_handle;
 };
 
-static void qrtr_genpool_set_state(struct qrtr_genpool_dev *qdev, u32 state)
+static void qrtr_genpool_set_state(struct qrtr_genpool_dev *qdev)
 {
-	qdev->state = state;
-	*(u32 *)(qdev->base + LOCAL_STATE) = cpu_to_le32(qdev->state);
+	*(u32 *)(qdev->base + HOST_STATE) = cpu_to_le32(qdev->state);
+	*(u32 *)(qdev->base + HOST_EPOCH) = cpu_to_le32(qdev->epoch);
+	dev_info(qdev->dev, "genpool state: %s, epoch: %u\n",
+		 qdev->state == GENPOOL_STATE_START ? "START" : "STOP", qdev->epoch);
+}
+
+static u32 qrtr_genpool_get_device_state(struct qrtr_genpool_dev *qdev)
+{
+	return le32_to_cpu(*(u32 *)(qdev->base + DEVICE_STATE));
+}
+
+static u32 qrtr_genpool_get_device_ack_epoch(struct qrtr_genpool_dev *qdev)
+{
+	return le32_to_cpu(*(u32 *)(qdev->base + DEVICE_ACK_EPOCH));
 }
 
 static void qrtr_genpool_signal(struct qrtr_genpool_dev *qdev,
@@ -161,6 +198,16 @@ static void qrtr_genpool_signal_xfer(struct qrtr_genpool_dev *qdev)
 	qrtr_genpool_signal(qdev, qdev->mbox_xfer_chan);
 }
 
+/**
+ * qrtr_genpool_tx_write() - write data into the TX ring buffer
+ * @pipe: TX pipe descriptor
+ * @data: source buffer
+ * @count: number of bytes to write
+ *
+ * Copies @count bytes into the FIFO, wrapping around the end of the buffer
+ * if needed. Issues a write barrier before updating the head pointer so the
+ * remote side always sees complete data before the updated index.
+ */
 static void qrtr_genpool_tx_write(struct qrtr_genpool_pipe *pipe, const void *data,
 				  size_t count)
 {
@@ -196,6 +243,16 @@ static void qrtr_genpool_set_tx_notify(struct qrtr_genpool_dev *qdev)
 	*qdev->tx_pipe.read_notify = cpu_to_le32(1);
 }
 
+/**
+ * qrtr_genpool_tx_avail() - return available space in the TX FIFO
+ * @pipe: TX pipe descriptor
+ *
+ * Computes free bytes in the ring buffer. Reserves FIFO_FULL_RESERVE bytes
+ * to prevent the head from catching the tail, which would be indistinguishable
+ * from an empty FIFO.
+ *
+ * Return: number of bytes available for writing.
+ */
 static size_t qrtr_genpool_tx_avail(struct qrtr_genpool_pipe *pipe)
 {
 	u32 avail;
@@ -236,6 +293,18 @@ static void qrtr_genpool_generate_hdr(struct qrtr_genpool_dev *qdev,
 	qrtr_genpool_tx_write(&qdev->tx_pipe, hdr, hdr_len);
 };
 
+/**
+ * qrtr_genpool_send() - transmit a packet over the genpool FIFO
+ * @ep: qrtr endpoint
+ * @skb: socket buffer containing the packet
+ *
+ * Writes a header followed by the payload into the TX FIFO in chunks,
+ * waiting for space if the FIFO is full. Signals the remote side after
+ * each chunk. Clears the TX notify flag before returning to suppress
+ * spurious remote wake-ups.
+ *
+ * Return: 0 on success, negative errno if linearization fails.
+ */
 /* from qrtr to genpool fifo */
 static int qrtr_genpool_send(struct qrtr_endpoint *ep, struct sk_buff *skb)
 {
@@ -286,6 +355,12 @@ static int qrtr_genpool_send(struct qrtr_endpoint *ep, struct sk_buff *skb)
 	return 0;
 }
 
+/**
+ * qrtr_genpool_rx_avail() - return bytes available to read from the RX FIFO
+ * @pipe: RX pipe descriptor
+ *
+ * Return: number of unread bytes in the ring buffer.
+ */
 static size_t qrtr_genpool_rx_avail(struct qrtr_genpool_pipe *pipe)
 {
 	size_t len;
@@ -306,6 +381,13 @@ static size_t qrtr_genpool_rx_avail(struct qrtr_genpool_pipe *pipe)
 	return len;
 }
 
+/**
+ * qrtr_genpool_rx_advance() - consume bytes from the RX ring buffer
+ * @pipe: RX pipe descriptor
+ * @count: number of bytes to consume
+ *
+ * Advances the tail pointer by @count, wrapping around if needed.
+ */
 static void qrtr_genpool_rx_advance(struct qrtr_genpool_pipe *pipe, size_t count)
 {
 	u32 tail;
@@ -318,6 +400,16 @@ static void qrtr_genpool_rx_advance(struct qrtr_genpool_pipe *pipe, size_t count
 	*pipe->tail = cpu_to_le32(tail);
 }
 
+/**
+ * qrtr_genpool_rx_peak() - peek at data in the RX ring buffer without consuming it
+ * @pipe: RX pipe descriptor
+ * @data: destination buffer
+ * @offset: byte offset from the current tail to start reading
+ * @count: number of bytes to copy
+ *
+ * Copies @count bytes starting at tail + @offset, wrapping around if needed.
+ * Does not advance the tail pointer.
+ */
 static void qrtr_genpool_rx_peak(struct qrtr_genpool_pipe *pipe, void *data,
 				 unsigned int offset, size_t count)
 {
@@ -342,6 +434,16 @@ static bool qrtr_genpool_get_read_notify(struct qrtr_genpool_dev *qdev)
 	return le32_to_cpu(*qdev->rx_pipe.read_notify);
 }
 
+/**
+ * qrtr_genpool_read_new() - read the start of a new packet from the RX FIFO
+ * @qdev: internal qrtr genpool state variable
+ *
+ * Reads the packet header to determine payload length, then copies as much
+ * of the payload as is currently available. If the full packet is present
+ * it is posted to the qrtr stack immediately. Otherwise the partial data
+ * and expected length are saved in @qdev->ring for completion by
+ * qrtr_genpool_read_frag().
+ */
 static void qrtr_genpool_read_new(struct qrtr_genpool_dev *qdev)
 {
 	struct qrtr_genpool_ring *ring = &qdev->ring;
@@ -378,6 +480,15 @@ static void qrtr_genpool_read_new(struct qrtr_genpool_dev *qdev)
 	}
 }
 
+/**
+ * qrtr_genpool_read_frag() - continue reading a partially received packet
+ * @qdev: internal qrtr genpool state variable
+ *
+ * Called when qrtr_genpool_read_new() could not read the full packet.
+ * Appends newly available bytes to @qdev->ring.buf. Once the complete
+ * packet is received it is posted to the qrtr stack and the ring state
+ * is reset.
+ */
 static void qrtr_genpool_read_frag(struct qrtr_genpool_dev *qdev)
 {
 	struct qrtr_genpool_ring *ring = &qdev->ring;
@@ -402,6 +513,16 @@ static void qrtr_genpool_read_frag(struct qrtr_genpool_dev *qdev)
 	}
 }
 
+/**
+ * qrtr_genpool_read() - drain all available packets from the RX FIFO
+ * @qdev: internal qrtr genpool state variable
+ *
+ * Called from the xfer IRQ handler. Wakes TX waiters first since the
+ * remote reading its RX FIFO (our TX FIFO) may have freed TX space.
+ * Dispatches each packet to qrtr_genpool_read_new() or
+ * qrtr_genpool_read_frag() depending on whether a partial read is in
+ * progress. Signals the remote side if it set the read-notify flag.
+ */
 static void qrtr_genpool_read(struct qrtr_genpool_dev *qdev)
 {
 	wake_up_all(&qdev->tx_avail_notify);
@@ -455,7 +576,7 @@ static irqreturn_t qrtr_genpool_xfer_intr(int irq, void *data)
 	unsigned long flags;
 
 	spin_lock_irqsave(&qdev->lock, flags);
-	if (qdev->state != LOCAL_STATE_START) {
+	if (qdev->state != GENPOOL_STATE_START) {
 		spin_unlock_irqrestore(&qdev->lock, flags);
 		return IRQ_HANDLED;
 	}
@@ -477,7 +598,7 @@ static int qrtr_genpool_irq_init(struct qrtr_genpool_dev *qdev)
 
 	qdev->irq_xfer = irq;
 	snprintf(qdev->irq_xfer_label, LABEL_SIZE, "%s-xfer", qdev->label);
-	rc = devm_request_irq(dev, qdev->irq_xfer, qrtr_genpool_xfer_intr, 0,
+	rc = devm_request_irq(dev, qdev->irq_xfer, qrtr_genpool_xfer_intr, IRQF_NO_AUTOEN,
 			      qdev->irq_xfer_label, qdev);
 	if (rc) {
 		dev_err(dev, "failed to request xfer IRQ: %d\n", rc);
@@ -491,7 +612,7 @@ static int qrtr_genpool_irq_init(struct qrtr_genpool_dev *qdev)
 
 	qdev->irq_setup = irq;
 	snprintf(qdev->irq_setup_label, LABEL_SIZE, "%s-setup", qdev->label);
-	rc = devm_request_irq(dev, qdev->irq_setup, qrtr_genpool_setup_intr, 0,
+	rc = devm_request_irq(dev, qdev->irq_setup, qrtr_genpool_setup_intr, IRQF_NO_AUTOEN,
 			      qdev->irq_setup_label, qdev);
 	if (rc) {
 		dev_err(dev, "failed to request setup IRQ: %d\n", rc);
@@ -529,14 +650,14 @@ static int qrtr_genpool_mbox_init(struct qrtr_genpool_dev *qdev)
 }
 
 /**
- * qrtr_genpool_fifo_init() - init genpool fifo configs
- *
+ * qrtr_genpool_fifo_init() - initialise the shared-memory FIFO layout
  * @qdev: internal qrtr genpool state variable
  *
- * @return: 0 on success, standard Linux error codes on error.
- *
- * This function is called to initialize the genpool fifo pointer with
- * the genpool fifo configurations.
+ * Writes the magic/version header and FIFO descriptor fields into the
+ * shared memory region, then sets up tx_pipe and rx_pipe pointers.
+ * FIFO 0 is used for TX (host to device) and FIFO 1 for RX (device to
+ * host). The local head and remote tail indices are reset to zero to
+ * start from a clean state.
  */
 static void qrtr_genpool_fifo_init(struct qrtr_genpool_dev *qdev)
 {
@@ -544,8 +665,13 @@ static void qrtr_genpool_fifo_init(struct qrtr_genpool_dev *qdev)
 
 	memset(qdev->base, 0, FIFO_0_START_OFFSET);
 	descs = qdev->base;
-	*(u32 *)(descs + MAGIC_KEY) = MAGIC_KEY_VALUE;
-	*(u32 *)(descs + BUFFER_SIZE) = qdev->size;
+	*(u32 *)(descs + SRAM_HDR_WORD0) =
+		cpu_to_le32(FIELD_PREP(MAGIC_MASK, MAGIC_KEY_VALUE) |
+				FIELD_PREP(VERSION_MASK, VERSION_VALUE));
+
+	*(u32 *)(descs + SRAM_HDR_WORD1) =
+		cpu_to_le32(FIELD_PREP(SIZE_MASK, qdev->size) |
+				FIELD_PREP(FEATURES_MASK, FEATURES_VALUE));
 
 	*(u32 *)(descs + FIFO_0_BASE) = FIFO_0_START_OFFSET;
 	*(u32 *)(descs + FIFO_0_SIZE) = FIFO_SIZE;
@@ -590,49 +716,70 @@ static int qrtr_genpool_memory_init(struct qrtr_genpool_dev *qdev)
 	return 0;
 }
 
+/**
+ * qrtr_genpool_setup_work() - worker to maintain shared memory setup state
+ * @work: work struct embedded in qrtr_genpool_dev
+ *
+ * Checks the device state and epoch to decide whether to re-signal the DSP
+ * or acknowledge a stop.
+ */
 static void qrtr_genpool_setup_work(struct work_struct *work)
 {
 	struct qrtr_genpool_dev *qdev = container_of(work, struct qrtr_genpool_dev, setup_work);
 	unsigned long flags;
-	u32 state_next;
-	int rc;
+	u32 device_state, device_ack_epoch;
+
+	mutex_lock(&qdev->setup_lock);
+
+	if (!qdev->base)
+		goto unlock;
+
+	spin_lock_irqsave(&qdev->lock, flags);
+	device_state = qrtr_genpool_get_device_state(qdev);
+	device_ack_epoch = qrtr_genpool_get_device_ack_epoch(qdev);
+
+	if (qdev->state == GENPOOL_STATE_START && device_state == GENPOOL_STATE_STOP &&
+	    qdev->epoch != device_ack_epoch)
+		qrtr_genpool_signal_setup(qdev);
+	else if (qdev->state == GENPOOL_STATE_STOP && device_ack_epoch == qdev->epoch)
+		wake_up_all(&qdev->state_wait);
+
+	spin_unlock_irqrestore(&qdev->lock, flags);
+
+unlock:
+	mutex_unlock(&qdev->setup_lock);
+}
+
+/**
+ * qrtr_genpool_start() - start the genpool transport
+ * @qdev: internal qrtr genpool state variable
+ *
+ * Allocates shared memory, initialises the FIFO layout, and registers the
+ * qrtr endpoint. The spinlock is released before the memory allocation and
+ * all subsequent operations that may sleep. It is re-acquired before
+ * updating state and epoch so the transition is atomic with respect to the
+ * xfer IRQ handler. Signals the remote side to begin communication.
+ *
+ * Return: 0 on success, negative errno on failure.
+ */
+static int qrtr_genpool_start(struct qrtr_genpool_dev *qdev)
+{
+	unsigned long flags;
+	int rc = 0;
 
 	mutex_lock(&qdev->setup_lock);
 	spin_lock_irqsave(&qdev->lock, flags);
-	switch (qdev->state) {
-	case LOCAL_STATE_DEFAULT:
-		state_next = LOCAL_STATE_INIT;
-		break;
-	case LOCAL_STATE_INIT:
-	case LOCAL_STATE_START:
-		state_next = LOCAL_STATE_START;
-		break;
-	case LOCAL_STATE_PREPARE_REBOOT:
-		qrtr_genpool_set_state(qdev, LOCAL_STATE_REBOOT);
-		spin_unlock_irqrestore(&qdev->lock, flags);
-		mutex_unlock(&qdev->setup_lock);
-		wake_up_all(&qdev->state_wait);
-		return;
-	case LOCAL_STATE_REBOOT:
+
+	if (qdev->state == GENPOOL_STATE_START)
 		goto unlock;
-	default:
-		dev_err(qdev->dev, "Unexpected state %u\n", qdev->state);
-		goto unlock;
-	}
+
 	spin_unlock_irqrestore(&qdev->lock, flags);
 
-	disable_irq(qdev->irq_xfer);
-
-	if (qdev->ep_registered) {
-		qrtr_endpoint_unregister(&qdev->ep);
-		qdev->ep_registered = false;
-	}
-
-	qrtr_genpool_memory_free(qdev);
-
 	rc = qrtr_genpool_memory_alloc(qdev);
-	if (rc)
+	if (rc) {
+		dev_err(qdev->dev, "Memory Allocation Failed %d\n", rc);
 		goto setup_unlock;
+	}
 
 	qrtr_genpool_fifo_init(qdev);
 
@@ -640,63 +787,72 @@ static void qrtr_genpool_setup_work(struct work_struct *work)
 	rc = qrtr_endpoint_register(&qdev->ep, QRTR_EP_NET_ID_AUTO, false, NULL);
 	if (rc) {
 		dev_err(qdev->dev, "failed to register qrtr endpoint rc%d\n", rc);
+		qrtr_genpool_memory_free(qdev);
 		goto setup_unlock;
 	}
 	qdev->ep_registered = true;
-
 	enable_irq(qdev->irq_xfer);
 
 	spin_lock_irqsave(&qdev->lock, flags);
-	qrtr_genpool_set_state(qdev, state_next);
+
+	qdev->state = GENPOOL_STATE_START;
+	qdev->epoch++;
+	qrtr_genpool_set_state(qdev);
 	qrtr_genpool_signal_setup(qdev);
 
 unlock:
 	spin_unlock_irqrestore(&qdev->lock, flags);
 setup_unlock:
 	mutex_unlock(&qdev->setup_lock);
+	return rc;
 }
 
-static int qrtr_genpool_reboot_cb(struct notifier_block *nb,
-				  unsigned long action, void *data)
+/**
+ * qrtr_genpool_stop() - stop the genpool transport
+ * @qdev: internal qrtr genpool state variable
+ * @mode: GENPOOL_STOP_SLEEP_WAIT to wait for DSP acknowledgment,
+ *        GENPOOL_STOP_NO_WAIT otherwise (e.g. during SSR when DSP may be unresponsive)
+ *
+ * If the transport is already stopped, returns immediately. Otherwise,
+ * signals the DSP to stop, optionally waits for acknowledgment, then
+ * unregisters the qrtr endpoint and frees shared memory.
+ */
+static void qrtr_genpool_stop(struct qrtr_genpool_dev *qdev, u32 mode)
 {
-	struct qrtr_genpool_dev *qdev = container_of(nb, struct qrtr_genpool_dev, reboot_handler);
-	unsigned long flags;
 	int rc;
+	unsigned long flags;
 
 	mutex_lock(&qdev->setup_lock);
-	cancel_work_sync(&qdev->setup_work);
-
 	spin_lock_irqsave(&qdev->lock, flags);
-	switch (qdev->state) {
-	case LOCAL_STATE_START:
-		qrtr_genpool_set_state(qdev, LOCAL_STATE_PREPARE_REBOOT);
-		qrtr_genpool_signal_setup(qdev);
 
-		mutex_unlock(&qdev->setup_lock);
-		rc = wait_event_lock_irq_timeout(qdev->state_wait,
-						 qdev->state == LOCAL_STATE_REBOOT,
-						 qdev->lock,
-						 STATE_WAIT_TIMEOUT);
-		if (!rc)
-			dev_dbg(qdev->dev, "timedout waiting for reboot state change\n");
-		qrtr_genpool_set_state(qdev, LOCAL_STATE_REBOOT);
-		spin_unlock_irqrestore(&qdev->lock, flags);
-		mutex_lock(&qdev->setup_lock);
-		break;
-	case LOCAL_STATE_DEFAULT:
-	case LOCAL_STATE_INIT:
-		qrtr_genpool_set_state(qdev, LOCAL_STATE_REBOOT);
-		spin_unlock_irqrestore(&qdev->lock, flags);
-		break;
-	case LOCAL_STATE_PREPARE_REBOOT:
-	case LOCAL_STATE_REBOOT:
+	if (qdev->state == GENPOOL_STATE_STOP) {
 		spin_unlock_irqrestore(&qdev->lock, flags);
 		mutex_unlock(&qdev->setup_lock);
-		return NOTIFY_DONE;
-	default:
-		dev_err(qdev->dev, "Unexpected state %u\n", qdev->state);
-		spin_unlock_irqrestore(&qdev->lock, flags);
+		return;
 	}
+
+	qdev->state = GENPOOL_STATE_STOP;
+	qdev->epoch++;
+	qrtr_genpool_set_state(qdev);
+	qrtr_genpool_signal_setup(qdev);
+
+	if (mode == GENPOOL_STOP_SLEEP_WAIT) {
+		mutex_unlock(&qdev->setup_lock);
+
+		rc = wait_event_lock_irq_timeout(qdev->state_wait,
+				qrtr_genpool_get_device_ack_epoch(qdev) == qdev->epoch &&
+				qrtr_genpool_get_device_state(qdev) == GENPOOL_STATE_STOP,
+				qdev->lock,
+				STATE_WAIT_TIMEOUT);
+		if (!rc)
+			dev_warn(qdev->dev,
+				 "timed out waiting for %s to acknowledge stop\n",
+				 qdev->ss_name);
+
+		mutex_lock(&qdev->setup_lock);
+	}
+
+	spin_unlock_irqrestore(&qdev->lock, flags);
 
 	disable_irq(qdev->irq_xfer);
 
@@ -706,23 +862,80 @@ static int qrtr_genpool_reboot_cb(struct notifier_block *nb,
 	}
 
 	qrtr_genpool_memory_free(qdev);
+	mutex_unlock(&qdev->setup_lock);
+}
+
+/**
+ * qrtr_genpool_ssr_cb() - SSR notification callback
+ * @nb: notifier block registered with the SSR framework
+ * @code: SSR event code of type &enum qcom_ssr_notify_type
+ * @data: unused
+ *
+ * Stops the transport on BEFORE_SHUTDOWN and restarts it on AFTER_POWERUP.
+ *
+ * Return: %NOTIFY_DONE
+ */
+static int qrtr_genpool_ssr_cb(struct notifier_block *nb,
+			       unsigned long code, void *data)
+{
+	struct qrtr_genpool_dev *qdev = container_of(nb, struct qrtr_genpool_dev, ssr_handler);
+	enum qcom_ssr_notify_type ssr_state = (enum qcom_ssr_notify_type)code;
+
+	switch (ssr_state) {
+	case QCOM_SSR_BEFORE_SHUTDOWN:
+		cancel_work_sync(&qdev->setup_work);
+		qrtr_genpool_stop(qdev, GENPOOL_STOP_NO_WAIT);
+		dev_info(qdev->dev, "%s SSR: BEFORE_SHUTDOWN, genpool state: %u\n",
+			 qdev->ss_name, qdev->state);
+		break;
+	case QCOM_SSR_AFTER_SHUTDOWN:
+		dev_info(qdev->dev, "%s SSR: AFTER_SHUTDOWN, genpool state: %u\n",
+			 qdev->ss_name, qdev->state);
+		break;
+	case QCOM_SSR_BEFORE_POWERUP:
+		dev_info(qdev->dev, "%s SSR: BEFORE_POWERUP, genpool state: %u\n",
+			 qdev->ss_name, qdev->state);
+		break;
+	case QCOM_SSR_AFTER_POWERUP:
+		cancel_work_sync(&qdev->setup_work);
+		qrtr_genpool_start(qdev);
+		dev_info(qdev->dev, "%s SSR: AFTER_POWERUP, genpool state: %u\n",
+			 qdev->ss_name, qdev->state);
+		break;
+	}
+
+	return NOTIFY_DONE;
+}
+
+/**
+ * qrtr_genpool_reboot_cb() - reboot notification callback
+ * @nb: notifier block registered with the reboot framework
+ * @action: reboot action code, unused
+ * @data: unused
+ *
+ * Stops the transport and frees resources on system reboot.
+ *
+ * Return: %NOTIFY_DONE
+ */
+static int qrtr_genpool_reboot_cb(struct notifier_block *nb,
+				  unsigned long action, void *data)
+{
+	struct qrtr_genpool_dev *qdev = container_of(nb, struct qrtr_genpool_dev, reboot_handler);
+
+	cancel_work_sync(&qdev->setup_work);
+	qrtr_genpool_stop(qdev, GENPOOL_STOP_SLEEP_WAIT);
 
 	vfree(qdev->ring.buf);
 	qdev->ring.buf = NULL;
-	mutex_unlock(&qdev->setup_lock);
 
 	return NOTIFY_DONE;
 }
 
 /**
  * qrtr_genpool_probe() - Probe a genpool fifo transport
- *
  * @pdev: Platform device corresponding to genpool fifo transport.
  *
- * @return: 0 on success, standard Linux error codes on error.
- *
- * This function is called when the underlying device tree driver registers
- * a platform device, mapped to a genpool fifo transport.
+ * Return: 0 on success, negative errno on failure.
  */
 static int qrtr_genpool_probe(struct platform_device *pdev)
 {
@@ -741,13 +954,15 @@ static int qrtr_genpool_probe(struct platform_device *pdev)
 	if (rc < 0)
 		qdev->label = dev->of_node->name;
 
+	rc = of_property_read_string(dev->of_node, "ss-name", &qdev->ss_name);
+	if (rc < 0) {
+		dev_err(dev, "failed to read ss-name property\n");
+		return rc;
+	}
+
 	qdev->ring.buf = vzalloc(MAX_PKT_SZ);
 	if (!qdev->ring.buf)
 		return -ENOMEM;
-
-	rc = qrtr_genpool_memory_init(qdev);
-	if (rc)
-		goto err;
 
 	init_waitqueue_head(&qdev->tx_avail_notify);
 	init_waitqueue_head(&qdev->state_wait);
@@ -755,12 +970,9 @@ static int qrtr_genpool_probe(struct platform_device *pdev)
 	mutex_init(&qdev->setup_lock);
 	spin_lock_init(&qdev->lock);
 
-	qdev->reboot_handler.notifier_call = qrtr_genpool_reboot_cb;
-	rc = devm_register_reboot_notifier(qdev->dev, &qdev->reboot_handler);
-	if (rc) {
-		dev_err(qdev->dev, "failed to register reboot notifier rc%d\n", rc);
+	rc = qrtr_genpool_memory_init(qdev);
+	if (rc)
 		goto err;
-	}
 
 	rc = qrtr_genpool_mbox_init(qdev);
 	if (rc)
@@ -770,11 +982,38 @@ static int qrtr_genpool_probe(struct platform_device *pdev)
 	if (rc)
 		goto err;
 
-	schedule_work(&qdev->setup_work);
+	rc = qrtr_genpool_start(qdev);
+	if (rc)
+		goto err;
+
+	enable_irq(qdev->irq_setup);
+
+	qdev->reboot_handler.notifier_call = qrtr_genpool_reboot_cb;
+	rc = devm_register_reboot_notifier(qdev->dev, &qdev->reboot_handler);
+	if (rc) {
+		dev_err(qdev->dev, "failed to register reboot notifier rc%d\n", rc);
+		goto err;
+	}
+	dev_info(qdev->dev, "Registered for reboot notifications successfully\n");
+
+	qdev->ssr_handler.notifier_call = qrtr_genpool_ssr_cb;
+	qdev->ssr_notifier_handle = qcom_register_ssr_notifier(qdev->ss_name, &qdev->ssr_handler);
+	if (IS_ERR(qdev->ssr_notifier_handle)) {
+		rc = PTR_ERR(qdev->ssr_notifier_handle);
+		dev_err(qdev->dev, "failed to register %s SSR notifier rc%d\n",
+			qdev->ss_name, rc);
+		qdev->ssr_notifier_handle = NULL;
+		goto err;
+	}
+
+	dev_info(qdev->dev, "Registered for %s SSR notifications successfully\n",
+		 qdev->ss_name);
+	dev_info(qdev->dev, "genpool transport probe successful\n");
 
 	return 0;
 
 err:
+	qrtr_genpool_stop(qdev, GENPOOL_STOP_NO_WAIT);
 	vfree(qdev->ring.buf);
 
 	return rc;
@@ -784,13 +1023,14 @@ static void qrtr_genpool_remove(struct platform_device *pdev)
 {
 	struct qrtr_genpool_dev *qdev = platform_get_drvdata(pdev);
 
+	if (qdev->ssr_notifier_handle)
+		qcom_unregister_ssr_notifier(qdev->ssr_notifier_handle,
+					     &qdev->ssr_handler);
+
 	cancel_work_sync(&qdev->setup_work);
 
-	if (qdev->ep_registered)
-		qrtr_endpoint_unregister(&qdev->ep);
-
+	qrtr_genpool_stop(qdev, GENPOOL_STOP_NO_WAIT);
 	vfree(qdev->ring.buf);
-
 }
 
 static const struct of_device_id qrtr_genpool_match_table[] = {
