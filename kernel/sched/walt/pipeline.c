@@ -1327,3 +1327,33 @@ void walt_configure_single_thread_pipeline(unsigned int val)
 
 	raw_spin_unlock_irqrestore(&heavy_lock, flags);
 }
+
+void get_running_pipeline_task_cpumask(struct cpumask *mask)
+{
+	int i;
+	struct task_struct *p;
+
+	cpumask_clear(mask);
+
+	/*
+	 * Read heavy_wts[] and pipeline_wts[] without holding heavy_lock or
+	 * pipeline_lock to avoid lock contention. Pipeline tasks rarely change,
+	 * so the risk of a stale read is low. In the rare case where we boost
+	 * the wrong CPU, the effect lasts only a few milliseconds. This is an
+	 * intentional correctness-vs-efficiency trade-off.
+	 */
+	for (i = 0; i < MAX_NR_PIPELINE; i++) {
+		if (heavy_wts[i]) {
+			p = wts_to_ts(heavy_wts[i]);
+			if (p && task_on_rq_queued(p))
+				cpumask_set_cpu(task_cpu(p), mask);
+		}
+
+		if (pipeline_wts[i]) {
+			p = wts_to_ts(pipeline_wts[i]);
+			if (p && task_on_rq_queued(p))
+				cpumask_set_cpu(task_cpu(p), mask);
+		}
+	}
+}
+

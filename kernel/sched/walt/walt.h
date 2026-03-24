@@ -1530,6 +1530,7 @@ extern void update_smart_freq_capacities_one_cluster(struct walt_sched_cluster *
 
 extern int add_pipeline(struct walt_task_struct *wts);
 extern int remove_pipeline(struct walt_task_struct *wts);
+extern void get_running_pipeline_task_cpumask(struct cpumask *mask);
 
 extern void walt_task_dump(struct task_struct *p);
 extern void walt_rq_dump(int cpu);
