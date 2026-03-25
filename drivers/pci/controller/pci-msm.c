@@ -1482,6 +1482,9 @@ static int msm_pcie_drv_rpmsg_cb(struct rpmsg_device *rpdev, void *data,
 static int msm_pcie_drv_send_rpmsg(struct msm_pcie_dev_t *pcie_dev,
 				   struct msm_pcie_drv_msg *msg);
 static void msm_pcie_config_sid(struct msm_pcie_dev_t *dev);
+static void msm_pcie_config_common_clock_enable_all(struct msm_pcie_dev_t *dev);
+static void msm_pcie_config_clock_power_management_enable_all(
+				struct msm_pcie_dev_t *dev);
 static void msm_pcie_config_l0s_disable_all(struct msm_pcie_dev_t *dev,
 				struct pci_bus *bus);
 static void msm_pcie_config_l1_disable_all(struct msm_pcie_dev_t *dev,
@@ -1494,7 +1497,7 @@ static void msm_pcie_config_l1ss_enable_all(struct msm_pcie_dev_t *dev);
 
 static void msm_pcie_check_l1ss_support_all(struct msm_pcie_dev_t *dev);
 
-static void msm_pcie_config_link_pm(struct msm_pcie_dev_t *dev, bool enable);
+static void msm_pcie_config_link_pm(struct msm_pcie_dev_t *dev);
 static int msm_pcie_set_link_width(struct msm_pcie_dev_t *pcie_dev,
 				   u16 target_link_width);
 
@@ -6552,7 +6555,9 @@ static int msm_pcie_enable(struct msm_pcie_dev_t *dev)
 	if (dev->enumerated) {
 		if (!dev->lpi_enable)
 			msm_msi_config(dev_get_msi_domain(&dev->dev->dev));
-		msm_pcie_config_link_pm(dev, true);
+		msm_pcie_config_common_clock_enable_all(dev);
+		msm_pcie_config_clock_power_management_enable_all(dev);
+		msm_pcie_config_link_pm(dev);
 	}
 
 	goto out;
@@ -6919,7 +6924,10 @@ int msm_pcie_enumerate(u32 rc_idx)
 	pci_walk_bus(dev->dev->bus, msm_pcie_config_device_info, dev);
 
 	msm_pcie_check_l1ss_support_all(dev);
-	msm_pcie_config_link_pm(dev, true);
+
+	msm_pcie_config_common_clock_enable_all(dev);
+	msm_pcie_config_clock_power_management_enable_all(dev);
+	msm_pcie_config_link_pm(dev);
 
 	pci_save_state(pcidev);
 	dev->default_state = pci_store_saved_state(pcidev);
@@ -8192,9 +8200,6 @@ static void msm_pcie_config_l0s_disable_all(struct msm_pcie_dev_t *dev,
 {
 	struct pci_dev *pdev;
 
-	if (!dev->l0s_supported)
-		return;
-
 	list_for_each_entry(pdev, &bus->devices, bus_list) {
 		struct pci_bus *child;
 
@@ -8246,9 +8251,6 @@ static void msm_pcie_config_l1_disable_all(struct msm_pcie_dev_t *dev,
 				struct pci_bus *bus)
 {
 	struct pci_dev *pdev;
-
-	if (!dev->l1_supported)
-		return;
 
 	list_for_each_entry(pdev, &bus->devices, bus_list) {
 		struct pci_bus *child;
@@ -8349,9 +8351,6 @@ static void msm_pcie_config_l1ss_disable_all(struct msm_pcie_dev_t *dev,
 {
 	struct pci_dev *pdev;
 
-	if (!dev->l1ss_supported)
-		return;
-
 	list_for_each_entry(pdev, &bus->devices, bus_list) {
 		struct pci_bus *child;
 
@@ -8414,21 +8413,27 @@ static void msm_pcie_config_l1ss_enable_all(struct msm_pcie_dev_t *dev)
 	}
 }
 
-static void msm_pcie_config_link_pm(struct msm_pcie_dev_t *dev, bool enable)
+static void msm_pcie_config_link_pm(struct msm_pcie_dev_t *dev)
 {
 	struct pci_bus *bus = dev->dev->bus;
 
-	if (enable) {
-		msm_pcie_config_common_clock_enable_all(dev);
-		msm_pcie_config_clock_power_management_enable_all(dev);
+	if (dev->l1ss_supported)
 		msm_pcie_config_l1ss_enable_all(dev);
+
+	if (dev->l1_supported)
 		msm_pcie_config_l1_enable_all(dev);
+
+	if (dev->l0s_supported)
 		msm_pcie_config_l0s_enable_all(dev);
-	} else {
+
+	if (!dev->l0s_supported)
 		msm_pcie_config_l0s_disable_all(dev, bus);
+
+	if (!dev->l1_supported)
 		msm_pcie_config_l1_disable_all(dev, bus);
+
+	if (!dev->l1ss_supported)
 		msm_pcie_config_l1ss_disable_all(dev, bus);
-	}
 }
 
 static void msm_pcie_check_l1ss_support_all(struct msm_pcie_dev_t *dev)
