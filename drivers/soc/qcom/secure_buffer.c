@@ -645,6 +645,10 @@ const char *msm_secure_vmid_to_string(int secure_vmid)
 		return "VMID_INVAL";
 	case VMID_NAV:
 		return "VMID_NAV";
+	case VMID_QECP_DEBUG_ELF:
+		return "VMID_QECP_DEBUG_ELF";
+	case VMID_AI_BITSTREAM:
+		return "VMID_AI_BITSTREAM";
 	default:
 		return "Unknown VMID";
 	}

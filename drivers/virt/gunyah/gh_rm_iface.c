@@ -3036,24 +3036,72 @@ int gh_rm_setup_feature_scm_assign(void)
 	return ret;
 }
 
-#define QCOM_SCM_MAX_MANAGED_VMID 0x3F
 static bool is_gh_vm_or_hlos(int vmid)
 {
-	if (vmid > QCOM_SCM_MAX_MANAGED_VMID)
-		return true;
-
 	switch (vmid) {
-	case QCOM_SCM_VMID_SOCCP:
+	case QCOM_SCM_VMID_TZ:
 		fallthrough;
-	case QCOM_SCM_VMID_OEMVM:
+	/* QCOM_SCM_VMID_HLOS */
+	case QCOM_SCM_VMID_CP_TOUCH:
 		fallthrough;
-	case QCOM_SCM_VMID_TVM:
+	case QCOM_SCM_VMID_CP_BITSTREAM:
 		fallthrough;
-	case QCOM_SCM_VMID_HLOS:
-		return true;
+	case QCOM_SCM_VMID_CP_PIXEL:
+		fallthrough;
+	case QCOM_SCM_VMID_CP_NON_PIXEL:
+		fallthrough;
+	case QCOM_SCM_VMID_CP_CAMERA:
+		fallthrough;
+	case QCOM_SCM_VMID_HLOS_FREE:
+		fallthrough;
+	case QCOM_SCM_VMID_MSS_MSA:
+		fallthrough;
+	case QCOM_SCM_VMID_MSS_NONMSA:
+		fallthrough;
+	case QCOM_SCM_VMID_CP_SEC_DISPLAY:
+		fallthrough;
+	case QCOM_SCM_VMID_CP_APP:
+		fallthrough;
+	case QCOM_SCM_VMID_LPASS:
+		fallthrough;
+	case QCOM_SCM_VMID_WLAN:
+		fallthrough;
+	case QCOM_SCM_VMID_WLAN_CE:
+		fallthrough;
+	case QCOM_SCM_VMID_CP_SPSS_SP:
+		fallthrough;
+	case QCOM_SCM_VMID_CP_CAMERA_PREVIEW:
+		fallthrough;
+	case QCOM_SCM_VMID_CDSP:
+		fallthrough;
+	case QCOM_SCM_VMID_CP_SPSS_SP_SHARED:
+		fallthrough;
+	case QCOM_SCM_VMID_CP_SPSS_HLOS_SHARED:
+		fallthrough;
+	case QCOM_SCM_VMID_ADSP_HEAP:
+		fallthrough;
+	case QCOM_SCM_VMID_CP_CDSP:
+		fallthrough;
+	case QCOM_SCM_VMID_NAV:
+		fallthrough;
+	/*
+	 * QCOM_SCM_VMID_TVM
+	 * QCOM_SCM_VMID_OEMVM
+	 * QCOM_SCM_VMID_SOCCP
+	 */
+	case QCOM_SCM_VMID_QECP_DEBUG_ELF:
+		fallthrough;
+	case QCOM_SCM_VMID_AI_BITSTREAM:
+		return false;
+	/* QCOM_SCM_VMID_GH_RM */
 	}
 
-	return false;
+	/*
+	 * Note that gunyah also dynamically allocates vmids, so more
+	 * than QCOM_SCM_VMID_TVM & similar from the case statement above
+	 * may return true here.
+	 */
+	return true;
 }
 
 /*
