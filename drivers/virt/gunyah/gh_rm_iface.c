@@ -3112,8 +3112,9 @@ static bool is_gh_vm_or_hlos(int vmid)
  * SCM ASSIGN never needed:
  * We are running on !QCOM_SCM_VMID_HLOS
  */
-bool gh_rm_needs_scm_assign(u64 *src, const struct qcom_scm_vmperm *newvm,
-				unsigned int dest_cnt)
+bool gh_rm_needs_scm_assign(unsigned long *src_bitmap, unsigned int nbits,
+			     const struct qcom_scm_vmperm *newvm,
+			     unsigned int dest_cnt)
 {
 	int ret, i;
 	gh_vmid_t self_vmid;
@@ -3128,9 +3129,7 @@ bool gh_rm_needs_scm_assign(u64 *src, const struct qcom_scm_vmperm *newvm,
 	if (self_vmid != QCOM_SCM_VMID_HLOS)
 		return false;
 
-	for (i = 0; i < BITS_PER_TYPE(*src); i++) {
-		if (!(*src & BIT(i)))
-			continue;
+	for_each_set_bit(i, src_bitmap, nbits) {
 		if (!is_gh_vm_or_hlos(i))
 			return true;
 	}
@@ -3138,7 +3137,8 @@ bool gh_rm_needs_scm_assign(u64 *src, const struct qcom_scm_vmperm *newvm,
 		if (!is_gh_vm_or_hlos(newvm[i].vmid))
 			return true;
 
-	if (hweight64(*src) == 1 && (*src & BIT(QCOM_SCM_VMID_HLOS)) &&
+	if (bitmap_weight(src_bitmap, nbits) == 1 &&
+	    test_bit(QCOM_SCM_VMID_HLOS, src_bitmap) &&
 	    (dest_cnt == 1) && (newvm[0].vmid == QCOM_SCM_VMID_HLOS))
 		return true;
 
