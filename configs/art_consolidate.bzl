@@ -20,4 +20,5 @@ art_consolidate_config = {
     "CONFIG_UFS_DBG": "y",
     "CONFIG_USB_EHSET_TEST_FIXTURE": "m",
     "CONFIG_USB_LINK_LAYER_TEST": "m",
+    "CONFIG_USB_MSM_EOM": "m",
 }
