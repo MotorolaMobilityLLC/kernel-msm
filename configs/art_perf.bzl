@@ -10,7 +10,7 @@ art_perf_config = {
     "CONFIG_ARM_SMMU": "m",
     "CONFIG_ARM_SMMU_DISABLE_BYPASS_BY_DEFAULT": "y",
     "CONFIG_ARM_SMMU_MMU_500_CPRE_ERRATA": "n",
-    "CONFIG_ARM_SMMU_PMU": "n",
+    "CONFIG_ARM_SMMU_PMU": "m",
     "CONFIG_ARM_SMMU_QCOM": "m",
     "CONFIG_ARM_SMMU_SELFTEST": "n",
     "CONFIG_CFG80211": "m",
