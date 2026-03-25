@@ -45,7 +45,7 @@ static const struct pll_vco taycan_eha_t_vco[] = {
 /* 1050.0 MHz Configuration */
 static const struct alpha_pll_config eva_cc_pll0_config = {
 	.l = 0x36,
-	.cal_l = 0x48,
+	.cal_l = 0x42,
 	.alpha = 0xb000,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a806160,

@@ -555,6 +555,7 @@ static int gpu_cc_art_fixup(struct platform_device *pdev)
 		return -EINVAL;
 
 	if (!strcmp(compat, "qcom,pebble-gpucc")) {
+		gpu_cc_pll0_config.cal_l = 0x42;
 		gpu_cc_pll0_config.config_ctl_hi1_val = 0xf51dea20;
 		gpu_cc_pll0_config.config_ctl_hi_val = 0x0a806160;
 		gpu_cc_pll0.clkr.vdd_data.rate_max[VDD_LOWER_D2] = 1600000000;
