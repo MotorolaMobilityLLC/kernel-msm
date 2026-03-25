@@ -114,7 +114,7 @@ static struct dma_buf *cma_heap_allocate(struct dma_heap *heap,
 	sg_set_page(helper_buffer->sg_table.sgl, cma_pages, size, 0);
 
 	helper_buffer->vmperm = mem_buf_vmperm_alloc(&helper_buffer->sg_table,
-					qcom_sg_release, &helper_buffer->kref);
+					qcom_sg_release, (void *)helper_buffer);
 	if (IS_ERR(helper_buffer->vmperm))
 		goto free_sgtable;
 
