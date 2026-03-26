@@ -2847,6 +2847,7 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 	int periods;
 	bool running;
 	int no_boost_reason = 0;
+	int lrpb_criteria = frame_size_ns ? 2 : 1;
 
 	/*
 	 * If it has been active for more than threshold mS turn it off, the task that caused this
@@ -2991,7 +2992,7 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 
 out_trace:
 	trace_sched_update_busy_bitmap(p, rq, wts, wrq, event,
-			wallclock, next_ms_boundary, no_boost_reason);
+			wallclock, next_ms_boundary, no_boost_reason, lrpb_criteria);
 out:
 	wts->mark_start_lrpb = wallclock;
 }
