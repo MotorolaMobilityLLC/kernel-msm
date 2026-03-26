@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/init.h>
@@ -30,7 +30,6 @@
 
 #include <linux/scmi_protocol.h>
 #include <trace/events/power.h>
-#include "soc/qcom/msm_perf_qfast.h"
 
 #define POLL_INT 25
 #define NODE_NAME_MAX_CHARS 16
@@ -1151,7 +1150,6 @@ static int __init msm_performance_init(void)
 	init_events_group();
 	init_notify_group();
 	init_pmu_counter();
-	init_qfast_dev(&msm_perf_kset->kobj);
 
 	cpus_read_lock();
 	for_each_possible_cpu(cpu) {
