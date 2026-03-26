@@ -1394,6 +1394,31 @@ static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 	tx_multi_xfer = &gi3c->i3c_multi_desc_config;
 	memset(tx_multi_xfer, 0, sizeof(*tx_multi_xfer));
 
+	/*
+	 * If number of write messages are two and higher then
+	 * configure hardware for multi descriptor transfers with BEI.
+	 */
+	if (num_xfers >= QCOM_I3C_MIN_NUM_OF_MSGS_MULTI_DESC) {
+		gi3c->is_tx_multi_desc_xfer = true;
+		for (i = 0; i < num_xfers; i++) {
+			if (ops_xfers->is_cmd_xfer == I3C_XFER)
+				is_write = !ops_xfers->priv_xfers[i].rnw;
+			else if (ops_xfers->is_cmd_xfer == I2C_XFER)
+				is_write = !(ops_xfers->i2c_msgs[i].flags & I2C_M_RD);
+
+			if (!is_write) {
+				/*
+				 * Multi descriptor transfer with BEI
+				 * support is enabled for write transfers.
+				 * TODO: Add BEI optimization support for
+				 * read transfers later.
+				 */
+				gi3c->is_tx_multi_desc_xfer = false;
+				break;
+			}
+		}
+	}
+
 	gi3c->num_msgs = num_xfers;
 	i3c_trace_log(gi3c->se.dev, "Preparing for xfer, num_xfers:%d\n", num_xfers);
 
@@ -3022,7 +3047,7 @@ static int i3c_geni_resources_init(struct geni_i3c_dev *gi3c, struct platform_de
 	gi3c->se.icc_paths[GENI_TO_CORE].avg_bw = I3C_CORE2X_VOTE;
 	gi3c->se.icc_paths[CPU_TO_GENI].avg_bw = GENI_DEFAULT_BW;
 	gi3c->se.icc_paths[GENI_TO_DDR].avg_bw = Bps_to_icc(GENI_DEFAULT_BW * 8);
-	ret = geni_icc_set_bw(&gi3c->se);
+	ret = geni_common_icc_set_bw(&gi3c->se, NULL);
 	if (ret)
 		return ret;
 
@@ -3245,6 +3270,10 @@ static int geni_i3c_runtime_resume(struct device *dev)
 		dev_err(gi3c->se.dev, "icc_enable failed ret:%d\n", ret);
 		return ret;
 	}
+
+	ret = geni_common_icc_set_bw(&gi3c->se, NULL);
+	if (ret)
+		return ret;
 
 	ret = geni_se_resources_on(&gi3c->se);
 	if (ret)

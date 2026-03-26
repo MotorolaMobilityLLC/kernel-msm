@@ -1455,7 +1455,7 @@ static int geni_i2c_init_hw_resources(struct geni_i2c_dev *gi2c,
 	if (!desc || desc->icc_ddr)
 		gi2c->se.icc_paths[GENI_TO_DDR].avg_bw = Bps_to_icc(gi2c->clk_freq_out);
 
-	ret = geni_icc_set_bw(&gi2c->se);
+	ret = geni_common_icc_set_bw(&gi2c->se, NULL);
 	if (ret) {
 		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to set ICC bandwidth ret:%d\n", ret);
 		goto err_icc;
@@ -1782,6 +1782,12 @@ static int __maybe_unused geni_i2c_runtime_resume(struct device *dev)
 	ret = geni_icc_enable(&gi2c->se);
 	if (ret) {
 		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev, "Failed to enable ICC: %d\n", ret);
+		return ret;
+	}
+
+	ret = geni_common_icc_set_bw(&gi2c->se, NULL);
+	if (ret) {
+		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev, "ICC set bw failed: %d\n", ret);
 		return ret;
 	}
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "ICC enabled successfully\n");

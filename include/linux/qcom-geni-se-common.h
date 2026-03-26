@@ -237,9 +237,6 @@ static inline int geni_common_icc_set_bw(struct geni_se *se, void *ipcl)
 					    icc_path_names[i], ret);
 			return ret;
 		}
-
-		ipc_log_string(ipcl, "ICC BW voting on path: %s, avg_bw: %u, peak_bw: %u\n",
-			       icc_path_names[i], avg_bw, peak_bw);
 	}
 
 	return 0;
