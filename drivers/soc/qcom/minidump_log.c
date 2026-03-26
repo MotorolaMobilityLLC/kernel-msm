@@ -1513,12 +1513,9 @@ static void register_cpufreq_log(void)
 	if (msm_minidump_add_region(&md_entry) < 0)
 		pr_err("Failed to add %s in Minidump\n", md_entry.name);
 
-	/* uncomment once the trace hooks are available  */
-#if 0
 	register_trace_android_vh_cpufreq_resolve_freq(log_cpu_freq, NULL);
 	register_trace_android_vh_cpufreq_fast_switch(log_cpu_freq, NULL);
 	register_trace_android_vh_cpufreq_target(log_cpu_freq, NULL);
-#endif
 }
 #else
 static inline void register_cpufreq_log(void) {}
