@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (c) 2011-2012, The Linux Foundation. All rights reserved.
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef _CORESIGHT_PRIV_H
@@ -155,6 +155,7 @@ int coresight_enable_path(struct list_head *path, enum cs_mode mode,
 struct coresight_device *coresight_get_sink(struct list_head *path);
 struct list_head *coresight_get_path(struct coresight_device *csdev);
 struct coresight_device *coresight_get_sink_by_id(u32 id);
+struct coresight_device *coresight_get_sink_by_name(const char *name);
 struct coresight_device *
 coresight_find_default_sink(struct coresight_device *csdev);
 int coresight_validate_sink(struct coresight_device *source,
