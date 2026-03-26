@@ -528,8 +528,8 @@ class BazelBuilder:
             logging.error("Failed to compile GBL")
             return
 
-        fatgen_path = os.path.join(self.workspace, 'fatgen.py')
-        fatadd_path = os.path.join(self.workspace, 'fatadd.py')
+        fatgen_path = os.path.join(self.workspace, 'vendor/qcom/proprietary/kernel-scripts/fatgen/fatgen.py')
+        fatadd_path = os.path.join(self.workspace, 'vendor/qcom/proprietary/kernel-scripts/fatgen/fatadd.py')
         if os.path.exists(fatgen_path) and os.path.exists(fatadd_path):
             targets = self._targets
             for target in targets:
@@ -545,15 +545,8 @@ class BazelBuilder:
                     return
                 shutil.copy2(generated_gbl_efi, expected_gbl_efi)
 
-                fatgen_cmdline = [
-                    'python3', 'fatgen.py', '--fat12',
-                    '--name={}'.format(final_gbl_bin), '--size=3',
-                ]
-                fatadd_cmdline = [
-                    'python3', 'fatadd.py',
-                    '--name={}'.format(final_gbl_bin),
-                    '--from={}'.format(efi_dir), '--dir=EFI/Boot',
-                ]
+                fatgen_cmdline = ['python3', fatgen_path, '--fat12', '--name={}'.format(final_gbl_bin), '--size=3']
+                fatadd_cmdline = ['python3', fatadd_path, '--name={}'.format(final_gbl_bin), '--from={}'.format(efi_dir), '--dir=EFI/Boot']
                 try:
                     subprocess_result = subprocess.call(fatgen_cmdline, cwd=self.workspace)
                     if subprocess_result != 0:
@@ -627,8 +620,9 @@ class BazelBuilder:
             self.run_targets(targets_to_build)
 
         if "abl" not in self.skip_list:
-            fatgen_path = os.path.join(self.workspace, 'fatgen.py')
-            fatadd_path = os.path.join(self.workspace, 'fatadd.py')
+
+            fatgen_path = os.path.join(self.workspace, 'vendor/qcom/proprietary/kernel-scripts/fatgen/fatgen.py')
+            fatadd_path = os.path.join(self.workspace, 'vendor/qcom/proprietary/kernel-scripts/fatgen/fatadd.py')
             if not os.path.exists(fatgen_path) or not os.path.exists(fatadd_path):
                 logging.warning(
                     "fatgen.py or fatadd.py not found; skipping ABL bin packaging")
@@ -677,15 +671,8 @@ class BazelBuilder:
                     logging.error(f"Failed to copy ABL EFI to {expected_abl_efi}: {e}")
                     return
 
-                fatgen_cmdline = [
-                    'python3', 'fatgen.py', '--fat12',
-                    '--name={}'.format(final_abl_bin), '--size=3',
-                ]
-                fatadd_cmdline = [
-                    'python3', 'fatadd.py',
-                    '--name={}'.format(final_abl_bin),
-                    '--from={}'.format(efi_dir), '--dir=EFI/Boot',
-                ]
+                fatgen_cmdline = ['python3', fatgen_path, '--fat12', '--name={}'.format(final_abl_bin), '--size=3']
+                fatadd_cmdline = ['python3', fatadd_path, '--name={}'.format(final_abl_bin), '--from={}'.format(efi_dir), '--dir=EFI/Boot']
                 try:
                     subprocess_result = subprocess.call(fatgen_cmdline, cwd=self.workspace)
                     if subprocess_result != 0:
