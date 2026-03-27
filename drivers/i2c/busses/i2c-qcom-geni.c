@@ -766,8 +766,32 @@ static void i2c_gpi_cb_result(void *cb, const struct dmaengine_result *result)
 		    result->result, result->residue);
 
 	if (result->result != DMA_TRANS_NOERROR) {
-		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev, "DMA txn failed:%d\n", result->result);
-		gi2c->err = -EIO;
+		struct dmaengine_result local_result = *result;
+		u32 status;
+
+		/*
+		 * The residue field encodes both the completion status and the
+		 * number of bytes not transferred:
+		 *   bits[31:24] = GPI_RESULT_STATUS: completion status
+		 *   bits[23:0]  = GPI_RESULT_RESIDUE: bytes not transferred
+		 *
+		 * Reconstruct the M_GP_IRQ register format by shifting the
+		 * extracted status left by GPI_GP_IRQ_BIT so that the error
+		 * bits align with M_GP_IRQ_x_EN definitions.
+		 */
+		status = FIELD_GET(GPI_RESULT_STATUS, local_result.residue) << GPI_GP_IRQ_BIT;
+		local_result.residue = FIELD_GET(GPI_RESULT_RESIDUE, local_result.residue);
+		if (status & M_GP_IRQ_1_EN)
+			geni_i2c_err(gi2c, NACK);
+		else if (status & M_GP_IRQ_3_EN)
+			geni_i2c_err(gi2c, BUS_PROTO);
+		else if (status & M_GP_IRQ_4_EN)
+			geni_i2c_err(gi2c, ARB_LOST);
+		else
+			gi2c->err = -EIO;
+		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev,
+				    "DMA txn failed:%d status:0x%x residue:%d gi2c->err:%d\n",
+				    result->result, status, local_result.residue, gi2c->err);
 	} else if (result->residue) {
 		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev,
 			    "DMA xfer has pending: %d\n", result->residue);
