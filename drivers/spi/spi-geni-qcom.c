@@ -595,7 +595,24 @@ spi_gsi_callback_result(void *cb, const struct dmaengine_result *result)
 
 	spi->cur_msg->status = -EIO;
 	if (result->result != DMA_TRANS_NOERROR) {
-		SPI_ERR_LOG(LOG_LVL_ERROR, &spi->dev, "DMA txn failed: %d\n", result->result);
+		struct dmaengine_result local_result = *result;
+		u32 status;
+
+		/*
+		 * The residue field encodes both the completion status and the
+		 * number of bytes not transferred:
+		 *   bits[31:24] = GPI_RESULT_STATUS: completion status
+		 *   bits[23:0]  = GPI_RESULT_RESIDUE: bytes not transferred
+		 *
+		 * Reconstruct the M_GP_IRQ register format by shifting the
+		 * extracted status left by GPI_GP_IRQ_BIT for consistent
+		 * interpretation across drivers.
+		 */
+		status = FIELD_GET(GPI_RESULT_STATUS, local_result.residue) << GPI_GP_IRQ_BIT;
+		local_result.residue = FIELD_GET(GPI_RESULT_RESIDUE, local_result.residue);
+		SPI_ERR_LOG(LOG_LVL_ERROR, &spi->dev,
+				    "DMA txn failed: %d status:0x%x residue:%d\n",
+				    result->result, status, local_result.residue);
 		return;
 	}
 
