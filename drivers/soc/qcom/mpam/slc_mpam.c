@@ -90,6 +90,7 @@ static ssize_t slc_mpam_schemata_store(struct config_item *item,
 	char *token, *param_name;
 	struct msc_query query;
 	struct qcom_slc_gear_val gear_config;
+	bool param_set = false;
 
 	set_msc_query(&query, get_pm_item(item));
 
@@ -102,9 +103,14 @@ static ssize_t slc_mpam_schemata_store(struct config_item *item,
 			return -EINVAL;
 		}
 
-		if (!strcmp("gear", param_name))
+		if (!strcmp("gear", param_name)) {
 			gear_config.gear_val = input;
+			param_set = true;
+		}
 	}
+
+	if (!param_set)
+		return -EINVAL;
 
 	ret = qcom_mpam_notifier_call_chain(query.client_id, MPAM_PRE_NOTIFIER, NULL);
 	if (ret)
