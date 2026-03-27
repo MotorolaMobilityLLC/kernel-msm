@@ -173,20 +173,13 @@ void set_special_task(struct task_struct *pipeline_special_local)
 cpumask_t cpus_for_pipeline = { CPU_BITS_NONE };
 
 /* always set unisolation for max cluster, for pipeline tasks */
-/*
- * TODO:
- * This will be refactored later to directly use pipeline cpus
- * to identify the clusters to be isolated/unisolated, that way
- * we are independent of need_cpus/not_preferred configurations
- * of core control (for 2 heavy task we are dependent on the
- * configuration).
- * The call to this can be moved after pipeline cpu assignment.
- */
 static inline void pipeline_set_unisolation(bool set, int flag)
 {
 	static bool unisolation_state;
 	static unsigned int enable_pipeline_unisolation;
-	int cpu;
+	static cpumask_t unisolated_cpus = CPU_MASK_NONE;
+	cpumask_t new_cpus = CPU_MASK_NONE;
+	int cpu, i;
 
 	if (!set)
 		enable_pipeline_unisolation &= ~(1 << flag);
@@ -195,28 +188,48 @@ static inline void pipeline_set_unisolation(bool set, int flag)
 
 	if (unisolation_state && !enable_pipeline_unisolation) {
 		unisolation_state = false;
-
-		for_each_cpu(cpu, &cpus_for_pipeline)
+		for_each_cpu(cpu, &unisolated_cpus)
 			vote(unhalt_votable[cpu], UNHALT_PIPELINE, 1, HALT);
-	} else if (!unisolation_state && enable_pipeline_unisolation) {
-		unisolation_state = true;
-
-		/*
-		 * TODO: unisolating all cpus.
-		 * After removing EAS code we can just unisolate cpus from the selected config.
-		 * After cleanup
-		 * - HALT vote for all pipeline cpus.
-		 * - UNHALT vote for cpus from the selected config, thus limited unisolation.
-		 */
-		if (sysctl_single_thread_pipeline) {
-			if (!cpumask_empty(&cpus_for_pipeline))
-				vote(unhalt_votable[cpumask_last(&cpus_for_pipeline)],
-							UNHALT_PIPELINE, 1, UNHALT);
-		} else {
-			for_each_cpu(cpu, &cpus_for_pipeline)
-				vote(unhalt_votable[cpu], UNHALT_PIPELINE, 1, UNHALT);
-		}
+		cpumask_clear(&unisolated_cpus);
+		return;
 	}
+
+	if (!enable_pipeline_unisolation)
+		return;
+
+	/* Build new set of actual pipeline CPUs being used */
+	if (flag == AUTO_PIPELINE) {
+		/* heavy_lock is held by caller */
+		if (sysctl_single_thread_pipeline) {
+			if (heavy_wts[0] && heavy_wts[0]->pipeline_cpu >= 0)
+				cpumask_set_cpu(heavy_wts[0]->pipeline_cpu, &new_cpus);
+		} else {
+			for (i = 0; i < MAX_NR_PIPELINE; i++) {
+				if (heavy_wts[i] && heavy_wts[i]->pipeline_cpu >= 0)
+					cpumask_set_cpu(heavy_wts[i]->pipeline_cpu, &new_cpus);
+			}
+		}
+	} else {
+		unsigned long flags;
+
+		raw_spin_lock_irqsave(&pipeline_lock, flags);
+		for (i = 0; i < WALT_NR_CPUS; i++) {
+			if (pipeline_wts[i] && pipeline_wts[i]->pipeline_cpu >= 0)
+				cpumask_set_cpu(pipeline_wts[i]->pipeline_cpu, &new_cpus);
+		}
+		raw_spin_unlock_irqrestore(&pipeline_lock, flags);
+	}
+
+	/* HALT CPUs that have been dropped from the pipeline */
+	for_each_cpu_andnot(cpu, &unisolated_cpus, &new_cpus)
+		vote(unhalt_votable[cpu], UNHALT_PIPELINE, 1, HALT);
+
+	/* UNHALT CPUs that have been added to the pipeline */
+	for_each_cpu_andnot(cpu, &new_cpus, &unisolated_cpus)
+		vote(unhalt_votable[cpu], UNHALT_PIPELINE, 1, UNHALT);
+
+	cpumask_copy(&unisolated_cpus, &new_cpus);
+	unisolation_state = true;
 }
 
 /*
