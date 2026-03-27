@@ -528,8 +528,8 @@ class BazelBuilder:
             logging.error("Failed to compile GBL")
             return
 
-        fatgen_path = os.path.join(self.workspace, 'vendor/qcom/proprietary/kernel-scripts/fatgen/fatgen.py')
-        fatadd_path = os.path.join(self.workspace, 'vendor/qcom/proprietary/kernel-scripts/fatgen/fatadd.py')
+        fatgen_path = os.path.join(self.workspace, '../vendor/qcom/proprietary/kernel-scripts/fatgen/fatgen.py')
+        fatadd_path = os.path.join(self.workspace, '../vendor/qcom/proprietary/kernel-scripts/fatgen/fatadd.py')
         if os.path.exists(fatgen_path) and os.path.exists(fatadd_path):
             targets = self._targets
             for target in targets:
@@ -620,9 +620,8 @@ class BazelBuilder:
             self.run_targets(targets_to_build)
 
         if "abl" not in self.skip_list:
-
-            fatgen_path = os.path.join(self.workspace, 'vendor/qcom/proprietary/kernel-scripts/fatgen/fatgen.py')
-            fatadd_path = os.path.join(self.workspace, 'vendor/qcom/proprietary/kernel-scripts/fatgen/fatadd.py')
+            fatgen_path = os.path.join(self.workspace, '../vendor/qcom/proprietary/kernel-scripts/fatgen/fatgen.py')
+            fatadd_path = os.path.join(self.workspace, '../vendor/qcom/proprietary/kernel-scripts/fatgen/fatadd.py')
             if not os.path.exists(fatgen_path) or not os.path.exists(fatadd_path):
                 logging.warning(
                     "fatgen.py or fatadd.py not found; skipping ABL bin packaging")
