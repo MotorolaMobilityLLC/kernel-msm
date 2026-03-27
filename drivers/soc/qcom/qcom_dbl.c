@@ -396,25 +396,31 @@ static int lpi_dbl_probe(struct platform_device *pdev)
 	INIT_LIST_HEAD(&dbl->active_clients);
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-	if (!res)
-		return -ENODEV;
+	if (!res) {
+		ret = -ENODEV;
+		goto err_wq;
+	}
 
 	dbl->dbl_reg = devm_ioremap_resource(&pdev->dev, res);
-	if (IS_ERR(dbl->dbl_reg))
-		return PTR_ERR(dbl->dbl_reg);
+	if (IS_ERR(dbl->dbl_reg)) {
+		ret = PTR_ERR(dbl->dbl_reg);
+		goto err_wq;
+	}
 
 	irq = platform_get_irq(pdev, 0);
 	if (irq < 0) {
 		dev_err(&pdev->dev, "Failed to get IRQ: %d\n", irq);
-		return irq;
+		ret = irq;
+		goto err_wq;
 	}
 
 	ret = devm_request_irq(&pdev->dev, irq, lpi_dbl_reg_intr, 0, "lpi_dbl_reg", dbl);
 	if (ret < 0) {
 		dev_err(&pdev->dev, "failed to request interrupt: %d\n", ret);
-		return ret;
+		goto err_wq;
 	}
-	enable_irq(irq);
+
+	platform_set_drvdata(pdev, dbl);
 
 	dbl->ssr_nb.notifier_call = qcom_dbl_ssr_notifier_cb;
 	dbl->ssr_notifier_handle = qcom_register_ssr_notifier("lpai", &dbl->ssr_nb);
@@ -422,11 +428,14 @@ static int lpi_dbl_probe(struct platform_device *pdev)
 		ret = PTR_ERR(dbl->ssr_notifier_handle);
 		dev_err(&pdev->dev, "Failed to register SSR notifier: %ld\n",
 				PTR_ERR(dbl->ssr_notifier_handle));
-		return ret;
+		goto err_wq;
 	}
 
-	platform_set_drvdata(pdev, dbl);
 	return 0;
+
+err_wq:
+	destroy_workqueue(dbl->wq);
+	return ret;
 }
 
 static void lpi_dbl_remove(struct platform_device *pdev)
