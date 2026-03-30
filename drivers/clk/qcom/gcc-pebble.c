@@ -1258,6 +1258,22 @@ static struct clk_rcg2 gcc_qupv3_wrap2_s4_clk_src = {
 };
 
 static const struct freq_tbl ftbl_gcc_qupv3_wrap3_qspi_ref_clk_src[] = {
+	F(7372800, P_GCC_GPLL0_OUT_EVEN, 1, 384, 15625),
+	F(14745600, P_GCC_GPLL0_OUT_EVEN, 1, 768, 15625),
+	F(19200000, P_BI_TCXO, 1, 0, 0),
+	F(29491200, P_GCC_GPLL0_OUT_EVEN, 1, 1536, 15625),
+	F(32000000, P_GCC_GPLL0_OUT_EVEN, 1, 8, 75),
+	F(48000000, P_GCC_GPLL0_OUT_EVEN, 1, 4, 25),
+	F(51200000, P_GCC_GPLL0_OUT_EVEN, 1, 64, 375),
+	F(64000000, P_GCC_GPLL0_OUT_EVEN, 1, 16, 75),
+	F(66666667, P_GCC_GPLL0_OUT_MAIN, 9, 0, 0),
+	F(75000000, P_GCC_GPLL0_OUT_EVEN, 4, 0, 0),
+	F(80000000, P_GCC_GPLL0_OUT_EVEN, 1, 4, 15),
+	F(96000000, P_GCC_GPLL0_OUT_EVEN, 1, 8, 25),
+	F(100000000, P_GCC_GPLL0_OUT_MAIN, 6, 0, 0),
+	F(102400000, P_GCC_GPLL0_OUT_EVEN, 1, 128, 375),
+	F(112000000, P_GCC_GPLL0_OUT_EVEN, 1, 28, 75),
+	F(117964800, P_GCC_GPLL0_OUT_EVEN, 1, 6144, 15625),
 	F(120000000, P_GCC_GPLL0_OUT_EVEN, 2.5, 0, 0),
 	F(150000000, P_GCC_GPLL0_OUT_EVEN, 2, 0, 0),
 	F(240000000, P_GCC_GPLL0_OUT_MAIN, 2.5, 0, 0),
@@ -1947,21 +1963,6 @@ static struct clk_regmap_div gcc_qupv3_wrap3_s1_clk_src = {
 	},
 };
 
-static struct clk_regmap_div gcc_qupv3_wrap5_qspi_ref_div_clk_src = {
-	.reg = 0xad150,
-	.shift = 0,
-	.width = 9,
-	.clkr.hw.init = &(const struct clk_init_data) {
-		.name = "gcc_qupv3_wrap5_qspi_ref_div_clk_src",
-		.parent_hws = (const struct clk_hw*[]) {
-			&gcc_qupv3_wrap5_qspi_ref_clk_src.clkr.hw,
-		},
-		.num_parents = 1,
-		.flags = CLK_SET_RATE_PARENT,
-		.ops = &clk_regmap_div_ro_ops,
-	},
-};
-
 static struct clk_regmap_div gcc_qupv3_wrap5_s0_clk_src = {
 	.reg = 0xad018,
 	.shift = 0,
@@ -1969,7 +1970,7 @@ static struct clk_regmap_div gcc_qupv3_wrap5_s0_clk_src = {
 	.clkr.hw.init = &(const struct clk_init_data) {
 		.name = "gcc_qupv3_wrap5_s0_clk_src",
 		.parent_hws = (const struct clk_hw*[]) {
-			&gcc_qupv3_wrap5_qspi_ref_div_clk_src.clkr.hw,
+			&gcc_qupv3_wrap5_qspi_ref_clk_src.clkr.hw,
 		},
 		.num_parents = 1,
 		.flags = CLK_SET_RATE_PARENT,
@@ -3398,7 +3399,7 @@ static struct clk_branch gcc_qupv3_wrap5_qspi_ref_clk = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_qupv3_wrap5_qspi_ref_clk",
 			.parent_hws = (const struct clk_hw*[]) {
-				&gcc_qupv3_wrap5_qspi_ref_div_clk_src.clkr.hw,
+				&gcc_qupv3_wrap5_qspi_ref_clk_src.clkr.hw,
 			},
 			.num_parents = 1,
 			.flags = CLK_SET_RATE_PARENT,
@@ -4231,7 +4232,6 @@ static struct clk_regmap *gcc_pebble_clocks[] = {
 	[GCC_QUPV3_WRAP5_CORE_CLK] = &gcc_qupv3_wrap5_core_clk.clkr,
 	[GCC_QUPV3_WRAP5_QSPI_REF_CLK] = &gcc_qupv3_wrap5_qspi_ref_clk.clkr,
 	[GCC_QUPV3_WRAP5_QSPI_REF_CLK_SRC] = &gcc_qupv3_wrap5_qspi_ref_clk_src.clkr,
-	[GCC_QUPV3_WRAP5_QSPI_REF_DIV_CLK_SRC] = &gcc_qupv3_wrap5_qspi_ref_div_clk_src.clkr,
 	[GCC_QUPV3_WRAP5_S0_CLK] = &gcc_qupv3_wrap5_s0_clk.clkr,
 	[GCC_QUPV3_WRAP5_S0_CLK_SRC] = &gcc_qupv3_wrap5_s0_clk_src.clkr,
 	[GCC_QUPV3_WRAP_1_M_AXI_CLK] = &gcc_qupv3_wrap_1_m_axi_clk.clkr,
