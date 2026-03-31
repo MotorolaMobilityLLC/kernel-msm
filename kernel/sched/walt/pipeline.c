@@ -209,7 +209,8 @@ static inline void pipeline_set_unisolation(bool set, int flag)
 		 * - UNHALT vote for cpus from the selected config, thus limited unisolation.
 		 */
 		if (sysctl_single_thread_pipeline) {
-			vote(unhalt_votable[cpumask_last(&cpus_for_pipeline)],
+			if (!cpumask_empty(&cpus_for_pipeline))
+				vote(unhalt_votable[cpumask_last(&cpus_for_pipeline)],
 							UNHALT_PIPELINE, 1, UNHALT);
 		} else {
 			for_each_cpu(cpu, &cpus_for_pipeline)
@@ -707,7 +708,7 @@ static inline bool is_prime_worthy(struct walt_task_struct *wts)
 	return !task_fits_max(p, cpumask_last(&cpu_array[0][pipeline_lower_cluster_id]));
 }
 
-static void rearrange_heavy(u64 window_start, bool force)
+static void rearrange_heavy_le2(u64 window_start, bool force)
 {
 	struct walt_task_struct *prime_wts = NULL;
 	struct walt_task_struct *other_wts = NULL;
@@ -891,7 +892,7 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 
 	if (!heavy_wts[MAX_NR_PIPELINE - 1] ||
 		cpumask_weight(&sched_cluster[pipeline_higher_cluster_id]->cpus) == 1) {
-		rearrange_heavy(wrq->window_start, false);
+		rearrange_heavy_le2(wrq->window_start, false);
 		goto out;
 	}
 
@@ -1016,18 +1017,30 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 		}
 
 		if (heavy_wts[2]->pipeline_cpu == -1) {
-			heavy_wts[2]->pipeline_cpu = cpumask_first(&available_gold_cpus);
-			cpumask_clear_cpu(heavy_wts[2]->pipeline_cpu, &available_gold_cpus);
+			int cpu = cpumask_first(&available_gold_cpus);
+
+			if (cpu < nr_cpu_ids) {
+				heavy_wts[2]->pipeline_cpu = cpu;
+				cpumask_clear_cpu(cpu, &available_gold_cpus);
+			}
 		}
 
 		if (heavy_wts[1]->pipeline_cpu == -1) {
-			heavy_wts[1]->pipeline_cpu = cpumask_first(&available_gold_cpus);
-			cpumask_clear_cpu(heavy_wts[1]->pipeline_cpu, &available_gold_cpus);
+			int cpu = cpumask_first(&available_gold_cpus);
+
+			if (cpu < nr_cpu_ids) {
+				heavy_wts[1]->pipeline_cpu = cpu;
+				cpumask_clear_cpu(cpu, &available_gold_cpus);
+			}
 		}
 
 		if (heavy_wts[0]->pipeline_cpu == -1) {
-			heavy_wts[0]->pipeline_cpu = cpumask_first(&available_prime_cpus);
-			cpumask_clear_cpu(heavy_wts[0]->pipeline_cpu, &available_prime_cpus);
+			int cpu = cpumask_first(&available_prime_cpus);
+
+			if (cpu < nr_cpu_ids) {
+				heavy_wts[0]->pipeline_cpu = cpu;
+				cpumask_clear_cpu(cpu, &available_prime_cpus);
+			}
 		}
 
 		prev_config = CONFIG1;
@@ -1054,18 +1067,30 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 		}
 
 		if (heavy_wts[2]->pipeline_cpu == -1) {
-			heavy_wts[2]->pipeline_cpu = cpumask_first(&available_gold_cpus);
-			cpumask_clear_cpu(heavy_wts[2]->pipeline_cpu, &available_gold_cpus);
+			int cpu = cpumask_first(&available_gold_cpus);
+
+			if (cpu < nr_cpu_ids) {
+				heavy_wts[2]->pipeline_cpu = cpu;
+				cpumask_clear_cpu(cpu, &available_gold_cpus);
+			}
 		}
 
 		if (heavy_wts[0]->pipeline_cpu == -1) {
-			heavy_wts[0]->pipeline_cpu = cpumask_first(&available_prime_cpus);
-			cpumask_clear_cpu(heavy_wts[0]->pipeline_cpu, &available_prime_cpus);
+			int cpu = cpumask_first(&available_prime_cpus);
+
+			if (cpu < nr_cpu_ids) {
+				heavy_wts[0]->pipeline_cpu = cpu;
+				cpumask_clear_cpu(cpu, &available_prime_cpus);
+			}
 		}
 
 		if (heavy_wts[1]->pipeline_cpu == -1) {
-			heavy_wts[1]->pipeline_cpu = cpumask_first(&available_prime_cpus);
-			cpumask_clear_cpu(heavy_wts[1]->pipeline_cpu, &available_prime_cpus);
+			int cpu = cpumask_first(&available_prime_cpus);
+
+			if (cpu < nr_cpu_ids) {
+				heavy_wts[1]->pipeline_cpu = cpu;
+				cpumask_clear_cpu(cpu, &available_prime_cpus);
+			}
 		}
 
 		prev_config = CONFIG2;
