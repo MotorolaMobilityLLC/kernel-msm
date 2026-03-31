@@ -2847,13 +2847,18 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 	int periods;
 	bool running;
 	int no_boost_reason = 0;
+	int lrpb_criteria = frame_size_ns ? 2 : 1;
 
 	/*
 	 * If it has been active for more than threshold mS turn it off, the task that caused this
 	 * activation should have slept and if its still running it must have updated its load via
 	 * prs. No need to continue boosting.
 	 */
-	lrb_threshold_ns = (sched_ravg_window <= SCHED_RAVG_8MS_WINDOW) ? 4000000 : 8000000;
+	if (!frame_size_ns)
+		lrb_threshold_ns = (sched_ravg_window <= SCHED_RAVG_8MS_WINDOW) ? 8000000 : 4000000;
+	else
+		lrb_threshold_ns = (sysctl_frame_rate >= 120) ? 8000000 : 4000000;
+
 	if (wallclock > wrq->lrb_pipeline_start_time + lrb_threshold_ns)
 		wrq->lrb_pipeline_start_time = 0;
 
@@ -2925,25 +2930,55 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 		goto out_trace;
 	}
 
-	if (sched_ravg_window <= SCHED_RAVG_8MS_WINDOW &&
-			((hweight16(wts->busy_bitmap & 0x00FF) < sysctl_sched_lrpb_active_ms[0]) ||
-			!sysctl_sched_lrpb_active_ms[0])) {
-		no_boost_reason = 2;
-		goto out_trace;
-	}
+	/*
+	 * If the frame rate is not set, the LRPB decisions will be taken based
+	 * on window size
+	 */
+	if (!frame_size_ns) {
+		if (sched_ravg_window <= SCHED_RAVG_8MS_WINDOW &&
+				((hweight16(wts->busy_bitmap & 0x00FF) <
+				  sysctl_sched_lrpb_active_ms[0]) ||
+				 !sysctl_sched_lrpb_active_ms[0])) {
+			no_boost_reason = 2;
+			goto out_trace;
+		}
 
-	if (sched_ravg_window == SCHED_RAVG_12MS_WINDOW &&
-			((hweight16(wts->busy_bitmap & 0x0FFF) < sysctl_sched_lrpb_active_ms[1]) ||
-			 !sysctl_sched_lrpb_active_ms[1])) {
-		no_boost_reason = 3;
-		goto out_trace;
-	}
+		if (sched_ravg_window == SCHED_RAVG_12MS_WINDOW &&
+				((hweight16(wts->busy_bitmap & 0x0FFF) <
+				  sysctl_sched_lrpb_active_ms[1]) ||
+				 !sysctl_sched_lrpb_active_ms[1])) {
+			no_boost_reason = 3;
+			goto out_trace;
+		}
 
-	if (sched_ravg_window >= SCHED_RAVG_16MS_WINDOW &&
-			((hweight16(wts->busy_bitmap) < sysctl_sched_lrpb_active_ms[2]) ||
-			 !sysctl_sched_lrpb_active_ms[2])) {
-		no_boost_reason = 4;
-		goto out_trace;
+		if (sched_ravg_window >= SCHED_RAVG_16MS_WINDOW &&
+				((hweight16(wts->busy_bitmap) <
+				  sysctl_sched_lrpb_active_ms[2]) ||
+				 !sysctl_sched_lrpb_active_ms[2])) {
+			no_boost_reason = 4;
+			goto out_trace;
+		}
+
+	} else {
+
+		unsigned int frame_size_ms = frame_size_ns / NSEC_PER_MSEC;
+		u16 frame_size_mask;
+
+		/*
+		 * We don't support less than 60FPS frame rate in LRPB.  This
+		 * is just to populate default 60FPS mask, if someone sets
+		 * frame rate less than 60FPS
+		 */
+		if (sysctl_frame_rate < 60)
+			frame_size_mask = 0xFFFF;
+		else
+			frame_size_mask = (1 << frame_size_ms) - 1;
+
+		if (hweight16(wts->busy_bitmap & frame_size_mask) <
+				frame_lrpb_active_threshold_ms) {
+			no_boost_reason = 2;
+			goto out_trace;
+		}
 	}
 
 	/* cpu already boosted, so don't extend */
@@ -2957,7 +2992,7 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 
 out_trace:
 	trace_sched_update_busy_bitmap(p, rq, wts, wrq, event,
-			wallclock, next_ms_boundary, no_boost_reason);
+			wallclock, next_ms_boundary, no_boost_reason, lrpb_criteria);
 out:
 	wts->mark_start_lrpb = wallclock;
 }

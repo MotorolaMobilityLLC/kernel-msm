@@ -1720,6 +1720,8 @@ extern bool move_storage_load(struct rq *rq);
 #define FRAME90_WINDOW_NSEC			11111111
 #define FRAME60_WINDOW_NSEC			16666667
 
+extern unsigned int sysctl_frame_rate;
+extern unsigned int frame_lrpb_active_threshold_ms;
 extern u64 frame_size_ns;
 extern unsigned long sysctl_frame_boundary_us;
 extern u8 contiguous_yielding_windows;
