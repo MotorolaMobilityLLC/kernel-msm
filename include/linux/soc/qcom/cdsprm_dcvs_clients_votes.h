@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 /*
  * This header is for cdsprm dcvs clients votes query API's in drivers.
@@ -217,11 +217,15 @@ struct sysmon_dcvs_client_info {
 	unsigned char reserved2;
 	/**< Reserved paramer */
 
-	unsigned int reserved3;
-	/**< Reserved parameter */
+	unsigned int hlos_tid;
+	/**< Thread ID of the client.
+	 * This value is zero on targets where HLOS TID reporting is not supported.
+	 */
 
-	unsigned int reserved4;
-	/**< Reserved parameter */
+	unsigned int hlos_pid;
+	/**< Process ID of the client.
+	 * This value is zero on targets where HLOS PID reporting is not supported.
+	 */
 
 	unsigned int reserved5;
 	/**< Reserved parameter */

@@ -1482,6 +1482,223 @@ static void print_client_classes(unsigned int adsppmClientClass)
 
 	pr_info("%s\n", buf);
 }
+static void print_agg_core_bus_info(const struct sysmon_dcvs_client_agg_info *agg)
+{
+	pr_info("    Core (Min, Max, Target) corner: (%s, %s, %s)\n",
+			dcvs_vcorner(agg->core_min_corner),
+			dcvs_vcorner(agg->core_max_corner),
+			dcvs_vcorner(agg->core_target_corner));
+	pr_info("    Core Perf Mode : %s\n",
+			agg->core_perf_mode ? "LOW" : "HIGH");
+
+	pr_info("    Bus (Min, Max, Target) corner: (%s, %s, %s)\n",
+			dcvs_vcorner(agg->bus_min_corner),
+			dcvs_vcorner(agg->bus_max_corner),
+			dcvs_vcorner(agg->bus_target_corner));
+	pr_info("    Bus Perf Mode : %s\n",
+			agg->bus_perf_mode ? "LOW" : "HIGH");
+
+	if (agg->dcvs_state)
+		pr_info("    DCVS Participation: %s DCVS Policy : %s\n",
+			agg->dcvs_state ? "ENABLED" : "DISABLED",
+			dcvs_policy(agg->dcvs_policy));
+
+	if (agg->core_clk_vote_mhz)
+		pr_info("    Core Clk Vote : %u MHz\n", agg->core_clk_vote_mhz);
+
+	if (agg->bus_clk_vote_mhz)
+		pr_info("    Bus Clk Vote : %u MHz\n", agg->bus_clk_vote_mhz);
+}
+
+static void print_agg_hmx_ceng_info(const struct sysmon_dcvs_client_agg_info *agg)
+{
+	pr_info("    HMX Power : %s\n", (agg->hmx_power) ? "ON" : "OFF");
+	pr_info("    HMX (Min, Max, Target) Corner: (%s, %s, %s)\n",
+			dcvs_vcorner_ext(agg->hmx_min_corner),
+			dcvs_vcorner_ext(agg->hmx_max_corner),
+			dcvs_vcorner_ext(agg->hmx_target_corner));
+	pr_info("    HMX Perf Mode : %s\n",
+			agg->hmx_perf_mode ? "LOW" : "HIGH");
+
+	if (agg->hmx_freq_mhz)
+		pr_info("    HMX Frequency : %u MHz\n", agg->hmx_freq_mhz);
+
+	if (agg->hmx_floor_freq_mhz)
+		pr_info("    HMX Floor Frequency : %u MHz\n", agg->hmx_floor_freq_mhz);
+
+	if (agg->hmx_freq_from_q6_corner_mhz)
+		pr_info("    HMX Frequency From Q6 : %u MHz\n", agg->hmx_freq_from_q6_corner_mhz);
+
+	if (agg->hmx_clock_mhz)
+		pr_info("    HMX Final Clock : %u MHz\n", agg->hmx_clock_mhz);
+
+	pr_info("    CENG (Min, Max, Target) Corner: (%s, %s, %s)\n",
+			dcvs_vcorner(agg->ceng_min_corner),
+			dcvs_vcorner(agg->ceng_max_corner),
+			dcvs_vcorner(agg->ceng_target_corner));
+	pr_info("    CENG Perf Mode : %s\n",
+			agg->ceng_perf_mode ? "LOW" : "HIGH");
+
+	if (agg->ceng_ib)
+		pr_info("    CENG Instantaneous  BW : %llu bytes per second\n", agg->ceng_ib);
+
+	if (agg->ceng_ab)
+		pr_info("    CENG Average BW : %u bytes per second\n", agg->ceng_ab);
+
+	if (agg->ceng_clock_mhz)
+		pr_info("    Q6->CENG Bus Final Clock : %u MHz\n", agg->ceng_clock_mhz);
+}
+
+static void print_agg_latency_lpm_info(const struct sysmon_dcvs_client_agg_info *agg)
+{
+	if (agg->sleep_latency)
+		pr_info("    DCVS Aggregated Sleep Latency : %u us\n", agg->sleep_latency);
+
+	if (agg->sleep_latency_override)
+		pr_info("    Minimum Sleep Latency (override from user config) : %u us\n",
+			agg->sleep_latency_override);
+
+	if (agg->final_sleep_latency_vote)
+		pr_info("    Final Aggregated Sleep Latency : %u us\n",
+			agg->final_sleep_latency_vote);
+
+	if (agg->lpm_state)
+		pr_info("    LPM state :%s\n", lpm_state(agg->lpm_state));
+}
+
+static void print_client_basic_core_bus(const struct sysmon_dcvs_client_info *client)
+{
+	if (client->set_core_params) {
+		pr_info("    Core (Min, Max, Target) Corner: (%s, %s, %s)\n",
+			dcvs_vcorner(client->core_min_corner),
+			dcvs_vcorner(client->core_max_corner),
+			dcvs_vcorner(client->core_target_corner));
+		pr_info("    Core Perf Mode : %s\n",
+				client->core_perf_mode ? "LOW" : "HIGH");
+	}
+
+	if (client->set_bus_params) {
+		pr_info("    Bus (Min, Max, Target) Corner: (%s, %s, %s)\n",
+			dcvs_vcorner(client->bus_min_corner),
+			dcvs_vcorner(client->bus_max_corner),
+			dcvs_vcorner(client->bus_target_corner));
+		pr_info("    Bus Perf Mode : %s\n",
+				client->bus_perf_mode ? "LOW" : "HIGH");
+	}
+}
+
+static void print_client_mips_legacy(const struct sysmon_dcvs_client_info *client)
+{
+	if (client->mips_set_mips &&
+	    (client->mips_mipsPerThread || client->mips_mipsTotal))
+		pr_info("    MIPS Vote Per Thread: %u MIPS Vote Total: %u\n",
+				client->mips_mipsPerThread,
+				client->mips_mipsTotal);
+
+	if (client->mips_set_bus_bw && client->mips_bwBytePerSec)
+		pr_info("    BW Vote : %llu bytes per second, BW Usage Percentage: %u\n",
+				client->mips_bwBytePerSec,
+				client->mips_busbwUsagePercentage);
+
+	if (client->mips_latency != 65535 && client->mips_set_latency)
+		pr_info("    Legacy Sleep Latency Vote : %u us\n", client->mips_latency);
+
+}
+
+static void print_client_hmx_ceng(const struct sysmon_dcvs_client_info *client)
+{
+	pr_info("    HMX Power : %s\n", client->hmx_params.power_up ? "ON" : "OFF");
+
+	if (client->hmx_params.set_clock) {
+		pr_info("    HMX (Min, Max, Target) Corner: (%s, %s, %s)\n",
+				dcvs_vcorner_ext(client->hmx_params.min_corner),
+				dcvs_vcorner_ext(client->hmx_params.max_corner),
+				dcvs_vcorner_ext(client->hmx_params.target_corner));
+
+		pr_info("    HMX Perf Mode : %s\n",
+				client->hmx_params.perf_mode ? "LOW" : "HIGH");
+
+		pr_info("    HMX Default Frequency : %s\n",
+				client->hmx_params.pick_default ? "TRUE" : "FALSE");
+
+		if (client->hmx_params.freq_mhz)
+			pr_info("    HMX Frequency Requested : %u MHz\n",
+					client->hmx_params.freq_mhz);
+
+		if (client->hmx_params.floor_freq_mhz)
+			pr_info("    HMX Floor Frequency Requested : %u MHz\n",
+					client->hmx_params.floor_freq_mhz);
+
+		if (client->hmx_params.freq_mhz_from_q6_corner)
+			pr_info("    HMX Frequency From Q6 : %u MHz\n",
+			client->hmx_params.freq_mhz_from_q6_corner);
+	}
+
+	pr_info("    Q6->CENG (Min, Max, Target) Corner: (%s, %s, %s)\n",
+			dcvs_vcorner(client->ceng_params.min_corner),
+			dcvs_vcorner(client->ceng_params.max_corner),
+			dcvs_vcorner(client->ceng_params.target_corner));
+
+	pr_info("    Q6->CENG Perf Mode : %s\n",
+			client->ceng_params.perf_mode ? "LOW" : "HIGH");
+
+	if (client->ceng_params.bwBytePerSec)
+		pr_info("    Q6->CENG BW : %llu bytes per second, Q6->CENG BW Usage Percentage : %u\n",
+				client->ceng_params.bwBytePerSec,
+				client->ceng_params.busbwUsagePercentage);
+}
+
+static void print_client_suspected_sleep_issue(const struct sysmon_dcvs_client_info *client)
+{
+	bool suspected = false;
+
+	if (client->set_latency &&
+	    (client->latency > 0) &&
+	    (client->latency < DCVS_CLIENTS_VOTES_SLEEP_LATENCY_THRESHOLD_US) &&
+	    client->sleep_disable &&
+	    ((client->set_sleep_disable == STANDALONE_APCR_ENABLED) ||
+	     (client->set_sleep_disable == LPM_DISABLED))) {
+		suspected = true;
+	}
+
+	pr_info("    Client Suspected to Prevent CDSP Sleep Issue: %s\n",
+			suspected ? "YES" : "NO");
+}
+
+static void print_dcvs_single_client_info(const struct sysmon_dcvs_client_info *client)
+{
+	pr_info("Client ID : %u\n", client->client_id);
+	pr_info("    TID : %u\n", client->tid);
+	pr_info("    PID : %u\n", client->pid);
+
+	if (client->hlos_tid || client->hlos_pid) {
+		pr_info("    HLOS TID : %u\n", client->hlos_tid);
+		pr_info("    HLOS PID : %u\n", client->hlos_pid);
+	}
+
+	if (client->libname[0])
+		pr_info("    Lib Name : %s\n", client->libname);
+
+	if (client->dcvs_enable)
+		pr_info("    DCVS Participation: %s DCVS Policy: %s\n",
+			client->dcvs_enable ? "ENABLED" : "DISABLED",
+			dcvs_client_policy(client->dcvs_policy));
+
+	if (client->set_latency && client->latency != 65535)
+		pr_info("    Sleep Latency Vote : %u us\n", client->latency);
+
+	if (client->client_class)
+		print_client_classes(client->client_class);
+
+	print_client_basic_core_bus(client);
+	print_client_mips_legacy(client);
+
+	if (client->sleep_disable && client->set_sleep_disable)
+		pr_info("    LPM State: %s\n", lpm_state(client->sleep_disable));
+
+	print_client_hmx_ceng(client);
+	print_client_suspected_sleep_issue(client);
+}
 
 static void print_dcvs_clients_votes(void)
 {
@@ -1492,219 +1709,14 @@ static void print_dcvs_clients_votes(void)
 
 	if (gcdsprm.dcvs_clients_votes.num_clients) {
 		pr_info("Aggregated States:\n");
-		pr_info("    Core (Min, Max, Target) corner: (%s, %s, %s)\n",
-				dcvs_vcorner(agg_info_p->core_min_corner),
-				dcvs_vcorner(agg_info_p->core_max_corner),
-				dcvs_vcorner(agg_info_p->core_target_corner));
-		pr_info("    Core Perf Mode : %s\n",
-				agg_info_p->core_perf_mode ? "LOW" : "HIGH");
-
-		pr_info("    Bus (Min, Max, Target) corner: (%s, %s, %s)\n",
-				dcvs_vcorner(agg_info_p->bus_min_corner),
-				dcvs_vcorner(agg_info_p->bus_max_corner),
-				dcvs_vcorner(agg_info_p->bus_target_corner));
-		pr_info("    Bus Perf Mode : %s\n",
-				agg_info_p->bus_perf_mode ? "LOW" : "HIGH");
-
-		if (agg_info_p->dcvs_state)
-			pr_info("    DCVS Participation: %s DCVS Policy : %s\n",
-				agg_info_p->dcvs_state ? "ENABLED" : "DISABLED",
-				dcvs_policy(agg_info_p->dcvs_policy));
-
-		if (agg_info_p->core_clk_vote_mhz)
-			pr_info("    Core Clk Vote : %u MHz\n",
-				agg_info_p->core_clk_vote_mhz);
-
-		if (agg_info_p->bus_clk_vote_mhz)
-			pr_info("    Bus Clk Vote : %u MHz\n",
-				agg_info_p->bus_clk_vote_mhz);
-
-		pr_info("    HMX Power : %s\n",
-				(agg_info_p->hmx_power) ? "ON" : "OFF");
-		pr_info("    HMX (Min, Max, Target) Corner: (%s, %s, %s)\n",
-				dcvs_vcorner_ext(agg_info_p->hmx_min_corner),
-				dcvs_vcorner_ext(agg_info_p->hmx_max_corner),
-				dcvs_vcorner_ext(agg_info_p->hmx_target_corner));
-
-		pr_info("    HMX Perf Mode : %s\n",
-				agg_info_p->hmx_perf_mode ? "LOW" : "HIGH");
-
-		if (agg_info_p->hmx_freq_mhz)
-			pr_info("    HMX Frequency : %u MHz\n",
-					agg_info_p->hmx_freq_mhz);
-
-		if (agg_info_p->hmx_floor_freq_mhz)
-			pr_info("    HMX Floor Frequency : %u MHz\n",
-					agg_info_p->hmx_floor_freq_mhz);
-
-		if (agg_info_p->hmx_freq_from_q6_corner_mhz)
-			pr_info("    HMX Frequency From Q6 : %u MHz\n",
-					agg_info_p->hmx_freq_from_q6_corner_mhz);
-
-		if (agg_info_p->hmx_clock_mhz)
-			pr_info("    HMX Final Clock : %u MHz\n",
-				agg_info_p->hmx_clock_mhz);
-
-		pr_info("    CENG (Min, Max, Target) Corner: (%s, %s, %s)\n",
-				dcvs_vcorner(agg_info_p->ceng_min_corner),
-				dcvs_vcorner(agg_info_p->ceng_max_corner),
-				dcvs_vcorner(agg_info_p->ceng_target_corner));
-
-		pr_info("    CENG Perf Mode : %s\n",
-				agg_info_p->ceng_perf_mode ? "LOW" : "HIGH");
-
-		if (agg_info_p->ceng_ib)
-			pr_info("    CENG Instantaneous  BW : %llu bytes per second\n",
-					agg_info_p->ceng_ib);
-
-		if (agg_info_p->ceng_ab)
-			pr_info("    CENG Average BW : %u bytes per second\n",
-					agg_info_p->ceng_ab);
-
-
-		if (agg_info_p->ceng_clock_mhz)
-			pr_info("    Q6->CENG Bus Final Clock : %u MHz\n",
-				agg_info_p->ceng_clock_mhz);
-
-		if (agg_info_p->sleep_latency)
-			pr_info("    DCVS Aggregated Sleep Latency : %u us\n",
-				agg_info_p->sleep_latency);
-
-		if ((agg_info_p->sleep_latency_override))
-			pr_info("    Minimum Sleep Latency (override from user config) : %u us\n",
-				agg_info_p->sleep_latency_override);
-
-		if (agg_info_p->final_sleep_latency_vote)
-			pr_info("    Final Aggregated Sleep Latency : %u us\n",
-				agg_info_p->final_sleep_latency_vote);
-
-		if (agg_info_p->lpm_state)
-			pr_info("    LPM state :%s\n",
-				lpm_state(agg_info_p->lpm_state));
-
+		print_agg_core_bus_info(agg_info_p);
+		print_agg_hmx_ceng_info(agg_info_p);
+		print_agg_latency_lpm_info(agg_info_p);
 	}
 
 	for (int i = 0; (i < gcdsprm.dcvs_clients_votes.num_clients) &&
-					(i < DCVS_CLIENTS_TABLE_SIZE);
-		 i++) {
-		pr_info("Client ID : %u\n", dcvs_client_p[i].client_id);
-		pr_info("    TID : %u\n", dcvs_client_p[i].tid);
-		pr_info("    PID : %u\n", dcvs_client_p[i].pid);
-
-		if (dcvs_client_p[i].libname[0])
-			pr_info("    Lib Name : %s\n", dcvs_client_p[i].libname);
-
-		if (dcvs_client_p[i].dcvs_enable)
-			pr_info("    DCVS Participation: %s DCVS Policy: %s\n",
-				dcvs_client_p[i].dcvs_enable ? "ENABLED" : "DISABLED",
-				dcvs_client_policy(
-					dcvs_client_p[i].dcvs_policy));
-
-		if (dcvs_client_p[i].set_latency &&
-		    dcvs_client_p[i].latency != 65535)
-			pr_info("    Sleep Latency Vote : %u us\n", dcvs_client_p[i].latency);
-
-		if (dcvs_client_p[i].client_class)
-			print_client_classes(dcvs_client_p[i].client_class);
-
-		if (dcvs_client_p[i].set_core_params) {
-			pr_info("    Core (Min, Max, Target) Corner: (%s, %s, %s)\n",
-				dcvs_vcorner(dcvs_client_p[i].core_min_corner),
-				dcvs_vcorner(dcvs_client_p[i].core_max_corner),
-				dcvs_vcorner(dcvs_client_p[i].core_target_corner));
-			pr_info("    Core Perf Mode : %s\n",
-					dcvs_client_p[i].core_perf_mode ? "LOW" : "HIGH");
-		}
-
-		if (dcvs_client_p[i].set_bus_params) {
-			pr_info("    Bus (Min, Max, Target) Corner: (%s, %s, %s)\n",
-				dcvs_vcorner(dcvs_client_p[i].bus_min_corner),
-				dcvs_vcorner(dcvs_client_p[i].bus_max_corner),
-				dcvs_vcorner(dcvs_client_p[i].bus_target_corner));
-			pr_info("    Bus Perf Mode : %s\n",
-					dcvs_client_p[i].bus_perf_mode ? "LOW" : "HIGH");
-		}
-
-		if (dcvs_client_p[i].mips_set_mips &&
-		    (dcvs_client_p[i].mips_mipsPerThread ||
-		     dcvs_client_p[i].mips_mipsTotal))
-			pr_info("    MIPS Vote Per Thread: %u MIPS Vote Total: %u\n",
-					dcvs_client_p[i].mips_mipsPerThread,
-					dcvs_client_p[i].mips_mipsTotal);
-
-		if (dcvs_client_p[i].mips_set_bus_bw &&
-			dcvs_client_p[i].mips_bwBytePerSec)
-			pr_info("    BW Vote : %llu bytes per second, BW Usage Percentage: %u\n",
-					dcvs_client_p[i].mips_bwBytePerSec,
-					dcvs_client_p[i].mips_busbwUsagePercentage);
-
-		if (dcvs_client_p[i].mips_latency != 65535 &&
-			dcvs_client_p[i].mips_set_latency)
-			pr_info("    Legacy Sleep Latency Vote : %u us\n",
-					dcvs_client_p[i].mips_latency);
-
-		if (dcvs_client_p[i].sleep_disable &&
-			dcvs_client_p[i].set_sleep_disable)
-			pr_info("    LPM State: %s\n",
-					lpm_state(dcvs_client_p[i].sleep_disable));
-
-		pr_info("    HMX Power : %s\n",
-				dcvs_client_p[i].hmx_params.power_up ? "ON" : "OFF");
-
-		if (dcvs_client_p[i].hmx_params.set_clock) {
-			pr_info("    HMX (Min, Max, Target) Corner: (%s, %s, %s)\n",
-					dcvs_vcorner_ext(
-						dcvs_client_p[i].hmx_params.min_corner),
-					dcvs_vcorner_ext(
-						dcvs_client_p[i].hmx_params.max_corner),
-					dcvs_vcorner_ext(
-						dcvs_client_p[i].hmx_params.target_corner));
-
-			pr_info("    HMX Perf Mode : %s\n",
-					dcvs_client_p[i].hmx_params.perf_mode ? "LOW" : "HIGH");
-
-			pr_info("    HMX Default Frequency : %s\n",
-					dcvs_client_p[i].hmx_params.pick_default
-					? "TRUE"
-					: "FALSE");
-
-			if (dcvs_client_p[i].hmx_params.freq_mhz)
-				pr_info("    HMX Frequency Requested : %u MHz\n",
-						dcvs_client_p[i].hmx_params.freq_mhz);
-
-			if (dcvs_client_p[i].hmx_params.floor_freq_mhz)
-				pr_info("    HMX Floor Frequency Requested : %u MHz\n",
-						dcvs_client_p[i].hmx_params.floor_freq_mhz);
-
-			if (dcvs_client_p[i].hmx_params.freq_mhz_from_q6_corner)
-				pr_info("    HMX Frequency From Q6 : %u MHz\n",
-				dcvs_client_p[i].hmx_params.freq_mhz_from_q6_corner);
-		}
-
-		pr_info("    Q6->CENG (Min, Max, Target) Corner: (%s, %s, %s)\n",
-				dcvs_vcorner(dcvs_client_p[i].ceng_params.min_corner),
-				dcvs_vcorner(dcvs_client_p[i].ceng_params.max_corner),
-				dcvs_vcorner(dcvs_client_p[i].ceng_params.target_corner));
-
-		pr_info("    Q6->CENG Perf Mode : %s\n",
-				dcvs_client_p[i].ceng_params.perf_mode ? "LOW" : "HIGH");
-
-		if (dcvs_client_p[i].ceng_params.bwBytePerSec)
-			pr_info("    Q6->CENG BW : %llu bytes per second, Q6->CENG BW Usage Percentage : %u\n",
-					dcvs_client_p[i].ceng_params.bwBytePerSec,
-					dcvs_client_p[i].ceng_params.busbwUsagePercentage);
-
-		pr_info("    Client Suspected to Prevent CDSP Sleep Issue: %s\n",
-				(dcvs_client_p[i].set_latency &&
-				 (dcvs_client_p[i].latency > 0) &&
-				 (dcvs_client_p[i].latency <
-				  DCVS_CLIENTS_VOTES_SLEEP_LATENCY_THRESHOLD_US) &&
-				 dcvs_client_p[i].sleep_disable &&
-				 ((dcvs_client_p[i].set_sleep_disable == STANDALONE_APCR_ENABLED) ||
-				  (dcvs_client_p[i].set_sleep_disable == LPM_DISABLED)))
-					? "YES"
-					: "NO");
-
+					(i < DCVS_CLIENTS_TABLE_SIZE); i++) {
+		print_dcvs_single_client_info(&dcvs_client_p[i]);
 	}
 }
 
