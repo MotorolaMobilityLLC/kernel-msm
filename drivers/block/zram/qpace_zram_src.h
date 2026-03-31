@@ -49,6 +49,7 @@ struct qpace_request_meta {
 	 */
 	int comp_pos;
 	int copy_pos;
+	bool free_page_on_completion; /* Set to true if page was allocated for partial write */
 };
 
 struct qpace_request {
@@ -183,6 +184,10 @@ static void zram_qpace_req_err_handler(struct qpace_request_meta *zmeta)
 {
 	zmeta->bio->bi_status = BLK_STS_IOERR;
 	do_end_bio(zmeta);
+
+	/* Free the page if it was allocated for partial write */
+	if (zmeta->free_page_on_completion)
+		__free_page(zmeta->page);
 }
 
 static inline void zram_ring_increment(struct qpace_request_queue *queue)
@@ -393,6 +398,10 @@ static int zram_write_finish(struct qpace_request_meta *zmeta,
 
 	do_end_bio(zmeta);
 
+	/* Free the page if it was allocated for partial write case. */
+	if (zmeta->free_page_on_completion)
+		__free_page(zmeta->page);
+
 	return 0;
 }
 
@@ -495,6 +504,9 @@ done:
 	} else {
 		/* don't need to go through copy, just end bio */
 		do_end_bio(zmeta);
+		/* Free the page if it was allocated for partial write */
+		if (zmeta->free_page_on_completion)
+			__free_page(zmeta->page);
 		put_qpace_request_meta(zmeta);
 	}
 
@@ -627,6 +639,37 @@ free_comp_ring:
 	return 0;
 }
 
+static struct page *copy_bvec_partial_page(struct zram *zram, struct bio_vec *bvec,
+					   u32 index, int offset, struct bio *bio)
+{
+	struct page *page;
+	int ret;
+
+	/* Allocate a temporary page for the full page data */
+	page = alloc_page(GFP_NOIO);
+	if (!page) {
+		pr_err("%s: Failed to allocate temporary page\n", __func__);
+		return ERR_PTR(-ENOMEM);
+	}
+
+	/* Read the existing page content into temporary page */
+	ret = zram_read_page(zram, page, index, NULL);
+	if (ret) {
+		pr_err("%s: Failed to read existing page, index=%u\n",
+		       __func__, index);
+		goto out_free_page;
+	}
+
+	/* Copy the partial data from bio_vec into the full page at the correct offset */
+	memcpy_from_bvec(page_address(page) + offset, bvec);
+
+	return page;
+
+out_free_page:
+	__free_page(page);
+	return ERR_PTR(ret);
+}
+
 static int qpace_zram_submit_bio(struct zram *zram, struct bio *bio)
 {
 	unsigned long start_time = bio_start_io_acct(bio);
@@ -645,6 +688,7 @@ static int qpace_zram_submit_bio(struct zram *zram, struct bio *bio)
 	}
 
 	do {
+		struct page *partial_page = NULL;
 		u32 index = iter.bi_sector >> SECTORS_PER_PAGE_SHIFT;
 		u32 offset = (iter.bi_sector & (SECTORS_PER_PAGE - 1)) <<
 				SECTOR_SHIFT;
@@ -653,11 +697,15 @@ static int qpace_zram_submit_bio(struct zram *zram, struct bio *bio)
 
 		bv.bv_len = min_t(u32, bv.bv_len, PAGE_SIZE - offset);
 		if (bv.bv_len != PAGE_SIZE) {
-			pr_err("%s: Offset leads to non-page-sized request\n", __func__);
-			bio->bi_status = BLK_STS_IOERR;
-			bio_end_io_acct(bio, start_time);
-			ret = -EINVAL;
-			break;
+			pr_debug("%s: Handling partial page write, len=%u, offset=%u\n",
+				 __func__, bv.bv_len, offset);
+			partial_page = copy_bvec_partial_page(zram, &bv, index, offset, bio);
+			if (IS_ERR_OR_NULL(partial_page)) {
+				bio->bi_status = BLK_STS_IOERR;
+				bio_end_io_acct(bio, start_time);
+				ret = PTR_ERR(partial_page);
+				break;
+			}
 		}
 
 		/*
@@ -684,7 +732,8 @@ static int qpace_zram_submit_bio(struct zram *zram, struct bio *bio)
 		zmeta->bio = bio;
 		zmeta->bio_acct_start_time = start_time;
 		zmeta->handle = -ENOMEM;
-		zmeta->page = bv.bv_page;
+		zmeta->page = partial_page ? partial_page : bv.bv_page;
+		zmeta->free_page_on_completion = partial_page ? true : false;
 		zmeta->bdev_page_index = index;
 
 		ret = comp_request_submit(zmeta);
@@ -702,7 +751,12 @@ static int qpace_zram_submit_bio(struct zram *zram, struct bio *bio)
 		}
 sw_fallback:
 		pr_debug("%s: Falling back to SW compession.\n", __func__);
-		ret = zram_qpace_swfb(zram, bv.bv_page, index, bio, start_time);
+		ret = zram_qpace_swfb(zram,
+				      partial_page ? partial_page : bv.bv_page,
+				      index, bio, start_time);
+		if (partial_page)
+			__free_page(partial_page);
+
 		if (ret)
 			break;
 next:
@@ -829,11 +883,6 @@ static int qpace_zram_init(struct zram *zram)
 	if (!use_qpace) {
 		pr_err("Qpace already being used by a ZRAM device or is not available.\n");
 		return -EINVAL;
-	}
-
-	if (PAGE_SIZE == SZ_16K) {
-		pr_err("16k not yet supported for Qpace. Continue with SW compression only.\n");
-		return 0;
 	}
 
 	if (sw_fallback_enabled) {
