@@ -609,10 +609,14 @@ extern u8 lib_update_cnt;
 extern unsigned int sysctl_sched_sbt_enable;
 extern unsigned int sysctl_sched_sbt_delay_windows;
 
-extern cpumask_t cpus_for_pipeline;
+extern cpumask_t cpus_for_pipeline, config1_cpus, config2_cpus;
+extern cpumask_t *current_pipeline_cpus;
+extern int max_pipeline_configs;
 extern cpumask_t nonpreferred_cpu_mask;
 extern unsigned int pipeline_swap_util_th;
 extern bool single_cluster_pipeline;
+extern int walt_configure_pipeline_configs(cpumask_t *tmp);
+extern void walt_update_pipeline_force_config(int val);
 
 /* WALT cpufreq interface */
 #define WALT_CPUFREQ_ROLLOVER_BIT		BIT(0)

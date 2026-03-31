@@ -154,7 +154,7 @@ unsigned int sysctl_pipeline_pin_thres_high_pct;
 unsigned int sysctl_pipeline_rearrange_delay_ms[2] = {100, 4};
 unsigned int sysctl_single_thread_pipeline;
 unsigned int sysctl_walt_features;
-unsigned int sysctl_pipeline_force_config;
+unsigned int sysctl_pipeline_force_config = 1;
 unsigned int sysctl_topapp_weight_pct;
 
 /* range is [1 .. INT_MAX] */
@@ -348,10 +348,49 @@ static int walt_proc_pipeline_cpus_handler(const struct ctl_table *table,
 	if (idx == 1)
 		single_cluster_pipeline = true;
 
-	cpumask_copy(&cpus_for_pipeline, &tmp);
-	written_once = true;
+	if (!walt_configure_pipeline_configs(&tmp)) {
+		cpumask_copy(&cpus_for_pipeline, &tmp);
+		written_once = true;
+	} else {
+		ret = -EINVAL;
+	}
+
 unlock:
 	mutex_unlock(&mutex);
+	return ret;
+}
+
+static int walt_proc_pipeline_force_config_handler(const struct ctl_table *table,
+				int write, void __user *buffer, size_t *lenp, loff_t *ppos)
+{
+	int ret = 0;
+	int val;
+	struct ctl_table tmp = {
+		.data	= &val,
+		.maxlen	= sizeof(int),
+		.mode	= table->mode,
+		.extra1 = SYSCTL_ONE,
+		.extra2 = SYSCTL_INT_MAX,
+	};
+
+	val = sysctl_pipeline_force_config;
+	ret = proc_dointvec_minmax(&tmp, write, buffer, lenp, ppos);
+	if (ret)
+		return ret;
+
+	if (write) {
+		if (val > max_pipeline_configs)
+			return -EINVAL;
+
+		if (val == sysctl_pipeline_force_config)
+			return ret;
+
+		sysctl_pipeline_force_config = val;
+
+		WRITE_ONCE(current_pipeline_cpus,
+			   (sysctl_pipeline_force_config == 2) ? &config2_cpus : &config1_cpus);
+	}
+
 	return ret;
 }
 
@@ -2460,7 +2499,7 @@ static struct ctl_table walt_table[] = {
 		.data		= &sysctl_pipeline_force_config,
 		.maxlen		= sizeof(unsigned int),
 		.mode		= 0644,
-		.proc_handler	= proc_dointvec_minmax,
+		.proc_handler	= walt_proc_pipeline_force_config_handler,
 		.extra1		= SYSCTL_ONE,
 		.extra2		= SYSCTL_TWO,
 	},

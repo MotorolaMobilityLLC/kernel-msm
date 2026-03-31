@@ -20,6 +20,8 @@ cpumask_t available_pipeline_cpus[MAX_CLUSTERS] = { [0 ... MAX_CLUSTERS - 1] = C
 cpumask_t available_prime_cpus = CPU_MASK_NONE;
 unsigned int pipeline_lower_cluster_id, pipeline_higher_cluster_id;
 cpumask_t available_gold_cpus = CPU_MASK_NONE;
+cpumask_t config1_cpus = CPU_MASK_NONE, config2_cpus = CPU_MASK_NONE;
+cpumask_t *current_pipeline_cpus = &config1_cpus;
 int have_heavy_list;
 u32 total_util;
 u32 least_pipeline_demand;
@@ -278,6 +280,7 @@ static inline void pipeline_set_unisolation(bool set, int flag)
 		return;
 
 	/* Build new set of actual pipeline CPUs being used */
+	/* TODO: remove this after specifically tetsing latest patchset */
 	if (flag == AUTO_PIPELINE) {
 		if (last_nr != have_heavy_list) {
 			nr_changed = true;
@@ -407,7 +410,7 @@ static int find_heaviest_topapp(u64 window_start)
 	/* lazy enabling disabling until 100mS for colocation or heavy_nr change */
 	grp = lookup_related_thread_group(DEFAULT_CGROUP_COLOC_ID);
 	if (!grp || (!sysctl_sched_heavy_nr && !sysctl_sched_pipeline_util_thres) ||
-		!cpumask_weight(&cpus_for_pipeline) || sched_boost_type) {
+		cpumask_empty(&cpus_for_pipeline) || sched_boost_type) {
 		if (have_heavy_list) {
 			raw_spin_lock_irqsave(&heavy_lock, flags);
 			for (i = 0; i < MAX_NR_PIPELINE; i++) {
@@ -547,7 +550,7 @@ static int find_heaviest_topapp(u64 window_start)
 			continue;
 
 		/* ensure the task can be placed on any of the potential pipeline cpus */
-		if (!cpumask_subset(&cpus_for_pipeline, &(wts_to_ts(wts)->cpus_mask)))
+		if (!cpumask_subset(READ_ONCE(current_pipeline_cpus), &(wts_to_ts(wts)->cpus_mask)))
 			continue;
 
 		/* skip tasks which are not active since last 2 windows */
@@ -770,7 +773,7 @@ static void assign_single_cluster_pipeline_cpus(void)
 	if (sysctl_single_thread_pipeline)
 		return;
 
-	cpumask_and(&available_cpus, &cpus_for_pipeline, cpu_online_mask);
+	cpumask_and(&available_cpus, READ_ONCE(current_pipeline_cpus), cpu_online_mask);
 	have_heavy_list = 0;
 	for (i = 0; i < MAX_NR_PIPELINE; i++) {
 		if (heavy_wts[i]) {
@@ -926,17 +929,16 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 	 * The available_gold/prime_cpus may be used before initialization, fix it later.
 	 */
 	cpumask_and(&available_gold_cpus, cpu_online_mask,
-		    &sched_cluster[pipeline_lower_cluster_id]->cpus);
+					&sched_cluster[pipeline_lower_cluster_id]->cpus);
 	cpumask_and(&available_prime_cpus, cpu_online_mask,
-		    &sched_cluster[pipeline_higher_cluster_id]->cpus);
-	cpumask_and(&available_gold_cpus, &available_gold_cpus, &cpus_for_pipeline);
-	cpumask_and(&available_prime_cpus, &available_prime_cpus, &cpus_for_pipeline);
+					&sched_cluster[pipeline_higher_cluster_id]->cpus);
+	cpumask_and(&available_gold_cpus, &available_gold_cpus, READ_ONCE(current_pipeline_cpus));
+	cpumask_and(&available_prime_cpus, &available_prime_cpus, READ_ONCE(current_pipeline_cpus));
 
 	for_each_sched_cluster(cluster) {
-		cpumask_and(&available_pipeline_cpus[cluster->id], cpu_online_mask,
-			    &cluster->cpus);
+		cpumask_and(&available_pipeline_cpus[cluster->id], cpu_online_mask, &cluster->cpus);
 		cpumask_and(&available_pipeline_cpus[cluster->id],
-			    &available_pipeline_cpus[cluster->id], &cpus_for_pipeline);
+			&available_pipeline_cpus[cluster->id], READ_ONCE(current_pipeline_cpus));
 	}
 
 	update_initial_pipeline_alloc();
@@ -1241,7 +1243,8 @@ void walt_configure_single_thread_pipeline(unsigned int val)
 	 * only unisolate if we are enabling ST pipeline otherwise
 	 * let AUTOPIPELINE flow to decide the core control.
 	 */
-	if (val && (heavy_wts[0] && is_max_possible_cluster_cpu(cpumask_last(&cpus_for_pipeline))))
+	if (val && (heavy_wts[0] && is_max_possible_cluster_cpu(
+						cpumask_last(READ_ONCE(current_pipeline_cpus)))))
 		pipeline_set_unisolation(true, AUTO_PIPELINE);
 	pipeline_update_spread_votes(val && (heavy_wts[0] &&
 			     is_max_possible_cluster_cpu(cpumask_last(&cpus_for_pipeline))));

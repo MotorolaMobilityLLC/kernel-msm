@@ -22,15 +22,17 @@ unsigned int soc_cluster_freq_table_size[MAX_CLUSTERS];
 unsigned int soc_cluster_freq_table[MAX_CLUSTERS][MAX_FREQ_TABLE_ENTRIES];
 int pipeline_demand_scaling_factor[MAX_CLUSTERS];
 bool pipeline_demand_scaling;
+int max_pipeline_configs = 1;
 unsigned int min_demand_for_activity_cnt;
 u8 trailblazer_sync_cluster_a, trailblazer_sync_cluster_b;
 u8 trailblazer_spread_cluster_a, trailblazer_spread_cluster_b;
+const char *soc_name;
 
 void walt_config(void)
 {
 	int i, j, cpu;
-	const char *name = socinfo_get_id_string();
 
+	soc_name = socinfo_get_id_string();
 	sysctl_sched_group_upmigrate_pct = 100;
 	sysctl_sched_group_downmigrate_pct = 95;
 	sysctl_sched_task_unfilter_period = 100000000;
@@ -121,14 +123,15 @@ void walt_config(void)
 
 	trailblazer_boost_thresh_ipc = TRAILBLAZER_BOOST_THRESH_IPC;
 
-	/* Initialize smart freq configurations */
-	smart_freq_init(name);
 	/* return if socinfo is not available */
-	if (!name)
+	if (!soc_name)
 		return;
 
-	if (!strcmp(name, "ART") || !strcmp(name, "ARTP") || !strcmp(name, "ARTL")
-			|| !strcmp(name, "ARTH") || !strcmp(name, "PEBBLE")) {
+	/* Initialize smart freq configurations */
+	smart_freq_init(soc_name);
+
+	if (!strcmp(soc_name, "ART") || !strcmp(soc_name, "ARTP") || !strcmp(soc_name, "ARTL")
+			|| !strcmp(soc_name, "ARTH") || !strcmp(soc_name, "PEBBLE")) {
 		sysctl_sched_suppress_region2		= 1;
 		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_TOPAPP_BIT);
 		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_FG_BIT);
@@ -206,10 +209,11 @@ void walt_config(void)
 		trailblazer_spread_cluster_a = 0;
 		trailblazer_spread_cluster_b = 1;
 
-	} else if (!strcmp(name, "SUN") || !strcmp(name, "SUNP") || !strcmp(name, "CANOE")
-			|| !strcmp(name, "ALOR_INTERPOSER") || !strcmp(name, "ALOR")
-			|| !strcmp(name, "WHALE") || !strcmp(name, "WHALEP")
-			|| !strcmp(name, "CANOEPSG") || !strcmp(name, "CANOEP")) {
+	} else if (!strcmp(soc_name, "SUN") || !strcmp(soc_name, "SUNP") ||
+		   !strcmp(soc_name, "CANOE") || !strcmp(soc_name, "ALOR_INTERPOSER") ||
+		   !strcmp(soc_name, "ALOR") || !strcmp(soc_name, "WHALE") ||
+		   !strcmp(soc_name, "WHALEP") || !strcmp(soc_name, "CANOEPSG") ||
+		   !strcmp(soc_name, "CANOEP")) {
 		sysctl_sched_suppress_region2		= 1;
 		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_TOPAPP_BIT);
 		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_FG_BIT);
@@ -267,7 +271,7 @@ void walt_config(void)
 				1;
 		}
 		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
-		if (strcmp(name, "ALOR_INTERPOSER") && strcmp(name, "ALOR")) {
+		if (strcmp(soc_name, "ALOR_INTERPOSER") && strcmp(soc_name, "ALOR")) {
 			/*
 			 * Scaling factor for pipeline:
 			 * M  <-> L = 70%
@@ -281,10 +285,10 @@ void walt_config(void)
 		 * By default this SOC flag will be disabled. Enable this only
 		 * for Alor platforms
 		 */
-		if (!strcmp(name, "ALOR_INTERPOSER") || !strcmp(name, "ALOR"))
+		if (!strcmp(soc_name, "ALOR_INTERPOSER") || !strcmp(soc_name, "ALOR"))
 			soc_feat_set(SOC_ENABLE_LIMIT_PRIME_USAGE);
 
-	} else if (!strcmp(name, "PINEAPPLE")) {
+	} else if (!strcmp(soc_name, "PINEAPPLE")) {
 		soc_feat_set(SOC_ENABLE_SILVER_RT_SPREAD_BIT);
 		soc_feat_set(SOC_ENABLE_BOOST_TO_NEXT_CLUSTER_BIT);
 
@@ -311,7 +315,8 @@ void walt_config(void)
 		}
 
 
-	} else if (!strcmp(name, "TUNA") || !strcmp(name, "TUNA7") || !strcmp(name, "TUNAP")) {
+	} else if (!strcmp(soc_name, "TUNA") || !strcmp(soc_name, "TUNA7") ||
+								!strcmp(soc_name, "TUNAP")) {
 		soc_feat_set(SOC_ENABLE_SILVER_RT_SPREAD_BIT);
 		soc_feat_set(SOC_ENABLE_BOOST_TO_NEXT_CLUSTER_BIT);
 		soc_feat_set(SOC_ENABLE_SINGLE_THREAD_PIPELINE_PINNING);
@@ -346,7 +351,7 @@ void walt_config(void)
 
 		sysctl_sched_suppress_region2 = 1;
 
-	} else if (!strcmp(name, "KERA")) {
+	} else if (!strcmp(soc_name, "KERA")) {
 		soc_sched_lib_name_capacity = 3;
 		/*
 		 * Trailblazer settings
@@ -362,7 +367,7 @@ void walt_config(void)
 		 */
 		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
 
-	} else if (!strcmp(name, "CHORA")) {
+	} else if (!strcmp(soc_name, "CHORA")) {
 		soc_sched_lib_name_capacity = 4;
 		/*
 		 * Trailblazer settings
@@ -378,7 +383,7 @@ void walt_config(void)
 		 */
 		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
 
-	} else if (!strcmp(name, "MALABAR")) {
+	} else if (!strcmp(soc_name, "MALABAR")) {
 		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_TOPAPP_BIT);
 		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_FG_BIT);
 		soc_feat_unset(SOC_ENABLE_UCLAMP_BOOSTED_BIT);
@@ -411,13 +416,13 @@ void walt_config(void)
 		}
 		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
 
-	} else if (!strcmp(name, "VIENNA") || !strcmp(name, "VIENNAP")) {
+	} else if (!strcmp(soc_name, "VIENNA") || !strcmp(soc_name, "VIENNAP")) {
 		/*
 		 * Do not put the whole cluster at Fmin during thermal halt condition.
 		 */
 		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
 
-	} else if (!strcmp(name, "X1E80100")) {
+	} else if (!strcmp(soc_name, "X1E80100")) {
 		/*
 		 * By default this SOC flag will be disabled. Enable this only
 		 * for X1E80100 platforms
@@ -429,14 +434,14 @@ void walt_config(void)
 
 void early_walt_config(void)
 {
-	const char *name = socinfo_get_id_string();
+	soc_name = socinfo_get_id_string();
 
-	if (!name)
+	if (!soc_name)
 		return;
 
 	memset(soc_cluster_freq_table_size, 0, sizeof(soc_cluster_freq_table_size));
 	memset(soc_cluster_freq_table, 0, sizeof(soc_cluster_freq_table));
-	if (!strcmp(name, "SUN") || !strcmp(name, "SUNP")) {
+	if (!strcmp(soc_name, "SUN") || !strcmp(soc_name, "SUNP")) {
 		soc_cluster_freq_table_size[0] = 16;
 		soc_cluster_freq_table_size[1] = 16;
 
@@ -473,8 +478,9 @@ void early_walt_config(void)
 		soc_cluster_freq_table[1][13] = 5087;
 		soc_cluster_freq_table[1][14] = 5390;
 		soc_cluster_freq_table[1][15] = 5516;
-	} else if (!strcmp(name, "CANOE") || !strcmp(name, "CANOEPSG") || !strcmp(name, "WHALE")
-			|| !strcmp(name, "WHALEP") || !strcmp(name, "CANOEP")) {
+	} else if (!strcmp(soc_name, "CANOE") || !strcmp(soc_name, "CANOEPSG") ||
+		   !strcmp(soc_name, "WHALE") || !strcmp(soc_name, "WHALEP") ||
+		   !strcmp(soc_name, "CANOEP")) {
 		soc_cluster_freq_table_size[0] = 32;
 		soc_cluster_freq_table_size[1] = 32;
 
@@ -543,8 +549,9 @@ void early_walt_config(void)
 		soc_cluster_freq_table[1][29] = 8680;
 		soc_cluster_freq_table[1][30] = 9099;
 		soc_cluster_freq_table[1][31] = 9502;
-	} else if (!strcmp(name, "ART") || !strcmp(name, "ARTP") || !strcmp(name, "ARTL")
-			|| !strcmp(name, "ARTH") || !strcmp(name, "PEBBLE")) {
+	} else if (!strcmp(soc_name, "ART") || !strcmp(soc_name, "ARTP") ||
+		   !strcmp(soc_name, "ARTL") || !strcmp(soc_name, "ARTH") ||
+		   !strcmp(soc_name, "PEBBLE")) {
 		soc_cluster_freq_table_size[0] = 35;
 		soc_cluster_freq_table_size[1] = 38;
 		soc_cluster_freq_table_size[2] = 40;
@@ -666,4 +673,29 @@ void early_walt_config(void)
 		soc_cluster_freq_table[2][39] = 7219;
 	}
 
+}
+
+int walt_configure_pipeline_configs(cpumask_t *tmp)
+{
+	if (!soc_name)
+		return -EINVAL;
+
+
+	if (!strcmp(soc_name, "CANOE") || !strcmp(soc_name, "ALOR_INTERPOSER") ||
+		!strcmp(soc_name, "ALOR") || !strcmp(soc_name, "WHALE") ||
+		!strcmp(soc_name, "WHALEP") || !strcmp(soc_name, "CANOEPSG") ||
+		!strcmp(soc_name, "CANOEP")) {
+		cpumask_and(&config1_cpus, tmp, &sched_cluster[0]->cpus);
+		cpumask_set_cpu(cpumask_first(&sched_cluster[1]->cpus), &config1_cpus);
+		cpumask_and(&config2_cpus, tmp, &sched_cluster[1]->cpus);
+		cpumask_set_cpu(cpumask_first(&sched_cluster[0]->cpus), &config2_cpus);
+		max_pipeline_configs = 2;
+	} else {
+		cpumask_copy(&config1_cpus, &cpus_for_pipeline);
+		max_pipeline_configs = 1;
+	}
+
+	WRITE_ONCE(current_pipeline_cpus, &config1_cpus);
+
+	return 0;
 }
