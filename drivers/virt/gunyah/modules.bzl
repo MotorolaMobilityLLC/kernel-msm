@@ -282,6 +282,7 @@ def register_modules(registry):
             "drivers/virt/gunyah/gh_mem_notifier",
             "drivers/virt/gunyah/gh_rm_drv",
             "drivers/virt/gunyah/gunyah_rsc_mgr",
+            "drivers/virt/gunyah/gunyah_qtvm",
         ],
     )
 

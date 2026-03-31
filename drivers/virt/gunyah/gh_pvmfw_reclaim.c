@@ -39,6 +39,7 @@ struct gh_fw_mem_handle {
 struct pvm_ctx {
 	struct gh_fw_mem_handle fw_handles[GH_VM_MAX];
 	struct notifier_block vm_status_nb;
+	struct notifier_block vm_exit_nb;
 	void *mem_notifier_cookie;
 };
 
@@ -73,6 +74,38 @@ static inline int vmid_to_idx(gh_vmid_t vmid, enum gh_vm_names *idx)
 
 	*idx = name;
 	return 0;
+}
+
+static int gh_pvm_vm_exit_notifier(struct notifier_block *nb,
+			unsigned long state, void *data)
+{
+	enum gh_vm_names idx;
+	gh_vmid_t vmid;
+
+	if (!data)
+		return NOTIFY_DONE;
+
+	vmid = *((gh_vmid_t *)data);
+
+	if (state != GH_VM_EXITED)
+		return NOTIFY_DONE;
+
+	if (vmid_to_idx(vmid, &idx))
+		return NOTIFY_DONE;
+
+	/*
+	 * VM teardown can race with MEM_RELEASED notifications. The reclaim
+	 * path uses the cached `struct gunyah_vm *` to call into
+	 * gunyah_reclaim_fw_parcel(), which may be freed in the cleanup path.
+	 *
+	 * Once we are notified that the VM has exited, the VM cleanup path will
+	 * reclaim its parcels anyway; clear the cached handles to prevent
+	 * use-after-free if MEM_RELEASED arrives after teardown.
+	 */
+	pvm.fw_handles[idx].fw_mem_handle = 0;
+	pvm.fw_handles[idx].vm = NULL;
+
+	return NOTIFY_DONE;
 }
 
 #ifdef CONFIG_ANDROID_VENDOR_HOOKS
@@ -163,8 +196,8 @@ static int gh_pvmfw_mem_reclaim(enum gh_vm_names idx)
 				      pvm.fw_handles[idx].fw_mem_handle);
 	if (rc)
 		pr_err("PVMFW mem reclaim failed rc:%d\n", rc);
-
-	pr_info("PVMFW mem reclaim succeeded for idx (%d) handle (%u)\n", idx, pvm.fw_handles[idx].fw_mem_handle);
+	else
+		pr_info("PVMFW mem reclaim succeeded for idx (%d) handle (%u)\n", idx, pvm.fw_handles[idx].fw_mem_handle);
 	pvm.fw_handles[idx].fw_mem_handle = 0;
 	pvm.fw_handles[idx].vm = NULL;
 
@@ -196,6 +229,10 @@ static void __maybe_unused gh_pvm_mem_notification_handler(enum gh_mem_notifier_
 
 	ret = vmid_to_idx(release_payload->participant_vmid, &idx);
 	if (ret)
+		return;
+
+	/* mem is already reclaimed in the VM teardown path */
+	if (!(pvm.fw_handles[idx].vm))
 		return;
 
 	if (release_payload->mem_handle != pvm.fw_handles[idx].fw_mem_handle) {
@@ -268,7 +305,6 @@ static int gh_register_pvm_notifiers(void)
 {
 	int ret;
 
-
 	/*
 	 * PVM workflow:
 	 *
@@ -301,6 +337,20 @@ static int gh_register_pvm_notifiers(void)
 
 	ret = gh_rm_register_notifier(&pvm.vm_status_nb);
 	if (ret) {
+		gh_mem_notifier_unregister(pvm.mem_notifier_cookie);
+		return ret;
+	}
+
+	/*
+	 * Register for QTVM lifecycle notifications so we can invalidate the
+	 * cached firmware mem-handle when the VM is exiting.
+	 */
+	pvm.vm_exit_nb.notifier_call = gh_pvm_vm_exit_notifier;
+	pvm.vm_exit_nb.priority = INT_MAX;
+	ret = gunyah_qtvm_register_notifier(&pvm.vm_exit_nb);
+	if (ret) {
+		pr_err("Failed to register VM notifier: %d\n", ret);
+		gh_rm_unregister_notifier(&pvm.vm_status_nb);
 		gh_mem_notifier_unregister(pvm.mem_notifier_cookie);
 		return ret;
 	}
@@ -372,6 +422,7 @@ static __exit void gh_pvmfw_reclaim_exit(void)
 	}
 
 	if (self_vmid == VMID_HLOS) {
+		gunyah_qtvm_unregister_notifier(&pvm.vm_exit_nb);
 		gh_mem_notifier_unregister(pvm.mem_notifier_cookie);
 		gh_rm_unregister_notifier(&pvm.vm_status_nb);
 	} else {
