@@ -492,15 +492,35 @@ static int tpdm_enable(struct coresight_device *csdev, struct perf_event *event,
 	ret = coresight_get_aggre_atid(csdev);
 	if (ret < 0) {
 		spin_unlock(&drvdata->spinlock);
-		return ret;
+		goto err;
 	}
 	drvdata->traceid = ret;
-	coresight_csr_set_etr_atid(csdev, drvdata->traceid, true, NULL);
+	spin_unlock(&drvdata->spinlock);
+
+	if (drvdata->trace_source_id) {
+		ret = coresight_qmi_qdcp_set_atid(CORESIGHT_QDCP_TRACE_SOURCE_TP_V01,
+			drvdata->trace_source_id, &drvdata->traceid, 1);
+		if (ret)
+			goto err;
+
+		ret = coresight_qmi_trace_path_set(CORESIGHT_QDCP_TRACE_SOURCE_TP_V01,
+					drvdata->trace_source_id, CORESIGHT_QDCP_STATE_ENABLED_V01);
+		if (ret)
+			goto err;
+
+	} else {
+		coresight_csr_set_etr_atid(csdev, drvdata->traceid, true, NULL);
+	}
+
+	spin_lock(&drvdata->spinlock);
 	__tpdm_enable(drvdata);
 	spin_unlock(&drvdata->spinlock);
 
-	dev_dbg(drvdata->dev, "TPDM tracing enabled\n");
+	dev_dbg(drvdata->dev, "TPDM tracing enabled %llx\n", drvdata->trace_source_id);
 	return 0;
+err:
+	coresight_set_mode(csdev, CS_MODE_DISABLED);
+	return ret;
 }
 
 static void tpdm_disable_dsb(struct tpdm_drvdata *drvdata)
@@ -552,7 +572,10 @@ static void tpdm_disable(struct coresight_device *csdev,
 		coresight_csr_set_etr_atid(csdev, drvdata->traceid, false, NULL);
 		drvdata->traceid = 0;
 		spin_unlock(&drvdata->spinlock);
-
+		if (drvdata->trace_source_id)
+			coresight_qmi_trace_path_set(CORESIGHT_QDCP_TRACE_SOURCE_TP_V01,
+						drvdata->trace_source_id,
+						CORESIGHT_QDCP_STATE_DISABLED_V01);
 		coresight_set_mode(csdev, CS_MODE_DISABLED);
 		dev_dbg(drvdata->dev, "TPDM tracing disabled\n");
 	}
@@ -654,7 +677,7 @@ static ssize_t integration_test_store(struct device *dev,
 	if (coresight_get_mode(drvdata->csdev) != CS_MODE_SYSFS)
 		return -EINVAL;
 
-	if (!drvdata->trace_source_id) {
+	if (drvdata->base) {
 		CS_UNLOCK(drvdata->base);
 		writel_relaxed(0x1, drvdata->base + TPDM_ITCNTRL);
 		for (i = 1; i < INTEGRATION_TEST_CYCLE; i++) {
@@ -1485,6 +1508,9 @@ static int tpdm_probe(struct amba_device *adev, const struct amba_id *id)
 		of_property_read_u32(drvdata->dev->of_node,
 			   "qcom,cmb-msrs-num", &drvdata->cmb_msr_num);
 
+	fwnode_property_read_u64(dev->fwnode, "qcom,trace-source-id",
+				&drvdata->trace_source_id);
+
 	/* Set up coresight component description */
 	desc.name = coresight_alloc_device_name(&tpdm_devs, dev);
 	if (!desc.name)
@@ -1984,7 +2010,7 @@ static int static_tpdm_probe(struct platform_device *pdev)
 		goto out;
 	}
 
-	dev_info(dev, "static tpdm initialized\n");
+	dev_dbg(dev, "static tpdm initialized\n");
 
 out:
 	pm_runtime_put_sync(dev);
