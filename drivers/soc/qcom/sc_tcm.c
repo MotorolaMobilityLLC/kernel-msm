@@ -20,6 +20,7 @@
 #include <linux/vmalloc.h>
 
 #include <linux/soc/qcom/llcc-qcom.h>
+#include <linux/soc/qcom/sc_tcm.h>
 #include "sc_tcm_internal.h"
 
 #define SC_TCM_SYSFS_KOBJ_NAME	"sc_tcm"
