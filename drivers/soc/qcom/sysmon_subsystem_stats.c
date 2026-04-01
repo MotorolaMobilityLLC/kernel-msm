@@ -275,6 +275,79 @@ struct sysmon_smem_bw_stats_extended {
 	struct smem_bw_stats_t bw_stats;
 };
 
+/**
+ * struct sysmon_smem_hmx_power_stats_t - SMEM layout for HMX power stats feature
+ *
+ * @clk_arr:
+ *      HMX clock frequency(KHz) array.
+ *
+ * @on_time:
+ *      HMX Power ON time(us) array corresponding to core clock array.
+ *
+ * @off_time:
+ *      HMX Power OFF time(us).
+ *
+ * @num_hmxclk_levels:
+ *      Number of levels present in HMX clock table.
+ *
+ * @current_clk:
+ *      Current HMX clock frequency(KHz).
+ *
+ * @current_hmx_state:
+ *      Current HMX State Power ON/OFF.
+ *
+ * @reserved:
+ *      Reserved/padding field to maintain 8-byte alignment for subsequent 64-bit members.
+ *
+ * @check_sum:
+ *      Sum of all the structure fileds in the current structure.
+ */
+struct sysmon_smem_hmx_power_stats_t {
+	uint32_t clk_arr[SYSMON_POWER_STATS_MAX_CLK_LEVELS];
+
+	uint64_t on_time[SYSMON_POWER_STATS_MAX_CLK_LEVELS];
+
+	uint64_t off_time;
+
+	uint32_t num_hmxclk_levels;
+
+	uint32_t current_clk;
+
+	uint32_t current_hmx_state;
+
+	uint32_t reserved;
+
+	uint64_t check_sum;
+};
+
+/**
+ * struct sysmon_smem_hmx_power_stats_extended - SMEM layout for HMX power stats feature
+ *
+ * @featureId_HMXpowerStats:
+ *      Feature header encoding:
+ *        - Feature ID in bits [31:28]
+ *        - Feature size in bits [27:16]
+ *        - Version in bits [15:0]
+ *
+ * @sysmon_smem_hmx_power_stats:
+ *      HMX power statistics payload (see struct sysmon_smem_hmx_power_stats_t).
+ *
+ * @Last_update_time_hmx_powerStats_lsb:
+ *      Lower 32 bits (LSB) of the SMEM update timestamp for HMX power stats.
+ *
+ * @Last_update_time_hmx_powerStats_msb:
+ *      Upper 32 bits (MSB) of the SMEM update timestamp for HMX power stats.
+ */
+struct sysmon_smem_hmx_power_stats_extended {
+	uint32_t featureId_HMXpowerStats;
+
+	struct sysmon_smem_hmx_power_stats_t sysmon_smem_hmx_power_stats;
+
+	uint32_t Last_update_time_hmx_powerStats_lsb;
+
+	uint32_t Last_update_time_hmx_powerStats_msb;
+};
+
 struct sysmon_smem_stats {
 	bool smem_init_adsp;
 	bool smem_init_cdsp;
@@ -284,6 +357,7 @@ struct sysmon_smem_stats {
 	bool smem_init_cdsp_hlx_util;
 	bool smem_init_cdsp_bw_stats;
 	bool smem_init_cdsp_ddr_stats;
+	bool smem_init_cdsp_hmx_pwr_stats;
 	struct sysmon_smem_power_stats_extended *sysmon_power_stats_adsp;
 	struct sysmon_smem_power_stats_extended *sysmon_power_stats_cdsp;
 	struct sysmon_smem_power_stats_extended *sysmon_power_stats_slpi;
@@ -292,6 +366,7 @@ struct sysmon_smem_stats {
 	struct sysmon_smem_q6_event_stats_extended *sysmon_event_stats_slpi;
 	struct sysmon_smem_ddr_stats_extended *sysmon_ddr_stats;
 	struct sysmon_smem_bw_stats_extended *sysmon_bw_stats;
+	struct sysmon_smem_hmx_power_stats_extended *sysmon_hmx_power_stats;
 	struct sleep_stats *sleep_stats_adsp;
 	struct sleep_stats *sleep_stats_cdsp;
 	struct sleep_stats *sleep_stats_slpi;
@@ -647,7 +722,7 @@ static void handle_ddr_stats_feature(
 	}
 }
 
-/*BandWidtch Stats helper function*/
+/* BandWidtch Stats helper function */
 static void handle_bw_stats_feature(
 	void *smem_pointer, enum dsp_id_t dsp_id,
 	size_t *size
@@ -662,6 +737,25 @@ static void handle_bw_stats_feature(
 	} else {
 		pr_err("%s: Failed to fetch %d feature pointer\n",
 			__func__, SYSMON_BW_STATS_FEATUREID);
+		*size = 0;
+	}
+}
+
+/* HMX power Stats helper function */
+static void handle_hmx_power_stats_feature(
+	void *smem_pointer, enum dsp_id_t dsp_id,
+	size_t *size
+)
+{
+	if (!IS_ERR_OR_NULL(smem_pointer)) {
+		if (dsp_id == CDSP)
+			g_sysmon_stats.sysmon_hmx_power_stats = smem_pointer;
+		else
+			pr_err("%s:subsystem not supported %d stats\n",
+				__func__, SYSMON_HMX_POWER_STATS_FEATUREID);
+	} else {
+		pr_err("%s: Failed to fetch %d feature pointer\n",
+			__func__, SYSMON_HMX_POWER_STATS_FEATUREID);
 		*size = 0;
 	}
 }
@@ -702,6 +796,9 @@ static void update_sysmon_smem_pointers(void *smem_pointer, enum dsp_id_t dsp_id
 		break;
 		case SYSMON_BW_STATS_FEATUREID:
 			handle_bw_stats_feature(smem_pointer, dsp_id, &size);
+		break;
+		case SYSMON_HMX_POWER_STATS_FEATUREID:
+			handle_hmx_power_stats_feature(smem_pointer, dsp_id, &size);
 		break;
 		default:
 			pr_err("%s: Requested feature not found, Feature:%u\n",
@@ -808,7 +905,7 @@ static void sysmon_smem_init_cdsp(void)
 	g_sysmon_stats.smem_init_cdsp_hlx_util = true;
 	g_sysmon_stats.smem_init_cdsp_ddr_stats = true;
 	g_sysmon_stats.smem_init_cdsp_bw_stats = true;
-
+	g_sysmon_stats.smem_init_cdsp_hmx_pwr_stats = true;
 	g_sysmon_stats.dsppm_stats_cdsp = qcom_smem_get(CDSP,
 						DSPPMSTATS_SMEM_ID,
 						&size);
@@ -907,7 +1004,15 @@ static void sysmon_smem_init_cdsp(void)
 		g_sysmon_stats.smem_init_cdsp_ddr_stats = false;
 		/* Note: DDR stats are optional, not affecting overall CDSP init status */
 	}
+
+	if (IS_ERR_OR_NULL(g_sysmon_stats.sysmon_hmx_power_stats)) {
+		pr_err("%s:Failed to get stats from SMEM for CDSP:\n"
+				"sysmon_hmx_power_stats: %lx\n",
+				__func__, PTR_ERR(g_sysmon_stats.sysmon_hmx_power_stats));
+		g_sysmon_stats.smem_init_cdsp_hmx_pwr_stats = false;
+	}
 }
+
 static void sysmon_smem_init_slpi(void)
 {
 	size_t size;
@@ -1318,6 +1423,81 @@ int sysmon_stats_query_ddr_residency(struct sysmon_smem_ddr_stats *sysmon_ddr_st
 EXPORT_SYMBOL_GPL(sysmon_stats_query_ddr_residency);
 
 /**
+ * sysmon_stats_query_cdsp_hmx_residency() - * API to query requested
+ * HMX power residency.
+ * @arg1: smem_hmx_power_stats pointer to HMX power residency statistics.
+ * @return: SUCCESS (0) if API is successful
+ *          FAILURE (Non-zero) if API failed, refer error codes.
+ */
+int sysmon_stats_query_cdsp_hmx_residency(struct smem_hmx_power_stats *sysmon_hmx_stats)
+{
+	uint32_t dtime = 0, j = 0;
+	struct sysmon_smem_hmx_power_stats_extended *stats = g_sysmon_stats.sysmon_hmx_power_stats;
+	u64 Last_updated_timestamp = 0, diff_ticks = 0, curr_timestamp = 0, diff_time = 0;
+
+	if (!sysmon_hmx_stats) {
+		pr_err("%s: Null pointer received\n", __func__);
+		return -EINVAL;
+	}
+
+	if (!g_sysmon_stats.smem_init_cdsp_hmx_pwr_stats)
+		sysmon_smem_init_cdsp();
+
+	if (g_sysmon_stats.sysmon_hmx_power_stats) {
+		if (stats->sysmon_smem_hmx_power_stats.num_hmxclk_levels >
+			SYSMON_POWER_STATS_MAX_CLK_LEVELS) {
+			pr_err("%s: Number of HMX clock levels (%d) are more than expected %d\n",
+				__func__, stats->sysmon_smem_hmx_power_stats.num_hmxclk_levels,
+				SYSMON_POWER_STATS_MAX_CLK_LEVELS);
+			return -EINVAL;
+		}
+
+		Last_updated_timestamp =
+		(u64)(((u64)stats->Last_update_time_hmx_powerStats_msb << 32)
+		| stats->Last_update_time_hmx_powerStats_lsb);
+		curr_timestamp = __arch_counter_get_cntvct();
+
+		if (curr_timestamp < Last_updated_timestamp)
+			diff_ticks = curr_timestamp + (ULLONG_MAX - Last_updated_timestamp);
+		else
+			diff_ticks = (curr_timestamp - Last_updated_timestamp);
+
+		diff_time = (diff_ticks / SYS_CLK_TICKS_PER_SEC);
+
+		for (j = 0; j < stats->sysmon_smem_hmx_power_stats.num_hmxclk_levels; j++) {
+			if (stats->sysmon_smem_hmx_power_stats.clk_arr[j]) {
+				if ((stats->sysmon_smem_hmx_power_stats.clk_arr[j] ==
+					stats->sysmon_smem_hmx_power_stats.current_clk) &&
+					(stats->sysmon_smem_hmx_power_stats.current_hmx_state != 0))
+					dtime = diff_time;
+				else
+					dtime = 0;
+
+				sysmon_hmx_stats->clk_arr[j] =
+				stats->sysmon_smem_hmx_power_stats.clk_arr[j];
+				sysmon_hmx_stats->on_time[j] =
+				(stats->sysmon_smem_hmx_power_stats.on_time[j]
+				/ (1000*1000)) + dtime;
+			}
+		}
+
+		if (stats->sysmon_smem_hmx_power_stats.current_hmx_state == 0)
+			sysmon_hmx_stats->off_time =
+			stats->sysmon_smem_hmx_power_stats.off_time / (1000*1000) + diff_time;
+
+		sysmon_hmx_stats->current_clk = stats->sysmon_smem_hmx_power_stats.current_clk;
+		sysmon_hmx_stats->num_hmxclk_levels =
+		stats->sysmon_smem_hmx_power_stats.num_hmxclk_levels;
+		sysmon_hmx_stats->current_hmx_state =
+		stats->sysmon_smem_hmx_power_stats.current_hmx_state;
+	} else {
+		return -ENOKEY;
+	}
+	return 0;
+}
+EXPORT_SYMBOL_GPL(sysmon_stats_query_cdsp_hmx_residency);
+
+/**
  * sysmon_stats_query_power_residency() - * API to query requested
  * DSP subsystem power residency.On success, returns power residency
  * statistics in the given sysmon_smem_power_stats structure.
@@ -1468,9 +1648,9 @@ int sysmon_stats_query_q6_votes(enum dsp_id_t dsp_id,
 				events_ptr->event_stats.Sleep_latency;
 			sysmon_q6_event_stats->HMX_Power_state = -1;
 			sysmon_q6_event_stats->HMX_clk = -1;
-		}
-		else
+		} else {
 			ret = -ENOKEY;
+		}
 	break;
 	case CDSP:
 		if (!g_sysmon_stats.smem_init_cdsp)
@@ -1500,9 +1680,9 @@ int sysmon_stats_query_q6_votes(enum dsp_id_t dsp_id,
 				sysmon_q6_event_stats->HMX_Power_state = -1;
 				sysmon_q6_event_stats->HMX_clk = -1;
 			}
-		}
-		else
+		} else {
 			ret = -ENOKEY;
+		}
 	break;
 	case SLPI:
 		if (!g_sysmon_stats.smem_init_slpi)
@@ -1524,9 +1704,9 @@ int sysmon_stats_query_q6_votes(enum dsp_id_t dsp_id,
 				events_ptr->event_stats.Sleep_latency;
 			sysmon_q6_event_stats->HMX_Power_state = -1;
 			sysmon_q6_event_stats->HMX_clk = -1;
-		}
-		else
+		} else {
 			ret = -ENOKEY;
+		}
 	break;
 	default:
 		pr_err("%s:Provided subsystem %d is not supported\n", __func__, dsp_id);
@@ -1899,6 +2079,7 @@ static int master_cdsp_stats_show(struct seq_file *s, void *d)
 	struct sysmon_smem_power_stats sysmon_power_stats = { 0 };
 	struct sysmon_smem_ddr_stats sysmon_ddr_stats = {0};
 	struct sysmon_smem_q6_event_stats_extended *events_ptr = NULL;
+	struct smem_hmx_power_stats sysmon_hmx_power_stats = { 0 };
 	struct smem_bw_stats_ioctl bw_stats = { 0 };
 
 	if (!g_sysmon_stats.smem_init_cdsp)
@@ -2012,6 +2193,29 @@ static int master_cdsp_stats_show(struct seq_file *s, void *d)
 				sysmon_ddr_stats.curr_clk);
 		} else {
 			seq_puts(s, "DDR Stats Query API failed\n");
+		}
+	}
+
+	if (g_sysmon_stats.sysmon_hmx_power_stats) {
+		seq_puts(s, "\nCDSP HMX residency stats :\n");
+
+		if (!sysmon_stats_query_cdsp_hmx_residency(&sysmon_hmx_power_stats)) {
+			for (j = 0; j < sysmon_hmx_power_stats.num_hmxclk_levels; j++) {
+				seq_printf(s, "%u : HMX Clock(KHz) : %u \tON Time(sec) : %llu\n",
+					j,
+					sysmon_hmx_power_stats.clk_arr[j],
+					sysmon_hmx_power_stats.on_time[j]);
+			}
+			seq_printf(s, "Number of HMX clock levels = %u\n",
+				sysmon_hmx_power_stats.num_hmxclk_levels);
+			seq_printf(s, "OFF time(sec) = %llu\n",
+				sysmon_hmx_power_stats.off_time);
+			seq_printf(s, "Current HMX clock state = %u\n",
+				sysmon_hmx_power_stats.current_hmx_state);
+			seq_printf(s, "Current HMX clock(KHz) = %u\n",
+						sysmon_hmx_power_stats.current_clk);
+		} else {
+			seq_puts(s, "CDSP HMX residency stats Query API failed\n");
 		}
 	}
 
