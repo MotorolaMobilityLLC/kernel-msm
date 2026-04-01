@@ -49,8 +49,20 @@ static const struct alpha_pll_config eva_cc_pll0_config = {
 	.alpha = 0xd000,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a8060e0,
-	.config_ctl_hi1_val = 0xf51dea60,
-	.user_ctl_val = 0x00000008,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000000,
+	.user_ctl_hi_val = 0x00000002,
+};
+
+/* 630.0 MHz Configuration */
+static const struct alpha_pll_config eva_cc_pll0_config_art_v2 = {
+	.l = 0x20,
+	.cal_l = 0x42,
+	.alpha = 0xd000,
+	.config_ctl_val = 0xa5c400e7,
+	.config_ctl_hi_val = 0x0a806160,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000000,
 	.user_ctl_hi_val = 0x00000002,
 };
 
@@ -131,7 +143,9 @@ static struct clk_rcg2 eva_cc_ahb_clk_src = {
 
 static const struct freq_tbl ftbl_eva_cc_mvs0_clk_src[] = {
 	F(630000000, P_EVA_CC_PLL0_OUT_MAIN, 1, 0, 0),
+	F(840000000, P_EVA_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	F(1050000000, P_EVA_CC_PLL0_OUT_MAIN, 1, 0, 0),
+	F(1125000000, P_EVA_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	F(1200000000, P_EVA_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	F(1350000000, P_EVA_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	F(1500000000, P_EVA_CC_PLL0_OUT_MAIN, 1, 0, 0),
@@ -160,7 +174,9 @@ static struct clk_rcg2 eva_cc_mvs0_clk_src = {
 		.num_rate_max = VDD_NUM,
 		.rate_max = (unsigned long[VDD_NUM]) {
 			[VDD_LOWER_D2] = 630000000,
+			[VDD_LOWER_D1_1] = 840000000,
 			[VDD_LOWER_D1] = 1050000000,
+			[VDD_LOWER_D0] = 1125000000,
 			[VDD_LOWER] = 1200000000,
 			[VDD_LOW] = 1350000000,
 			[VDD_LOW_L1] = 1500000000,
@@ -459,9 +475,30 @@ static struct qcom_cc_desc eva_cc_art_desc = {
 
 static const struct of_device_id eva_cc_art_match_table[] = {
 	{ .compatible = "qcom,art-evacc" },
+	{ .compatible = "qcom,art-evacc-v2" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, eva_cc_art_match_table);
+
+static void eva_cc_art_fixup_artv2(struct regmap *regmap)
+{
+	clk_taycan_eha_t_pll_configure(&eva_cc_pll0, regmap, &eva_cc_pll0_config_art_v2);
+}
+
+static int eva_cc_art_fixup(struct platform_device *pdev, struct regmap *regmap)
+{
+	const char *compat = NULL;
+	int compatlen = 0;
+
+	compat = of_get_property(pdev->dev.of_node, "compatible", &compatlen);
+	if (!compat || compatlen <= 0)
+		return -EINVAL;
+
+	if (!strcmp(compat, "qcom,art-evacc-v2"))
+		eva_cc_art_fixup_artv2(regmap);
+
+	return 0;
+}
 
 static int eva_cc_art_probe(struct platform_device *pdev)
 {
@@ -481,6 +518,10 @@ static int eva_cc_art_probe(struct platform_device *pdev)
 		return ret;
 
 	clk_taycan_eha_t_pll_configure(&eva_cc_pll0, regmap, &eva_cc_pll0_config);
+
+	ret = eva_cc_art_fixup(pdev, regmap);
+	if (ret)
+		return ret;
 
 	/*
 	 * Keep clocks always enabled:
