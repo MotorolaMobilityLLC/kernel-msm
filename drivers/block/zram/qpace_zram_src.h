@@ -170,7 +170,6 @@ static void zram_qpace_req_err_handler(struct qpace_request_meta *zmeta)
 {
 	zmeta->bio->bi_status = BLK_STS_IOERR;
 	do_end_bio(zmeta);
-	put_qpace_request_meta(zmeta);
 }
 
 static inline void zram_ring_increment(struct qpace_request_queue *queue)
@@ -396,6 +395,7 @@ static void zram_compress_success_handler(struct qpace_event_descriptor *ed, int
 done:
 	if (ret) {
 		zram_qpace_req_err_handler(zmeta);
+		put_qpace_request_meta(zmeta);
 		atomic64_inc(&zram->stats.failed_writes);
 		return;
 	}
@@ -551,6 +551,7 @@ static int qpace_zram_submit_bio(struct zram *zram, struct bio *bio)
 				goto sw_fallback;
 			} else {
 				zram_qpace_req_err_handler(zmeta);
+				put_qpace_request_meta(zmeta);
 				break;
 			}
 		} else {
