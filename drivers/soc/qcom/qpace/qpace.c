@@ -1131,23 +1131,21 @@ static inline struct qpace_event_descriptor *event_ring_increment(struct event_r
 
 int qpace_consume_er(int er_num,
 		     process_ed_fn success_handler,
-		     process_ed_fn fail_handler,
-		     bool consume)
+		     process_ed_fn fail_handler)
 {
 	struct event_ring *ring = &ev_rings[er_num];
 	struct transfer_ring *tr = &tr_rings[er_num];
 	int n_consumed_entries = 0;
-	struct qpace_event_descriptor *ed, *old_rd_ptr;
+	struct qpace_event_descriptor *ed;
 	struct qpace_transfer_descriptor *td;
 	int ed_offset;
-	bool orig_cycle_bit = ring->cycle_bit;
 	bool batch_finished;
 
 	/*
 	 * The read pointer indicates the last ED processed by SW, so we
 	 * increment the read pointer by one to get the first new ED.
 	 */
-	old_rd_ptr = event_ring_increment(ring);
+	event_ring_increment(ring);
 
 	/* Initialize loop iterator */
 	ed = ring->hw_read_ptr;
@@ -1157,8 +1155,8 @@ loop_again:
 	/* Unrolled ring buffer loop */
 	for (batch_finished = false;
 		 ed < ring->ring_buffer_start + DESCRIPTORS_PER_RING &&
-	     ed->cycle_bit == ring->cycle_bit && !batch_finished;
-	     ed++, td++, n_consumed_entries++) {
+		ed->cycle_bit == ring->cycle_bit && !batch_finished;
+		ed++, td++, n_consumed_entries++) {
 		ed_offset = ed - ring->ring_buffer_start;
 
 		/* Process the ED and its corresponding transfer descriptor */
@@ -1176,14 +1174,9 @@ loop_again:
 			goto loop_again;
 	}
 
-	if (consume) {
-		ring->hw_write_ptr = ed;
-		qpace_free_er_entries(er_num, n_consumed_entries);
-		qpace_free_tr_entries(er_num, n_consumed_entries);
-	} else {
-		ring->hw_read_ptr = old_rd_ptr;
-		ring->cycle_bit = orig_cycle_bit;
-	}
+	ring->hw_write_ptr = ed;
+	qpace_free_er_entries(er_num, n_consumed_entries);
+	qpace_free_tr_entries(er_num, n_consumed_entries);
 
 	return n_consumed_entries;
 }
