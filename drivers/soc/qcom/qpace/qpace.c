@@ -1030,27 +1030,18 @@ EXPORT_SYMBOL_GPL(qpace_trigger_tr);
 /*
  * qpace_wait_for_tr_consumption() - Wait for event completion interrupt for @tr_num
  * @tr_num: Transfer ring to have qpace take submissions from for processing
- * @no_sleep: If true, poll on the relevant completion event, go to sleep otherwise.
  *
  * Wait for there to be a completion event for the event ring corresponding to the
  * transfer ring @tr_num. Can be sleeping or non-sleeping based on @no_sleep.
  */
-void qpace_wait_for_tr_consumption(int tr_num, bool no_sleep)
+void qpace_wait_for_tr_consumption(int tr_num)
 {
 	struct event_ring *ev_ring = &ev_rings[tr_num];
-	struct qpace_event_descriptor *first_ed_to_consume;
-
-	if (ev_ring->hw_read_ptr == ev_ring->ring_buffer_start + DESCRIPTORS_PER_RING - 1)
-		first_ed_to_consume = ev_ring->ring_buffer_start;
-	else
-		first_ed_to_consume = ev_ring->hw_read_ptr + 1;
-
-	if (no_sleep)
-		while (!try_wait_for_completion(&ev_rings[tr_num].ring_has_events))
-			udelay(1);
-	else
-		wait_for_completion(&ev_rings[tr_num].ring_has_events);
-
+	/*
+	 * trigger_tr and wait_for_completion are not serialized any more
+	 * so it would be hard to do timeout, we fully rely on the interrupt
+	 */
+	wait_for_completion(&ev_ring->ring_has_events);
 	/* consume_er checks spurious interrupts */
 }
 EXPORT_SYMBOL_GPL(qpace_wait_for_tr_consumption);
