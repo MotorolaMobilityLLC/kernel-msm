@@ -371,6 +371,7 @@ struct waltgov_policy {
 	bool			rtg_boost_flag;
 	bool			hispeed_flag;
 	bool			conservative_pl_flag;
+	unsigned int		gfr_boost_freq;
 };
 
 DECLARE_PER_CPU(struct walt_rq, walt_rq);
@@ -621,6 +622,7 @@ extern bool single_cluster_pipeline;
 #define WALT_CPUFREQ_SMART_FREQ_BIT		BIT(9)
 #define WALT_CPUFREQ_UCLAMP_BIT			BIT(10)
 #define WALT_CPUFREQ_PIPELINE_BUSY_BIT		BIT(11)
+#define WALT_CPUFREQ_GFR_BOOST_BIT		BIT(12)
 
 /* CPUFREQ_REASON_LOAD is unused. If reasons value is 0, this indicates
  * that no extra features were enforced, and the frequency aligns with
@@ -649,6 +651,7 @@ extern bool single_cluster_pipeline;
 #define CPUFREQ_REASON_IPC_SMART_FREQ_BIT	BIT(18)
 #define CPUFREQ_REASON_UCLAMP_BIT		BIT(19)
 #define CPUFREQ_REASON_PIPELINE_BUSY_BIT	BIT(20)
+#define CPUFREQ_REASON_GFR_BOOST_BIT		BIT(21)
 
 enum sched_boost_policy {
 	SCHED_BOOST_NONE,
@@ -1530,6 +1533,7 @@ extern void update_smart_freq_capacities_one_cluster(struct walt_sched_cluster *
 
 extern int add_pipeline(struct walt_task_struct *wts);
 extern int remove_pipeline(struct walt_task_struct *wts);
+extern void get_running_pipeline_task_cpumask(struct cpumask *mask);
 
 extern void walt_task_dump(struct task_struct *p);
 extern void walt_rq_dump(int cpu);
