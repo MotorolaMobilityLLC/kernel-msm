@@ -49,7 +49,7 @@ static const struct pll_vco taycan_eha_t_vco[] = {
 /* 360.0 MHz Configuration */
 static const struct alpha_pll_config video_cc_pll0_config = {
 	.l = 0x12,
-	.cal_l = 0x48,
+	.cal_l = 0x42,
 	.alpha = 0xc000,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a806160,
@@ -90,7 +90,7 @@ static struct clk_alpha_pll video_cc_pll0 = {
 /* 480.0 MHz Configuration */
 static const struct alpha_pll_config video_cc_pll1_config = {
 	.l = 0x19,
-	.cal_l = 0x48,
+	.cal_l = 0x42,
 	.alpha = 0x0,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a806160,
@@ -131,7 +131,7 @@ static struct clk_alpha_pll video_cc_pll1 = {
 /* 480.0 MHz Configuration */
 static const struct alpha_pll_config video_cc_pll2_config = {
 	.l = 0x19,
-	.cal_l = 0x48,
+	.cal_l = 0x42,
 	.alpha = 0x0,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a806160,
@@ -607,8 +607,8 @@ static struct gdsc video_cc_mvs0c_gdsc = {
 		.name = "video_cc_mvs0c_gdsc",
 	},
 	.pwrsts = PWRSTS_OFF_ON,
-	.flags = HW_CTRL_TRIGGER | POLL_CFG_GDSCR | RETAIN_FF_ENABLE,
-	.supply = "vdd_mm",
+	.flags = POLL_CFG_GDSCR | RETAIN_FF_ENABLE,
+	.supply = "vdd_mm_mxc_voter",
 };
 
 static struct gdsc video_cc_mvs0_gdsc = {
@@ -622,7 +622,7 @@ static struct gdsc video_cc_mvs0_gdsc = {
 	.pwrsts = PWRSTS_OFF_ON,
 	.parent = &video_cc_mvs0c_gdsc.pd,
 	.flags = HW_CTRL_TRIGGER | POLL_CFG_GDSCR | RETAIN_FF_ENABLE,
-	.supply = "vdd_mm",
+	.supply = "vdd_mm_mxc_voter",
 };
 
 static struct gdsc video_cc_mvs0_vpp0_gdsc = {
@@ -635,7 +635,7 @@ static struct gdsc video_cc_mvs0_vpp0_gdsc = {
 	},
 	.pwrsts = PWRSTS_OFF_ON,
 	.flags = HW_CTRL_TRIGGER | POLL_CFG_GDSCR | RETAIN_FF_ENABLE,
-	.supply = "vdd_mm",
+	.supply = "vdd_mm_mxc_voter",
 };
 
 static struct clk_regmap *video_cc_pebble_clocks[] = {

@@ -4419,6 +4419,7 @@ static int gcc_pebble_probe(struct platform_device *pdev)
 	 *	gcc_gpu_cfg_ahb_clk
 	 *	gcc_gpu_rsc_core_clk
 	 *	gcc_pcie_1_rsc_core_clk
+	 *	gcc_pcie_link_xo_clk
 	 *	gcc_pcie_rsc_core_clk
 	 *	gcc_pcie_rscc_cfg_ahb_clk
 	 *	gcc_pcie_rscc_xo_clk
@@ -4434,6 +4435,7 @@ static int gcc_pebble_probe(struct platform_device *pdev)
 	regmap_update_bits(regmap, 0x71004, BIT(0), BIT(0));
 	regmap_update_bits(regmap, 0x7101c, BIT(0), BIT(0));
 	regmap_update_bits(regmap, 0x67084, BIT(0), BIT(0));
+	regmap_update_bits(regmap, 0x43014, BIT(0), BIT(0));
 	regmap_update_bits(regmap, 0x6b088, BIT(0), BIT(0));
 	regmap_update_bits(regmap, 0x52010, BIT(20), BIT(20));
 	regmap_update_bits(regmap, 0x52010, BIT(21), BIT(21));
