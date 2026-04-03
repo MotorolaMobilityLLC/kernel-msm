@@ -28,6 +28,15 @@ config MOT_DRV_CCI_DEBUG_INTF
         the CCI or I2C bus. This is intended for advanced debugging and
         diagnostics and should only be enabled in eng or userdebug builds.
 
+config MOT_DRV_CAM_SENSOR_PROBE
+	default n
+	bool "enable camera sensor probe"
+	help
+	  This option enables a retry mechanism and additional logging for the camera
+	  sensor probe process. This can help improve reliability and debuggability of
+	  sensor detection, especially on hardware where I2C communication can be
+	  unstable during initial power-on.
+
 config SPS
 	tristate "SPS support"
 	select GENERIC_ALLOCATOR
