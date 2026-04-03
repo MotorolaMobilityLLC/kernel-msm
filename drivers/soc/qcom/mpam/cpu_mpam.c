@@ -110,6 +110,21 @@ int cpu_mpam_find_monitor_by_part_id(int part_id)
 }
 EXPORT_SYMBOL_GPL(cpu_mpam_find_monitor_by_part_id);
 
+int cpu_mpam_find_part_by_monitor_id(int mon_id)
+{
+	int res;
+
+	if (mon_id < 0 || mon_id >= MONITOR_MAX)
+		return -EINVAL;
+
+	res = monitor_enabled[mon_id];
+	if (res == INT_MAX)
+		return -ENODEV;
+
+	return res;
+}
+EXPORT_SYMBOL_GPL(cpu_mpam_find_part_by_monitor_id);
+
 static void cpu_mpam_partition_transfer(int old, int new)
 {
 	struct task_struct *p, *t;
