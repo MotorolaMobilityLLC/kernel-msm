@@ -334,7 +334,7 @@ sun_perf_config = {
     "CONFIG_SM_VIDEOCC_SUN": "m",
     "CONFIG_SM_VIDEOCC_TUNA": "m",
     "CONFIG_SND_SOC_WCD9335": "n",
-    "CONFIG_SND_USB_AUDIO_QMI": "n",
+    "CONFIG_SND_USB_AUDIO_QMI": "m",
     "CONFIG_SPI_MSM_GENI": "m",
     "CONFIG_SPMI_MSM_PMIC_ARB": "m",
     "CONFIG_SPMI_MSM_PMIC_ARB_DEBUG": "m",
