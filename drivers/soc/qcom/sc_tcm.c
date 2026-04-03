@@ -229,7 +229,10 @@ void *sc_tcm_mem_alloc(u64 len)
 	if (!paddr)
 		return ERR_PTR(-ENOMEM);
 
-	return phys_to_virt(paddr);
+	void *vaddr = phys_to_virt(paddr);
+
+	memset(vaddr, 0, len);
+	return vaddr;
 }
 EXPORT_SYMBOL_GPL(sc_tcm_mem_alloc);
 
