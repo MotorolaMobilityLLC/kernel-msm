@@ -6986,7 +6986,7 @@ static void dwc3_msm_usb3_phy_poweroff(struct dwc3_msm *mdwc, bool off)
 {
 	u32 susphy = 0;
 
-	if (mdwc->usb3_phy_off == off)
+	if (!mdwc->usb3_phy || mdwc->usb3_phy_off == off)
 		return;
 
 	mdwc->usb3_phy_off = off;
