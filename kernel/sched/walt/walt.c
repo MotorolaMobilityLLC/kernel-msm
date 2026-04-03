@@ -26,6 +26,7 @@
 #include "walt.h"
 #include "trace.h"
 #include "sysctl_walt_stats.h"
+#include "voter.h"
 
 const char *task_event_names[] = {
 	"PUT_PREV_TASK",
@@ -793,91 +794,102 @@ __cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *rea
 	return (util >= capacity) ? capacity : util;
 }
 
-#define PIPELINE_SYNC_VAL(first, second, x)       \
+#define LOAD_SYNC_FLOOR(first, second, x)       \
 	(max(first, mult_frac(second, x, 100)))
 
-static int other_sync_pct(unsigned long util_other)
+static int get_sync_pct(int from_cluster, int to_cluster, unsigned long util)
 {
-	int pct;
+
+	if (get_effective_client_locked(load_sync[to_cluster][from_cluster]) != PIPELINE_SYNC)
+		return 100; /* 100 pct sync for non pipeline usecases */
 
 	if (sched_ravg_window >= SCHED_RAVG_16MS_WINDOW) {
-		if (util_other <=
-			load_sync_util_thres_60fps[num_sched_clusters - 2][num_sched_clusters - 1])
-			pct =
-			load_sync_low_pct_60fps[num_sched_clusters - 2][num_sched_clusters - 1];
+		if (util <= load_sync_util_thres_60fps[from_cluster][to_cluster])
+			return load_sync_low_pct_60fps[from_cluster][to_cluster];
 		else
-			pct =
-			load_sync_high_pct_60fps[num_sched_clusters - 2][num_sched_clusters - 1];
-
-		return pct;
+			return load_sync_high_pct_60fps[from_cluster][to_cluster];
 	}
 
-	if (util_other <= load_sync_util_thres[num_sched_clusters - 2][num_sched_clusters - 1])
-		pct = load_sync_low_pct[num_sched_clusters - 2][num_sched_clusters - 1];
-	else
-		pct = load_sync_high_pct[num_sched_clusters - 2][num_sched_clusters - 1];
+	if (util <= load_sync_util_thres[from_cluster][to_cluster])
+		return load_sync_low_pct[from_cluster][to_cluster];
 
-	return pct;
+	return load_sync_high_pct[from_cluster][to_cluster];
 }
 
-static int prime_sync_pct(unsigned long util_prime)
+struct cluster_sync_load {
+	unsigned long util;
+	unsigned long nl;
+	unsigned long pl;
+	bool inited;
+};
+
+struct cluster_sync_load max_wl[MAX_CLUSTERS];
+
+static void clear_sync_loads(void)
 {
-	int pct;
-
-	if (sched_ravg_window >= SCHED_RAVG_16MS_WINDOW) {
-		if (util_prime <=
-			load_sync_util_thres_60fps[num_sched_clusters - 1][num_sched_clusters - 2])
-			pct =
-			load_sync_low_pct_60fps[num_sched_clusters - 1][num_sched_clusters - 2];
-		else
-			pct =
-			load_sync_high_pct_60fps[num_sched_clusters - 1][num_sched_clusters - 2];
-
-		return pct;
-	}
-
-	if (util_prime <= load_sync_util_thres[num_sched_clusters - 1][num_sched_clusters - 2])
-		pct = load_sync_low_pct[num_sched_clusters - 1][num_sched_clusters - 2];
-	else
-		pct = load_sync_high_pct[num_sched_clusters - 1][num_sched_clusters - 2];
-
-	return pct;
+	memset(max_wl, 0, sizeof(max_wl));
 }
 
-unsigned long max_util_prime, max_nl_prime, max_pl_prime;
-unsigned long max_util_other, max_nl_other, max_pl_other;
-int mpct_other, mpct_prime;
-
-static void prepare_sync(void)
+static void prepare_sync(int cpu)
 {
-	int i;
+	int j;
 	unsigned int reason;
-	struct walt_cpu_load wl_other = {0};
-	struct walt_cpu_load wl_prime = {0};
+	struct walt_cpu_load wl = {0};
+	int i = cpu_cluster(cpu)->id;
+	struct walt_sched_cluster *cluster = cpu_cluster(cpu);
 
-	max_util_prime = 0;
-	max_nl_prime = 0;
-	max_pl_prime = 0;
-	max_util_other = 0;
-	max_nl_other = 0;
-	max_pl_other = 0;
-
-	for_each_cpu(i, &pipeline_sync_cpus) {
-		if (cpumask_test_cpu(i, &cpu_array[0][num_sched_clusters-1])) {
-			max_util_prime = max(max_util_prime,
-					__cpu_util_freq_walt(i, &wl_prime, &reason, false));
-			max_nl_prime = max(max_nl_prime, wl_prime.nl);
-			max_pl_prime = max(max_pl_prime, wl_prime.pl);
-		} else {
-			max_util_other = max(max_util_other,
-					__cpu_util_freq_walt(i, &wl_other, &reason, false));
-			max_nl_other = max(max_nl_other, wl_other.nl);
-			max_pl_other = max(max_pl_other, wl_other.pl);
+	if (!max_wl[i].inited) {
+		cluster = sched_cluster[i];
+		for_each_cpu(cpu, &cluster->cpus) {
+			max_wl[i].util = max(max_wl[i].util,
+					__cpu_util_freq_walt(cpu, &wl, &reason, false));
+			max_wl[i].nl = max(max_wl[i].nl, wl.nl);
+			max_wl[i].pl = max(max_wl[i].pl, wl.pl);
 		}
+		max_wl[i].inited = true;
 	}
 
-	mpct_other = other_sync_pct(max_util_other);
-	mpct_prime = prime_sync_pct(max_util_prime);
+	for (j = 0; j < num_sched_clusters; j++) {
+		int cpu;
+
+		if (j == i || !load_sync[i][j])
+			continue;
+		if (get_effective_result_locked(load_sync[i][j]) <= 0)
+			continue;
+		if (max_wl[j].inited)
+			continue;
+
+		cluster = sched_cluster[j];
+		for_each_cpu(cpu, &cluster->cpus) {
+			max_wl[j].util = max(max_wl[j].util,
+					__cpu_util_freq_walt(cpu, &wl, &reason, false));
+			max_wl[j].nl = max(max_wl[j].nl, wl.nl);
+			max_wl[j].pl = max(max_wl[j].pl, wl.pl);
+		}
+		max_wl[j].inited = true;
+	}
+}
+
+static bool enable_load_sync(int cpu)
+{
+	struct walt_sched_cluster *cluster = cpu_cluster(cpu);
+	int i = cluster->id;
+	int j;
+
+	/*
+	 * Check if this cpu's cluster needs to sync with any other cluster by
+	 * inspecting the load_sync votables. Use get_effective_result_locked()
+	 * here - the "locked" variant actually skips grabbing the lock and must
+	 * be used in this hotpath to avoid lock contention.
+	 */
+	for (j = 0; j < num_sched_clusters; j++) {
+		if (j == i || !load_sync[i][j])
+			continue;
+		if (get_effective_result_locked(load_sync[i][j]) > 0)
+			return true;
+	}
+
+	return false;
 }
 
 unsigned long
@@ -885,28 +897,49 @@ cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *reaso
 {
 	struct walt_cpu_load wl_other = {0};
 	unsigned long util = 0, util_other = 0;
-	int i;
-	unsigned long max_nl_other = 0, max_pl_other = 0;
-	unsigned long max_nl_prime = 0, max_pl_prime = 0;
+	int i, j;
+	unsigned long sib_nl_max = 0, sib_pl_max = 0;
 	struct walt_sched_cluster *cluster = cpu_cluster(cpu);
 	unsigned long capacity = cluster_in_smart_lrpb(cluster) ?
 					cluster->pre_smart_freq_capacity : capacity_orig_of(cpu);
 
 	if (enable_load_sync(cpu)) {
 		struct walt_rq *wrq = &per_cpu(walt_rq, cpu);
+		int my_cluster = cluster->id;
 
-		if (cpumask_test_cpu(cpu, &cpu_array[0][num_sched_clusters-1])) {
-			util = PIPELINE_SYNC_VAL(max_util_prime, max_util_other, mpct_other);
-			walt_load->nl = PIPELINE_SYNC_VAL(max_nl_prime, max_nl_other, mpct_other);
-			walt_load->pl = PIPELINE_SYNC_VAL(max_pl_prime, max_pl_other, mpct_other);
-			trace_sched_load_sync_settings(cpu, max_util_other,
-					max_util_prime, mpct_other);
-		} else {
-			util = PIPELINE_SYNC_VAL(max_util_other, max_util_prime, mpct_prime);
-			walt_load->nl = PIPELINE_SYNC_VAL(max_nl_other, max_nl_prime, mpct_prime);
-			walt_load->pl = PIPELINE_SYNC_VAL(max_pl_other, max_pl_prime, mpct_prime);
-			trace_sched_load_sync_settings(cpu, max_util_other,
-					max_util_prime, mpct_prime);
+		/*
+		 * Start from this cluster's own max util/nl/pl collected by
+		 * prepare_sync(), then fold in contributions from every other
+		 * cluster that has an active load_sync votable with us.
+		 *
+		 * mpct is determined per cluster-pair at reporting time so that
+		 * any cluster-to-cluster sync (not just other<->prime) is
+		 * handled correctly.
+		 */
+		util = max_wl[my_cluster].util;
+		walt_load->nl = max_wl[my_cluster].nl;
+		walt_load->pl = max_wl[my_cluster].pl;
+
+		for (j = 0; j < num_sched_clusters; j++) {
+			int mpct;
+
+			if (j == my_cluster || !load_sync[my_cluster][j])
+				continue;
+			if (get_effective_result_locked(load_sync[my_cluster][j]) <= 0)
+				continue;
+
+			/*
+			 * get_sync_pct(j, my_cluster, ...) uses the
+			 * [from_cluster][to_cluster] = [j][my_cluster] table
+			 * entry, i.e. "how much of cluster j's load should be
+			 * reflected in my cluster's frequency vote?"
+			 */
+			mpct = get_sync_pct(j, my_cluster, max_wl[j].util);
+			util = LOAD_SYNC_FLOOR(util, max_wl[j].util, mpct);
+			walt_load->nl = LOAD_SYNC_FLOOR(walt_load->nl, max_wl[j].nl, mpct);
+			walt_load->pl = LOAD_SYNC_FLOOR(walt_load->pl, max_wl[j].pl, mpct);
+			trace_sched_load_sync_settings(cpu, max_wl[j].util,
+					max_wl[my_cluster].util, mpct);
 		}
 
 		/*
@@ -935,14 +968,14 @@ cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *reaso
 		if (i != cpu) {
 			util_other = max(util_other,
 					__cpu_util_freq_walt(i, &wl_other, reason, false));
-			max_nl_other = max(max_nl_other, wl_other.nl);
-			max_pl_other = max(max_pl_other, wl_other.pl);
+			sib_nl_max = max(sib_nl_max, wl_other.nl);
+			sib_pl_max = max(sib_pl_max, wl_other.pl);
 		}
 	}
 
 	util = max(util, util_other);
-	walt_load->nl = max(walt_load->nl, max_nl_other);
-	walt_load->pl = max(walt_load->pl, max_pl_other);
+	walt_load->nl = max(walt_load->nl, sib_nl_max);
+	walt_load->pl = max(walt_load->pl, sib_pl_max);
 finish:
 	return (util >= capacity) ? capacity : util;
 }
@@ -4479,10 +4512,13 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 		total_grp_load += aggr_grp_load;
 	}
 
-	if (total_grp_load)
-		rtgb_active = is_rtgb_active();
-	else
-		rtgb_active = false;
+	/* dont flip rtgb for migration since we visit limited number of clusters */
+	if (!is_migration) {
+		if (total_grp_load)
+			rtgb_active = is_rtgb_active();
+		else
+			rtgb_active = false;
+	}
 
 	if (!is_migration && sysctl_sched_user_hint && time_after(jiffies,
 						sched_user_hint_reset_time))
@@ -4795,16 +4831,17 @@ void waltgov_run_callback(struct rq *rq, unsigned int flags, struct cpumask *cpu
 	per_cpu(governor_entry, track_cpu) = read_instruction_cnt();
 	per_cpu(governor_count, track_cpu) += 1;
 #endif
+	clear_sync_loads();
 	if (cpus) {
 		for_each_cpu(cpu, cpus) {
 			if (enable_load_sync(cpu)) {
-				prepare_sync();
+				prepare_sync(cpu);
 				break;
 			}
 		}
 	} else {
 		if (enable_load_sync(cpu_of(rq)))
-			prepare_sync();
+			prepare_sync(cpu_of(rq));
 	}
 
 	cb = rcu_dereference_sched(*per_cpu_ptr(&waltgov_cb_data, cpu_of(rq)));
@@ -6129,6 +6166,33 @@ bool walt_disabled = true;
 bool walt_quiet_state;
 bool cpu_has_amu_support;
 
+/* load_sync[i][j]: SET_ANY votable indicating whether clust i should sync its load from clust j. */
+struct votable *load_sync[MAX_CLUSTERS][MAX_CLUSTERS];
+
+static void walt_load_sync_init(void)
+{
+	int i, j;
+	char name[32];
+	struct votable *v;
+
+	for (i = 0; i < num_sched_clusters; i++) {
+		for (j = 0; j < num_sched_clusters; j++) {
+			if (i == j)
+				continue;
+			snprintf(name, sizeof(name), "LOAD_SYNC_%d_%d", i, j);
+			v = create_votable(name, VOTE_SET_ANY, NULL, NULL, NULL);
+			if (IS_ERR(v))
+				load_sync[i][j] = NULL;
+			else {
+				load_sync[i][j] = v;
+				/* initialize votes from clients */
+				vote(load_sync[i][j], PIPELINE_SYNC, 0, 0);
+				vote(load_sync[i][j], TRAILBLAZER_SYNC, 0, 0);
+			}
+		}
+	}
+}
+
 static int walt_init_stop_handler(void *data)
 {
 	int cpu;
@@ -6250,6 +6314,7 @@ static void walt_init(struct work_struct *work)
 	}
 
 	walt_update_cluster_topology();
+	walt_load_sync_init();
 	walt_remove_cpufreq_efficiencies_available();
 	walt_config();
 	walt_init_cycle_counter();

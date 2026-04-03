@@ -59,6 +59,60 @@ void pipeline_demand(struct walt_task_struct *wts, u64 *scaled_gold_demand,
 	}
 }
 
+/*
+ * Vote on load_sync votables based on which clusters have active pipeline
+ * tasks.  For every pair of distinct clusters (i, j), enable
+ * load_sync[i][j] if and only if both cluster i and cluster j currently
+ * host a pipeline task (i.e. a task with a valid pipeline_cpu in that
+ * cluster).  This ensures that clusters actively participating in the
+ * pipeline workload sync their loads from each other.
+ */
+static void pipeline_update_load_sync_votes(void)
+{
+	static unsigned long old_clusters;
+	bool cluster_has_pipeline[MAX_CLUSTERS] = {};
+	unsigned long new_clusters = 0;
+	unsigned long flags;
+	int i, j;
+
+	raw_spin_lock_irqsave(&heavy_lock, flags);
+
+	/* Only enable load sync when there are 3 or more auto pipeline tasks */
+	if (have_heavy_list < MAX_NR_PIPELINE) {
+		raw_spin_unlock_irqrestore(&heavy_lock, flags);
+		if (old_clusters == 0)
+			return;
+		/* removing votes */
+		goto vote;
+	}
+
+	for (i = 0; i < MAX_NR_PIPELINE; i++) {
+		if (heavy_wts[i] && heavy_wts[i]->pipeline_cpu >= 0) {
+			int cluster_id = cpu_cluster(heavy_wts[i]->pipeline_cpu)->id;
+
+			new_clusters |= BIT(cluster_id);
+			cluster_has_pipeline[cluster_id] = true;
+		}
+	}
+	raw_spin_unlock_irqrestore(&heavy_lock, flags);
+
+	if (old_clusters == new_clusters)
+		return;
+
+vote:
+	/* Vote on each cluster-pair votable */
+	for (i = 0; i < num_sched_clusters; i++) {
+		for (j = 0; j < num_sched_clusters; j++) {
+			if (i == j || !load_sync[i][j])
+				continue;
+			vote(load_sync[i][j], PIPELINE_SYNC,
+			     cluster_has_pipeline[i] && cluster_has_pipeline[j], 0);
+		}
+	}
+
+	old_clusters = new_clusters;
+}
+
 int add_pipeline(struct walt_task_struct *wts)
 {
 	int i, pos = -1, ret = -ENOSPC;
@@ -173,20 +227,13 @@ void set_special_task(struct task_struct *pipeline_special_local)
 cpumask_t cpus_for_pipeline = { CPU_BITS_NONE };
 
 /* always set unisolation for max cluster, for pipeline tasks */
-/*
- * TODO:
- * This will be refactored later to directly use pipeline cpus
- * to identify the clusters to be isolated/unisolated, that way
- * we are independent of need_cpus/not_preferred configurations
- * of core control (for 2 heavy task we are dependent on the
- * configuration).
- * The call to this can be moved after pipeline cpu assignment.
- */
 static inline void pipeline_set_unisolation(bool set, int flag)
 {
 	static bool unisolation_state;
 	static unsigned int enable_pipeline_unisolation;
-	int cpu;
+	static cpumask_t unisolated_cpus = CPU_MASK_NONE;
+	cpumask_t new_cpus = CPU_MASK_NONE;
+	int cpu, i;
 
 	if (!set)
 		enable_pipeline_unisolation &= ~(1 << flag);
@@ -195,27 +242,48 @@ static inline void pipeline_set_unisolation(bool set, int flag)
 
 	if (unisolation_state && !enable_pipeline_unisolation) {
 		unisolation_state = false;
-
-		for_each_cpu(cpu, &cpus_for_pipeline)
+		for_each_cpu(cpu, &unisolated_cpus)
 			vote(unhalt_votable[cpu], UNHALT_PIPELINE, 1, HALT);
-	} else if (!unisolation_state && enable_pipeline_unisolation) {
-		unisolation_state = true;
-
-		/*
-		 * TODO: unisolating all cpus.
-		 * After removing EAS code we can just unisolate cpus from the selected config.
-		 * After cleanup
-		 * - HALT vote for all pipeline cpus.
-		 * - UNHALT vote for cpus from the selected config, thus limited unisolation.
-		 */
-		if (sysctl_single_thread_pipeline) {
-			vote(unhalt_votable[cpumask_last(&cpus_for_pipeline)],
-							UNHALT_PIPELINE, 1, UNHALT);
-		} else {
-			for_each_cpu(cpu, &cpus_for_pipeline)
-				vote(unhalt_votable[cpu], UNHALT_PIPELINE, 1, UNHALT);
-		}
+		cpumask_clear(&unisolated_cpus);
+		return;
 	}
+
+	if (!enable_pipeline_unisolation)
+		return;
+
+	/* Build new set of actual pipeline CPUs being used */
+	if (flag == AUTO_PIPELINE) {
+		/* heavy_lock is held by caller */
+		if (sysctl_single_thread_pipeline) {
+			if (heavy_wts[0] && heavy_wts[0]->pipeline_cpu >= 0)
+				cpumask_set_cpu(heavy_wts[0]->pipeline_cpu, &new_cpus);
+		} else {
+			for (i = 0; i < MAX_NR_PIPELINE; i++) {
+				if (heavy_wts[i] && heavy_wts[i]->pipeline_cpu >= 0)
+					cpumask_set_cpu(heavy_wts[i]->pipeline_cpu, &new_cpus);
+			}
+		}
+	} else {
+		unsigned long flags;
+
+		raw_spin_lock_irqsave(&pipeline_lock, flags);
+		for (i = 0; i < WALT_NR_CPUS; i++) {
+			if (pipeline_wts[i] && pipeline_wts[i]->pipeline_cpu >= 0)
+				cpumask_set_cpu(pipeline_wts[i]->pipeline_cpu, &new_cpus);
+		}
+		raw_spin_unlock_irqrestore(&pipeline_lock, flags);
+	}
+
+	/* HALT CPUs that have been dropped from the pipeline */
+	for_each_cpu_andnot(cpu, &unisolated_cpus, &new_cpus)
+		vote(unhalt_votable[cpu], UNHALT_PIPELINE, 1, HALT);
+
+	/* UNHALT CPUs that have been added to the pipeline */
+	for_each_cpu_andnot(cpu, &new_cpus, &unisolated_cpus)
+		vote(unhalt_votable[cpu], UNHALT_PIPELINE, 1, UNHALT);
+
+	cpumask_copy(&unisolated_cpus, &new_cpus);
+	unisolation_state = true;
 }
 
 /*
@@ -321,6 +389,7 @@ static int find_heaviest_topapp(u64 window_start)
 			raw_spin_unlock_irqrestore(&heavy_lock, flags);
 
 			pipeline_set_unisolation(false, AUTO_PIPELINE);
+			pipeline_update_load_sync_votes();
 		}
 		last_rearrange_ns = window_start;
 		least_pipeline_demand = 0;
@@ -707,7 +776,7 @@ static inline bool is_prime_worthy(struct walt_task_struct *wts)
 	return !task_fits_max(p, cpumask_last(&cpu_array[0][pipeline_lower_cluster_id]));
 }
 
-static void rearrange_heavy(u64 window_start, bool force)
+static void rearrange_heavy_le2(u64 window_start, bool force)
 {
 	struct walt_task_struct *prime_wts = NULL;
 	struct walt_task_struct *other_wts = NULL;
@@ -891,7 +960,7 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 
 	if (!heavy_wts[MAX_NR_PIPELINE - 1] ||
 		cpumask_weight(&sched_cluster[pipeline_higher_cluster_id]->cpus) == 1) {
-		rearrange_heavy(wrq->window_start, false);
+		rearrange_heavy_le2(wrq->window_start, false);
 		goto out;
 	}
 
@@ -1016,18 +1085,30 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 		}
 
 		if (heavy_wts[2]->pipeline_cpu == -1) {
-			heavy_wts[2]->pipeline_cpu = cpumask_first(&available_gold_cpus);
-			cpumask_clear_cpu(heavy_wts[2]->pipeline_cpu, &available_gold_cpus);
+			int cpu = cpumask_first(&available_gold_cpus);
+
+			if (cpu < nr_cpu_ids) {
+				heavy_wts[2]->pipeline_cpu = cpu;
+				cpumask_clear_cpu(cpu, &available_gold_cpus);
+			}
 		}
 
 		if (heavy_wts[1]->pipeline_cpu == -1) {
-			heavy_wts[1]->pipeline_cpu = cpumask_first(&available_gold_cpus);
-			cpumask_clear_cpu(heavy_wts[1]->pipeline_cpu, &available_gold_cpus);
+			int cpu = cpumask_first(&available_gold_cpus);
+
+			if (cpu < nr_cpu_ids) {
+				heavy_wts[1]->pipeline_cpu = cpu;
+				cpumask_clear_cpu(cpu, &available_gold_cpus);
+			}
 		}
 
 		if (heavy_wts[0]->pipeline_cpu == -1) {
-			heavy_wts[0]->pipeline_cpu = cpumask_first(&available_prime_cpus);
-			cpumask_clear_cpu(heavy_wts[0]->pipeline_cpu, &available_prime_cpus);
+			int cpu = cpumask_first(&available_prime_cpus);
+
+			if (cpu < nr_cpu_ids) {
+				heavy_wts[0]->pipeline_cpu = cpu;
+				cpumask_clear_cpu(cpu, &available_prime_cpus);
+			}
 		}
 
 		prev_config = CONFIG1;
@@ -1054,18 +1135,30 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 		}
 
 		if (heavy_wts[2]->pipeline_cpu == -1) {
-			heavy_wts[2]->pipeline_cpu = cpumask_first(&available_gold_cpus);
-			cpumask_clear_cpu(heavy_wts[2]->pipeline_cpu, &available_gold_cpus);
+			int cpu = cpumask_first(&available_gold_cpus);
+
+			if (cpu < nr_cpu_ids) {
+				heavy_wts[2]->pipeline_cpu = cpu;
+				cpumask_clear_cpu(cpu, &available_gold_cpus);
+			}
 		}
 
 		if (heavy_wts[0]->pipeline_cpu == -1) {
-			heavy_wts[0]->pipeline_cpu = cpumask_first(&available_prime_cpus);
-			cpumask_clear_cpu(heavy_wts[0]->pipeline_cpu, &available_prime_cpus);
+			int cpu = cpumask_first(&available_prime_cpus);
+
+			if (cpu < nr_cpu_ids) {
+				heavy_wts[0]->pipeline_cpu = cpu;
+				cpumask_clear_cpu(cpu, &available_prime_cpus);
+			}
 		}
 
 		if (heavy_wts[1]->pipeline_cpu == -1) {
-			heavy_wts[1]->pipeline_cpu = cpumask_first(&available_prime_cpus);
-			cpumask_clear_cpu(heavy_wts[1]->pipeline_cpu, &available_prime_cpus);
+			int cpu = cpumask_first(&available_prime_cpus);
+
+			if (cpu < nr_cpu_ids) {
+				heavy_wts[1]->pipeline_cpu = cpu;
+				cpumask_clear_cpu(cpu, &available_prime_cpus);
+			}
 		}
 
 		prev_config = CONFIG2;
@@ -1085,6 +1178,7 @@ out:
 
 unlock:
 	raw_spin_unlock(&heavy_lock);
+	pipeline_update_load_sync_votes();
 }
 
 static void rearrange_pipeline_preferred_cpus(u64 window_start)
@@ -1217,37 +1311,6 @@ int pipeline_check(struct walt_rq *wrq)
 	pipeline_reset_unisolation_state();
 
 	return found_topapp;
-}
-
-bool enable_load_sync(int cpu)
-{
-	if (!cpumask_test_cpu(cpu, &pipeline_sync_cpus))
-		return false;
-
-	if (!pipeline_in_progress())
-		return false;
-
-	if (sysctl_single_thread_pipeline)
-		return false;
-
-	/*
-	 * Under manual pipeline, only load sync between the pipeline_sync_cpus, if at least one
-	 * of the CPUs userspace has allocated for pipeline tasks corresponds to the
-	 * pipeline_sync_cpus
-	 */
-	if (!sysctl_sched_heavy_nr && !sysctl_sched_pipeline_util_thres &&
-			!cpumask_intersects(&pipeline_sync_cpus, &cpus_for_pipeline))
-		return false;
-
-	/* Ensure to load sync only if there are 3 auto pipeline tasks */
-	if (have_heavy_list)
-		return have_heavy_list == MAX_NR_PIPELINE;
-
-	/*
-	 * If auto pipeline is disabled, manual must be on. Ensure to load sync under manual
-	 * pipeline only if there are 3 or more pipeline tasks
-	 */
-	return pipeline_nr >= MAX_NR_PIPELINE;
 }
 
 /*

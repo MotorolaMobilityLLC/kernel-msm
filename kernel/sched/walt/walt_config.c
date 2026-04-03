@@ -21,6 +21,8 @@ unsigned int soc_cluster_freq_table_size[MAX_CLUSTERS];
 unsigned int soc_cluster_freq_table[MAX_CLUSTERS][MAX_FREQ_TABLE_ENTRIES];
 unsigned int demand_scaling_factor;
 unsigned int min_demand_for_activity_cnt;
+u8 trailblazer_sync_cluster_a, trailblazer_sync_cluster_b;
+
 void walt_config(void)
 {
 	int i, j, cpu;
@@ -143,6 +145,32 @@ void walt_config(void)
 		soc_feat_unset(SOC_ENABLE_PIPELINE_SWAPPING_BIT);
 		pipeline_swap_util_th = 50;
 
+		sysctl_cluster12_load_sync[0]	= 350;
+		sysctl_cluster12_load_sync[1]	= 100;
+		sysctl_cluster12_load_sync[2]	= 100;
+		sysctl_cluster21_load_sync[0]	= 512;
+		sysctl_cluster21_load_sync[1]	= 90;
+		sysctl_cluster21_load_sync[2]	= 90;
+		load_sync_util_thres[1][2]	= sysctl_cluster12_load_sync[0];
+		load_sync_low_pct[1][2]		= sysctl_cluster12_load_sync[1];
+		load_sync_high_pct[1][2]	= sysctl_cluster12_load_sync[2];
+		load_sync_util_thres[2][1]	= sysctl_cluster21_load_sync[0];
+		load_sync_low_pct[2][1]		= sysctl_cluster21_load_sync[1];
+		load_sync_high_pct[2][1]	= sysctl_cluster21_load_sync[2];
+
+		sysctl_cluster12_load_sync_60fps[0]	= 400;
+		sysctl_cluster12_load_sync_60fps[1]	= 60;
+		sysctl_cluster12_load_sync_60fps[2]	= 100;
+		sysctl_cluster21_load_sync_60fps[0]	= 500;
+		sysctl_cluster21_load_sync_60fps[1]	= 70;
+		sysctl_cluster21_load_sync_60fps[2]	= 90;
+		load_sync_util_thres_60fps[1][2]	= sysctl_cluster12_load_sync_60fps[0];
+		load_sync_low_pct_60fps[1][2]		= sysctl_cluster12_load_sync_60fps[1];
+		load_sync_high_pct_60fps[1][2]		= sysctl_cluster12_load_sync_60fps[2];
+		load_sync_util_thres_60fps[2][1]	= sysctl_cluster21_load_sync_60fps[0];
+		load_sync_low_pct_60fps[2][1]		= sysctl_cluster21_load_sync_60fps[1];
+		load_sync_high_pct_60fps[2][1]		= sysctl_cluster21_load_sync_60fps[2];
+
 		/* CPU0 needs an 9mS bias for all legacy smart freq reasons */
 		for (i = 1; i < LEGACY_SMART_FREQ; i++)
 			smart_freq_legacy_reason_hyst_ms[i][0] = 9;
@@ -156,6 +184,10 @@ void walt_config(void)
 		}
 		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
 		demand_scaling_factor = 70;
+
+		/* sync MLP and M during trailblazer */
+		trailblazer_sync_cluster_a = 0;
+		trailblazer_sync_cluster_b = 1;
 
 	} else if (!strcmp(name, "SUN") || !strcmp(name, "SUNP") || !strcmp(name, "CANOE")
 			|| !strcmp(name, "ALOR_INTERPOSER") || !strcmp(name, "ALOR")
