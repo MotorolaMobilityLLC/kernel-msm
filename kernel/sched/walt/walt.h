@@ -73,6 +73,7 @@ enum pipeline_types {
 	AUTO_PIPELINE,
 	MAX_PIPELINE_TYPES,
 };
+#define MAX_PIPELINE_CONFIG	10
 
 enum freq_caps {
 	PARTIAL_HALT_CAP,
@@ -609,14 +610,18 @@ extern u8 lib_update_cnt;
 extern unsigned int sysctl_sched_sbt_enable;
 extern unsigned int sysctl_sched_sbt_delay_windows;
 
-extern cpumask_t cpus_for_pipeline, config1_cpus, config2_cpus;
-extern cpumask_t *current_pipeline_cpus;
+extern cpumask_t cpus_for_pipeline, config1_cpus, config2_cpus, current_pipeline_cpus;
 extern int max_pipeline_configs;
 extern cpumask_t nonpreferred_cpu_mask;
 extern unsigned int pipeline_swap_util_th;
-extern bool single_cluster_pipeline;
 extern int walt_configure_pipeline_configs(cpumask_t *tmp);
 extern void walt_update_pipeline_force_config(int val);
+enum num_pipeline_task {
+	NR_2,
+	NR_3,
+	NR_MAX
+};
+extern cpumask_t pipeline_config[MAX_PIPELINE_CONFIG][NR_MAX];
 
 /* WALT cpufreq interface */
 #define WALT_CPUFREQ_ROLLOVER_BIT		BIT(0)

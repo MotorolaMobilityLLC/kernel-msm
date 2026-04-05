@@ -311,8 +311,6 @@ static int walt_proc_pipeline_cpus_handler(const struct ctl_table *table,
 	static bool written_once;
 	static DEFINE_MUTEX(mutex);
 	struct ctl_table local_table = *table;
-	struct walt_sched_cluster *cluster;
-	int idx = 0;
 
 	mutex_lock(&mutex);
 
@@ -329,24 +327,6 @@ static int walt_proc_pipeline_cpus_handler(const struct ctl_table *table,
 	bitmask = (unsigned long)sysctl_sched_pipeline_cpus;
 	bitmap_copy(sysctl_bitmap, bitmaskp, WALT_NR_CPUS);
 	cpumask_copy(&tmp, to_cpumask(sysctl_bitmap));
-	for_each_sched_cluster(cluster) {
-		if (cpumask_intersects(&cluster->cpus, &tmp)) {
-			if (!idx)
-				pipeline_lower_cluster_id = cluster->id;
-			else
-				pipeline_higher_cluster_id = cluster->id;
-			idx++;
-		}
-	}
-	/* Pipeline is confined within two clusters only */
-	if (idx > 2) {
-		sysctl_sched_pipeline_cpus = old_value;
-		ret = -EINVAL;
-		goto unlock;
-	}
-
-	if (idx == 1)
-		single_cluster_pipeline = true;
 
 	if (!walt_configure_pipeline_configs(&tmp)) {
 		cpumask_copy(&cpus_for_pipeline, &tmp);
@@ -387,8 +367,6 @@ static int walt_proc_pipeline_force_config_handler(const struct ctl_table *table
 
 		sysctl_pipeline_force_config = val;
 
-		WRITE_ONCE(current_pipeline_cpus,
-			   (sysctl_pipeline_force_config == 2) ? &config2_cpus : &config1_cpus);
 	}
 
 	return ret;

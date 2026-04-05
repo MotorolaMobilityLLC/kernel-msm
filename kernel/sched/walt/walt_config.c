@@ -23,6 +23,8 @@ unsigned int soc_cluster_freq_table[MAX_CLUSTERS][MAX_FREQ_TABLE_ENTRIES];
 int pipeline_demand_scaling_factor[MAX_CLUSTERS];
 bool pipeline_demand_scaling;
 int max_pipeline_configs = 1;
+cpumask_t pipeline_config[MAX_PIPELINE_CONFIG][NR_MAX] __read_mostly = {
+		[0 ... MAX_PIPELINE_CONFIG - 1][0 ... NR_MAX - 1] = CPU_MASK_NONE };
 unsigned int min_demand_for_activity_cnt;
 u8 trailblazer_sync_cluster_a, trailblazer_sync_cluster_b;
 u8 trailblazer_spread_cluster_a, trailblazer_spread_cluster_b;
@@ -675,27 +677,145 @@ void early_walt_config(void)
 
 }
 
+static int single_pipeline_config(cpumask_t *tmp)
+{
+	cpumask_t gold_mask, prime_mask;
+
+	cpumask_and(&gold_mask, tmp,
+		    &sched_cluster[cpu_cluster(cpumask_first(tmp))->id]->cpus);
+	cpumask_and(&prime_mask, tmp,
+		    &sched_cluster[cpu_cluster(cpumask_last(tmp))->id]->cpus);
+
+	cpumask_or(&pipeline_config[1][NR_3], &gold_mask, &prime_mask);
+	cpumask_copy(&pipeline_config[1][NR_2], &gold_mask);
+
+	max_pipeline_configs = 1;
+
+	return 0;
+}
+
+static int two_pipeline_config(cpumask_t *tmp)
+{
+	cpumask_t gold_mask, prime_mask;
+
+	cpumask_and(&gold_mask, tmp,
+		    &sched_cluster[cpu_cluster(cpumask_first(tmp))->id]->cpus);
+	cpumask_and(&prime_mask, tmp,
+		    &sched_cluster[cpu_cluster(cpumask_last(tmp))->id]->cpus);
+
+	/* 1L_2M or 2M */
+	/* NR3 */
+	cpumask_copy(&pipeline_config[1][NR_3], &gold_mask);
+	cpumask_set_cpu(cpumask_first(&prime_mask), &pipeline_config[1][NR_3]);
+	/* NR2 */
+	cpumask_copy(&pipeline_config[1][NR_2], &gold_mask);
+
+	/* 2L_1M or 1L_1M */
+	/* NR3 */
+	cpumask_copy(&pipeline_config[2][NR_3], &prime_mask);
+	cpumask_set_cpu(cpumask_first(&gold_mask), &pipeline_config[2][NR_3]);
+	/* NR2 */
+	cpumask_set_cpu(cpumask_first(&prime_mask), &pipeline_config[2][NR_2]);
+	cpumask_set_cpu(cpumask_first(&gold_mask), &pipeline_config[2][NR_2]);
+
+	max_pipeline_configs = 2;
+
+	return 0;
+}
+
+static int art_pipeline_config(cpumask_t *tmp)
+{
+	cpumask_t mask[MAX_CLUSTERS];
+	struct walt_sched_cluster *cluster;
+	int cpu;
+
+	for_each_sched_cluster(cluster)
+		cpumask_and(&mask[cluster->id], tmp, &cluster->cpus);
+
+	/* config 1: 1L_2ML or 2ML */
+	/* NR3 */
+	cpu = cpumask_first(&mask[0]);
+	cpumask_set_cpu(cpu, &pipeline_config[1][NR_3]);
+	cpumask_set_cpu(cpumask_next(cpu, &mask[0]), &pipeline_config[1][NR_3]);
+	cpumask_set_cpu(cpumask_first(&mask[2]), &pipeline_config[1][NR_3]);
+	/* NR2 */
+	cpumask_set_cpu(cpumask_first(&mask[0]), &pipeline_config[1][NR_2]);
+	cpumask_set_cpu(cpumask_next(cpu, &mask[0]), &pipeline_config[1][NR_2]);
+
+	/* config 2: 1L_1M_1ML or 1M_1ML */
+	/* NR3 */
+	cpumask_set_cpu(cpumask_first(&mask[0]), &pipeline_config[2][NR_3]);
+	cpumask_set_cpu(cpumask_first(&mask[1]), &pipeline_config[2][NR_3]);
+	cpumask_set_cpu(cpumask_first(&mask[2]), &pipeline_config[2][NR_3]);
+	/* NR2 */
+	cpumask_set_cpu(cpumask_first(&mask[0]), &pipeline_config[2][NR_2]);
+	cpumask_set_cpu(cpumask_first(&mask[1]), &pipeline_config[2][NR_2]);
+
+	/* config 3: 2L_1ML or 1L_1ML */
+	/* NR3 */
+	cpumask_set_cpu(cpumask_first(&mask[0]), &pipeline_config[3][NR_3]);
+	cpu = cpumask_first(&mask[2]);
+	cpumask_set_cpu(cpu, &pipeline_config[3][NR_3]);
+	cpumask_set_cpu(cpumask_next(cpu, &mask[2]), &pipeline_config[3][NR_3]);
+	/* NR2 */
+	cpumask_set_cpu(cpumask_first(&mask[0]), &pipeline_config[3][NR_2]);
+	cpumask_set_cpu(cpumask_first(&mask[2]), &pipeline_config[3][NR_2]);
+
+	/* config 4: 1M_2ML or 2M */
+	/* NR3 */
+	cpu = cpumask_first(&mask[0]);
+	cpumask_set_cpu(cpu, &pipeline_config[4][NR_3]);
+	cpumask_set_cpu(cpumask_next(cpu, &mask[0]), &pipeline_config[4][NR_3]);
+	cpumask_set_cpu(cpumask_first(&mask[1]), &pipeline_config[4][NR_3]);
+	/* NR2 */
+	cpu = cpumask_first(&mask[1]);
+	cpumask_set_cpu(cpu, &pipeline_config[4][NR_2]);
+	cpumask_set_cpu(cpumask_next(cpu, &mask[1]), &pipeline_config[4][NR_2]);
+
+	/* config 5: 2L_1M or 1L_1M */
+	/* NR3 */
+	cpumask_set_cpu(cpumask_first(&mask[1]), &pipeline_config[5][NR_3]);
+	cpu = cpumask_first(&mask[2]);
+	cpumask_set_cpu(cpu, &pipeline_config[5][NR_3]);
+	cpumask_set_cpu(cpumask_next(cpu, &mask[2]), &pipeline_config[5][NR_3]);
+	/* NR2 */
+	cpumask_set_cpu(cpumask_first(&mask[1]), &pipeline_config[5][NR_2]);
+	cpumask_set_cpu(cpumask_first(&mask[2]), &pipeline_config[5][NR_2]);
+
+	max_pipeline_configs = 5;
+
+	return 0;
+}
+
 int walt_configure_pipeline_configs(cpumask_t *tmp)
 {
-	if (!soc_name)
-		return -EINVAL;
+	int ret = -EINVAL, i, j;
 
+	if (!soc_name)
+		return ret;
+
+	for (i = 0; i < MAX_PIPELINE_CONFIG; i++)
+		for (j = 0; j < NR_MAX; j++)
+			pipeline_config[i][j] = CPU_MASK_NONE;
+
+	if (!strcmp(soc_name, "ART") || !strcmp(soc_name, "ARTP") || !strcmp(soc_name, "ARTL")
+			|| !strcmp(soc_name, "ARTH") || !strcmp(soc_name, "PEBBLE")) {
+		ret = art_pipeline_config(tmp);
+		goto out;
+	}
 
 	if (!strcmp(soc_name, "CANOE") || !strcmp(soc_name, "ALOR_INTERPOSER") ||
 		!strcmp(soc_name, "ALOR") || !strcmp(soc_name, "WHALE") ||
 		!strcmp(soc_name, "WHALEP") || !strcmp(soc_name, "CANOEPSG") ||
 		!strcmp(soc_name, "CANOEP")) {
-		cpumask_and(&config1_cpus, tmp, &sched_cluster[0]->cpus);
-		cpumask_set_cpu(cpumask_first(&sched_cluster[1]->cpus), &config1_cpus);
-		cpumask_and(&config2_cpus, tmp, &sched_cluster[1]->cpus);
-		cpumask_set_cpu(cpumask_first(&sched_cluster[0]->cpus), &config2_cpus);
-		max_pipeline_configs = 2;
-	} else {
-		cpumask_copy(&config1_cpus, &cpus_for_pipeline);
-		max_pipeline_configs = 1;
+
+		ret = two_pipeline_config(tmp);
+		goto out;
 	}
 
-	WRITE_ONCE(current_pipeline_cpus, &config1_cpus);
+	/* no match is single pipeline config */
+	ret = single_pipeline_config(tmp);
 
-	return 0;
+out:
+	return ret;
 }
