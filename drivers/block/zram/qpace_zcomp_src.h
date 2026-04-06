@@ -21,10 +21,8 @@ static void qpace_available_show(const char *comp, char *buf, ssize_t *at)
 
 	while (qpace_backends[i]) {
 
-		if (!is_valid_qpace_algorithm(qpace_backends[i]->name)) {
-			i++;
+		if (!is_valid_qpace_algorithm(qpace_backends[i]->name))
 			continue;
-		}
 
 		if (!strcmp(comp, qpace_backends[i]->name)) {
 			*at += sysfs_emit_at(buf, *at, "[%s] ",
