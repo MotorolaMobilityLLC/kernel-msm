@@ -494,6 +494,11 @@ static int m31eusb2_phy_probe(struct platform_device *pdev)
 				     "failed to get ref clk\n");
 
 	dev_set_drvdata(dev, phy);
+	pm_runtime_set_active(dev);
+
+	ret = devm_pm_runtime_enable(dev);
+	if (ret)
+		return ret;
 
 	phy->phy = devm_phy_create(dev, NULL, &m31eusb2_phy_gen_ops);
 	if (IS_ERR(phy->phy))
@@ -519,10 +524,8 @@ static int m31eusb2_phy_probe(struct platform_device *pdev)
 				     "failed to get repeater\n");
 
 	phy_provider = devm_of_phy_provider_register(dev, of_phy_simple_xlate);
-	if (IS_ERR(phy_provider))
-		return PTR_ERR(phy_provider);
-
-	dev_info(dev, "Registered M31 USB phy\n");
+	if (!IS_ERR(phy_provider))
+		dev_info(dev, "Registered M31 USB phy\n");
 
 	/*
 	 * EUD may be enabled in boot loader and to keep EUD session alive across
@@ -534,13 +537,7 @@ static int m31eusb2_phy_probe(struct platform_device *pdev)
 		m31eusb2_phy_clocks(phy, true);
 	}
 
-	pm_runtime_set_active(dev);
-
-	ret = devm_pm_runtime_enable(dev);
-	if (ret)
-		return ret;
-
-	return 0;
+	return PTR_ERR_OR_ZERO(phy_provider);
 }
 
 static const struct m31_eusb2_priv_data m31_eusb_v1_data = {
