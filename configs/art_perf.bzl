@@ -59,6 +59,7 @@ art_perf_config = {
     "CONFIG_GH_MEM_NOTIFIER": "m",
     "CONFIG_GH_MSGQ": "m",
     "CONFIG_GH_PANIC_NOTIFIER": "m",
+    "CONFIG_GH_PVMFW_MEM_RECLAIM": "m",
     "CONFIG_GH_RES_REQUEST": "n",
     "CONFIG_GH_RM_BOOSTER": "m",
     "CONFIG_GH_RM_DRV": "m",
