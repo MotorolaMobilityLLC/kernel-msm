@@ -1692,16 +1692,15 @@ static int __maybe_unused spi_geni_suspend(struct device *dev)
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
 	int ret;
 
-	if (mas->is_le_vm)
-		return 0;
-
 	ret = spi_controller_suspend(spi);
 	if (ret)
 		return ret;
 
-	ret = pm_runtime_force_suspend(dev);
-	if (ret)
-		spi_controller_resume(spi);
+	if (!mas->is_le_vm) {
+		ret = pm_runtime_force_suspend(dev);
+		if (ret)
+			spi_controller_resume(spi);
+	}
 
 	return ret;
 }
@@ -1712,12 +1711,11 @@ static int __maybe_unused spi_geni_resume(struct device *dev)
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
 	int ret;
 
-	if (mas->is_le_vm)
-		return 0;
-
-	ret = pm_runtime_force_resume(dev);
-	if (ret)
-		return ret;
+	if (!mas->is_le_vm) {
+		ret = pm_runtime_force_resume(dev);
+		if (ret)
+			return ret;
+	}
 
 	ret = spi_controller_resume(spi);
 	if (ret)
