@@ -3047,7 +3047,7 @@ static int i3c_geni_resources_init(struct geni_i3c_dev *gi3c, struct platform_de
 	gi3c->se.icc_paths[GENI_TO_CORE].avg_bw = I3C_CORE2X_VOTE;
 	gi3c->se.icc_paths[CPU_TO_GENI].avg_bw = GENI_DEFAULT_BW;
 	gi3c->se.icc_paths[GENI_TO_DDR].avg_bw = Bps_to_icc(GENI_DEFAULT_BW * 8);
-	ret = geni_common_icc_set_bw(&gi3c->se, NULL);
+	ret = geni_icc_set_bw(&gi3c->se);
 	if (ret)
 		return ret;
 
@@ -3270,10 +3270,6 @@ static int geni_i3c_runtime_resume(struct device *dev)
 		dev_err(gi3c->se.dev, "icc_enable failed ret:%d\n", ret);
 		return ret;
 	}
-
-	ret = geni_common_icc_set_bw(&gi3c->se, NULL);
-	if (ret)
-		return ret;
 
 	ret = geni_se_resources_on(&gi3c->se);
 	if (ret)
