@@ -790,10 +790,13 @@ __cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *rea
 static int get_sync_pct(int from_cluster, int to_cluster, unsigned long util)
 {
 
+	u64 current_frame_size = READ_ONCE(frame_size_ns);
+
 	if (get_effective_client_locked(load_sync[to_cluster][from_cluster]) != PIPELINE_SYNC)
 		return 100; /* 100 pct sync for non pipeline usecases */
 
-	if (sched_ravg_window >= SCHED_RAVG_16MS_WINDOW) {
+	if (current_frame_size ? (current_frame_size >= FRAME60_WINDOW_NSEC) :
+			    (sched_ravg_window >= SCHED_RAVG_16MS_WINDOW)) {
 		if (util <= load_sync_util_thres_60fps[from_cluster][to_cluster])
 			return load_sync_low_pct_60fps[from_cluster][to_cluster];
 		else

@@ -1724,7 +1724,7 @@ extern bool move_storage_load(struct rq *rq);
 #define YIELD_SLEEP_HEADROOM			300000ULL
 #define FRAME120_WINDOW_NSEC			8333333
 #define FRAME90_WINDOW_NSEC			11111111
-#define FRAME60_WINDOW_NSEC			16666667
+#define FRAME60_WINDOW_NSEC			16666666
 
 extern unsigned int sysctl_frame_rate;
 extern unsigned int frame_lrpb_active_threshold_ms;

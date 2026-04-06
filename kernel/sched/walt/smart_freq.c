@@ -564,6 +564,7 @@ void smart_freq_update_reason_common(u64 wallclock, int nr_big, u32 wakeup_ctr_s
 	int cluster_active_reason;
 	uint32_t cluster_participation_mask;
 	bool sustained_load = false;
+	u64 current_frame_size = READ_ONCE(frame_size_ns);
 
 	if (!smart_freq_init_done)
 		return;
@@ -635,11 +636,18 @@ void smart_freq_update_reason_common(u64 wallclock, int nr_big, u32 wakeup_ctr_s
 
 		/*
 		 * PIPELINE_60FPS_OR_LESSER
+		 *
+		 * When current_frame_size is set by the user (via sched_frame_rate sysctl),
+		 * use it to determine the fps category. A frame size >= FRAME60_WINDOW_NSEC
+		 * (i.e., ~16.67ms) corresponds to 60fps or slower. When current_frame_size is
+		 * not set (== 0), fall back to the sched_ravg_window-based check.
 		 */
 		if (cluster_participation_mask &
 				BIT(PIPELINE_60FPS_OR_LESSER_SMART_FREQ)) {
 			current_state = pipeline_in_progress() &&
-						sched_ravg_window >= SCHED_RAVG_16MS_WINDOW;
+						(current_frame_size > 0 ?
+							current_frame_size >= FRAME60_WINDOW_NSEC :
+						sched_ravg_window >= SCHED_RAVG_16MS_WINDOW);
 			if (current_state)
 				cluster_reasons |=
 					BIT(PIPELINE_60FPS_OR_LESSER_SMART_FREQ);
@@ -647,11 +655,18 @@ void smart_freq_update_reason_common(u64 wallclock, int nr_big, u32 wakeup_ctr_s
 
 		/*
 		 * PIPELINE_90FPS
+		 *
+		 * When current_frame_size is set, a frame size in the range
+		 * [FRAME90_WINDOW_NSEC, FRAME60_WINDOW_NSEC) corresponds to 90fps.
+		 * Falls back to sched_ravg_window == SCHED_RAVG_12MS_WINDOW otherwise.
 		 */
 		if (cluster_participation_mask &
 				BIT(PIPELINE_90FPS_SMART_FREQ)) {
 			current_state = pipeline_in_progress() &&
-						sched_ravg_window == SCHED_RAVG_12MS_WINDOW;
+					(current_frame_size > 0 ?
+						(current_frame_size >= FRAME90_WINDOW_NSEC &&
+						 current_frame_size < FRAME60_WINDOW_NSEC) :
+						sched_ravg_window == SCHED_RAVG_12MS_WINDOW);
 			if (current_state)
 				cluster_reasons |=
 					BIT(PIPELINE_90FPS_SMART_FREQ);
@@ -659,11 +674,17 @@ void smart_freq_update_reason_common(u64 wallclock, int nr_big, u32 wakeup_ctr_s
 
 		/*
 		 * PIPELINE_120FPS_OR_GREATER
+		 *
+		 * When current_frame_size is set, a frame size < FRAME90_WINDOW_NSEC
+		 * (i.e., < ~11.11ms) corresponds to 120fps or faster.
+		 * Falls back to sched_ravg_window == SCHED_RAVG_8MS_WINDOW otherwise.
 		 */
 		if (cluster_participation_mask &
 				BIT(PIPELINE_120FPS_OR_GREATER_SMART_FREQ)) {
 			current_state = pipeline_in_progress() &&
-						sched_ravg_window == SCHED_RAVG_8MS_WINDOW;
+						(current_frame_size > 0 ?
+							current_frame_size < FRAME90_WINDOW_NSEC :
+						sched_ravg_window == SCHED_RAVG_8MS_WINDOW);
 			if (current_state)
 				cluster_reasons |=
 					BIT(PIPELINE_120FPS_OR_GREATER_SMART_FREQ);
