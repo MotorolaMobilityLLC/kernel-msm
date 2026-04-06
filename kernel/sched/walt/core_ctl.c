@@ -1569,18 +1569,15 @@ static void try_to_pause(struct cluster_data *cluster, unsigned int need,
 {
 	struct cpu_data *c, *tmp;
 	unsigned long flags;
-	unsigned int num_cpus;
+	unsigned int num_cpus = cluster->num_cpus;
 	unsigned int nr_pending = 0, active_cpus = cluster->active_cpus;
-	bool first_pass;
+	bool first_pass = cluster->nr_not_preferred_cpus;
 
 	/*
 	 * Protect against entry being removed (and added at tail) by other
 	 * thread (hotplug).
 	 */
 	spin_lock_irqsave(&state_lock, flags);
-	first_pass = cluster->nr_not_preferred_cpus;
-loop1:
-	num_cpus = cluster->num_cpus;
 	list_for_each_entry_safe(c, tmp, &cluster->lru, sib) {
 		if (!num_cpus--)
 			break;
@@ -1599,7 +1596,7 @@ loop1:
 		 * of the CPUs are selected as not_preferred, then
 		 * all CPUs are eligible for pausing.
 		 */
-		if (first_pass && cluster->nr_not_preferred_cpus && !c->not_preferred)
+		if (cluster->nr_not_preferred_cpus && !c->not_preferred)
 			continue;
 
 		pr_debug("Trying to pause CPU%u\n", c->cpu);
@@ -1608,15 +1605,9 @@ loop1:
 		move_cpu_lru(c);
 	}
 
-	if (first_pass && active_cpus - nr_pending > need) {
-		first_pass = false;
-		goto loop1;
-	}
-
-	first_pass = cluster->nr_not_preferred_cpus;
-loop2:
+again:
 	/*
-	 * If the number of active CPUs is within cluster->max_cpus then
+	 * If the number of active CPUs is within the limits, then
 	 * don't force pause of any busy CPUs.
 	 */
 	if (active_cpus - nr_pending <= cluster->max_cpus)
@@ -1644,7 +1635,7 @@ loop2:
 
 	if (first_pass && active_cpus - nr_pending > cluster->max_cpus) {
 		first_pass = false;
-		goto loop2;
+		goto again;
 	}
 unlock:
 	try_to_partial_pause(cluster, pause_cpus, part_pause_cpus);
