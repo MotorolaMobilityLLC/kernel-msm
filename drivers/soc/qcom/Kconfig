@@ -37,6 +37,18 @@ config MOT_DRV_CAM_SENSOR_PROBE
 	  sensor detection, especially on hardware where I2C communication can be
 	  unstable during initial power-on.
 
+config MOT_DRV_OIS_EARLY_UPGRADE_FW
+    default n
+    bool "enable OIS upgrade FW early"
+    help
+        Implement early OIS firmware upgrade logic,
+        This change introduces the driver-side implementation for the early OIS firmware upgrade
+        feature, controlled by the Kconfig `CONFIG_MOT_DRV_OIS_EARLY_UPGRADE_FW`.
+        When enabled, this feature allows the HAL to trigger a firmware download for specific
+        OIS models (sem1217s, dw9784, sem1218s) using a new opcode `MOT_CAM_OIS_PACKET_OPCODE_OIS_FW_UPGRADE`.
+        This provides more flexibility in managing OIS firmware and can help resolve
+        initialization-related issues on certain hardware.
+
 config SPS
 	tristate "SPS support"
 	select GENERIC_ALLOCATOR
