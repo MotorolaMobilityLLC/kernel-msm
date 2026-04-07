@@ -355,9 +355,9 @@ static void zram_compress_success_handler(struct qpace_event_descriptor *ed, int
 	}
 
 	/* Free memory allocated to this slot (if any) */
-	zram_slot_lock(zram, index);
-	zram_free_page(zram, index);
-	zram_slot_unlock(zram, index);
+	slot_lock(zram, index);
+	slot_free(zram, index);
+	slot_unlock(zram, index);
 
 
 	if (ed->replication_found) {
@@ -387,10 +387,10 @@ static void zram_compress_success_handler(struct qpace_event_descriptor *ed, int
 		}
 
 		zs_obj_write(zram->mem_pool, handle, phys_to_virt(ed->out_addr), ed->size);
-		zram_slot_lock(zram, index);
-		zram_set_handle(zram, index, handle);
-		zram_set_obj_size(zram, index, ed->size);
-		zram_slot_unlock(zram, index);
+		slot_lock(zram, index);
+		set_slot_handle(zram, index, handle);
+		set_slot_size(zram, index, ed->size);
+		slot_unlock(zram, index);
 
 		/* Update stats */
 		atomic64_inc(&zram->stats.pages_stored);
@@ -404,9 +404,9 @@ done:
 		return;
 	}
 
-	zram_slot_lock(zram, index);
-	zram_accessed(zram, index);
-	zram_slot_unlock(zram, index);
+	slot_lock(zram, index);
+	mark_slot_accessed(zram, index);
+	slot_unlock(zram, index);
 
 	do_end_bio(zmeta);
 	put_qpace_request_meta(zmeta);
@@ -424,9 +424,9 @@ static int zram_qpace_swfb(struct zram *zram, struct page *page,
 		goto done;
 	}
 
-	zram_slot_lock(zram, index);
-	zram_accessed(zram, index);
-	zram_slot_unlock(zram, index);
+	slot_lock(zram, index);
+	mark_slot_accessed(zram, index);
+	slot_unlock(zram, index);
 
 done:
 	bio_end_io_acct(bio, start_time);
@@ -588,9 +588,9 @@ static int qpace_zram_urgent_decompress_wrapper(struct zram *zram, struct page *
 	struct zcomp_params *param;
 	struct algorithm *algo;
 
-	handle = zram_get_handle(zram, index);
-	size = zram_get_obj_size(zram, index);
-	prio = zram_get_priority(zram, index);
+	handle = get_slot_handle(zram, index);
+	size = get_slot_size(zram, index);
+	prio = get_slot_comp_priority(zram, index);
 
 	if (prio > ZRAM_FALLBACK_COMP) {
 		/*
