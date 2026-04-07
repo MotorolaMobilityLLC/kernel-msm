@@ -691,7 +691,7 @@ static void geni_i3c_handle_err(struct geni_i3c_dev *gi3c, u32 status)
 		gi3c->cur_len, gi3c->cur_is_write ? "write" : "read");
 
 	if (status & M_GP_IRQ_0_EN) {
-		gi3c->err = -EINVAL;
+		gi3c->err = -ENODATA;
 		dev_dbg(gi3c->se.dev, "I3C slave early read termination\n");
 	}
 
@@ -739,6 +739,7 @@ static void geni_i3c_handle_err(struct geni_i3c_dev *gi3c, u32 status)
 		gi3c->err = -ETIMEDOUT;
 		dev_dbg(gi3c->se.dev, "I3C transaction timed out\n");
 	}
+	i3c_trace_log(gi3c->se.dev, "status:0x%x gi3c_>err:%d\n", status, gi3c->err);
 }
 
 static void geni_i3c_disable_free_running_clock(struct geni_i3c_dev *gi3c)
@@ -1569,6 +1570,14 @@ static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 
 		if (gi3c->err) {
 			ret = gi3c->err;
+			if (ops_xfers->is_cmd_xfer == I3C_XFER && !is_write) {
+				struct i3c_priv_xfer *pxfer = &ops_xfers->priv_xfers[i];
+
+				pxfer->actual_len = gi3c->read_len ?
+						    gi3c->read_len : pxfer->len;
+				i3c_trace_log(gi3c->se.dev, "act_len:%d len:%d read_len:%d\n",
+					      pxfer->actual_len, pxfer->len, gi3c->read_len);
+			}
 			goto err;
 		}
 
@@ -1587,7 +1596,8 @@ static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 
 	return 0;
 err:
-	dev_err(gi3c->se.dev, "GPI data transfer failed: %d\n", ret);
+	if (ret != -ENODATA)
+		dev_err(gi3c->se.dev, "GPI data transfer failed: %d\n", ret);
 	gpi_dump_for_geni(gi3c->tx_c);
 	i3c_trace_log(gi3c->se.dev, "GPI data transfer failed, ret:%d\n", ret);
 	geni_i3c_dump_dbg_regs(gi3c, gi3c->se.base);
@@ -1598,8 +1608,17 @@ err:
 	else
 		geni_i3c_gpi_unmap(gi3c, len, tx_buf, tx_addr, rx_buf, rx_addr);
 
-	if (ret || gi3c->err) {
-		ret = (ret == -EIO || ret == -EBUSY) ? I3C_ERROR_M2 : gi3c->err;
+	/*
+	 * -ENODATA set for early read termination (T-bit)
+	 * treat as success and keep read_len.
+	 */
+	if (ret == -ENODATA) {
+		i3c_trace_log(gi3c->se.dev, "GPI data transfer failed early read: %d\n", ret);
+		gi3c->err = 0;
+		ret = 0;
+	} else if (ret || gi3c->err) {
+		/* NACK is referred as -EBUSY as per geni_i3c_handle_err */
+		ret = (ret == -EBUSY) ? I3C_ERROR_M2 : gi3c->err;
 		i3c_trace_log(gi3c->se.dev, "Error: %d\n", ret);
 	}
 
@@ -2385,7 +2404,7 @@ err:
 	dmaengine_terminate_sync(gi3c->rx_c);
 	dmaengine_terminate_sync(gi3c->tx_c);
 	if (ret | gi3c->err)
-		ret = (ret == -EIO) ? I3C_ERROR_M2 : gi3c->err;
+		ret = (ret == -EBUSY) ? I3C_ERROR_M2 : gi3c->err;
 
 	return ret;
 }
@@ -2430,7 +2449,7 @@ static int geni_i3c_master_send_ccc_cmd(struct i3c_master_controller *m, struct 
 		ret = geni_i3c_fifo_dma_send_prep_cmd(gi3c, &ops_xfers, 0, (int)cmd->ndests);
 
 	/* Log Except the NACK and SUCCESS */
-	if (ret != -EIO || ret != -EBUSY || ret != 0)
+	if (ret != -EIO && ret != -EBUSY && ret != 0)
 		i3c_trace_log(gi3c->se.dev,
 			      "send ccc cmd failed: txn ret:%d cmd->id:0x%x\n", ret, cmd->id);
 
