@@ -70,6 +70,8 @@ static int ufs_qcom_phy_qmp_v5_phy_calibrate(struct phy *generic_phy)
 	/* flush buffered writes */
 	wmb();
 
+	ufs_qcom_phy->tx_hs_equalizer_configured = false;
+
 	err = reset_control_deassert(ufs_qcom_phy->ufs_reset);
 	if (err) {
 		dev_err(dev, "Failed to deassert UFS PHY reset %d\n", err);
@@ -220,6 +222,24 @@ void ufs_qcom_phy_qmp_v5_power_control(struct ufs_qcom_phy *phy,
 		/* Make sure DFE_RESET_MUX is cleared before hibern8 exit. */
 		mb();
 	}
+}
+
+static inline
+void ufs_qcom_phy_qmp_v5_tx_hs_equalizer_config(struct ufs_qcom_phy *phy)
+{
+	/* HSG5 de-emphasis setting 4 = -3.5db. HSG4 uses default setting */
+	u32 value = TX_POST_EMP_MODE_1 | TX_POST_EMP_SETTING_HSG5_4;
+
+	writel_relaxed(value, phy->mmio + UFS_PHY_TX_POST_EMP_G4_G5);
+	/* Similar to wmb(), this read ensures the previous write has completed */
+	readl_relaxed(phy->mmio + UFS_PHY_TX_POST_EMP_G4_G5);
+
+	phy->tx_hs_equalizer_configured = true;
+	/*
+	 * Note:
+	 * In case HS Gears 1-4 support de-emphasis setting, add the settings
+	 * here as well as in the phy calibration setting.
+	 */
 }
 
 static inline
@@ -387,6 +407,7 @@ static struct ufs_qcom_phy_specific_ops phy_v5_ops = {
 	.set_tx_lane_enable	= ufs_qcom_phy_qmp_v5_set_tx_lane_enable,
 	.ctrl_rx_linecfg	= ufs_qcom_phy_qmp_v5_ctrl_rx_linecfg,
 	.power_control		= ufs_qcom_phy_qmp_v5_power_control,
+	.tx_hs_equalizer_config = ufs_qcom_phy_qmp_v5_tx_hs_equalizer_config,
 	.dbg_register_dump	= ufs_qcom_phy_qmp_v5_dbg_register_dump,
 	.dbg_register_save	= ufs_qcom_phy_qmp_v5_dbg_register_save,
 	.eom_pam4_eye_sel	= ufs_qcom_phy_qmp_v5_eom_pam4_eye_sel,
