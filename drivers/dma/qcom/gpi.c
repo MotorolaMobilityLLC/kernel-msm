@@ -172,6 +172,7 @@
 #define GPII_n_EV_CH_k_CNTXT_0_OFFS(n, k) (0x21000 + (0x4000 * (n)) + (0x80 * (k)))
 #define GPII_n_EV_k_CNTXT_0_EL_SIZE	GENMASK(31, 24)
 #define GPII_n_EV_k_CNTXT_0_CHSTATE	GENMASK(23, 20)
+#define GPII_n_CH_k_CNTXT_0_CHSTATE_SHFT	20
 #define GPII_n_EV_k_CNTXT_0_INTYPE	BIT(16)
 #define GPII_n_EV_k_CNTXT_0_CHTYPE	GENMASK(3, 0)
 
@@ -554,6 +555,7 @@ struct gpi_dev {
 	u32 max_gpii; /* maximum # of gpii instances available per gpi block */
 	u32 gpii_mask; /* gpii instances available for apps */
 	u32 ev_factor; /* ev ring length factor */
+	bool is_le_vm;
 	struct gpii *gpiis;
 };
 
@@ -611,6 +613,11 @@ struct gpi_desc {
 
 static const u32 GPII_CHAN_DIR[MAX_CHANNELS_PER_GPII] = {
 	GPI_CHTYPE_DIR_OUT, GPI_CHTYPE_DIR_IN
+};
+
+struct gpi_data_desc {
+	u32 ee_offset;
+	bool is_le_vm;
 };
 
 static irqreturn_t gpi_handle_irq(int irq, void *data);
@@ -2830,14 +2837,72 @@ static int gpi_find_avail_gpii(struct gpi_dev *gpi_dev, u32 seid)
 	return -EIO;
 }
 
+static u32 gpi_read_ch_state(struct gchan *gchan)
+{
+	u32 state;
+
+	state = gpi_read_reg(gchan->gpii, gchan->ch_cntxt_base_reg + CNTXT_0_CONFIG);
+	state = (state & GPII_n_CH_k_CNTXT_0_CHSTATE) >> GPII_n_CH_k_CNTXT_0_CHSTATE_SHFT;
+
+	return state;
+}
+
+static int gpi_cleanup_hw_channel(struct gchan *gchan)
+{
+	struct gpii *gpii = gchan->gpii;
+	int ret = 0;
+
+	/*update the pm_state to active */
+	gpii->pm_state = ACTIVE_STATE;
+
+	/* send channel stop */
+	ret = gpi_send_cmd(gpii, gchan, GPI_CH_CMD_STOP);
+	if (ret) {
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev, "GPI_CH_CMD_STOP failed\n");
+		return ret;
+	}
+
+	/* send channel reset */
+	ret = gpi_send_cmd(gpii, gchan, GPI_CH_CMD_RESET);
+	if (ret) {
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev, "GPI_CH_CMD_RESET failed\n");
+		return ret;
+	}
+
+	/* send channel dealloc */
+	ret = gpi_send_cmd(gpii, gchan, GPI_CH_CMD_DE_ALLOC);
+	if (ret) {
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev, "GPI_CH_CMD_DE_ALLOC failed\n");
+		return ret;
+	}
+
+	/* dealloc the event channel for once i.e doing here along with tx chanel */
+	if (gchan->chid == 0) {
+		/* send event command dealloc */
+		ret = gpi_send_cmd(gpii, NULL, GPI_EV_CMD_DEALLOC);
+		if (ret) {
+			GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+				    "GPI_EV_CMD_DEALLOC failed\n");
+			return ret;
+		}
+	}
+
+	/* update the pm state to disable */
+	gpii->pm_state = DISABLE_STATE;
+
+	return ret;
+}
+
 /* gpi_of_dma_xlate: open client requested channel */
 static struct dma_chan *gpi_of_dma_xlate(struct of_phandle_args *args,
 					 struct of_dma *of_dma)
 {
 	struct gpi_dev *gpi_dev = (struct gpi_dev *)of_dma->of_dma_data;
-	u32 seid, chid;
+	u32 seid, chid, ch_state;
 	int gpii;
 	struct gchan *gchan;
+	struct dma_chan *dma_chan;
+	int ret = 0;
 
 	GPI_DBG_LOG(LOG_LVL_DEBUG, gpi_dev->dev,
 		"DMA xlate: args_count=%d\n", args->args_count);
@@ -2873,15 +2938,45 @@ static struct dma_chan *gpi_of_dma_xlate(struct of_phandle_args *args,
 
 	gchan->seid = seid;
 	gchan->protocol = args->args[2];
+	dma_chan = dma_get_slave_channel(&gchan->vc.chan);
 
-	return dma_get_slave_channel(&gchan->vc.chan);
+	if (gpi_dev->is_le_vm) {
+		/* Power on case expecting channel state should be NOT allocated.
+		 * For levm reboot case resetting the HW if channel already allocated.
+		 */
+		ch_state = gpi_read_ch_state(gchan);
+		if (ch_state != CH_STATE_NOT_ALLOCATED) {
+			struct gpii *gpi = gchan->gpii;
+
+			gpi->pm_state = ACTIVE_STATE;
+			/* Config interrupts only once doing here during tx channel deallocation */
+			if (gchan->chid == 0) {
+				ret = gpi_config_interrupts(gchan->gpii, DEFAULT_IRQ_SETTINGS, 0);
+				if (ret) {
+					GPI_ERR_LOG(LOG_LVL_ERROR, gpi_dev->dev,
+						    "gpi_config interrupts failed\n");
+					return NULL;
+				}
+			}
+
+			ret = gpi_cleanup_hw_channel(gchan);
+			if (ret) {
+				GPI_ERR_LOG(LOG_LVL_ERROR, gpi_dev->dev,
+					    "gpi_cleanup_hw_channel failed\n");
+				return NULL;
+			}
+		}
+	}
+
+	return dma_chan;
 }
 
 static int gpi_probe(struct platform_device *pdev)
 {
 	struct gpi_dev *gpi_dev;
+	struct gpi_data_desc *desc;
 	unsigned int i;
-	u32 ee_offset;
+	u32 ee_offset = 0;
 	int ret;
 
 	GPI_DBG_LOG(LOG_LVL_INFO, &pdev->dev, "GPI DMA driver probe started\n");
@@ -2910,9 +3005,13 @@ static int gpi_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	ee_offset = (uintptr_t)device_get_match_data(gpi_dev->dev);
-	gpi_dev->ee_base = gpi_dev->ee_base - ee_offset;
+	desc = (struct gpi_data_desc *)device_get_match_data(gpi_dev->dev);
+	if (desc) {
+		ee_offset = desc->ee_offset;
+		gpi_dev->is_le_vm = desc->is_le_vm;
+	}
 
+	gpi_dev->ee_base = gpi_dev->ee_base - ee_offset;
 	gpi_dev->ev_factor = EV_FACTOR;
 
 	ret = dma_set_mask(gpi_dev->dev, DMA_BIT_MASK(64));
@@ -3022,19 +3121,30 @@ static int gpi_probe(struct platform_device *pdev)
 		return ret;
 }
 
+static const struct gpi_data_desc gpi_data = {
+	.ee_offset = 0x10000,
+	.is_le_vm = false,
+};
+
+static const struct gpi_data_desc gpi_data_vm = {
+	.ee_offset = 0x10000,
+	.is_le_vm = true,
+};
+
 static const struct of_device_id gpi_of_match[] = {
-	{ .compatible = "qcom,sdm845-gpi-dma", .data = (void *)0x0 },
-	{ .compatible = "qcom,sm6350-gpi-dma", .data = (void *)0x10000 },
+	{ .compatible = "qcom,sdm845-gpi-dma" },
+	{ .compatible = "qcom,sm6350-gpi-dma", .data = &gpi_data },
+	{ .compatible = "qcom,sm6350-gpi-dma-vm", .data = &gpi_data_vm },
 	/*
 	 * Do not grow the list for compatible devices. Instead use
 	 * qcom,sdm845-gpi-dma (for ee_offset = 0x0) or qcom,sm6350-gpi-dma
 	 * (for ee_offset = 0x10000).
 	 */
-	{ .compatible = "qcom,sc7280-gpi-dma", .data = (void *)0x10000 },
-	{ .compatible = "qcom,sm8150-gpi-dma", .data = (void *)0x0 },
-	{ .compatible = "qcom,sm8250-gpi-dma", .data = (void *)0x0 },
-	{ .compatible = "qcom,sm8350-gpi-dma", .data = (void *)0x10000 },
-	{ .compatible = "qcom,sm8450-gpi-dma", .data = (void *)0x10000 },
+	{ .compatible = "qcom,sc7280-gpi-dma", .data = (void *)&gpi_data },
+	{ .compatible = "qcom,sm8150-gpi-dma" },
+	{ .compatible = "qcom,sm8250-gpi-dma" },
+	{ .compatible = "qcom,sm8350-gpi-dma", .data = (void *)&gpi_data },
+	{ .compatible = "qcom,sm8450-gpi-dma", .data = (void *)&gpi_data },
 	{ },
 };
 MODULE_DEVICE_TABLE(of, gpi_of_match);
