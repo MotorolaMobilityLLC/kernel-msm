@@ -18,6 +18,7 @@
 #include <linux/mm.h>
 #include <linux/vmalloc.h>
 #include <linux/panic_notifier.h>
+#include <linux/soc/qcom/qcom_sdei.h>
 #include <uapi/linux/psci.h>
 #include <linux/gunyah/gunyah_crash_cleaner.h>
 #include <soc/qcom/minidump.h>
@@ -111,7 +112,7 @@ static int register_stack_entry(struct md_region *ksp_entry, u64 sp, u64 size)
 	return entry;
 }
 
-static void qcom_sdei_stack_dump(void)
+void qcom_sdei_stack_dump(void)
 {
 	int i, cpu, copy_pages;
 	u64 sp, irq_stack_base;
@@ -188,6 +189,7 @@ static void qcom_sdei_stack_dump(void)
 		pr_err("CPU%d SP %llx dumped %d pages\n", cpu, sp, copy_pages);
 	}
 }
+EXPORT_SYMBOL_GPL(qcom_sdei_stack_dump);
 
 static int sdei_wdg_bite_cb(u32 event, struct pt_regs *regs, void *arg)
 {

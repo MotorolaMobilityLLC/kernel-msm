@@ -10,4 +10,8 @@ def register_modules(registry):
             "drivers/soc/qcom/qpace/qpace-constants.h",
             "drivers/soc/qcom/qpace/qpace-reg-accessors.h",
         ],
+        deps = [
+            # do not sort
+            "drivers/soc/qcom/llcc-qcom",
+        ],
     )

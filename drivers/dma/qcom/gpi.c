@@ -10,6 +10,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/dma/qcom-gpi-dma.h>
 #include <linux/dmaengine.h>
+#include <linux/gpi.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of_dma.h>
@@ -43,6 +44,7 @@
 
 /* SPI CONFIG0 WD0 */
 #define TRE_SPI_C0_WORD_SZ	GENMASK(4, 0)
+#define TRE_SPI_C0_DUMMY_CYCLES	GENMASK(21, 14)
 #define TRE_SPI_C0_LOOPBACK	BIT(8)
 #define TRE_SPI_C0_CS		BIT(11)
 #define TRE_SPI_C0_CPHA		BIT(12)
@@ -58,6 +60,10 @@
 #define TRE_SPI_GO_CMD		GENMASK(4, 0)
 #define TRE_SPI_GO_CS		GENMASK(10, 8)
 #define TRE_SPI_GO_FRAG		BIT(26)
+
+/* QSPI GO WD0*/
+#define TRE_QSPI_GO_FRAG	BIT(22)
+#define TRE_QSPI_GO_MODE	GENMASK(31, 28)
 
 /* GO WD2 */
 #define TRE_RX_LEN		GENMASK(23, 0)
@@ -1404,16 +1410,26 @@ static void gpi_process_xfer_compl_event(struct gchan *gchan,
 	chid = compl_event->chid;
 
 	/*
-	 * If unlock tre is present, don't send transfer callback on IEOT,
-	 * wait for unlock IEOB and free the respective channel descriptors.
+	 * If unlock tre is present (TX_Channel only), don't send transfer callback
+	 * on IEOT, wait for unlock IEOB and free the respective channel descriptors.
+	 * On IEOT, update DMA transfer completion Residue and return.
 	 *
 	 * If unlock is not present, IEOB indicates freeing the descriptor
 	 * and IEOT indicates channel transfer completion.
 	 */
-	if (gpii->unlock_tre_set) {
+	if (gpii->unlock_tre_set && chid == GPI_TX_CHAN) {
 		if (compl_event->code == MSM_GPI_TCE_EOT) {
+			result.residue = gpi_desc->len - compl_event->length;
+			GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+				    "Residue %d\n", result.residue);
 			gpii->unlock_tre_set = false;
 			return;
+		}
+	} else {
+		if (compl_event->code != MSM_GPI_TCE_EOB) {
+			result.residue = gpi_desc->len - compl_event->length;
+			GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+				    "Residue %d\n", result.residue);
 		}
 	}
 
@@ -1431,8 +1447,6 @@ static void gpi_process_xfer_compl_event(struct gchan *gchan,
 		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Transaction Success\n");
 		result.result = DMA_TRANS_NOERROR;
 	}
-	result.residue = gpi_desc->len - compl_event->length;
-	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Residue %d\n", result.residue);
 
 	dma_cookie_complete(&vd->tx);
 	dmaengine_desc_get_callback_invoke(&vd->tx, &result);
@@ -2172,6 +2186,7 @@ static int gpi_create_i3c_tre(struct gchan *chan, struct gpi_desc *desc,
 		tre->dword[2] = 0x00000000;
 		tre->dword[3] = u32_encode_bits(0x31, TRE_FLAGS_TYPE);
 		tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_IEOB);
+		chan->gpii->unlock_tre_set = true;
 	}
 
 	for (i = 0; i < tre_idx; i++)
@@ -2358,6 +2373,7 @@ static int gpi_create_spi_tre(struct gchan *chan, struct gpi_desc *desc,
 		tre_idx++;
 
 		tre->dword[0] = u32_encode_bits(spi->word_len, TRE_SPI_C0_WORD_SZ);
+		tre->dword[0] |= u32_encode_bits(spi->dummy_cycles, TRE_SPI_C0_DUMMY_CYCLES);
 		tre->dword[0] |= u32_encode_bits(spi->loopback_en, TRE_SPI_C0_LOOPBACK);
 		tre->dword[0] |= u32_encode_bits(spi->clock_pol_high, TRE_SPI_C0_CPOL);
 		tre->dword[0] |= u32_encode_bits(spi->data_pol_high, TRE_SPI_C0_CPHA);
@@ -2378,7 +2394,12 @@ static int gpi_create_spi_tre(struct gchan *chan, struct gpi_desc *desc,
 		tre = &desc->tre[tre_idx];
 		tre_idx++;
 
-		tre->dword[0] = u32_encode_bits(spi->fragmentation, TRE_SPI_GO_FRAG);
+		if (chan->protocol == 9) { // QCOM_GPI_QSPI
+			tre->dword[0] = u32_encode_bits(spi->fragmentation, TRE_QSPI_GO_FRAG);
+			tre->dword[0] |= u32_encode_bits(spi->qspi_mode, TRE_QSPI_GO_MODE);
+		} else {
+			tre->dword[0] = u32_encode_bits(spi->fragmentation, TRE_SPI_GO_FRAG);
+		}
 		tre->dword[0] |= u32_encode_bits(spi->cs, TRE_SPI_GO_CS);
 		tre->dword[0] |= u32_encode_bits(spi->cmd, TRE_SPI_GO_CMD);
 
@@ -2392,7 +2413,7 @@ static int gpi_create_spi_tre(struct gchan *chan, struct gpi_desc *desc,
 			tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_LINK);
 		} else if (spi->cmd == SPI_TX) {
 			tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_CHAIN);
-		} else { /* SPI_DUPLEX */
+		} else { /* SPI_DUPLEX or SPI_TX_RX */
 			tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_CHAIN);
 			tre->dword[3] |= u32_encode_bits(1, TRE_FLAGS_LINK);
 		}
@@ -2511,7 +2532,7 @@ gpi_prep_slave_sg(struct dma_chan *chan, struct scatterlist *sgl,
 		return NULL;
 
 	/* create TREs for xfer */
-	if (gchan->protocol == QCOM_GPI_SPI) {
+	if (gchan->protocol == QCOM_GPI_SPI || gchan->protocol == 9) {
 		i = gpi_create_spi_tre(gchan, gpi_desc, sgl, direction);
 	} else if (gchan->protocol == QCOM_GPI_I2C) {
 		i = gpi_create_i2c_tre(gchan, gpi_desc, sgl, direction);

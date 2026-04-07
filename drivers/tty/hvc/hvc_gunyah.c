@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #define pr_fmt(fmt) "hvc_gunyah: " fmt
@@ -122,7 +122,7 @@ static void gh_hvc_put_work_fn(struct work_struct *ws)
 	}
 }
 
-ssize_t gh_hvc_get_chars(uint32_t vtermno, u8 *buf, size_t count)
+static ssize_t gh_hvc_get_chars(uint32_t vtermno, u8 *buf, size_t count)
 {
 	int vm_name = vtermno_to_gh_vm_name(vtermno);
 
@@ -133,7 +133,7 @@ ssize_t gh_hvc_get_chars(uint32_t vtermno, u8 *buf, size_t count)
 				    buf, count, &fifo_lock);
 }
 
-ssize_t gh_hvc_put_chars(uint32_t vtermno, const u8 *buf, size_t count)
+static ssize_t gh_hvc_put_chars(uint32_t vtermno, const u8 *buf, size_t count)
 {
 	int ret, vm_name = vtermno_to_gh_vm_name(vtermno);
 
@@ -265,6 +265,12 @@ static int gh_hvc_vm_state(struct notifier_block *this,
 		if (gh_hvc_data[vm_name].hvc)
 			return NOTIFY_DONE;
 
+		ret = hvc_instantiate(gh_vm_name_to_vtermno(vm_name), vm_name, &gh_hv_ops);
+		if (ret) {
+			pr_err("failed to re-instantiate hvc for vm_name=%d vmid=%u with ret=%d\n",
+					vm_name, vmid, ret);
+			return NOTIFY_DONE;
+		}
 		prv = &gh_hvc_data[vm_name];
 		prv->hvc = hvc_alloc(gh_vm_name_to_vtermno(vm_name), vm_name, &gh_hv_ops,
 				     256);

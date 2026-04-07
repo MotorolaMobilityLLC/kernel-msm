@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
@@ -233,7 +233,7 @@ err_vm_force_stop:
 	return ret;
 }
 
-void gh_destroy_vcpu(struct gh_vcpu *vcpu)
+static void gh_destroy_vcpu(struct gh_vcpu *vcpu)
 {
 	struct gh_vm *vm = vcpu->vm;
 	u32 id = vcpu->vcpu_id;
@@ -243,7 +243,7 @@ void gh_destroy_vcpu(struct gh_vcpu *vcpu)
 	vm->created_vcpus--;
 }
 
-int gh_destroy_vm(struct gh_vm *vm)
+static int gh_destroy_vm(struct gh_vm *vm)
 {
 	int vcpu_id, ret;
 

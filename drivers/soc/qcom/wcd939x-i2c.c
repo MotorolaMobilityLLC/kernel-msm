@@ -163,6 +163,7 @@ static void release_runtime_env(struct wcd_usbss_ctxt *priv)
 	mutex_unlock(&priv->runtime_env_counter_lock);
 }
 
+#if IS_ENABLED(CONFIG_QCOM_WCD_USBSS_I2C)
 /**
  * wcd_usbss_sbu_switch_orientation() - Determine SBU switch orientation based on switch settings.
  *
@@ -336,19 +337,6 @@ int wcd_usbss_set_linearizer_sw_tap(uint32_t aud_tap, uint32_t gnd_tap)
 }
 EXPORT_SYMBOL_GPL(wcd_usbss_set_linearizer_sw_tap);
 
-static bool wcd_usbss_readable_register(struct device *dev, unsigned int reg)
-{
-	if (reg <= (WCD_USBSS_BASE + 1))
-		return false;
-
-	if ((wcd_usbss_ctxt_ && wcd_usbss_ctxt_->version == WCD_USBSS_1_X) &&
-			(reg >= WCD_USBSS_EFUSE_CTL &&
-			reg <= WCD_USBSS_ANA_CSR_DBG_CTL))
-		return false;
-
-	return wcd_usbss_reg_access[WCD_USBSS_REG(reg)] & RD_REG;
-}
-
 /*
  * wcd_usbss_register_update() - Write or read multiple USB-SS registers.
  *
@@ -411,6 +399,20 @@ err:
 	return 0;
 }
 EXPORT_SYMBOL_GPL(wcd_usbss_register_update);
+#endif
+
+static bool wcd_usbss_readable_register(struct device *dev, unsigned int reg)
+{
+	if (reg <= (WCD_USBSS_BASE + 1))
+		return false;
+
+	if ((wcd_usbss_ctxt_ && wcd_usbss_ctxt_->version == WCD_USBSS_1_X) &&
+			(reg >= WCD_USBSS_EFUSE_CTL &&
+			reg <= WCD_USBSS_ANA_CSR_DBG_CTL))
+		return false;
+
+	return wcd_usbss_reg_access[WCD_USBSS_REG(reg)] & RD_REG;
+}
 
 /*
  * wcd_usbss_is_in_reset_state() - Check whether a negative surge ESD event has occurred.
@@ -1026,6 +1028,7 @@ static int wcd_usbss_dpdm_switch_update_from_handler(bool sw_en, bool eq_en)
 	return ret;
 }
 
+#if IS_ENABLED(CONFIG_QCOM_WCD_USBSS_I2C)
 /* wcd_usbss_audio_config - configure audio for power mode and Impedance calculations
  *
  * @enable: enable/disable switch settings for MIC and SENSE for impedance readings
@@ -1452,7 +1455,6 @@ int wcd_usbss_unreg_notifier(struct notifier_block *nb,
 }
 EXPORT_SYMBOL_GPL(wcd_usbss_unreg_notifier);
 
-
 /*
  * wcd_usbss_update_default_trim - update default trim for TP < 3
  *
@@ -1483,6 +1485,7 @@ int wcd_usbss_update_default_trim(void)
 	return ret;
 }
 EXPORT_SYMBOL_GPL(wcd_usbss_update_default_trim);
+#endif
 
 static void wcd_usbss_usbc_analog_work_fn(struct work_struct *work)
 {

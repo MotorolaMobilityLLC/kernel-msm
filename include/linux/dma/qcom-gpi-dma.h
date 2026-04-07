@@ -35,6 +35,7 @@ enum spi_transfer_cmd {
 	SPI_TX = 1,
 	SPI_RX,
 	SPI_DUPLEX,
+	SPI_TX_RX = 7,
 };
 
 /**
@@ -55,6 +56,8 @@ enum spi_transfer_cmd {
  * @first_xfer: First transfer from set of transfers
  * @last_xfer: Last transfer from set of transfers
  * @is_le_vm: SPI used from VM
+ * @qspi_mode: represents requested QSPI mode
+ * @dummy_cycles: number of dummy clock cycles for a transfer
  */
 struct gpi_spi_config {
 	u8 set_config;
@@ -65,6 +68,7 @@ struct gpi_spi_config {
 	u8 word_len;
 	u8 fragmentation;
 	u8 cs;
+	u8 dummy_cycles;
 	u32 clk_div;
 	u32 clk_src;
 	enum spi_transfer_cmd cmd;
@@ -72,6 +76,7 @@ struct gpi_spi_config {
 	bool first_xfer;
 	bool last_xfer;
 	bool is_le_vm;
+	u16 qspi_mode;
 };
 
 enum i2c_op {

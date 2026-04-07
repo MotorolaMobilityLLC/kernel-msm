@@ -371,6 +371,7 @@ struct waltgov_policy {
 	bool			rtg_boost_flag;
 	bool			hispeed_flag;
 	bool			conservative_pl_flag;
+	unsigned int		gfr_boost_freq;
 };
 
 DECLARE_PER_CPU(struct walt_rq, walt_rq);
@@ -379,8 +380,6 @@ extern struct completion walt_get_cycle_counts_cb_completion;
 extern bool use_cycle_counter;
 extern struct walt_sched_cluster *sched_cluster[WALT_NR_CPUS];
 extern cpumask_t part_haltable_cpus;
-extern cpumask_t cpus_paused_by_us;
-extern cpumask_t cpus_part_paused_by_us;
 /*END SCHED.H PORT*/
 
 extern u64 (*walt_get_cycle_counts_cb)(int cpu, u64 wc);
@@ -623,6 +622,7 @@ extern bool single_cluster_pipeline;
 #define WALT_CPUFREQ_SMART_FREQ_BIT		BIT(9)
 #define WALT_CPUFREQ_UCLAMP_BIT			BIT(10)
 #define WALT_CPUFREQ_PIPELINE_BUSY_BIT		BIT(11)
+#define WALT_CPUFREQ_GFR_BOOST_BIT		BIT(12)
 
 /* CPUFREQ_REASON_LOAD is unused. If reasons value is 0, this indicates
  * that no extra features were enforced, and the frequency aligns with
@@ -651,6 +651,7 @@ extern bool single_cluster_pipeline;
 #define CPUFREQ_REASON_IPC_SMART_FREQ_BIT	BIT(18)
 #define CPUFREQ_REASON_UCLAMP_BIT		BIT(19)
 #define CPUFREQ_REASON_PIPELINE_BUSY_BIT	BIT(20)
+#define CPUFREQ_REASON_GFR_BOOST_BIT		BIT(21)
 
 enum sched_boost_policy {
 	SCHED_BOOST_NONE,
@@ -1532,6 +1533,7 @@ extern void update_smart_freq_capacities_one_cluster(struct walt_sched_cluster *
 
 extern int add_pipeline(struct walt_task_struct *wts);
 extern int remove_pipeline(struct walt_task_struct *wts);
+extern void get_running_pipeline_task_cpumask(struct cpumask *mask);
 
 extern void walt_task_dump(struct task_struct *p);
 extern void walt_rq_dump(int cpu);
@@ -1561,7 +1563,7 @@ extern unsigned int sysctl_pipeline_busy_boost_pct;
 enum WALT_DEBUG_FEAT {
 	WALT_BUG_UPSTREAM,
 	WALT_BUG_WALT,
-	WALT_BUG_UNUSED,
+	WALT_BUG_BRINGUP,
 
 	/* maximum 4 entries allowed */
 	WALT_DEBUG_FEAT_NR,
@@ -1722,6 +1724,8 @@ extern bool move_storage_load(struct rq *rq);
 #define FRAME90_WINDOW_NSEC			11111111
 #define FRAME60_WINDOW_NSEC			16666667
 
+extern unsigned int sysctl_frame_rate;
+extern unsigned int frame_lrpb_active_threshold_ms;
 extern u64 frame_size_ns;
 extern unsigned long sysctl_frame_boundary_us;
 extern u8 contiguous_yielding_windows;
@@ -1775,6 +1779,7 @@ extern unsigned long walt_map_util_freq(unsigned long util,
 extern void early_walt_config(void);
 extern unsigned int sysctl_topapp_weight_pct;
 extern u64 trailblazer_boost_state_ns;
+extern unsigned int trailblazer_boost_thresh_ipc;
 extern u64 oscillate_ts_ns;
 
 /*
@@ -1950,4 +1955,28 @@ static inline void get_entry_instr(enum trace_type type) {}
 static inline void update_instruction_data(enum trace_type type) {}
 #endif
 
+/* voter interface */
+/* halt */
+enum halt_type {
+	UNHALT = 0,
+	PARTIAL,
+	HALT,
+
+	MAX_HALT_TYPE
+};
+
+enum corectl_client {
+	UNHALT_CORECTL,
+	UNHALT_BOOST_FT,
+	UNHALT_BOOST_STORAGE,
+	UNHALT_BOOST_BALANCE,
+	UNHALT_PIPELINE,
+	UNHALT_OBET,
+
+	MAX_CORECTL_CLIENT,
+};
+
+extern int walt_init_unhalt_voter(void);
+extern struct votable *halt_votable[WALT_NR_CPUS];
+extern struct votable *unhalt_votable[WALT_NR_CPUS];
 #endif /* _WALT_H */

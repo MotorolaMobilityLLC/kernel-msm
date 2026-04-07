@@ -79,29 +79,25 @@ TRACE_EVENT(cache_alloc_config_update,
 
 TRACE_EVENT(cache_alloc_config_check,
 
-	TP_PROTO(int gov, int config1, int config2, int config3),
+	TP_PROTO(int governor, int *client_inputs, unsigned int count),
 
-	TP_ARGS(gov, config1, config2, config3),
+	TP_ARGS(governor, client_inputs, count),
 
 	TP_STRUCT__entry(
-		__field(int, gov)
-		__field(int, config1)
-		__field(int, config2)
-		__field(int, config3)
+		__field(int, governor)
+		__dynamic_array(int, clients, count)
 	),
 
 	TP_fast_assign(
-		__entry->gov = gov;
-		__entry->config1 = config1;
-		__entry->config2 = config2;
-		__entry->config3 = config3;
+		__entry->governor = governor;
+		memcpy(__get_dynamic_array(clients), client_inputs, sizeof(int) * count);
 	),
 
-	TP_printk("check config, gov=%d, config1=%d, config2=%d, config3=%d",
-		__entry->gov,
-		__entry->config1,
-		__entry->config2,
-		__entry->config3)
+	TP_printk("check config, gov=%d, clients=%s",
+		__entry->governor,
+		__print_array(__get_dynamic_array(clients),
+			__get_dynamic_array_len(clients) / sizeof(int), sizeof(int))
+	)
 );
 
 TRACE_EVENT(cache_alloc_timestamp,

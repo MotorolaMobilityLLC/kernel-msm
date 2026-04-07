@@ -536,21 +536,6 @@ TRACE_EVENT(core_ctl_eval_need,
 		  __entry->updated, __entry->need_ts)
 );
 
-TRACE_EVENT(core_ctl_set_boost,
-
-	TP_PROTO(u32 refcount, s32 ret),
-	TP_ARGS(refcount, ret),
-	TP_STRUCT__entry(
-		__field(u32, refcount)
-		__field(s32, ret)
-	),
-	TP_fast_assign(
-		__entry->refcount	= refcount;
-		__entry->ret		= ret;
-	),
-	TP_printk("refcount=%u, ret=%d", __entry->refcount, __entry->ret)
-);
-
 TRACE_EVENT(core_ctl_update_nr_need,
 
 	TP_PROTO(int cpu, int nr_need, int nr_misfit_need, int nrrun,
@@ -1981,9 +1966,9 @@ TRACE_EVENT(sched_update_busy_bitmap,
 
 	TP_PROTO(struct task_struct *p, struct rq *rq,
 		struct walt_task_struct *wts, struct walt_rq *wrq, enum task_event evt,
-		u64 wallclock, u64 next_ms_boundary, int no_boost_reason),
+		u64 wallclock, u64 next_ms_boundary, int no_boost_reason, int criteria),
 
-	TP_ARGS(p, rq, wts, wrq, evt, wallclock, next_ms_boundary, no_boost_reason),
+	TP_ARGS(p, rq, wts, wrq, evt, wallclock, next_ms_boundary, no_boost_reason, criteria),
 
 	TP_STRUCT__entry(
 		__array(char,		comm, TASK_COMM_LEN)
@@ -1999,6 +1984,9 @@ TRACE_EVENT(sched_update_busy_bitmap,
 		__field(u64,		next_ms_boundary)
 		__field(int,		no_boost_reason)
 		__field(u64,		lrb_pipeline_start_time)
+		__field(int,		lrpb_criteria)
+		__field(unsigned int,	window_size)
+		__field(unsigned int,	frame_rate)
 		),
 
 	TP_fast_assign(
@@ -2015,13 +2003,18 @@ TRACE_EVENT(sched_update_busy_bitmap,
 		__entry->next_ms_boundary = next_ms_boundary;
 		__entry->no_boost_reason = no_boost_reason;
 		__entry->lrb_pipeline_start_time = wrq->lrb_pipeline_start_time;
+		__entry->lrpb_criteria = criteria;
+		__entry->window_size = sched_ravg_window;
+		__entry->frame_rate = sysctl_frame_rate;
+
 		),
 
-	TP_printk("pid=%d comm=%s on_rq=%d wc=%llu ms=%llu rq_cpu=%d pipeline_cpu=%d event=%s busy_bits=0x%x period_contrib_run=%u next_ms_boundary=%llu no_boost_reason=%d lrb_pipeline_start_time=%llu",
+	TP_printk("pid=%d comm=%s on_rq=%d wc=%llu ms=%llu rq_cpu=%d pipeline_cpu=%d event=%s busy_bits=0x%x period_contrib_run=%u next_ms_boundary=%llu lrpb_criteria=%d window_size=%u frame_rate=%u no_boost_reason=%d lrb_pipeline_start_time=%llu",
 			__entry->pid, __entry->comm, __entry->on_rq, __entry->wallclock,
 			__entry->mark_start, __entry->rq_cpu, __entry->pipeline_cpu,
 			task_event_names[__entry->evt],	__entry->busy_bitmap,
 			__entry->period_contrib_run, __entry->next_ms_boundary,
+			__entry->lrpb_criteria, __entry->window_size, __entry->frame_rate,
 			__entry->no_boost_reason, __entry->lrb_pipeline_start_time)
 );
 

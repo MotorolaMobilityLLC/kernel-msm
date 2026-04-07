@@ -32,7 +32,7 @@
 #define CREATE_TRACE_POINTS
 #include <trace/events/qup_buses_trace.h>
 
-void i3c_trace_log(struct device *dev, const char *fmt, ...)
+static void i3c_trace_log(struct device *dev, const char *fmt, ...)
 {
 	struct va_format vaf = {
 		.fmt = fmt,
@@ -368,8 +368,6 @@ struct geni_i3c_dev {
 	struct i2c_msg *cur_i2c_msg;
 	struct i3c_ccc_cmd *cur_ccc_cmd;
 	struct geni_i3c_xfer_params *xfer;
-	void *tx_buf;
-	void *rx_buf;
 	bool is_tx_multi_desc_xfer;
 	bool is_hj_in_progress;
 	u32 num_msgs;
@@ -430,7 +428,7 @@ static void i3c_log_fn(struct device *dev, const char *fmt, ...)
 
 static void qcom_geni_i3c_ibi_conf(struct geni_i3c_dev *gi3c);
 
-void geni_i3c_dump_dbg_regs(struct geni_i3c_dev *gi3c, void __iomem *base)
+static void geni_i3c_dump_dbg_regs(struct geni_i3c_dev *gi3c, void __iomem *base)
 {
 	geni_common_dump_dbg_regs(base, gi3c->se.dev, i3c_log_fn);
 
@@ -1394,6 +1392,31 @@ static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 	tx_multi_xfer = &gi3c->i3c_multi_desc_config;
 	memset(tx_multi_xfer, 0, sizeof(*tx_multi_xfer));
 
+	/*
+	 * If number of write messages are two and higher then
+	 * configure hardware for multi descriptor transfers with BEI.
+	 */
+	if (num_xfers >= QCOM_I3C_MIN_NUM_OF_MSGS_MULTI_DESC) {
+		gi3c->is_tx_multi_desc_xfer = true;
+		for (i = 0; i < num_xfers; i++) {
+			if (ops_xfers->is_cmd_xfer == I3C_XFER)
+				is_write = !ops_xfers->priv_xfers[i].rnw;
+			else if (ops_xfers->is_cmd_xfer == I2C_XFER)
+				is_write = !(ops_xfers->i2c_msgs[i].flags & I2C_M_RD);
+
+			if (!is_write) {
+				/*
+				 * Multi descriptor transfer with BEI
+				 * support is enabled for write transfers.
+				 * TODO: Add BEI optimization support for
+				 * read transfers later.
+				 */
+				gi3c->is_tx_multi_desc_xfer = false;
+				break;
+			}
+		}
+	}
+
 	gi3c->num_msgs = num_xfers;
 	i3c_trace_log(gi3c->se.dev, "Preparing for xfer, num_xfers:%d\n", num_xfers);
 
@@ -2124,10 +2147,11 @@ static int geni_i3c_gpi_send_prep_cmd(struct geni_i3c_dev *gi3c,
 {
 	const struct geni_i3c_clk_settings *cfg = gi3c->clk_cfg;
 	struct geni_i3c_gpi_multi_desc_xfer *tx_multi_xfer;
-	struct dma_slave_config config = {};
 	struct gpi_i3c_config peripheral = {};
-	struct i3c_ccc_cmd *cmd;
+	struct dma_slave_config config = {};
 	dma_addr_t tx_addr = 0, rx_addr = 0;
+	void *tx_buf = NULL, *rx_buf = NULL;
+	struct i3c_ccc_cmd *cmd;
 	unsigned int op;
 	int i, ret = 0;
 	bool is_write;
@@ -2178,14 +2202,6 @@ static int geni_i3c_gpi_send_prep_cmd(struct geni_i3c_dev *gi3c,
 	peripheral.set_go_tre = 1;
 
 	gi3c->err = 0;
-
-	gi3c->tx_buf = kzalloc(16, GFP_KERNEL);
-	if (!gi3c->tx_buf)
-		return -ENOMEM;
-
-	gi3c->rx_buf = kzalloc(16, GFP_KERNEL);
-	if (!gi3c->rx_buf)
-		return -ENOMEM;
 
 	for (i = 0; i < num_xfers; i++) {
 		cmd = &ops_xfers->ccc_cmds[i];
@@ -2247,7 +2263,7 @@ static int geni_i3c_gpi_send_prep_cmd(struct geni_i3c_dev *gi3c,
 				peripheral.stop_stretch = 1;
 
 			ret = geni_i3c_gpi_exec_cmd(gi3c, ops_xfers, NULL, &config, &tx_addr,
-						    &gi3c->tx_buf, op, gi3c->tx_c, DMA_MEM_TO_DEV);
+						    &tx_buf, op, gi3c->tx_c, DMA_MEM_TO_DEV);
 			if (ret)
 				goto err;
 			dma_async_issue_pending(gi3c->tx_c);
@@ -2262,7 +2278,7 @@ static int geni_i3c_gpi_send_prep_cmd(struct geni_i3c_dev *gi3c,
 			if (i < num_xfers - 1)
 				peripheral.stop_stretch = 1;
 			ret = geni_i3c_gpi_exec_cmd(gi3c, ops_xfers, NULL, &config, &tx_addr,
-						    &gi3c->tx_buf, op, gi3c->tx_c, DMA_MEM_TO_DEV);
+						    &tx_buf, op, gi3c->tx_c, DMA_MEM_TO_DEV);
 			if (ret)
 				goto err;
 
@@ -2270,7 +2286,7 @@ static int geni_i3c_gpi_send_prep_cmd(struct geni_i3c_dev *gi3c,
 			peripheral.set_go_tre = 0;
 			peripheral.set_dma_tre = 1;
 			ret = geni_i3c_gpi_exec_cmd(gi3c, ops_xfers, NULL, &config, &rx_addr,
-						    &gi3c->rx_buf, op, gi3c->rx_c, DMA_DEV_TO_MEM);
+						    &rx_buf, op, gi3c->rx_c, DMA_DEV_TO_MEM);
 			if (ret)
 				goto err;
 
@@ -3022,7 +3038,7 @@ static int i3c_geni_resources_init(struct geni_i3c_dev *gi3c, struct platform_de
 	gi3c->se.icc_paths[GENI_TO_CORE].avg_bw = I3C_CORE2X_VOTE;
 	gi3c->se.icc_paths[CPU_TO_GENI].avg_bw = GENI_DEFAULT_BW;
 	gi3c->se.icc_paths[GENI_TO_DDR].avg_bw = Bps_to_icc(GENI_DEFAULT_BW * 8);
-	ret = geni_icc_set_bw(&gi3c->se);
+	ret = geni_common_icc_set_bw(&gi3c->se, NULL);
 	if (ret)
 		return ret;
 
@@ -3199,6 +3215,7 @@ static int geni_i3c_runtime_suspend(struct device *dev)
 	struct geni_i3c_dev *gi3c = dev_get_drvdata(dev);
 	int ret = 0;
 
+	i3c_trace_log(gi3c->se.dev, "runtime suspend start\n");
 	if (gi3c->gpi_mode) {
 		ret = geni_i3c_gpi_pause_resume(gi3c, true);
 		if (ret) {
@@ -3213,6 +3230,8 @@ static int geni_i3c_runtime_suspend(struct device *dev)
 	ret = geni_icc_disable(&gi3c->se);
 	if (ret)
 		dev_err(gi3c->se.dev, "icc_disable failed ret:%d\n", ret);
+
+	i3c_trace_log(gi3c->se.dev, "runtime suspend completed :%d\n", ret);
 
 	return ret;
 }
@@ -3240,11 +3259,16 @@ static int geni_i3c_runtime_resume(struct device *dev)
 	int ret;
 	struct geni_i3c_dev *gi3c = dev_get_drvdata(dev);
 
+	i3c_trace_log(gi3c->se.dev, "runtime resume start\n");
 	ret = geni_icc_enable(&gi3c->se);
 	if (ret) {
 		dev_err(gi3c->se.dev, "icc_enable failed ret:%d\n", ret);
 		return ret;
 	}
+
+	ret = geni_common_icc_set_bw(&gi3c->se, NULL);
+	if (ret)
+		return ret;
 
 	ret = geni_se_resources_on(&gi3c->se);
 	if (ret)
@@ -3265,6 +3289,8 @@ static int geni_i3c_runtime_resume(struct device *dev)
 	if (*(u32 *)dev->of_node->data)
 		geni_i3c_wait_for_hotjoin(gi3c);
 
+	i3c_trace_log(gi3c->se.dev, "runtime resume completed\n");
+
 	return 0;
 
 out:
@@ -3273,8 +3299,37 @@ out:
 	return ret;
 }
 
+static int geni_i3c_suspend_late(struct device *dev)
+{
+	struct geni_i3c_dev *gi3c = dev_get_drvdata(dev);
+
+	i3c_trace_log(gi3c->se.dev, "System suspend start\n");
+	if (!pm_runtime_status_suspended(dev)) {
+		i3c_trace_log(gi3c->se.dev, "Force Suspend\n");
+		geni_i3c_runtime_suspend(dev);
+		pm_runtime_disable(dev);
+		pm_runtime_put_noidle(dev);
+		pm_runtime_set_suspended(dev);
+		pm_runtime_enable(dev);
+	}
+
+	i3c_trace_log(gi3c->se.dev, "System suspend end\n");
+
+	return 0;
+}
+
+static int geni_i3c_resume_early(struct device *dev)
+{
+	struct geni_i3c_dev *gi3c = dev_get_drvdata(dev);
+
+	i3c_trace_log(gi3c->se.dev, "System resume\n");
+
+	return 0;
+}
+
 static const struct dev_pm_ops geni_i3c_pm_ops = {
 	SET_RUNTIME_PM_OPS(geni_i3c_runtime_suspend, geni_i3c_runtime_resume, NULL)
+	SET_LATE_SYSTEM_SLEEP_PM_OPS(geni_i3c_suspend_late, geni_i3c_resume_early)
 };
 
 static const struct of_device_id geni_i3c_dt_match[] = {

@@ -57,6 +57,28 @@ struct qpace_event_descriptor {
 	uint32_t reserved;
 };
 
+enum qpace_llc_state {
+	QPACE_LLC_INACTIVE,
+	QPACE_LLC_ACTIVE,
+};
+
+enum qpace_llc_slice {
+	QPACE_LLC_SLICE_COMPRESSION,
+	QPACE_LLC_SLICE_DECOMPRESSION,
+	QPACE_LLC_NUM_SLICE,
+};
+
+struct qpace_llc_handle {
+	uint32_t id;
+	void *slice;
+	enum qpace_llc_state status;
+};
+
+struct qpace_llc {
+	struct qpace_llc_handle llc_handles[QPACE_LLC_NUM_SLICE];
+	bool enable_llc;
+};
+
 enum ring_vals {
 	COMPRESS_RING,
 	COPY_RING,
@@ -224,6 +246,16 @@ void get_qpace(void);
  */
 void put_qpace(void);
 
+/*
+ * put_ring() - Reduce the number of items tracked by a ring
+ */
+void put_ring(int ring_num, int n_consumed_entries);
+
+/*
+ * Manually wake up zram_comp threads
+ */
+void qpace_complete_events(int er_num);
+
 #else /* CONFIG_QTI_PAGE_COMPRESSION_ENGINE */
 
 static inline bool is_valid_qpace_algorithm(const char *algo_name)
@@ -295,4 +327,13 @@ static inline void put_qpace(void)
 
 }
 
+static inline void put_ring(int ring_num, int n_consumed_entries)
+{
+
+}
+
+static inline void qpace_complete_events(int er_num)
+{
+
+}
 #endif

@@ -27,6 +27,7 @@ struct sahara_image_table_provider {
 	const char *dev_name;
 	char *fw_folder_name;
 	struct list_head list;
+	bool non_streaming;
 };
 
 /**
@@ -45,32 +46,6 @@ int sahara_register_image_table_provider(struct sahara_image_table_provider
 					  *provider);
 
 /**
- * sahara_get_image_table - Get the image table for a given device name
- * @dev_name: The name of the device for which the image table is requested.
- *
- * This function iterates through the list of registered image table providers
- * and returns the image table for the provider matching the given device name.
- *
- * Return: A pointer to the image table if found, or NULL if no matching
- *         provider is found.
- */
-const char * const *sahara_get_image_table(const char *dev_name);
-
-/**
- * sahara_get_image_table_size - Get the size of the image table for a given
- *                               device name.
- * @dev_name: The name of the device for which the image table size is requested
- *
- * This function iterates through the list of registered image table providers
- * and returns the size of the image table for the provider matching the given
- * device name.
- *
- * Return: The size of the image table if found, or 0 if no matching provider
- *         is found or if the device name is invalid.
- */
-size_t sahara_get_image_table_size(const char *dev_name);
-
-/**
  * sahara_unregister_image_table_provider - Unregister an image table provider.
  * @provider: Pointer to the sahara_image_table_provider structure to be
  *            unregistered
@@ -84,19 +59,18 @@ size_t sahara_get_image_table_size(const char *dev_name);
 int sahara_unregister_image_table_provider(struct sahara_image_table_provider
 						*provider);
 
+
 /**
- * sahara_get_fw_folder_name - Retrieve the firmware folder name for a given
- *                             device
- * @dev_name: Name of the device for which the firmware folder name is requested
+ * sahara_get_image_table_provider - Get the image table provider for
+ *					a given device name
+ * @dev_name: The name of the device for which the image table is requested.
  *
- * This function searches through the list of Sahara image table providers to
- * find the provider matching the given device name. If a matching provider is
- * found, the firmware folder name associated with that provider is returned.
- * If the device name is invalid or no matching provider is found, the function
- * returns NULL.
+ * This function iterates through the list of registered image table providers
+ * and returns the image table provider for the device dev_name
  *
- * Return: Firmware folder name if found, otherwise NULL.
+ * Return: A pointer to the image table provider if found, or NULL if no matching
+ *		provider is found.
  */
-char *sahara_get_fw_folder_name(const char *dev_name);
+const struct sahara_image_table_provider *sahara_get_image_table_provider(const char *dev_name);
 
 #endif // __SAHARA_IMAGE_TABLE_OPS_H__

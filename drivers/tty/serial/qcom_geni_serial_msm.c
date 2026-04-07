@@ -1567,7 +1567,7 @@ static int geni_serial_set_rate(struct uart_port *uport, unsigned long baud)
 	return 0;
 }
 
-int geni_serial_pm_opp_set_level(struct device *dev, unsigned int level)
+static int geni_serial_pm_opp_set_level(struct device *dev, unsigned int level)
 {
 	struct dev_pm_opp *opp = dev_pm_opp_find_level_exact(dev, level);
 	int ret = 0;

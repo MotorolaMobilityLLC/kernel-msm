@@ -7,6 +7,9 @@
  */
 #ifndef __QCOM_SYSMON_SUBSYSTEM_STATS_H__
 #define __QCOM_SYSMON_SUBSYSTEM_STATS_H__
+
+#include <uapi/misc/sysmon_subsystem_stats_ioctl.h>
+
 /* Maximum number of clock levels in power stats */
 #define SYSMON_POWER_STATS_MAX_CLK_LEVELS   32
 #define SYSMON_DDR_STATS_MAX_CLK_LEVELS     32
@@ -14,6 +17,9 @@
 /* Error Codes */
 /* Error code when DSP PMU Counters are unavailable/overridden */
 #define DSP_PMU_COUNTER_NA 0x1
+
+/* Initial version structure size of BW stats feature */
+#define BWMON_STATS_INITIAL_FEATURE_SIZE	40
 
 /*
  * @struct sysmon_smem_power_stats
@@ -147,6 +153,55 @@ struct sysmon_smem_ddr_stats {
 };
 
 /*
+ * @struct smem_hmx_power_stats
+ * @brief Structure type to hold HMX clk residency statistics.
+ *
+ * @clk_arr:
+ *      HMX clock frequency(KHz) array.
+ *
+ * @on_time:
+ *      HMX Power ON time(us) array corresponding to core clock array.
+ *
+ * @off_time:
+ *      HMX Power OFF time(us).
+ *
+ * @num_hmxclk_levels:
+ *      Number of levels present in HMX clock table.
+ *
+ * @current_clk:
+ *      Current HMX clock frequency(KHz).
+ *
+ * @current_hmx_state:
+ *      Current HMX State Power ON/OFF.
+ */
+struct smem_hmx_power_stats {
+	uint32_t clk_arr[SYSMON_POWER_STATS_MAX_CLK_LEVELS];
+
+	uint64_t on_time[SYSMON_POWER_STATS_MAX_CLK_LEVELS];
+
+	uint64_t off_time;
+
+	uint32_t num_hmxclk_levels;
+
+	uint32_t current_clk;
+
+	uint32_t current_hmx_state;
+};
+
+/*
+ * @enum ioctl_command
+ * @brief Enum to hold CMD ID for IOCTL commands.
+ */
+enum ioctl_command {
+	HVX_UTILIZATION = 1,
+	HMX_UTILIZATION,
+	CDSP_UTILIZATION,
+	HLX_UTILIZATION,
+	CDSP_BW_MON_STATS,
+	IOCTL_COMMANDS_MAX,
+};
+
+/*
  * @enum dsp_id_t
  * @brief Enum to hold SMEM HOST ID for DSP subsystems.
  */
@@ -155,6 +210,18 @@ enum dsp_id_t {
 	SLPI,
 	CDSP = 5
 };
+
+/**
+ * API to query requested DDR power residency.
+ * On success, returns 0 and copies power residency statistics in the
+ * given sysmon_smem_ddr_stats structure.
+ * @arg sysmon_ddr_stats Pointer to sysmon_smem_ddr_stats structure.
+ * @return The structure will be updated on SUCCESS (0).
+ *        FAILURE (Non-zero) if Query could not be processed.
+ */
+int sysmon_stats_query_ddr_residency(
+		struct sysmon_smem_ddr_stats *sysmon_ddr_stats);
+
 /**
  * API to query requested DSP subsystem's power residency.
  * On success, returns power residency statistics in the given
@@ -225,12 +292,36 @@ int sysmon_stats_query_hvx_utlization(u32 *hvx_util);
 int sysmon_stats_query_hmx_utlization(u32 *hmx_util);
 
 /**
- * sysmon_stats_query_hlx_utlization() - * API to query
+ * sysmon_stats_query_hlx_utilization() - * API to query
  * CDSP hlx utlization.On success, returns HLX utilization
  * in the hlx_util parameter.
  * @arg1: u32 pointer to HLX utilization in percentage.
  * @return: SUCCESS (0) if Query is successful
  *        FAILURE (Non-zero) if Query could not be processed, refer error codes.
  */
-int sysmon_stats_query_hlx_utlization(u32 *hlx_util);
+int sysmon_stats_query_hlx_utilization(u32 *hlx_util);
+
+/**
+ * sysmon_read_bw_stats() - API to read CDSP BandWidtch statistics.
+ * It will return current BandWidth and accumulated BandWidth along
+ * with timestamp when the stats were updated in smem.
+ * It will update current BandWidth as 0 if there is no active
+ * BandWidth in last 100ms.
+ * @arg1: smem_bw_stats_ioctl pointer to BandWidth stats.
+ * @return: SUCCESS (0) if Query is successful
+ *          FAILURE (Non-zero) if Query could not be processed, refer error codes.
+ */
+int sysmon_stats_query_bw_stats(struct smem_bw_stats_ioctl *bw_stats_ioctl);
+
+/**
+ * sysmon_stats_query_cdsp_hmx_residency() - API to read CDSP HMX BandWidtch
+ * statistics. updates HMX power residency statistics in the given
+ * smem_hmx_power_stats structure. CDSP HMX clock frequencies are
+ * stored in power stats array in ascending order and
+ * zero value entries are invalid entries.
+ * @arg1: smem_hmx_power_stats Pointer to sysmon_hmx_stats structure.
+ * @return: SUCCESS (0) if Query is successful.
+ *         FAILURE (Non-zero) if Query could not be processed, refer error codes.
+ */
+int sysmon_stats_query_cdsp_hmx_residency(struct smem_hmx_power_stats *sysmon_hmx_stats);
 #endif

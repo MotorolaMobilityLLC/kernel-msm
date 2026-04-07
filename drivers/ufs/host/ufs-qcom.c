@@ -106,7 +106,7 @@ static char android_boot_dev[ANDROID_BOOT_DEV_MAX];
 
 static DEFINE_PER_CPU(struct freq_qos_request, qos_min_req);
 
-int ufsqcom_dump_regs(struct ufs_hba *hba, size_t offset, size_t len,
+static int ufsqcom_dump_regs(struct ufs_hba *hba, size_t offset, size_t len,
 		     const char *prefix, void __iomem *base)
 {
 	u32 *regs;
@@ -6544,6 +6544,35 @@ static ssize_t eom_vstep_store(struct device *dev,
 
 static DEVICE_ATTR_RW(eom_vstep);
 
+static ssize_t eom_vstep_clear_store(struct device *dev,
+				     struct device_attribute *attr,
+				     const char *buf, size_t count)
+{
+	struct ufs_hba *hba = dev_get_drvdata(dev);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct phy *phy = host->generic_phy;
+	u32 lane;
+
+	if (kstrtou32(buf, 0, &lane))
+		return -EINVAL;
+
+	if (lane != 0 && lane != 1) {
+		dev_err(hba->dev,
+			"%s: Invalid lane input\n", __func__);
+		return -EINVAL;
+	}
+
+	pm_runtime_get_sync(hba->dev);
+	ufshcd_hold(hba);
+	ufs_qcom_phy_eom_vstep_clear(phy, lane);
+	ufshcd_release(hba);
+	pm_runtime_put_sync(hba->dev);
+
+	return count;
+}
+
+static DEVICE_ATTR_WO(eom_vstep_clear);
+
 static ssize_t err_hist_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
@@ -6697,6 +6726,7 @@ static struct attribute *ufs_qcom_sysfs_attrs[] = {
 	&dev_attr_ufs_pm_mode.attr,
 	&dev_attr_eom_pam4_eye_sel.attr,
 	&dev_attr_eom_vstep.attr,
+	&dev_attr_eom_vstep_clear.attr,
 	&dev_attr_err_hist.attr,
 	&dev_attr_eom_eye_h_vth.attr,
 	&dev_attr_eom_eye_l_vth.attr,

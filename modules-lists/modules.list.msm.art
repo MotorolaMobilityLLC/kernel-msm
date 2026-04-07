@@ -28,6 +28,8 @@ gdsc-regulator.ko
 gpucc-art.ko
 tcsrcc-art.ko
 videocc-art.ko
+camcc-pebble.ko
+gcc-pebble.ko
 smem.ko
 socinfo.ko
 icc-bcm-voter.ko

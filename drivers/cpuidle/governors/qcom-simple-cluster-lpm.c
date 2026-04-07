@@ -33,7 +33,7 @@ static struct simple_lpm_cluster *to_cluster(struct generic_pm_domain *genpd)
 	return NULL;
 }
 
-void update_cluster_select(struct simple_lpm_cpu *cpu_gov)
+static void update_cluster_select(struct simple_lpm_cpu *cpu_gov)
 {
 }
 

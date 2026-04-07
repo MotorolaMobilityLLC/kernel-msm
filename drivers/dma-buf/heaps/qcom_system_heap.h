@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef _QCOM_SYSTEM_HEAP_H
@@ -54,16 +54,6 @@ static inline int system_qcom_sg_buffer_alloc(struct dma_heap *heap,
 					      struct qcom_sg_buffer *buffer,
 					      unsigned long len,
 					      bool movable)
-{
-	return -EOPNOTSUPP;
-}
-enum zone_type dynamic_pool_gfp_zone(gfp_t flags)
-{
-	return -EOPNOTSUPP;
-}
-
-bool dynamic_pool_zone_watermark_ok_safe(struct zone *z, unsigned int order,
-					unsigned long mark, int highest_zoneidx)
 {
 	return -EOPNOTSUPP;
 }

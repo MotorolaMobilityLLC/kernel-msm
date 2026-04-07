@@ -201,6 +201,7 @@ struct sysmon_smem_ddr_stats_local {
 	uint64_t checksum;
 	/**< Check sum */
 };
+
 struct sysmon_smem_ddr_stats_extended {
 	u32 featureId_ddrStats;
 	/**< FeatureID[31:28] Size[27:16] version[15:0] */
@@ -218,11 +219,145 @@ struct sysmon_smem_ddr_stats_extended {
 	/**< MSB of Smem updatemsb timestamp for event based stat updates*/
 };
 
+
+/**
+ * struct smem_bw_stats_t - Bandwidth monitoring statistics (payload)
+ *
+ * @bw_sample_in_kbps:
+ *      Latest computed average bandwidth sample, expressed in kilobits per second (kbps).
+ *
+ * @sampling_window_in_ms:
+ *      Duration of the sampling window (in milliseconds) over which the BW_MON counter
+ *      is averaged to produce @bw_sample_in_kbps.
+ *
+ * @accum_bw_mon_val:
+ *      Total accumulated bandwidth/count in bytes since the start of accumulation
+ *      (monotonically increasing until reset/overflow handling).
+ */
+struct smem_bw_stats_t {
+	u32 bw_sample_in_kbps;
+
+	u32 sampling_window_in_ms;
+
+	u64 accum_bw_mon_val;
+};
+
+/**
+ * struct sysmon_smem_bw_stats_extended - SMEM layout for bandwidth stats feature
+ *
+ * @featureId_bw_stats:
+ *      Feature header encoding:
+ *        - Feature ID in bits [31:28]
+ *        - Feature size in bits [27:16]
+ *        - Version in bits [15:0]
+ *
+ * @reserved:
+ *      Reserved/padding field to maintain 8-byte alignment for subsequent 64-bit members.
+ *
+ * @Last_update_time_bwStats_lsb:
+ *      Lower 32 bits (LSB) of the SMEM update timestamp for the bandwidth stats feature.
+ *
+ * @Last_update_time_bwStats_msb:
+ *      Upper 32 bits (MSB) of the SMEM update timestamp for the bandwidth stats feature.
+ *
+ * @bw_stats:
+ *      Bandwidth statistics payload (see struct smem_bw_stats_t).
+ */
+struct sysmon_smem_bw_stats_extended {
+	u32 featureId_bw_stats;
+
+	u32 reserved;
+
+	u32 Last_update_time_bwStats_lsb;
+
+	u32 Last_update_time_bwStats_msb;
+
+	struct smem_bw_stats_t bw_stats;
+};
+
+/**
+ * struct sysmon_smem_hmx_power_stats_t - SMEM layout for HMX power stats feature
+ *
+ * @clk_arr:
+ *      HMX clock frequency(KHz) array.
+ *
+ * @on_time:
+ *      HMX Power ON time(us) array corresponding to core clock array.
+ *
+ * @off_time:
+ *      HMX Power OFF time(us).
+ *
+ * @num_hmxclk_levels:
+ *      Number of levels present in HMX clock table.
+ *
+ * @current_clk:
+ *      Current HMX clock frequency(KHz).
+ *
+ * @current_hmx_state:
+ *      Current HMX State Power ON/OFF.
+ *
+ * @reserved:
+ *      Reserved/padding field to maintain 8-byte alignment for subsequent 64-bit members.
+ *
+ * @check_sum:
+ *      Sum of all the structure fileds in the current structure.
+ */
+struct sysmon_smem_hmx_power_stats_t {
+	uint32_t clk_arr[SYSMON_POWER_STATS_MAX_CLK_LEVELS];
+
+	uint64_t on_time[SYSMON_POWER_STATS_MAX_CLK_LEVELS];
+
+	uint64_t off_time;
+
+	uint32_t num_hmxclk_levels;
+
+	uint32_t current_clk;
+
+	uint32_t current_hmx_state;
+
+	uint32_t reserved;
+
+	uint64_t check_sum;
+};
+
+/**
+ * struct sysmon_smem_hmx_power_stats_extended - SMEM layout for HMX power stats feature
+ *
+ * @featureId_HMXpowerStats:
+ *      Feature header encoding:
+ *        - Feature ID in bits [31:28]
+ *        - Feature size in bits [27:16]
+ *        - Version in bits [15:0]
+ *
+ * @sysmon_smem_hmx_power_stats:
+ *      HMX power statistics payload (see struct sysmon_smem_hmx_power_stats_t).
+ *
+ * @Last_update_time_hmx_powerStats_lsb:
+ *      Lower 32 bits (LSB) of the SMEM update timestamp for HMX power stats.
+ *
+ * @Last_update_time_hmx_powerStats_msb:
+ *      Upper 32 bits (MSB) of the SMEM update timestamp for HMX power stats.
+ */
+struct sysmon_smem_hmx_power_stats_extended {
+	uint32_t featureId_HMXpowerStats;
+
+	struct sysmon_smem_hmx_power_stats_t sysmon_smem_hmx_power_stats;
+
+	uint32_t Last_update_time_hmx_powerStats_lsb;
+
+	uint32_t Last_update_time_hmx_powerStats_msb;
+};
+
 struct sysmon_smem_stats {
 	bool smem_init_adsp;
 	bool smem_init_cdsp;
 	bool smem_init_slpi;
-	bool smem_init_cdsp_v2;
+	bool smem_init_cdsp_hvx_util;
+	bool smem_init_cdsp_hmx_util;
+	bool smem_init_cdsp_hlx_util;
+	bool smem_init_cdsp_bw_stats;
+	bool smem_init_cdsp_ddr_stats;
+	bool smem_init_cdsp_hmx_pwr_stats;
 	struct sysmon_smem_power_stats_extended *sysmon_power_stats_adsp;
 	struct sysmon_smem_power_stats_extended *sysmon_power_stats_cdsp;
 	struct sysmon_smem_power_stats_extended *sysmon_power_stats_slpi;
@@ -230,6 +365,8 @@ struct sysmon_smem_stats {
 	struct sysmon_smem_q6_event_stats_extended *sysmon_event_stats_cdsp;
 	struct sysmon_smem_q6_event_stats_extended *sysmon_event_stats_slpi;
 	struct sysmon_smem_ddr_stats_extended *sysmon_ddr_stats;
+	struct sysmon_smem_bw_stats_extended *sysmon_bw_stats;
+	struct sysmon_smem_hmx_power_stats_extended *sysmon_hmx_power_stats;
 	struct sleep_stats *sleep_stats_adsp;
 	struct sleep_stats *sleep_stats_cdsp;
 	struct sleep_stats *sleep_stats_slpi;
@@ -257,7 +394,8 @@ enum feature_id {
 	SYSMON_RUNNING_STATS_FEATUREID = 6,
 	SYSMON_HMX_POWER_STATS_FEATUREID = 7,
 	SYSMON_DDR_POWER_STATS_FEATUREID = 8,
-	SYSMON_HLX_UTIL_FEATUREID = 9
+	SYSMON_HLX_UTIL_FEATUREID = 9,
+	SYSMON_BW_STATS_FEATUREID = 10
 };
 
 struct sysmon_smem_q6_load_stats {
@@ -584,6 +722,44 @@ static void handle_ddr_stats_feature(
 	}
 }
 
+/* BandWidtch Stats helper function */
+static void handle_bw_stats_feature(
+	void *smem_pointer, enum dsp_id_t dsp_id,
+	size_t *size
+)
+{
+	if (!IS_ERR_OR_NULL(smem_pointer)) {
+		if (dsp_id == CDSP)
+			g_sysmon_stats.sysmon_bw_stats = smem_pointer;
+		else
+			pr_err("%s:subsystem not supported %d stats\n",
+				__func__, SYSMON_BW_STATS_FEATUREID);
+	} else {
+		pr_err("%s: Failed to fetch %d feature pointer\n",
+			__func__, SYSMON_BW_STATS_FEATUREID);
+		*size = 0;
+	}
+}
+
+/* HMX power Stats helper function */
+static void handle_hmx_power_stats_feature(
+	void *smem_pointer, enum dsp_id_t dsp_id,
+	size_t *size
+)
+{
+	if (!IS_ERR_OR_NULL(smem_pointer)) {
+		if (dsp_id == CDSP)
+			g_sysmon_stats.sysmon_hmx_power_stats = smem_pointer;
+		else
+			pr_err("%s:subsystem not supported %d stats\n",
+				__func__, SYSMON_HMX_POWER_STATS_FEATUREID);
+	} else {
+		pr_err("%s: Failed to fetch %d feature pointer\n",
+			__func__, SYSMON_HMX_POWER_STATS_FEATUREID);
+		*size = 0;
+	}
+}
+
 /*Updates SMEM pointers for all the sysmon Master stats*/
 static void update_sysmon_smem_pointers(void *smem_pointer, enum dsp_id_t dsp_id, size_t size)
 {
@@ -617,6 +793,12 @@ static void update_sysmon_smem_pointers(void *smem_pointer, enum dsp_id_t dsp_id
 		break;
 		case SYSMON_DDR_POWER_STATS_FEATUREID:
 			handle_ddr_stats_feature(smem_pointer, dsp_id, &size);
+		break;
+		case SYSMON_BW_STATS_FEATUREID:
+			handle_bw_stats_feature(smem_pointer, dsp_id, &size);
+		break;
+		case SYSMON_HMX_POWER_STATS_FEATUREID:
+			handle_hmx_power_stats_feature(smem_pointer, dsp_id, &size);
 		break;
 		default:
 			pr_err("%s: Requested feature not found, Feature:%u\n",
@@ -718,8 +900,12 @@ static void sysmon_smem_init_cdsp(void)
 	void *smem_pointer_cdsp = NULL;
 
 	g_sysmon_stats.smem_init_cdsp = true;
-	g_sysmon_stats.smem_init_cdsp_v2 = true;
-
+	g_sysmon_stats.smem_init_cdsp_hvx_util = true;
+	g_sysmon_stats.smem_init_cdsp_hmx_util = true;
+	g_sysmon_stats.smem_init_cdsp_hlx_util = true;
+	g_sysmon_stats.smem_init_cdsp_ddr_stats = true;
+	g_sysmon_stats.smem_init_cdsp_bw_stats = true;
+	g_sysmon_stats.smem_init_cdsp_hmx_pwr_stats = true;
 	g_sysmon_stats.dsppm_stats_cdsp = qcom_smem_get(CDSP,
 						DSPPMSTATS_SMEM_ID,
 						&size);
@@ -782,15 +968,15 @@ static void sysmon_smem_init_cdsp(void)
 		pr_err("%s:Failed to get stats from SMEM for CDSP:\n"
 				"hmx_util: %lx\n",
 				__func__, PTR_ERR(g_sysmon_stats.hmx_util));
-		g_sysmon_stats.smem_init_cdsp_v2 = false;
+		g_sysmon_stats.smem_init_cdsp_hmx_util = false;
 	}
 
 	if (IS_ERR_OR_NULL(g_sysmon_stats.hvx_util)) {
 
 		pr_err("%s:Failed to get stats from SMEM for CDSP:\n"
-				"hmx_util: %lx\n",
+				"hvx_util: %lx\n",
 				__func__, PTR_ERR(g_sysmon_stats.hvx_util));
-		g_sysmon_stats.smem_init_cdsp_v2 = false;
+		g_sysmon_stats.smem_init_cdsp_hvx_util = false;
 	}
 
 	if (IS_ERR_OR_NULL(g_sysmon_stats.hlx_util)) {
@@ -798,9 +984,35 @@ static void sysmon_smem_init_cdsp(void)
 		pr_err("%s:Failed to get stats from SMEM for CDSP:\n"
 				"hlx_util: %lx\n",
 				__func__, PTR_ERR(g_sysmon_stats.hlx_util));
-		g_sysmon_stats.smem_init_cdsp_v2 = false;
+		g_sysmon_stats.smem_init_cdsp_hlx_util = false;
+	}
+
+	if (IS_ERR_OR_NULL(g_sysmon_stats.sysmon_bw_stats)) {
+
+		pr_err("%s:Failed to get stats from SMEM for CDSP:\n"
+				"sysmon_bw_stats: %lx\n",
+				__func__, PTR_ERR(g_sysmon_stats.sysmon_bw_stats));
+		g_sysmon_stats.smem_init_cdsp_bw_stats = false;
+		/* Note: BW stats are optional, not setting smem_init_cdsp to false */
+	}
+
+	if (IS_ERR_OR_NULL(g_sysmon_stats.sysmon_ddr_stats)) {
+
+		pr_err("%s:Failed to get stats from SMEM for CDSP:\n"
+				"sysmon_ddr_stats: %lx\n",
+				__func__, PTR_ERR(g_sysmon_stats.sysmon_ddr_stats));
+		g_sysmon_stats.smem_init_cdsp_ddr_stats = false;
+		/* Note: DDR stats are optional, not affecting overall CDSP init status */
+	}
+
+	if (IS_ERR_OR_NULL(g_sysmon_stats.sysmon_hmx_power_stats)) {
+		pr_err("%s:Failed to get stats from SMEM for CDSP:\n"
+				"sysmon_hmx_power_stats: %lx\n",
+				__func__, PTR_ERR(g_sysmon_stats.sysmon_hmx_power_stats));
+		g_sysmon_stats.smem_init_cdsp_hmx_pwr_stats = false;
 	}
 }
+
 static void sysmon_smem_init_slpi(void)
 {
 	size_t size;
@@ -906,7 +1118,7 @@ int sysmon_stats_query_hmx_utlization(u32 *hmx_util)
 	u32 hmx_utilization = 0;
 	int ret = 0;
 
-	if (!g_sysmon_stats.smem_init_cdsp_v2)
+	if (!g_sysmon_stats.smem_init_cdsp_hmx_util)
 		sysmon_smem_init_cdsp();
 
 	if (!IS_ERR_OR_NULL(g_sysmon_stats.hmx_util)) {
@@ -953,8 +1165,9 @@ static u32 sysmon_read_hlx_util(void)
 
 	return sysmon_hlx_util.hlx_util_avg;
 }
+
 /**
- * sysmon_stats_query_hlx_utlization() - * API to query
+ * sysmon_stats_query_hlx_utilization() - * API to query
  * CDSP hlx utlization.On success, returns HLX utilization
  * in the hlx_util parameter.
  * @arg1: u32 pointer to HLX utilization in percentage.
@@ -966,7 +1179,7 @@ int sysmon_stats_query_hlx_utilization(u32 *hlx_util)
 	u32 hlx_utilization = 0;
 	int ret = 0;
 
-	if (!g_sysmon_stats.smem_init_cdsp_v2)
+	if (!g_sysmon_stats.smem_init_cdsp_hlx_util)
 		sysmon_smem_init_cdsp();
 
 	if (!IS_ERR_OR_NULL(g_sysmon_stats.hlx_util)) {
@@ -1015,6 +1228,43 @@ static u32 sysmon_read_hvx_util(void)
 }
 
 /**
+ * sysmon_read_bw_stats() - API to read CDSP BandWidtch statistics.
+ * It will return current BandWidth and accumulated BandWidth along
+ * with timestamp when the stats were updated in smem.
+ * It will update current BandWidth as 0 if there is no active
+ * BandWidth in last 100ms.
+ * @arg1: smem_bw_stats_ioctl pointer to BandWidth stats.
+ */
+static int sysmon_read_bw_stats(struct smem_bw_stats_ioctl *bw_stats_ioctl)
+{
+	u64 last_bw_update_at = 0;
+	u64 curr_timestamp = 0;
+
+	bw_stats_ioctl->bw_stats_driver_capability_mask = BWMON_STATS_DEFAULT_FEATURE_MASK;
+	bw_stats_ioctl->bw_sample_in_kbps =
+				g_sysmon_stats.sysmon_bw_stats->bw_stats.bw_sample_in_kbps;
+	bw_stats_ioctl->sampling_window_in_ms =
+				g_sysmon_stats.sysmon_bw_stats->bw_stats.sampling_window_in_ms;
+	bw_stats_ioctl->accum_bw_mon_val =
+				g_sysmon_stats.sysmon_bw_stats->bw_stats.accum_bw_mon_val;
+
+	last_bw_update_at =
+		(u64) (((u64)g_sysmon_stats.sysmon_bw_stats->Last_update_time_bwStats_msb << 32)|
+				g_sysmon_stats.sysmon_bw_stats->Last_update_time_bwStats_lsb);
+
+	bw_stats_ioctl->last_updated_timestamp = last_bw_update_at;
+	curr_timestamp = __arch_counter_get_cntvct();
+
+	bw_stats_ioctl->current_timestamp = curr_timestamp;
+
+	if ((curr_timestamp > last_bw_update_at) &&
+		((curr_timestamp - last_bw_update_at) / SYS_CLK_TICKS_PER_MS) > 100)
+		bw_stats_ioctl->bw_sample_in_kbps = 0;
+
+	return 0;
+}
+
+/**
  * sysmon_stats_query_hvx_utlization() - * API to query
  * CDSP subsystem hvx utlization.On success, returns HVX utilization
  * in the hvx_util parameter.
@@ -1027,7 +1277,7 @@ int sysmon_stats_query_hvx_utlization(u32 *hvx_util)
 	u32 hvx_utilization = 0;
 	int ret = 0;
 
-	if (!g_sysmon_stats.smem_init_cdsp_v2)
+	if (!g_sysmon_stats.smem_init_cdsp_hvx_util)
 		sysmon_smem_init_cdsp();
 
 	if (!IS_ERR_OR_NULL(g_sysmon_stats.hvx_util)) {
@@ -1046,7 +1296,36 @@ int sysmon_stats_query_hvx_utlization(u32 *hvx_util)
 }
 EXPORT_SYMBOL_GPL(sysmon_stats_query_hvx_utlization);
 
-int copy_powerstats(struct sysmon_smem_power_stats *out_ptr, enum dsp_id_t dsp_id)
+/**
+ * sysmon_stats_query_bw_stats() - * API to get BandWidth stats
+ * CDSP subsystem BandWidtch statistics.On success, returns
+ * BandWidtch stats in the bw_stats parameter.
+ * @arg1: smem_bw_stats_ioctl pointer to BandWidth statistics.
+ * @return: SUCCESS (0) if API is successful
+ *          FAILURE (Non-zero) if API failed, refer error codes.
+ */
+int sysmon_stats_query_bw_stats(struct smem_bw_stats_ioctl *bw_stats_ioctl)
+{
+	int ret = 0;
+
+	if (!bw_stats_ioctl) {
+		pr_err("%s: Null pointer received\n", __func__);
+		return -EINVAL;
+	}
+
+	if (!g_sysmon_stats.smem_init_cdsp_bw_stats)
+		sysmon_smem_init_cdsp();
+
+	if (!IS_ERR_OR_NULL(g_sysmon_stats.sysmon_bw_stats))
+		ret = sysmon_read_bw_stats(bw_stats_ioctl);
+	else
+		return -ENOKEY;
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(sysmon_stats_query_bw_stats);
+
+static int copy_powerstats(struct sysmon_smem_power_stats *out_ptr, enum dsp_id_t dsp_id)
 {
 	const struct sysmon_smem_power_stats_extended *in_ptr = NULL;
 	int ver = 0;
@@ -1105,6 +1384,9 @@ int sysmon_stats_query_ddr_residency(struct sysmon_smem_ddr_stats *sysmon_ddr_st
 		return -EINVAL;
 	}
 
+	if (!g_sysmon_stats.smem_init_cdsp_ddr_stats)
+		sysmon_smem_init_cdsp();
+
 	if (g_sysmon_stats.sysmon_ddr_stats) {
 		if (get_delta_time(DDR_CDSP, &delta,
 				(u64)(((u64)stats->Last_update_time_event_msb << 32)
@@ -1139,6 +1421,81 @@ int sysmon_stats_query_ddr_residency(struct sysmon_smem_ddr_stats *sysmon_ddr_st
 	return 0;
 }
 EXPORT_SYMBOL_GPL(sysmon_stats_query_ddr_residency);
+
+/**
+ * sysmon_stats_query_cdsp_hmx_residency() - * API to query requested
+ * HMX power residency.
+ * @arg1: smem_hmx_power_stats pointer to HMX power residency statistics.
+ * @return: SUCCESS (0) if API is successful
+ *          FAILURE (Non-zero) if API failed, refer error codes.
+ */
+int sysmon_stats_query_cdsp_hmx_residency(struct smem_hmx_power_stats *sysmon_hmx_stats)
+{
+	uint32_t dtime = 0, j = 0;
+	struct sysmon_smem_hmx_power_stats_extended *stats = g_sysmon_stats.sysmon_hmx_power_stats;
+	u64 Last_updated_timestamp = 0, diff_ticks = 0, curr_timestamp = 0, diff_time = 0;
+
+	if (!sysmon_hmx_stats) {
+		pr_err("%s: Null pointer received\n", __func__);
+		return -EINVAL;
+	}
+
+	if (!g_sysmon_stats.smem_init_cdsp_hmx_pwr_stats)
+		sysmon_smem_init_cdsp();
+
+	if (g_sysmon_stats.sysmon_hmx_power_stats) {
+		if (stats->sysmon_smem_hmx_power_stats.num_hmxclk_levels >
+			SYSMON_POWER_STATS_MAX_CLK_LEVELS) {
+			pr_err("%s: Number of HMX clock levels (%d) are more than expected %d\n",
+				__func__, stats->sysmon_smem_hmx_power_stats.num_hmxclk_levels,
+				SYSMON_POWER_STATS_MAX_CLK_LEVELS);
+			return -EINVAL;
+		}
+
+		Last_updated_timestamp =
+		(u64)(((u64)stats->Last_update_time_hmx_powerStats_msb << 32)
+		| stats->Last_update_time_hmx_powerStats_lsb);
+		curr_timestamp = __arch_counter_get_cntvct();
+
+		if (curr_timestamp < Last_updated_timestamp)
+			diff_ticks = curr_timestamp + (ULLONG_MAX - Last_updated_timestamp);
+		else
+			diff_ticks = (curr_timestamp - Last_updated_timestamp);
+
+		diff_time = (diff_ticks / SYS_CLK_TICKS_PER_SEC);
+
+		for (j = 0; j < stats->sysmon_smem_hmx_power_stats.num_hmxclk_levels; j++) {
+			if (stats->sysmon_smem_hmx_power_stats.clk_arr[j]) {
+				if ((stats->sysmon_smem_hmx_power_stats.clk_arr[j] ==
+					stats->sysmon_smem_hmx_power_stats.current_clk) &&
+					(stats->sysmon_smem_hmx_power_stats.current_hmx_state != 0))
+					dtime = diff_time;
+				else
+					dtime = 0;
+
+				sysmon_hmx_stats->clk_arr[j] =
+				stats->sysmon_smem_hmx_power_stats.clk_arr[j];
+				sysmon_hmx_stats->on_time[j] =
+				(stats->sysmon_smem_hmx_power_stats.on_time[j]
+				/ (1000*1000)) + dtime;
+			}
+		}
+
+		if (stats->sysmon_smem_hmx_power_stats.current_hmx_state == 0)
+			sysmon_hmx_stats->off_time =
+			stats->sysmon_smem_hmx_power_stats.off_time / (1000*1000) + diff_time;
+
+		sysmon_hmx_stats->current_clk = stats->sysmon_smem_hmx_power_stats.current_clk;
+		sysmon_hmx_stats->num_hmxclk_levels =
+		stats->sysmon_smem_hmx_power_stats.num_hmxclk_levels;
+		sysmon_hmx_stats->current_hmx_state =
+		stats->sysmon_smem_hmx_power_stats.current_hmx_state;
+	} else {
+		return -ENOKEY;
+	}
+	return 0;
+}
+EXPORT_SYMBOL_GPL(sysmon_stats_query_cdsp_hmx_residency);
 
 /**
  * sysmon_stats_query_power_residency() - * API to query requested
@@ -1291,9 +1648,9 @@ int sysmon_stats_query_q6_votes(enum dsp_id_t dsp_id,
 				events_ptr->event_stats.Sleep_latency;
 			sysmon_q6_event_stats->HMX_Power_state = -1;
 			sysmon_q6_event_stats->HMX_clk = -1;
-		}
-		else
+		} else {
 			ret = -ENOKEY;
+		}
 	break;
 	case CDSP:
 		if (!g_sysmon_stats.smem_init_cdsp)
@@ -1323,9 +1680,9 @@ int sysmon_stats_query_q6_votes(enum dsp_id_t dsp_id,
 				sysmon_q6_event_stats->HMX_Power_state = -1;
 				sysmon_q6_event_stats->HMX_clk = -1;
 			}
-		}
-		else
+		} else {
 			ret = -ENOKEY;
+		}
 	break;
 	case SLPI:
 		if (!g_sysmon_stats.smem_init_slpi)
@@ -1347,9 +1704,9 @@ int sysmon_stats_query_q6_votes(enum dsp_id_t dsp_id,
 				events_ptr->event_stats.Sleep_latency;
 			sysmon_q6_event_stats->HMX_Power_state = -1;
 			sysmon_q6_event_stats->HMX_clk = -1;
-		}
-		else
+		} else {
 			ret = -ENOKEY;
+		}
 	break;
 	default:
 		pr_err("%s:Provided subsystem %d is not supported\n", __func__, dsp_id);
@@ -1364,7 +1721,7 @@ EXPORT_SYMBOL_GPL(sysmon_stats_query_q6_votes);
 /*Checks for DSP power collapse and resets the q6 average
  *load to zero if dsp is power collapsed.
  */
-u32 sysmon_read_q6_load(enum dsp_id_t dsp_id)
+static u32 sysmon_read_q6_load(enum dsp_id_t dsp_id)
 {
 	struct sysmon_smem_q6_load_stats sysmon_q6_load;
 	u64 last_q6load_update_at = 0;
@@ -1722,6 +2079,8 @@ static int master_cdsp_stats_show(struct seq_file *s, void *d)
 	struct sysmon_smem_power_stats sysmon_power_stats = { 0 };
 	struct sysmon_smem_ddr_stats sysmon_ddr_stats = {0};
 	struct sysmon_smem_q6_event_stats_extended *events_ptr = NULL;
+	struct smem_hmx_power_stats sysmon_hmx_power_stats = { 0 };
+	struct smem_bw_stats_ioctl bw_stats = { 0 };
 
 	if (!g_sysmon_stats.smem_init_cdsp)
 		sysmon_smem_init_cdsp();
@@ -1787,47 +2146,42 @@ static int master_cdsp_stats_show(struct seq_file *s, void *d)
 
 	if (g_sysmon_stats.sysmon_power_stats_cdsp) {
 
-		if (sysmon_stats_query_power_residency(CDSP, &sysmon_power_stats))
-			return -ENOKEY;
+		if (!sysmon_stats_query_power_residency(CDSP, &sysmon_power_stats)) {
 
-		seq_puts(s, "\nPower Stats:\n\n");
-		for (j = 0; j < SYSMON_POWER_STATS_MAX_CLK_LEVELS; j++) {
-			if (sysmon_power_stats.clk_arr[j])
-				seq_printf(s, "%u : Core Clock(KHz) : %u \tActive Time(sec) : %u\n",
-					j,
-					sysmon_power_stats.clk_arr[j],
-					sysmon_power_stats.active_time[j]);
+			seq_puts(s, "\nPower Stats:\n\n");
+
+			for (j = 0; j < SYSMON_POWER_STATS_MAX_CLK_LEVELS; j++) {
+				if (sysmon_power_stats.clk_arr[j])
+					seq_printf(s, "%u : Core Clock(KHz) : %u \tActive Time(sec) : %u\n",
+						j,
+						sysmon_power_stats.clk_arr[j],
+						sysmon_power_stats.active_time[j]);
+			}
+
+			seq_printf(s, "Power collapse time(sec) = %u\n",
+				sysmon_power_stats.pc_time);
+			seq_printf(s, "Total LPI time(sec) = %u\n",
+				sysmon_power_stats.lpi_time);
+
+			if (ver >= 2)
+				seq_printf(s, "Current core clock(KHz) = %u\n",
+					sysmon_power_stats.current_clk);
+		} else {
+			seq_puts(s, "\n Failed to query CDSP Power Stats\n\n");
 		}
-
-		seq_printf(s, "Power collapse time(sec) = %u\n",
-			sysmon_power_stats.pc_time);
-		seq_printf(s, "Total LPI time(sec) = %u\n",
-			sysmon_power_stats.lpi_time);
-
-		if (ver >= 2)
-			seq_printf(s, "Current core clock(KHz) = %u\n",
-				sysmon_power_stats.current_clk);
-
-		if (ret)
-			return ret;
-
 	}
 
 	if (g_sysmon_stats.sysmon_ddr_stats) {
 
 		seq_puts(s, "\nDDR stats :\n");
 
-		if (sysmon_stats_query_ddr_residency(&sysmon_ddr_stats)) {
-			seq_puts(s, "DDR Stats Query API failed\n");
-			return -ENOKEY;
-		}
-
-		for (j = 0; j < sysmon_ddr_stats.num_ddrclk_levels; j++) {
-			seq_printf(s, "%u : DDR Clock(KHz) : %u \tActive Time(sec) : %u\n",
-				j,
-				sysmon_ddr_stats.clk_arr[j],
-				sysmon_ddr_stats.active_time[j]);
-		}
+		if (!sysmon_stats_query_ddr_residency(&sysmon_ddr_stats)) {
+			for (j = 0; j < sysmon_ddr_stats.num_ddrclk_levels; j++) {
+				seq_printf(s, "%u : DDR Clock(KHz) : %u \tActive Time(sec) : %u\n",
+					j,
+					sysmon_ddr_stats.clk_arr[j],
+					sysmon_ddr_stats.active_time[j]);
+			}
 
 		seq_printf(s, "Number of DDR clock levels = %u\n",
 			sysmon_ddr_stats.num_ddrclk_levels);
@@ -1837,8 +2191,54 @@ static int master_cdsp_stats_show(struct seq_file *s, void *d)
 
 		seq_printf(s, "Current DDR clock(KHz) = %u\n",
 				sysmon_ddr_stats.curr_clk);
-
+		} else {
+			seq_puts(s, "DDR Stats Query API failed\n");
+		}
 	}
+
+	if (g_sysmon_stats.sysmon_hmx_power_stats) {
+		seq_puts(s, "\nCDSP HMX residency stats :\n");
+
+		if (!sysmon_stats_query_cdsp_hmx_residency(&sysmon_hmx_power_stats)) {
+			for (j = 0; j < sysmon_hmx_power_stats.num_hmxclk_levels; j++) {
+				seq_printf(s, "%u : HMX Clock(KHz) : %u \tON Time(sec) : %llu\n",
+					j,
+					sysmon_hmx_power_stats.clk_arr[j],
+					sysmon_hmx_power_stats.on_time[j]);
+			}
+			seq_printf(s, "Number of HMX clock levels = %u\n",
+				sysmon_hmx_power_stats.num_hmxclk_levels);
+			seq_printf(s, "OFF time(sec) = %llu\n",
+				sysmon_hmx_power_stats.off_time);
+			seq_printf(s, "Current HMX clock state = %u\n",
+				sysmon_hmx_power_stats.current_hmx_state);
+			seq_printf(s, "Current HMX clock(KHz) = %u\n",
+						sysmon_hmx_power_stats.current_clk);
+		} else {
+			seq_puts(s, "CDSP HMX residency stats Query API failed\n");
+		}
+	}
+
+	if (g_sysmon_stats.sysmon_bw_stats) {
+		if (!sysmon_stats_query_bw_stats(&bw_stats)) {
+			seq_puts(s, "\nCDSP BW residency stats :\n");
+			seq_printf(s, "BW stats feature structure Size : %d bytes\n",
+						bw_stats.struct_size);
+			seq_printf(s, "BW stats feature driver capability mask : %d\n",
+						bw_stats.bw_stats_driver_capability_mask);
+			seq_printf(s, "BandWidth sample window : %d ms\n",
+						bw_stats.sampling_window_in_ms);
+			seq_printf(s, "current BandWidth : %d kb/s\n", bw_stats.bw_sample_in_kbps);
+			seq_printf(s, "Total accumulated BandWidth : %llu bytes\n",
+						bw_stats.accum_bw_mon_val);
+			seq_printf(s, "BandWidth stats last updated : 0x%llx\n",
+						bw_stats.last_updated_timestamp);
+			seq_printf(s, "Current timestamp : 0x%llx\n", bw_stats.current_timestamp);
+		} else {
+			seq_puts(s, "CDSP BW residency stats Query API failed\n");
+		}
+	}
+
 	if (g_sysmon_stats.q6_avg_load_cdsp) {
 		seq_puts(s, "\nQ6 load:\n\n");
 		q6_load = sysmon_read_q6_load(CDSP);
@@ -1874,9 +2274,12 @@ static long dsp_utilization_stats_ioctl(struct file *file, unsigned int ioctl_nu
 	u32 util;
 	u32 q6_avg_load;
 	u32 retVal;
+	u32 bw_stats_size;
+	struct smem_bw_stats_ioctl sysmon_bw_stats;
+	u32 cmd = _IOC_NR(ioctl_num);
 
-	switch (ioctl_num) {
-	case HVX_UTILIZATION_QUERY:
+	switch (cmd) {
+	case HVX_UTILIZATION:
 		retVal = sysmon_stats_query_hvx_utlization(&util);
 		if (retVal) {
 			pr_err("sysmon_stats_query_hvx_utlization failed with return value: %d\n",
@@ -1895,7 +2298,7 @@ static long dsp_utilization_stats_ioctl(struct file *file, unsigned int ioctl_nu
 		}
 
 		break;
-	case HMX_UTILIZATION_QUERY:
+	case HMX_UTILIZATION:
 		retVal = sysmon_stats_query_hmx_utlization(&util);
 		if (retVal) {
 			pr_err("sysmon_stats_query_hmx_utlization failed with return value: %d\n",
@@ -1914,10 +2317,10 @@ static long dsp_utilization_stats_ioctl(struct file *file, unsigned int ioctl_nu
 		}
 
 		break;
-	case HLX_UTILIZATION_QUERY:
+	case HLX_UTILIZATION:
 		retVal = sysmon_stats_query_hlx_utilization(&util);
 		if (retVal) {
-			pr_err("sysmon_stats_query_hlx_utlization failed with return value: %d\n",
+			pr_err("sysmon_stats_query_hlx_utilization failed with return value: %d\n",
 					retVal);
 			return retVal;
 		}
@@ -1933,7 +2336,7 @@ static long dsp_utilization_stats_ioctl(struct file *file, unsigned int ioctl_nu
 		}
 
 		break;
-	case Q6_CDSP_UTILIZATION:
+	case CDSP_UTILIZATION:
 		retVal = sysmon_stats_query_q6_load(CDSP, &q6_avg_load);
 		if (retVal) {
 			pr_err("sysmon_stats_query_q6_load failed with return value: %d\n",
@@ -1952,8 +2355,48 @@ static long dsp_utilization_stats_ioctl(struct file *file, unsigned int ioctl_nu
 		}
 
 		break;
+	case CDSP_BW_MON_STATS:
+		retVal = sysmon_stats_query_bw_stats(&sysmon_bw_stats);
+		if (retVal) {
+			pr_err("sysmon_stats_query_bw_stats failed with return value: %d\n",
+				retVal);
+			return retVal;
+		}
+
+		if (!access_ok((u32 __user *)ioctl_params, sizeof(u32))) {
+			pr_err("User-space pointer is not accessible\n");
+			return -EFAULT;
+		}
+
+		if (copy_from_user(&bw_stats_size, (u32 __user *)ioctl_params, sizeof(u32))) {
+			pr_err("copy_from_user failed in BW stats data read\n");
+			return -EFAULT;
+		}
+
+		if (!access_ok((u32 __user *)ioctl_params, bw_stats_size)) {
+			pr_err("User-space pointer is not accessible\n");
+			return -EFAULT;
+		}
+
+		sysmon_bw_stats.struct_size = bw_stats_size;
+
+		if (bw_stats_size < BWMON_STATS_INITIAL_FEATURE_SIZE) {
+			pr_err("User-space buffer size provided (%d) is smaller than the minimum size (%d)\n",
+			bw_stats_size, BWMON_STATS_INITIAL_FEATURE_SIZE);
+			return -EFAULT;
+		}
+
+		if (bw_stats_size > sizeof(struct smem_bw_stats_ioctl))
+			bw_stats_size = sizeof(struct smem_bw_stats_ioctl);
+
+		if (copy_to_user((u32 __user *)ioctl_params, &sysmon_bw_stats, bw_stats_size)) {
+			pr_err("copy_to_user failed in BW stats data read\n");
+			return -EFAULT;
+		}
+
+		break;
 	default:
-		return -EINVAL;
+		return -ENOTTY;
 	}
 	return 0;
 }

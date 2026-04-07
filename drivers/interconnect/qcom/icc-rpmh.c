@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/clk.h>
@@ -179,7 +179,7 @@ int qcom_icc_get_bw_stub(struct icc_node *node, u32 *avg, u32 *peak)
 }
 EXPORT_SYMBOL(qcom_icc_get_bw_stub);
 
-int qcom_icc_get_bw(struct icc_node *node, u32 *avg, u32 *peak)
+static int qcom_icc_get_bw(struct icc_node *node, u32 *avg, u32 *peak)
 {
 	struct qcom_icc_node *qn = node->data;
 

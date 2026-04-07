@@ -402,7 +402,8 @@ static unsigned int get_next_freq(struct waltgov_policy *wg_policy,
 		}
 	}
 
-	freq = get_smart_freq_limit(freq, wg_policy, wg_driv_cpu);
+	if (!wg_policy->gfr_boost_freq)
+		freq = get_smart_freq_limit(freq, wg_policy, wg_driv_cpu);
 
 	if (freq > freq_cap[HIGH_PERF_CAP][cluster->id]) {
 		freq = freq_cap[HIGH_PERF_CAP][cluster->id];
@@ -420,9 +421,14 @@ static unsigned int get_next_freq(struct waltgov_policy *wg_policy,
 		wg_driv_cpu->reasons |= CPUFREQ_REASON_UCLAMP_BIT;
 
 	if (wg_policy->cached_raw_freq && freq == wg_policy->cached_raw_freq &&
-		!wg_policy->need_freq_update) {
+		!wg_policy->need_freq_update && !wg_policy->gfr_boost_freq) {
 		final_freq = 0;
 		goto out;
+	}
+
+	if (wg_policy->gfr_boost_freq) {
+		freq += wg_policy->gfr_boost_freq;
+		wg_driv_cpu->reasons |= CPUFREQ_REASON_GFR_BOOST_BIT;
 	}
 
 	reset_need_freq_update = true;
@@ -672,7 +678,8 @@ static void waltgov_update_freq(struct waltgov_callback *cb, u64 time,
 				wg_policy->tunables->pl);
 	}
 
-	if (waltgov_should_update_freq(wg_policy, time)) {
+	if (waltgov_should_update_freq(wg_policy, time) ||
+		(flags & WALT_CPUFREQ_GFR_BOOST_BIT)) {
 		next_f = waltgov_next_freq_shared(wg_cpu, time);
 
 		if (!next_f)
@@ -1075,6 +1082,86 @@ exit:
 	mutex_unlock(&target_load_lock);
 	return ret;
 }
+
+
+/*
+ * cpufreq_walt_gfr_boost() - Apply CPU frequency boost for GFR (Game Frame Rescue)
+ * @cpufreq: Target boost frequency in MHz; pass 0 to clear the GFR boost
+ * @gfr_cluster_id: Reserved, currently unused
+ *
+ * When @cpufreq is non-zero, first retrieves the CPU mask of currently
+ * running pipeline tasks. For each cluster, if the cluster's CPUs
+ * intersect with that mask, target_cpufreq is set to @cpufreq * 1000
+ * (KHz); otherwise it is set to 0.
+ *
+ * When @cpufreq is zero, target_cpufreq is always 0 regardless of the
+ * pipeline task mask, effectively clearing the GFR boost on all clusters.
+ *
+ * For each cluster, if target_cpufreq differs from the current
+ * gfr_boost_freq, acquires the runqueue lock, updates gfr_boost_freq,
+ * and invokes waltgov_run_callback() with WALT_CPUFREQ_GFR_BOOST_BIT
+ * to notify the governor of the frequency change.
+ */
+void cpufreq_walt_gfr_boost(unsigned int cpufreq, unsigned int gfr_cluster_id)
+{
+	struct rq *rq;
+	struct cpumask mask;
+	struct waltgov_cpu *wg_cpu;
+	struct waltgov_policy *wg_policy;
+	struct walt_sched_cluster *cluster;
+	unsigned int target_cpufreq;
+
+	if (unlikely(walt_disabled))
+		return;
+
+	if (cpufreq != 0)
+		get_running_pipeline_task_cpumask(&mask);
+	else
+		cpumask_clear(&mask);
+
+	for_each_sched_cluster(cluster) {
+		unsigned long flags;
+
+		if (!cpumask_intersects(&cluster->cpus, &mask))
+			target_cpufreq = 0;
+		else
+			target_cpufreq = cpufreq * 1000;
+
+		rq = cpu_rq(cpumask_first(&cluster->cpus));
+		if (!rq) {
+			pr_err("%s: invalid rq for cluster %d\n", __func__, cluster->id);
+			continue;
+		}
+
+		wg_cpu = &per_cpu(waltgov_cpu, cpu_of(rq));
+		if (!wg_cpu) {
+			pr_err("%s: wg_cpu is NULL for cluster %d\n", __func__, cluster->id);
+			continue;
+		}
+
+		wg_policy = wg_cpu->wg_policy;
+		if (!wg_policy) {
+			pr_warn("%s: wg_policy is NULL for cluster %d\n", __func__, cluster->id);
+			continue;
+		}
+
+		raw_spin_lock_irqsave(&wg_policy->update_lock, flags);
+
+		if (target_cpufreq == wg_policy->gfr_boost_freq) {
+			raw_spin_unlock_irqrestore(&wg_policy->update_lock, flags);
+			continue;
+		}
+
+		/* Immediately trigger a cpufreq update to apply the new GFR boost. */
+		wg_policy->gfr_boost_freq = target_cpufreq;
+		raw_spin_unlock_irqrestore(&wg_policy->update_lock, flags);
+
+		raw_spin_lock_irqsave(&rq->__lock, flags);
+		waltgov_run_callback(rq, WALT_CPUFREQ_GFR_BOOST_BIT, NULL);
+		raw_spin_unlock_irqrestore(&rq->__lock, flags);
+	}
+}
+EXPORT_SYMBOL_GPL(cpufreq_walt_gfr_boost);
 
 /**
  * cpufreq_walt_set_adaptive_freq() - set the waltgov adaptive freq for cpu
@@ -1506,6 +1593,7 @@ static int waltgov_start(struct cpufreq_policy *policy)
 	wg_policy->limits_changed		= false;
 	wg_policy->need_freq_update		= false;
 	wg_policy->cached_raw_freq		= 0;
+	wg_policy->gfr_boost_freq		= 0;
 
 	for_each_cpu(cpu, policy->cpus) {
 		struct waltgov_cpu *wg_cpu = &per_cpu(waltgov_cpu, cpu);

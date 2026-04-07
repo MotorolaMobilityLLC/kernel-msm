@@ -892,5 +892,7 @@ bool mhi_queue_is_full(struct mhi_device *mhi_dev, enum dma_data_direction dir);
  * Return: 0 if the read succeeds, a negative error code otherwise
  */
 int mhi_get_channel_doorbell_offset(struct mhi_controller *mhi_cntrl, u32 *chdb_offset);
+int mhi_start_transfer(struct mhi_device *mhi_dev);
+int mhi_stop_transfer(struct mhi_device *mhi_dev);
 
 #endif /* _MHI_H_ */

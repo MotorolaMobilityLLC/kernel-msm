@@ -10,12 +10,14 @@
 static int qpace_setup_lz4_params(struct zcomp_params *params)
 {
 	params->drv_data = (void *)&algorithms[LZ4_ALGORITHM];
+	params->level = LZ4_ALGORITHM;
 	return 0;
 }
 
 static int qpace_setup_lzq_params(struct zcomp_params *params)
 {
 	params->drv_data = (void *)&algorithms[LZQ_ALGORITHM];
+	params->level = LZQ_ALGORITHM;
 	return 0;
 }
 

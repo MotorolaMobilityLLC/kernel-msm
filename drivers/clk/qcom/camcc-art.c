@@ -83,8 +83,20 @@ static const struct alpha_pll_config cam_cc_pll0_config = {
 	.alpha = 0x8000,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a8060e0,
-	.config_ctl_hi1_val = 0xf51dea60,
-	.user_ctl_val = 0x00008408,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00008400,
+	.user_ctl_hi_val = 0x00000002,
+};
+
+/* 1200.0 MHz Configuration */
+static const struct alpha_pll_config cam_cc_pll0_config_art_v2 = {
+	.l = 0x3e,
+	.cal_l = 0x42,
+	.alpha = 0x8000,
+	.config_ctl_val = 0xa5c400e7,
+	.config_ctl_hi_val = 0x0a806160,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00008400,
 	.user_ctl_hi_val = 0x00000002,
 };
 
@@ -171,8 +183,20 @@ static const struct alpha_pll_config cam_cc_pll1_config = {
 	.alpha = 0xb000,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a8060e0,
-	.config_ctl_hi1_val = 0xf51dea60,
-	.user_ctl_val = 0x00000408,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000400,
+	.user_ctl_hi_val = 0x00000002,
+};
+
+/* 493.2 MHz Configuration */
+static const struct alpha_pll_config cam_cc_pll1_config_art_v2 = {
+	.l = 0x19,
+	.cal_l = 0x42,
+	.alpha = 0xb000,
+	.config_ctl_val = 0xa5c400e7,
+	.config_ctl_hi_val = 0x0a806160,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000400,
 	.user_ctl_hi_val = 0x00000002,
 };
 
@@ -235,8 +259,20 @@ static const struct alpha_pll_config cam_cc_pll2_config = {
 	.alpha = 0x8000,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a8060e0,
-	.config_ctl_hi1_val = 0xf51dea60,
-	.user_ctl_val = 0x00000408,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000400,
+	.user_ctl_hi_val = 0x00000002,
+};
+
+/* 451.2 MHz Configuration */
+static const struct alpha_pll_config cam_cc_pll2_config_art_v2 = {
+	.l = 0x17,
+	.cal_l = 0x42,
+	.alpha = 0x8000,
+	.config_ctl_val = 0xa5c400e7,
+	.config_ctl_hi_val = 0x0a806160,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000400,
 	.user_ctl_hi_val = 0x00000002,
 };
 
@@ -299,8 +335,20 @@ static const struct alpha_pll_config cam_cc_pll3_config = {
 	.alpha = 0xd000,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a8060e0,
-	.config_ctl_hi1_val = 0xf51dea60,
-	.user_ctl_val = 0x00000408,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000400,
+	.user_ctl_hi_val = 0x00000002,
+};
+
+/* 476.4 MHz Configuration */
+static const struct alpha_pll_config cam_cc_pll3_config_art_v2 = {
+	.l = 0x18,
+	.cal_l = 0x42,
+	.alpha = 0xd000,
+	.config_ctl_val = 0xa5c400e7,
+	.config_ctl_hi_val = 0x0a806160,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000400,
 	.user_ctl_hi_val = 0x00000002,
 };
 
@@ -363,8 +411,20 @@ static const struct alpha_pll_config cam_cc_pll4_config = {
 	.alpha = 0xd000,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a8060e0,
-	.config_ctl_hi1_val = 0xf51dea60,
-	.user_ctl_val = 0x00000408,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000400,
+	.user_ctl_hi_val = 0x00000002,
+};
+
+/* 476.4 MHz Configuration */
+static const struct alpha_pll_config cam_cc_pll4_config_art_v2 = {
+	.l = 0x18,
+	.cal_l = 0x42,
+	.alpha = 0xd000,
+	.config_ctl_val = 0xa5c400e7,
+	.config_ctl_hi_val = 0x0a806160,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000400,
 	.user_ctl_hi_val = 0x00000002,
 };
 
@@ -427,8 +487,20 @@ static const struct alpha_pll_config cam_cc_pll5_config = {
 	.alpha = 0xd000,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a8060e0,
-	.config_ctl_hi1_val = 0xf51dea60,
-	.user_ctl_val = 0x00000408,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000400,
+	.user_ctl_hi_val = 0x00000002,
+};
+
+/* 476.4 MHz Configuration */
+static const struct alpha_pll_config cam_cc_pll5_config_art_v2 = {
+	.l = 0x18,
+	.cal_l = 0x42,
+	.alpha = 0xd000,
+	.config_ctl_val = 0xa5c400e7,
+	.config_ctl_hi_val = 0x0a806160,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000400,
 	.user_ctl_hi_val = 0x00000002,
 };
 
@@ -491,8 +563,20 @@ static const struct alpha_pll_config cam_cc_pll6_config = {
 	.alpha = 0x0,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a8060e0,
-	.config_ctl_hi1_val = 0xf51dea60,
-	.user_ctl_val = 0x00008408,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00008400,
+	.user_ctl_hi_val = 0x00000002,
+};
+
+/* 960.0 MHz Configuration */
+static const struct alpha_pll_config cam_cc_pll6_config_art_v2 = {
+	.l = 0x32,
+	.cal_l = 0x42,
+	.alpha = 0x0,
+	.config_ctl_val = 0xa5c400e7,
+	.config_ctl_hi_val = 0x0a806160,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00008400,
 	.user_ctl_hi_val = 0x00000002,
 };
 
@@ -579,8 +663,20 @@ static const struct alpha_pll_config cam_cc_pll7_config = {
 	.alpha = 0xf800,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a8060e0,
-	.config_ctl_hi1_val = 0xf51dea60,
-	.user_ctl_val = 0x00000008,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000000,
+	.user_ctl_hi_val = 0x00000002,
+};
+
+/* 345.0 MHz Configuration */
+static const struct alpha_pll_config cam_cc_pll7_config_art_v2 = {
+	.l = 0x11,
+	.cal_l = 0x42,
+	.alpha = 0xf800,
+	.config_ctl_val = 0xa5c400e7,
+	.config_ctl_hi_val = 0x0a806160,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000000,
 	.user_ctl_hi_val = 0x00000002,
 };
 
@@ -620,8 +716,20 @@ static const struct alpha_pll_config cam_cc_pll8_config = {
 	.alpha = 0xb000,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a8060e0,
-	.config_ctl_hi1_val = 0xf51dea60,
-	.user_ctl_val = 0x00000408,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000400,
+	.user_ctl_hi_val = 0x00000002,
+};
+
+/* 493.2 MHz Configuration */
+static const struct alpha_pll_config cam_cc_pll8_config_art_v2 = {
+	.l = 0x19,
+	.cal_l = 0x42,
+	.alpha = 0xb000,
+	.config_ctl_val = 0xa5c400e7,
+	.config_ctl_hi_val = 0x0a806160,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000400,
 	.user_ctl_hi_val = 0x00000002,
 };
 
@@ -806,9 +914,21 @@ static const struct clk_parent_data cam_cc_parent_data_9[] = {
 static const struct freq_tbl ftbl_cam_cc_camnoc_rt_axi_clk_src[] = {
 	F(19200000, P_BI_TCXO, 1, 0, 0),
 	F(120000000, P_CAM_CC_PLL6_OUT_EVEN, 4, 0, 0),
+	F(160000000, P_CAM_CC_PLL6_OUT_EVEN, 3, 0, 0),
 	F(240000000, P_CAM_CC_PLL6_OUT_EVEN, 2, 0, 0),
 	F(320000000, P_CAM_CC_PLL6_OUT_EVEN, 1.5, 0, 0),
 	F(480000000, P_CAM_CC_PLL6_OUT_EVEN, 1, 0, 0),
+	{ }
+};
+
+static const struct freq_tbl ftbl_cam_cc_camnoc_rt_axi_clk_src_art_v2[] = {
+	F(171428571, P_CAM_CC_PLL0_OUT_MAIN, 7, 0, 0),
+	F(200000000, P_CAM_CC_PLL0_OUT_MAIN, 6, 0, 0),
+	F(240000000, P_CAM_CC_PLL0_OUT_MAIN, 5, 0, 0),
+	F(300000000, P_CAM_CC_PLL0_OUT_MAIN, 4, 0, 0),
+	F(400000000, P_CAM_CC_PLL0_OUT_MAIN, 3, 0, 0),
+	F(480000000, P_CAM_CC_PLL0_OUT_MAIN, 2.5, 0, 0),
+	F(600000000, P_CAM_CC_PLL0_OUT_MAIN, 2, 0, 0),
 	{ }
 };
 
@@ -838,6 +958,7 @@ static struct clk_rcg2 cam_cc_camnoc_rt_axi_clk_src = {
 		.num_rate_max = VDD_NUM,
 		.rate_max = (unsigned long[VDD_NUM]) {
 			[VDD_LOWER_D2] = 120000000,
+			[VDD_LOWER_D1_1] = 160000000,
 			[VDD_LOWER_D1] = 240000000,
 			[VDD_LOWER] = 320000000,
 			[VDD_LOW_L1] = 480000000},
@@ -1398,7 +1519,9 @@ static struct clk_rcg2 cam_cc_jpeg_clk_src = {
 
 static const struct freq_tbl ftbl_cam_cc_ofe_clk_src[] = {
 	F(225600000, P_CAM_CC_PLL2_OUT_EVEN, 1, 0, 0),
+	F(300000000, P_CAM_CC_PLL2_OUT_EVEN, 1, 0, 0),
 	F(376000000, P_CAM_CC_PLL2_OUT_EVEN, 1, 0, 0),
+	F(445000000, P_CAM_CC_PLL2_OUT_EVEN, 1, 0, 0),
 	F(500000000, P_CAM_CC_PLL2_OUT_EVEN, 1, 0, 0),
 	F(609000000, P_CAM_CC_PLL2_OUT_EVEN, 1, 0, 0),
 	F(688000000, P_CAM_CC_PLL2_OUT_EVEN, 1, 0, 0),
@@ -1427,7 +1550,9 @@ static struct clk_rcg2 cam_cc_ofe_clk_src = {
 		.num_rate_max = VDD_NUM,
 		.rate_max = (unsigned long[VDD_NUM]) {
 			[VDD_LOWER_D2] = 225600000,
+			[VDD_LOWER_D1_1] = 300000000,
 			[VDD_LOWER_D1] = 376000000,
+			[VDD_LOWER_D0] = 445000000,
 			[VDD_LOWER] = 500000000,
 			[VDD_LOW] = 609000000,
 			[VDD_LOW_L1] = 688000000,
@@ -1542,6 +1667,7 @@ static struct clk_rcg2 cam_cc_sqpf_clk_src = {
 static const struct freq_tbl ftbl_cam_cc_tfe_0_clk_src[] = {
 	F(238200000, P_CAM_CC_PLL3_OUT_EVEN, 1, 0, 0),
 	F(397000000, P_CAM_CC_PLL3_OUT_EVEN, 1, 0, 0),
+	F(440000000, P_CAM_CC_PLL3_OUT_EVEN, 1, 0, 0),
 	F(480000000, P_CAM_CC_PLL3_OUT_EVEN, 1, 0, 0),
 	F(630000000, P_CAM_CC_PLL3_OUT_EVEN, 1, 0, 0),
 	F(750000000, P_CAM_CC_PLL3_OUT_EVEN, 1, 0, 0),
@@ -1575,6 +1701,7 @@ static struct clk_rcg2 cam_cc_tfe_0_clk_src = {
 		.rate_max = (unsigned long[VDD_NUM]) {
 			[VDD_LOWER_D2] = 238200000,
 			[VDD_LOWER_D1] = 397000000,
+			[VDD_LOWER_D0] = 440000000,
 			[VDD_LOWER] = 480000000,
 			[VDD_LOW] = 630000000,
 			[VDD_LOW_L1] = 750000000,
@@ -1585,6 +1712,7 @@ static struct clk_rcg2 cam_cc_tfe_0_clk_src = {
 static const struct freq_tbl ftbl_cam_cc_tfe_1_clk_src[] = {
 	F(238200000, P_CAM_CC_PLL4_OUT_EVEN, 1, 0, 0),
 	F(397000000, P_CAM_CC_PLL4_OUT_EVEN, 1, 0, 0),
+	F(440000000, P_CAM_CC_PLL4_OUT_EVEN, 1, 0, 0),
 	F(480000000, P_CAM_CC_PLL4_OUT_EVEN, 1, 0, 0),
 	F(630000000, P_CAM_CC_PLL4_OUT_EVEN, 1, 0, 0),
 	F(750000000, P_CAM_CC_PLL4_OUT_EVEN, 1, 0, 0),
@@ -1618,6 +1746,7 @@ static struct clk_rcg2 cam_cc_tfe_1_clk_src = {
 		.rate_max = (unsigned long[VDD_NUM]) {
 			[VDD_LOWER_D2] = 238200000,
 			[VDD_LOWER_D1] = 397000000,
+			[VDD_LOWER_D0] = 440000000,
 			[VDD_LOWER] = 480000000,
 			[VDD_LOW] = 630000000,
 			[VDD_LOW_L1] = 750000000,
@@ -1628,6 +1757,7 @@ static struct clk_rcg2 cam_cc_tfe_1_clk_src = {
 static const struct freq_tbl ftbl_cam_cc_tfe_2_clk_src[] = {
 	F(238200000, P_CAM_CC_PLL5_OUT_EVEN, 1, 0, 0),
 	F(397000000, P_CAM_CC_PLL5_OUT_EVEN, 1, 0, 0),
+	F(440000000, P_CAM_CC_PLL5_OUT_EVEN, 1, 0, 0),
 	F(480000000, P_CAM_CC_PLL5_OUT_EVEN, 1, 0, 0),
 	F(630000000, P_CAM_CC_PLL5_OUT_EVEN, 1, 0, 0),
 	F(750000000, P_CAM_CC_PLL5_OUT_EVEN, 1, 0, 0),
@@ -1661,6 +1791,7 @@ static struct clk_rcg2 cam_cc_tfe_2_clk_src = {
 		.rate_max = (unsigned long[VDD_NUM]) {
 			[VDD_LOWER_D2] = 238200000,
 			[VDD_LOWER_D1] = 397000000,
+			[VDD_LOWER_D0] = 440000000,
 			[VDD_LOWER] = 480000000,
 			[VDD_LOW] = 630000000,
 			[VDD_LOW_L1] = 750000000,
@@ -3377,9 +3508,44 @@ static struct qcom_cc_desc cam_cc_art_desc = {
 
 static const struct of_device_id cam_cc_art_match_table[] = {
 	{ .compatible = "qcom,art-camcc" },
+	{ .compatible = "qcom,art-camcc-v2" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, cam_cc_art_match_table);
+
+static void cam_cc_art_fixup_artv2(struct regmap *regmap)
+{
+	clk_taycan_eha_t_pll_configure(&cam_cc_pll0, regmap, &cam_cc_pll0_config_art_v2);
+	clk_taycan_eha_t_pll_configure(&cam_cc_pll1, regmap, &cam_cc_pll1_config_art_v2);
+	clk_taycan_eha_t_pll_configure(&cam_cc_pll2, regmap, &cam_cc_pll2_config_art_v2);
+	clk_taycan_eha_t_pll_configure(&cam_cc_pll3, regmap, &cam_cc_pll3_config_art_v2);
+	clk_taycan_eha_t_pll_configure(&cam_cc_pll4, regmap, &cam_cc_pll4_config_art_v2);
+	clk_taycan_eha_t_pll_configure(&cam_cc_pll5, regmap, &cam_cc_pll5_config_art_v2);
+	clk_taycan_eha_t_pll_configure(&cam_cc_pll6, regmap, &cam_cc_pll6_config_art_v2);
+	clk_taycan_eha_t_pll_configure(&cam_cc_pll7, regmap, &cam_cc_pll7_config_art_v2);
+	clk_taycan_eha_t_pll_configure(&cam_cc_pll8, regmap, &cam_cc_pll8_config_art_v2);
+	cam_cc_camnoc_rt_axi_clk_src.freq_tbl = ftbl_cam_cc_camnoc_rt_axi_clk_src_art_v2;
+	cam_cc_camnoc_rt_axi_clk_src.clkr.vdd_data.rate_max[VDD_LOWER_D2] = 171428571;
+	cam_cc_camnoc_rt_axi_clk_src.clkr.vdd_data.rate_max[VDD_LOWER_D1_1] = 200000000;
+	cam_cc_camnoc_rt_axi_clk_src.clkr.vdd_data.rate_max[VDD_LOWER_D0] = 300000000;
+	cam_cc_camnoc_rt_axi_clk_src.clkr.vdd_data.rate_max[VDD_LOWER] = 400000000;
+	cam_cc_camnoc_rt_axi_clk_src.clkr.vdd_data.rate_max[VDD_NOMINAL] = 600000000;
+}
+
+static int cam_cc_art_fixup(struct platform_device *pdev, struct regmap *regmap)
+{
+	const char *compat = NULL;
+	int compatlen = 0;
+
+	compat = of_get_property(pdev->dev.of_node, "compatible", &compatlen);
+	if (!compat || compatlen <= 0)
+		return -EINVAL;
+
+	if (!strcmp(compat, "qcom,art-camcc-v2"))
+		cam_cc_art_fixup_artv2(regmap);
+
+	return 0;
+}
 
 static int cam_cc_art_probe(struct platform_device *pdev)
 {
@@ -3407,6 +3573,10 @@ static int cam_cc_art_probe(struct platform_device *pdev)
 	clk_taycan_eha_t_pll_configure(&cam_cc_pll6, regmap, &cam_cc_pll6_config);
 	clk_taycan_eha_t_pll_configure(&cam_cc_pll7, regmap, &cam_cc_pll7_config);
 	clk_taycan_eha_t_pll_configure(&cam_cc_pll8, regmap, &cam_cc_pll8_config);
+
+	ret = cam_cc_art_fixup(pdev, regmap);
+	if (ret)
+		return ret;
 
 	/*
 	 * Keep clocks always enabled:

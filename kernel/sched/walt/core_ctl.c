@@ -18,14 +18,9 @@
 #include <linux/sched/walt.h>
 #include <linux/kstrtox.h>
 
-#include "walt.h"
 #include "trace.h"
-
-/* mask of all CPUs with a fully pause claim outstanding */
-cpumask_t cpus_paused_by_us = { CPU_BITS_NONE };
-
-/* mask of all CPUS with a partial pause claim outstanding */
-cpumask_t cpus_part_paused_by_us = { CPU_BITS_NONE };
+#include "voter.h"
+#include "walt.h"
 
 /* global to indicate which cpus to pause for sbt */
 cpumask_t cpus_for_sbt_pause = { CPU_BITS_NONE };
@@ -53,7 +48,6 @@ struct cluster_data {
 	bool			enable;
 	int			nrrun;
 	unsigned int		first_cpu;
-	unsigned int		boost;
 	struct kobject		kobj;
 	unsigned int		strict_nrrun;
 	cpumask_t		nrrun_cpu_mask;
@@ -320,12 +314,14 @@ static ssize_t show_active_cpus(const struct cluster_data *state, char *buf)
 
 static unsigned int cluster_paused_cpus(const struct cluster_data *cluster)
 {
-	cpumask_t cluster_paused_cpus;
+	int cpu, cnt = 0;
 
-	cpumask_or(&cluster_paused_cpus, &cpus_paused_by_us, &cpus_part_paused_by_us);
-	cpumask_and(&cluster_paused_cpus, &cluster->cpu_mask, &cluster_paused_cpus);
+	for_each_cpu(cpu, &cluster->cpu_mask)
+		/* count both PARTIAL and HALT votes */
+		if (get_client_vote_locked(unhalt_votable[cpu], UNHALT_CORECTL))
+			cnt++;
 
-	return cpumask_weight(&cluster_paused_cpus);
+	return cnt;
 }
 
 static ssize_t show_global_state(const struct cluster_data *state, char *buf)
@@ -334,6 +330,7 @@ static ssize_t show_global_state(const struct cluster_data *state, char *buf)
 	struct cluster_data *cluster;
 	ssize_t count = 0;
 	unsigned int cpu;
+	cpumask_t tmp;
 
 	spin_lock_irq(&state_lock);
 	for_each_possible_cpu(cpu) {
@@ -368,11 +365,14 @@ static ssize_t show_global_state(const struct cluster_data *state, char *buf)
 			"\tActive CPUs: %u\n", get_active_cpu_count(cluster));
 		count += scnprintf(buf + count, PAGE_SIZE - count,
 				"\tNeed CPUs: %u\n", cluster->need_cpus);
+		cpumask_and(&tmp, &cluster->cpu_mask, cpu_halt_mask);
 		count += scnprintf(buf + count, PAGE_SIZE - count,
-				"\tCluster paused CPUs: %u\n",
-				   cluster_paused_cpus(cluster));
+				"\tCluster halted CPUs: %u\n",
+				   cpumask_weight(&tmp));
+		cpumask_and(&tmp, &cluster->cpu_mask, cpu_partial_halt_mask);
 		count += scnprintf(buf + count, PAGE_SIZE - count,
-				"\tBoost: %u\n", (unsigned int) cluster->boost);
+				"\tCluster partial halted CPUs: %u\n",
+				   cpumask_weight(&tmp));
 	}
 	spin_unlock_irq(&state_lock);
 
@@ -720,17 +720,19 @@ static int compute_cluster_nr_run(int index)
 	int cpu;
 	struct cluster_data *cluster;
 	int nr_need = 0;
+	bool partial_halted = false;
 
 	cluster = &cluster_state[index];
 
 	for_each_cpu(cpu, &cluster->nrrun_cpu_mask) {
-		if (cpu_partial_halted(cpu))
+		if (cpu_partial_halted(cpu)) {
+			partial_halted = true;
 			continue;
+		}
 		nr_need += nr_stats[cpu].nr;
 	}
 
-	if (cpumask_intersects(&cluster->nrrun_cpu_mask, cpu_partial_halt_mask) &&
-			active_cpu_count_from_mask(&cluster->nrrun_cpu_mask) <= nr_need)
+	if (partial_halted && active_cpu_count_from_mask(&cluster->nrrun_cpu_mask) <= nr_need)
 		nr_need = nr_need - active_cpu_count_from_mask(&cluster->nrrun_cpu_mask);
 
 	return nr_need;
@@ -997,7 +999,6 @@ static void update_running_avg(u64 window_start, u32 wakeup_ctr_sum)
 	unsigned long flags;
 	int big_avg = 0;
 	int giant = 0;
-	int cpu;
 
 	nr_stats = sched_get_nr_running_avg();
 
@@ -1007,6 +1008,8 @@ static void update_running_avg(u64 window_start, u32 wakeup_ctr_sum)
 		int nr_assist_need, nr_misfit_assist_need, nr_assist_active;
 		unsigned int target_nr_misfit_assist_need = 0;
 		unsigned int target_nr_misfit_need = 0;
+		int cpu, vote = 0;
+		bool should_assist = true;
 
 		if (!cluster->inited)
 			continue;
@@ -1027,9 +1030,15 @@ static void update_running_avg(u64 window_start, u32 wakeup_ctr_sum)
 		cluster->strict_nrrun = compute_cluster_nr_strict_need(index);
 		nr_assist_active = get_assist_active_cpu_count(cluster);
 
-		if (!cpumask_intersects(&cluster->assist_cpu_mask, &cpus_paused_by_us) &&
-		    !cpumask_intersects(&cluster->assist_cpu_mask, &cpus_part_paused_by_us) &&
-		    nr_assist_need + target_nr_misfit_assist_need > nr_assist_active)
+		for_each_cpu(cpu, &cluster->assist_cpu_mask) {
+			vote = get_client_vote_locked(unhalt_votable[cpu], UNHALT_CORECTL);
+			if ((vote == HALT) || (vote == PARTIAL)) {
+				should_assist = false;
+				break;
+			}
+		}
+		if (should_assist &&
+		    (nr_assist_need + target_nr_misfit_assist_need > nr_assist_active))
 			cluster->nr_assist = nr_assist_need +
 					target_nr_misfit_assist_need - nr_assist_active;
 		else
@@ -1113,12 +1122,22 @@ static unsigned int apply_limits(const struct cluster_data *cluster,
 
 static unsigned int active_cpu_count_from_mask(const cpumask_t *cpus_to_check)
 {
-	cpumask_t lcpus;
+	int cpu;
+	unsigned int active_cnt = 0;
 
-	cpumask_andnot(&lcpus, cpus_to_check, cpu_halt_mask);
-	cpumask_andnot(&lcpus, &lcpus, cpu_partial_halt_mask);
+	/*
+	 * Count CPUs where the effective halt result is UNHALT. This reflects
+	 * votes from ALL clients (thermal, core_ctl, SBT, etc.), so a CPU
+	 * halted by any client is excluded. core_ctl is an accommodating
+	 * client: when active_cpus falls below need due to another client
+	 * halting CPUs, core_ctl will release its own paused CPUs to
+	 * compensate (see __try_to_resume).
+	 */
+	for_each_cpu(cpu, cpus_to_check)
+		if (!cpu_halted(cpu) && !cpu_partial_halted(cpu))
+			active_cnt++;
 
-	return cpumask_weight(&lcpus);
+	return active_cnt;
 }
 
 static unsigned int get_active_cpu_count(const struct cluster_data *cluster)
@@ -1128,12 +1147,7 @@ static unsigned int get_active_cpu_count(const struct cluster_data *cluster)
 
 static unsigned int get_assist_active_cpu_count(const struct cluster_data *cluster)
 {
-	cpumask_t cpus;
-
-	cpumask_andnot(&cpus, &cluster->assist_cpu_mask, cpu_halt_mask);
-	cpumask_andnot(&cpus, &cpus, cpu_partial_halt_mask);
-
-	return cpumask_weight(&cpus);
+	return active_cpu_count_from_mask(&cluster->assist_cpu_mask);
 }
 
 static bool is_active(const struct cpu_data *state)
@@ -1163,7 +1177,7 @@ static bool eval_need(struct cluster_data *cluster, u64 window_start)
 
 	spin_lock_irqsave(&state_lock, flags);
 
-	if (cluster->boost || !cluster->enable ||
+	if (!cluster->enable ||
 		(walt_rotation_stop_hyst_start_ts &&
 		 (window_start - walt_rotation_stop_hyst_start_ts <
 		  GIANT_TASK_OFFLINE_DELAY_NS)))
@@ -1230,78 +1244,7 @@ static void wake_up_core_ctl_thread(void)
 	wake_up_process(core_ctl_thread);
 }
 
-static inline int set_cluster_boost(struct cluster_data *cluster, bool boost,
-				    bool *boost_state_changed)
-{
-	int ret = 0;
-
-	if (boost) {
-		*boost_state_changed = !cluster->boost;
-		++cluster->boost;
-	} else {
-		if (!cluster->boost)
-			return -EINVAL;
-		--cluster->boost;
-		*boost_state_changed = !cluster->boost;
-	}
-
-	return ret;
-}
-
-int core_ctl_set_cluster_boost(int idx, bool boost)
-{
-	struct cluster_data *cluster;
-	bool boost_state_changed = false;
-	unsigned long flags;
-	int ret = 0;
-
-	if (idx >= num_clusters)
-		return -EINVAL;
-
-	spin_lock_irqsave(&state_lock, flags);
-	cluster = &cluster_state[idx];
-	ret = set_cluster_boost(cluster, boost, &boost_state_changed);
-	spin_unlock_irqrestore(&state_lock, flags);
-
-	if (boost_state_changed)
-		sysfs_param_changed(cluster);
-
-	return ret;
-}
-
 static u64 core_ctl_check_timestamp;
-
-int core_ctl_set_boost(bool boost)
-{
-	unsigned int index = 0;
-	struct cluster_data *cluster = NULL;
-	unsigned long flags;
-	int ret = 0;
-	bool boost_state_changed = false;
-
-	if (unlikely(walt_disabled))
-		return -EAGAIN;
-
-	if (unlikely(!initialized))
-		return 0;
-
-	spin_lock_irqsave(&state_lock, flags);
-	for_each_cluster(cluster, index)
-		ret = set_cluster_boost(cluster, boost, &boost_state_changed);
-	spin_unlock_irqrestore(&state_lock, flags);
-
-	if (boost_state_changed) {
-		index = 0;
-		for_each_cluster(cluster, index)
-			sysfs_param_changed(cluster);
-	}
-
-	if (cluster)
-		trace_core_ctl_set_boost(cluster->boost, ret);
-
-	return ret;
-}
-EXPORT_SYMBOL_GPL(core_ctl_set_boost);
 
 void core_ctl_notifier_register(struct notifier_block *n)
 {
@@ -1529,14 +1472,25 @@ static void move_cpu_lru(struct cpu_data *cpu_data)
 	list_add_tail(&cpu_data->sib, &cpu_data->cluster->lru);
 }
 
+static int cluster_part_pause_cnt(struct cluster_data *cluster)
+{
+	int cpu, cnt = 0;
+
+	for_each_cpu(cpu, &cluster->cpu_mask)
+		if (get_client_vote_locked(unhalt_votable[cpu], UNHALT_CORECTL) == PARTIAL)
+			cnt++;
+
+	return cnt;
+}
+
 /* pick the cpus that shall be partially paused */
 static void try_to_partial_pause(struct cluster_data *cluster,
 				 struct cpumask *pause_cpus,
 				 struct cpumask *part_pause_cpus)
 {
 	struct cpu_data *c, *tmp;
-	int num_cpus = cluster->min_partial_cpus -
-		cpumask_weight(&cpus_part_paused_by_us);
+	int num_cpus = cluster->min_partial_cpus - cluster_part_pause_cnt(cluster);
+	int vote;
 
 	if (num_cpus <= 0)
 		return;
@@ -1546,7 +1500,8 @@ static void try_to_partial_pause(struct cluster_data *cluster,
 			break;
 
 		if (cpumask_test_cpu(c->cpu, pause_cpus)) {
-			if (!cpumask_test_cpu(c->cpu, &cpus_part_paused_by_us)) {
+			vote = get_client_vote_locked(unhalt_votable[c->cpu], UNHALT_CORECTL);
+			if (vote != PARTIAL) {
 				cpumask_set_cpu(c->cpu, part_pause_cpus);
 				cpumask_clear_cpu(c->cpu, pause_cpus);
 				num_cpus--;
@@ -1560,8 +1515,12 @@ static void try_to_partial_resume(struct cluster_data *cluster,
 				  struct cpumask *unpause_cpus,
 				  struct cpumask *part_unpause_cpus)
 {
+	int cpu;
+
 	/* track the partial cpus that need to be unpaused */
-	cpumask_and(part_unpause_cpus, unpause_cpus, &cpus_part_paused_by_us);
+	for_each_cpu(cpu, unpause_cpus)
+		if (get_client_vote_locked(unhalt_votable[cpu], UNHALT_CORECTL) == PARTIAL)
+			cpumask_set_cpu(cpu, part_unpause_cpus);
 }
 
 static void try_to_pause(struct cluster_data *cluster, unsigned int need,
@@ -1569,15 +1528,18 @@ static void try_to_pause(struct cluster_data *cluster, unsigned int need,
 {
 	struct cpu_data *c, *tmp;
 	unsigned long flags;
-	unsigned int num_cpus = cluster->num_cpus;
+	unsigned int num_cpus;
 	unsigned int nr_pending = 0, active_cpus = cluster->active_cpus;
-	bool first_pass = cluster->nr_not_preferred_cpus;
+	bool first_pass;
 
 	/*
 	 * Protect against entry being removed (and added at tail) by other
 	 * thread (hotplug).
 	 */
 	spin_lock_irqsave(&state_lock, flags);
+	first_pass = cluster->nr_not_preferred_cpus;
+loop1:
+	num_cpus = cluster->num_cpus;
 	list_for_each_entry_safe(c, tmp, &cluster->lru, sib) {
 		if (!num_cpus--)
 			break;
@@ -1596,7 +1558,7 @@ static void try_to_pause(struct cluster_data *cluster, unsigned int need,
 		 * of the CPUs are selected as not_preferred, then
 		 * all CPUs are eligible for pausing.
 		 */
-		if (cluster->nr_not_preferred_cpus && !c->not_preferred)
+		if (first_pass && cluster->nr_not_preferred_cpus && !c->not_preferred)
 			continue;
 
 		pr_debug("Trying to pause CPU%u\n", c->cpu);
@@ -1605,9 +1567,15 @@ static void try_to_pause(struct cluster_data *cluster, unsigned int need,
 		move_cpu_lru(c);
 	}
 
-again:
+	if (first_pass && active_cpus - nr_pending > need) {
+		first_pass = false;
+		goto loop1;
+	}
+
+	first_pass = cluster->nr_not_preferred_cpus;
+loop2:
 	/*
-	 * If the number of active CPUs is within the limits, then
+	 * If the number of active CPUs is within cluster->max_cpus then
 	 * don't force pause of any busy CPUs.
 	 */
 	if (active_cpus - nr_pending <= cluster->max_cpus)
@@ -1635,7 +1603,7 @@ again:
 
 	if (first_pass && active_cpus - nr_pending > cluster->max_cpus) {
 		first_pass = false;
-		goto again;
+		goto loop2;
 	}
 unlock:
 	try_to_partial_pause(cluster, pause_cpus, part_pause_cpus);
@@ -1643,13 +1611,13 @@ unlock:
 }
 
 static int __try_to_resume(struct cluster_data *cluster, unsigned int need,
-			   bool force, struct cpumask *unpause_cpus,
-			   struct cpumask *part_unpause_cpus)
+			   bool force, struct cpumask *unpause_cpus)
 {
 	struct cpu_data *c, *tmp;
 	unsigned long flags;
 	unsigned int num_cpus = cluster->num_cpus;
 	unsigned int nr_pending = 0, active_cpus = cluster->active_cpus;
+	int vote;
 
 	/*
 	 * Protect against entry being removed (and added at tail) by other
@@ -1660,8 +1628,8 @@ static int __try_to_resume(struct cluster_data *cluster, unsigned int need,
 		if (!num_cpus--)
 			break;
 
-		if (!cpumask_test_cpu(c->cpu, &cpus_paused_by_us) &&
-		    !cpumask_test_cpu(c->cpu, &cpus_part_paused_by_us))
+		vote = get_client_vote_locked(unhalt_votable[c->cpu], UNHALT_CORECTL);
+		if ((vote != PARTIAL) && (vote != HALT))
 			continue;
 		if (is_active(c) ||
 			(!force && c->not_preferred))
@@ -1694,13 +1662,13 @@ static void try_to_resume(struct cluster_data *cluster, unsigned int need,
 	 * count.
 	 */
 	nr_pending = __try_to_resume(cluster, need, force_use_non_preferred,
-				     unpause_cpus, part_unpause_cpus);
+				     unpause_cpus);
 
 	if (cluster->active_cpus + nr_pending == need)
 		return;
 
 	force_use_non_preferred = true;
-	__try_to_resume(cluster, need, force_use_non_preferred, unpause_cpus, part_unpause_cpus);
+	__try_to_resume(cluster, need, force_use_non_preferred, unpause_cpus);
 
 	try_to_partial_resume(cluster, unpause_cpus, part_unpause_cpus);
 }
@@ -1708,86 +1676,43 @@ static void try_to_resume(struct cluster_data *cluster, unsigned int need,
 /*
  * core_ctl_pause_cpus: pause a set of CPUs as requested by core_ctl, handling errors.
  *
- * In order to handle errors properly, and properly track success, the cpus being
- * passed to walt_pause_cpus needs to be saved off. It needs to be saved because
- * walt_pause_cpus will modify the value (through pause_cpus()). Pause_cpus modifies
- * the value because it updates the variable to eliminate CPUs that are already paused.
- * THIS code, however, must be very careful to track what cpus were requested, rather
- * than what cpus actually were paused in this action. Otherwise, the ref-counts in
- * walt_pause.c will get out of sync with this code.
+ * walt_partial_pause_cpus/walt_pause_cpus will never fail from this path as walt is
+ * always enabled and this path always passes proper client.
  */
 static void core_ctl_pause_cpus(struct cpumask *cpus_to_pause, struct cpumask *cpus_to_part_pause)
 {
-	cpumask_t saved_cpus;
-
-	cpumask_andnot(cpus_to_part_pause, cpus_to_part_pause, &cpus_part_paused_by_us);
-	cpumask_copy(&saved_cpus, cpus_to_part_pause);
+	int cpu;
 
 	if (cpumask_any(cpus_to_part_pause) < nr_cpu_ids) {
-		if (walt_partial_pause_cpus(cpus_to_part_pause, PAUSE_CORE_CTL) < 0)
-			pr_debug("core_ctl pause failed cpus=%*pbl part_paused_by_us=%*pbl\n",
-				 cpumask_pr_args(cpus_to_part_pause),
-				 cpumask_pr_args(&cpus_part_paused_by_us));
-		else
-			cpumask_or(&cpus_part_paused_by_us, &cpus_part_paused_by_us, &saved_cpus);
+		for_each_cpu(cpu, cpus_to_part_pause)
+			vote(unhalt_votable[cpu], UNHALT_CORECTL, 1, PARTIAL);
 	}
 
-	/* only fully pause cpus that are not currently paused by us, including not currently
-	 * partially paused (because these were included in the partial pause case).
-	 */
-	cpumask_andnot(cpus_to_pause, cpus_to_pause, &cpus_paused_by_us);
-	cpumask_copy(&saved_cpus, cpus_to_pause);
-
 	if (cpumask_any(cpus_to_pause) < nr_cpu_ids) {
-		if (walt_pause_cpus(cpus_to_pause, PAUSE_CORE_CTL) < 0)
-			pr_debug("core_ctl pause failed cpus=%*pbl paused_by_us=%*pbl\n",
-				 cpumask_pr_args(cpus_to_pause),
-				 cpumask_pr_args(&cpus_paused_by_us));
-		else
-			cpumask_or(&cpus_paused_by_us, &cpus_paused_by_us, &saved_cpus);
+		for_each_cpu(cpu, cpus_to_pause)
+			vote(unhalt_votable[cpu], UNHALT_CORECTL, 1, HALT);
 	}
 }
 
 /*
  * core_ctl_resume_cpus: resume a set of CPUs as requested by core_ctl, handling errors.
  *
- * In order to handle errors properly, and properly track success, the cpus being
- * passed to walt_resume_cpus needs to be saved off. It needs to be saved because
- * walt_resume_cpus will modify the value (through resume_cpus()). Resume_cpus modifies
- * the value because it updates the variable to eliminate CPUs that are already resumed.
- * THIS code, however, must be very careful to track what cpus were requested, rather
- * than what cpus actually were resumed in this action. Otherwise, the ref-counts in
- * walt_pause.c will get out of sync with this code.
+ * walt_partial_resume_cpus/walt_resume_cpus will never fail from this path as walt is
+ * always enabled and this path always passes proper client.
  */
 static void core_ctl_resume_cpus(struct cpumask *cpus_to_unpause,
 				 struct cpumask *cpus_to_part_unpause)
 {
-	cpumask_t saved_cpus;
-
-	/* only part resume cpus partially paused by us */
-	cpumask_and(cpus_to_part_unpause, cpus_to_part_unpause, &cpus_part_paused_by_us);
-	cpumask_copy(&saved_cpus, cpus_to_part_unpause);
+	int cpu;
 
 	if (cpumask_any(cpus_to_part_unpause) < nr_cpu_ids) {
-		if (walt_partial_resume_cpus(cpus_to_part_unpause, PAUSE_CORE_CTL) < 0)
-			pr_debug("core_ctl resume failed cpus=%*pbl part_paused_by_us=%*pbl\n",
-				 cpumask_pr_args(cpus_to_part_unpause),
-				 cpumask_pr_args(&cpus_part_paused_by_us));
-		else
-			cpumask_andnot(&cpus_part_paused_by_us,
-				       &cpus_part_paused_by_us, &saved_cpus);
+		for_each_cpu(cpu, cpus_to_part_unpause)
+			vote(unhalt_votable[cpu], UNHALT_CORECTL, 1, UNHALT);
 	}
 
-	cpumask_and(cpus_to_unpause, cpus_to_unpause, &cpus_paused_by_us);
-	cpumask_copy(&saved_cpus, cpus_to_unpause);
-
 	if (cpumask_any(cpus_to_unpause) < nr_cpu_ids) {
-		if (walt_resume_cpus(cpus_to_unpause, PAUSE_CORE_CTL) < 0)
-			pr_debug("core_ctl resume failed cpus=%*pbl paused_by_us=%*pbl\n",
-				 cpumask_pr_args(cpus_to_unpause),
-				 cpumask_pr_args(&cpus_paused_by_us));
-		else
-			cpumask_andnot(&cpus_paused_by_us, &cpus_paused_by_us, &saved_cpus);
+		for_each_cpu(cpu, cpus_to_unpause)
+			vote(unhalt_votable[cpu], UNHALT_CORECTL, 1, UNHALT);
 	}
 }
 
@@ -1947,6 +1872,10 @@ int core_ctl_init(void)
 	spin_lock_init(&core_ctl_pending_lock);
 
 	nr_stats = sched_get_nr_running_avg();
+
+	ret = walt_init_unhalt_voter();
+	if (ret)
+		return ret;
 
 	/* initialize our single kthread, after spin lock init */
 	core_ctl_thread = kthread_run(try_core_ctl, NULL, "core_ctl");

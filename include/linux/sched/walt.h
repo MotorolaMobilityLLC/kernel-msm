@@ -13,10 +13,11 @@
 #include <linux/sched/task.h>
 
 enum pause_client {
-	PAUSE_CORE_CTL	= 0x01,
-	PAUSE_THERMAL	= 0x02,
-	PAUSE_HYP	= 0x04,
-	PAUSE_SBT	= 0x08,
+	PAUSE_INDIRECT,
+	PAUSE_THERMAL,
+	PAUSE_HYP,
+	PAUSE_SBT,
+	MAX_PAUSE_CLIENT, /* this should be < NUM_MAX_CLIENTS */
 };
 
 #define NO_BOOST 0
@@ -210,7 +211,6 @@ extern int set_task_boost(int boost, u64 period);
 struct notifier_block;
 extern void core_ctl_notifier_register(struct notifier_block *n);
 extern void core_ctl_notifier_unregister(struct notifier_block *n);
-extern int core_ctl_set_boost(bool boost);
 extern int walt_set_cpus_taken(struct cpumask *set);
 extern int walt_unset_cpus_taken(struct cpumask *unset);
 extern cpumask_t walt_get_cpus_taken(void);
@@ -227,6 +227,7 @@ extern int walt_partial_resume_cpus(struct cpumask *cpus, enum pause_client clie
 extern int sched_set_boost(int type);
 extern bool should_boost_bus_dcvs(void);
 extern cpumask_t walt_get_halted_cpus(void);
+extern void cpufreq_walt_gfr_boost(unsigned int cpufreq, unsigned int gfr_cluster_id);
 #else
 static inline void sched_walt_oscillate(unsigned int busy_cpu) { }
 static inline int sched_lpm_disallowed_time(int cpu, u64 *timeout)
@@ -250,11 +251,6 @@ static inline int sched_set_wake_up_idle(struct task_struct *p, bool wake_up_idl
 
 static inline void set_wake_up_idle(bool wake_up_idle)
 {
-}
-
-static inline int core_ctl_set_boost(bool boost)
-{
-	return 0;
 }
 
 static inline void core_ctl_notifier_register(struct notifier_block *n)
@@ -327,6 +323,10 @@ static inline cpumask_t walt_get_enforce_high_irq_cpus(void)
 {
 	cpumask_t t = { CPU_BITS_NONE };
 	return t;
+}
+
+static inline void cpufreq_walt_gfr_boost(unsigned int cpufreq, unsigned int gfr_cluster_id)
+{
 }
 #endif
 

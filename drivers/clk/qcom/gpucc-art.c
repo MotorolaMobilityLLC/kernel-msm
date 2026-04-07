@@ -55,14 +55,26 @@ static const struct pll_vco taycan_eha_t_vco[] = {
 };
 
 /* 788.0 MHz Configuration */
-static const struct alpha_pll_config gpu_cc_pll0_config = {
+static struct alpha_pll_config gpu_cc_pll0_config = {
 	.l = 0x29,
 	.cal_l = 0x48,
 	.alpha = 0xaaa,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a8060e0,
-	.config_ctl_hi1_val = 0xf51dea60,
-	.user_ctl_val = 0x00000008,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000000,
+	.user_ctl_hi_val = 0x00000002,
+};
+
+/* 788.0 MHz Configuration */
+static const struct alpha_pll_config gpu_cc_pll0_config_art_v2 = {
+	.l = 0x29,
+	.cal_l = 0x42,
+	.alpha = 0xaaa,
+	.config_ctl_val = 0xa5c400e7,
+	.config_ctl_hi_val = 0x0a806160,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000000,
 	.user_ctl_hi_val = 0x00000002,
 };
 
@@ -540,9 +552,38 @@ static const struct qcom_cc_desc gx_clkctl_art_desc = {
 
 static const struct of_device_id gpu_cc_art_match_table[] = {
 	{ .compatible = "qcom,art-gpucc" },
+	{ .compatible = "qcom,pebble-gpucc" },
+	{ .compatible = "qcom,art-gpucc-v2" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, gpu_cc_art_match_table);
+
+static void gpu_cc_art_fixup_artv2(struct regmap *regmap)
+{
+	clk_taycan_eha_t_pll_configure(&gpu_cc_pll0, regmap, &gpu_cc_pll0_config_art_v2);
+}
+
+static int gpu_cc_art_fixup(struct platform_device *pdev, struct regmap *regmap)
+{
+	const char *compat = NULL;
+	int compatlen = 0;
+
+	compat = of_get_property(pdev->dev.of_node, "compatible", &compatlen);
+	if (!compat || compatlen <= 0)
+		return -EINVAL;
+
+	if (!strcmp(compat, "qcom,pebble-gpucc")) {
+		gpu_cc_pll0_config.cal_l = 0x42;
+		gpu_cc_pll0_config.config_ctl_hi1_val = 0xf51dea20;
+		gpu_cc_pll0_config.config_ctl_hi_val = 0x0a806160;
+		gpu_cc_pll0.clkr.vdd_data.rate_max[VDD_LOWER_D2] = 1600000000;
+	}
+
+	if (!strcmp(compat, "qcom,art-gpucc-v2"))
+		gpu_cc_art_fixup_artv2(regmap);
+
+	return 0;
+}
 
 static int gpu_cc_art_probe(struct platform_device *pdev)
 {
@@ -552,6 +593,10 @@ static int gpu_cc_art_probe(struct platform_device *pdev)
 	regmap = qcom_cc_map(pdev, &gpu_cc_art_desc);
 	if (IS_ERR(regmap))
 		return PTR_ERR(regmap);
+
+	ret = gpu_cc_art_fixup(pdev, regmap);
+	if (ret)
+		return ret;
 
 	clk_taycan_eha_t_pll_configure(&gpu_cc_pll0, regmap, &gpu_cc_pll0_config);
 

@@ -15,6 +15,7 @@
 
 #include <trace/hooks/mpam.h>
 #include <soc/qcom/mpam.h>
+#include <soc/qcom/cpu_mpam.h>
 #include "walt.h"
 
 struct cpu_mpam_partition {
@@ -92,6 +93,22 @@ static inline void set_monitor_id(struct config_item *item,
 {
 	to_partition(item)->monitor_id = monitor_id;
 }
+
+int cpu_mpam_find_monitor_by_part_id(int part_id)
+{
+	int i;
+
+	if (part_id < 0 || part_id >= PARTID_AVAILABLE)
+		return -EINVAL;
+
+	for (i = 0; i < MONITOR_MAX; i++) {
+		if (monitor_enabled[i] == part_id)
+			return i;
+	}
+
+	return -ENODEV;
+}
+EXPORT_SYMBOL_GPL(cpu_mpam_find_monitor_by_part_id);
 
 static void cpu_mpam_partition_transfer(int old, int new)
 {

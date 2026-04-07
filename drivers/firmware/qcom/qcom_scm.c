@@ -738,6 +738,7 @@ int qcom_scm_pas_init_image(u32 peripheral, const void *metadata, size_t size,
 {
 	struct device *dma_dev = __scm->dev;
 	dma_addr_t mdata_phys;
+	size_t orgnl_size = size;
 	void *mdata_buf;
 	int ret;
 	struct qcom_scm_desc desc = {
@@ -761,8 +762,8 @@ int qcom_scm_pas_init_image(u32 peripheral, const void *metadata, size_t size,
 	 * buddy allocator. Make sure we get memory 4K aligned and from CMA by
 	 * padding.
 	 */
-	if (size <= SZ_4K)
-		size = PAGE_ALIGN(size + PAGE_SIZE);
+	if (orgnl_size <= SZ_4K)
+		size = PAGE_ALIGN(orgnl_size + PAGE_SIZE);
 
 	/*
 	 * During the scm call memory protection will be enabled for the meta
@@ -782,7 +783,7 @@ int qcom_scm_pas_init_image(u32 peripheral, const void *metadata, size_t size,
 		dev_err(dma_dev, "Allocation of metadata buffer failed.\n");
 		return -ENOMEM;
 	}
-	memcpy(mdata_buf, metadata, size);
+	memcpy(mdata_buf, metadata, orgnl_size);
 
 	ret = qcom_scm_clk_enable();
 	if (ret)
@@ -1139,7 +1140,7 @@ bool qcom_scm_is_mode_switch_available(void)
 }
 EXPORT_SYMBOL(qcom_scm_is_mode_switch_available);
 
-int __qcom_scm_get_feat_version(struct device *dev, u64 feat_id, u64 *version)
+static int __qcom_scm_get_feat_version(struct device *dev, u64 feat_id, u64 *version)
 {
 	int ret;
 	struct qcom_scm_desc desc = {
@@ -1167,7 +1168,7 @@ int __qcom_scm_get_feat_version(struct device *dev, u64 feat_id, u64 *version)
  * SPMI lockup on certain PMIC chips if PS_HOLD is lowered in the middle of
  * an SPMI transaction.
  */
-void qcom_scm_halt_spmi_pmic_arbiter(void)
+static void qcom_scm_halt_spmi_pmic_arbiter(void)
 {
 	int ret;
 	struct qcom_scm_desc desc = {

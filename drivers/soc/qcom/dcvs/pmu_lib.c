@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 #define pr_fmt(fmt) "qcom-pmu: " fmt
 
@@ -317,7 +317,7 @@ static int __qcom_pmu_read(int cpu, u32 event_id, u64 *pmu_data, bool local)
 	return 0;
 }
 
-int __qcom_pmu_read_all(int cpu, struct qcom_pmu_data *data, bool local)
+static int __qcom_pmu_read_all(int cpu, struct qcom_pmu_data *data, bool local)
 {
 	struct cpu_data *cpu_data;
 	struct event_data *event;

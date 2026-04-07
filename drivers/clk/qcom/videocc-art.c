@@ -25,8 +25,8 @@
 #include "reset.h"
 #include "vdd-level.h"
 
-static DEFINE_VDD_REGULATORS(vdd_mm, VDD_HIGH_L1 + 1, 1, vdd_corner);
-static DEFINE_VDD_REGULATORS(vdd_mxc, VDD_HIGH_L1 + 1, 1, vdd_corner);
+static DEFINE_VDD_REGULATORS_EX(vdd_mm, VDD_HIGH_L3 + 1, 1, vdd_corner, VDD_HIGH_L1);
+static DEFINE_VDD_REGULATORS_EX(vdd_mxc, VDD_HIGH_L3 + 1, 1, vdd_corner, VDD_HIGH_L1);
 
 static struct clk_vdd_class *video_cc_art_regulators[] = {
 	&vdd_mm,
@@ -53,8 +53,20 @@ static const struct alpha_pll_config video_cc_pll0_config = {
 	.alpha = 0xc000,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a8060e0,
-	.config_ctl_hi1_val = 0xf51dea60,
-	.user_ctl_val = 0x00000408,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000400,
+	.user_ctl_hi_val = 0x00000002,
+};
+
+/* 360.0 MHz Configuration */
+static const struct alpha_pll_config video_cc_pll0_config_art_v2 = {
+	.l = 0x12,
+	.cal_l = 0x42,
+	.alpha = 0xc000,
+	.config_ctl_val = 0xa5c400e7,
+	.config_ctl_hi_val = 0x0a806160,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000400,
 	.user_ctl_hi_val = 0x00000002,
 };
 
@@ -117,8 +129,20 @@ static const struct alpha_pll_config video_cc_pll1_config = {
 	.alpha = 0xa000,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a8060e0,
-	.config_ctl_hi1_val = 0xf51dea60,
-	.user_ctl_val = 0x00000008,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000000,
+	.user_ctl_hi_val = 0x00000002,
+};
+
+/* 300.0 MHz Configuration */
+static const struct alpha_pll_config video_cc_pll1_config_art_v2 = {
+	.l = 0xf,
+	.cal_l = 0x42,
+	.alpha = 0xa000,
+	.config_ctl_val = 0xa5c400e7,
+	.config_ctl_hi_val = 0x0a806160,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000000,
 	.user_ctl_hi_val = 0x00000002,
 };
 
@@ -158,8 +182,20 @@ static const struct alpha_pll_config video_cc_pll2_config = {
 	.alpha = 0xa000,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a8060e0,
-	.config_ctl_hi1_val = 0xf51dea60,
-	.user_ctl_val = 0x00000008,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000000,
+	.user_ctl_hi_val = 0x00000002,
+};
+
+/* 300.0 MHz Configuration */
+static const struct alpha_pll_config video_cc_pll2_config_art_v2 = {
+	.l = 0xf,
+	.cal_l = 0x42,
+	.alpha = 0xa000,
+	.config_ctl_val = 0xa5c400e7,
+	.config_ctl_hi_val = 0x0a806160,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000000,
 	.user_ctl_hi_val = 0x00000002,
 };
 
@@ -199,8 +235,20 @@ static const struct alpha_pll_config video_cc_pll3_config = {
 	.alpha = 0xa000,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a8060e0,
-	.config_ctl_hi1_val = 0xf51dea60,
-	.user_ctl_val = 0x00000008,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000000,
+	.user_ctl_hi_val = 0x00000002,
+};
+
+/* 300.0 MHz Configuration */
+static const struct alpha_pll_config video_cc_pll3_config_art_v2 = {
+	.l = 0xf,
+	.cal_l = 0x42,
+	.alpha = 0xa000,
+	.config_ctl_val = 0xa5c400e7,
+	.config_ctl_hi_val = 0x0a806160,
+	.config_ctl_hi1_val = 0xf51dea20,
+	.user_ctl_val = 0x00000000,
 	.user_ctl_hi_val = 0x00000002,
 };
 
@@ -314,12 +362,25 @@ static struct clk_rcg2 video_cc_ahb_clk_src = {
 static const struct freq_tbl ftbl_video_cc_mvs0_clk_src[] = {
 	F(150000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	F(240000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
+	F(285000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	F(311000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	F(420000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	F(444000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	F(533000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	F(630000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	F(714000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
+	{ }
+};
+
+static const struct freq_tbl ftbl_video_cc_mvs0_clk_src_art_v2[] = {
+	F(150000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
+	F(285000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
+	F(338000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
+	F(420000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
+	F(444000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
+	F(560000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
+	F(630000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
+	F(800000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	{ }
 };
 
@@ -345,6 +406,7 @@ static struct clk_rcg2 video_cc_mvs0_clk_src = {
 		.rate_max = (unsigned long[VDD_NUM]) {
 			[VDD_LOWER_D2] = 150000000,
 			[VDD_LOWER_D1] = 240000000,
+			[VDD_LOWER_D0] = 285000000,
 			[VDD_LOWER] = 311000000,
 			[VDD_LOW] = 420000000,
 			[VDD_LOW_L1] = 444000000,
@@ -410,6 +472,18 @@ static const struct freq_tbl ftbl_video_cc_mvs0b_clk_src[] = {
 	{ }
 };
 
+static const struct freq_tbl ftbl_video_cc_mvs0b_clk_src_art_v2[] = {
+	F(150000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
+	F(240000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
+	F(338000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
+	F(420000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
+	F(444000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
+	F(533000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
+	F(630000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
+	F(710000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
+	{ }
+};
+
 static struct clk_rcg2 video_cc_mvs0b_clk_src = {
 	.cmd_rcgr = 0x8018,
 	.mnd_width = 0,
@@ -451,6 +525,18 @@ static const struct freq_tbl ftbl_video_cc_mvs0c_clk_src[] = {
 	F(782000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	F(928000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	F(1060000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
+	{ }
+};
+
+static const struct freq_tbl ftbl_video_cc_mvs0c_clk_src_art_v2[] = {
+	F(225000000, P_VIDEO_CC_PLL0_OUT_EVEN, 1, 0, 0),
+	F(360000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
+	F(507000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
+	F(630000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
+	F(666000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
+	F(800000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
+	F(1104000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
+	F(1260000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	{ }
 };
 
@@ -929,9 +1015,51 @@ static struct qcom_cc_desc video_cc_art_desc = {
 
 static const struct of_device_id video_cc_art_match_table[] = {
 	{ .compatible = "qcom,art-videocc" },
+	{ .compatible = "qcom,art-videocc-v2" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, video_cc_art_match_table);
+
+static void video_cc_art_fixup_artv2(struct regmap *regmap)
+{
+	clk_taycan_eha_t_pll_configure(&video_cc_pll0, regmap, &video_cc_pll0_config_art_v2);
+	clk_taycan_eha_t_pll_configure(&video_cc_pll1, regmap, &video_cc_pll1_config_art_v2);
+	clk_taycan_eha_t_pll_configure(&video_cc_pll2, regmap, &video_cc_pll2_config_art_v2);
+	clk_taycan_eha_t_pll_configure(&video_cc_pll3, regmap, &video_cc_pll3_config_art_v2);
+	video_cc_mvs0_clk_src.freq_tbl = ftbl_video_cc_mvs0_clk_src_art_v2;
+	video_cc_mvs0_clk_src.clkr.vdd_data.rate_max[VDD_LOWER_D1] = 285000000;
+	video_cc_mvs0_clk_src.clkr.vdd_data.rate_max[VDD_LOWER] = 338000000;
+	video_cc_mvs0_clk_src.clkr.vdd_data.rate_max[VDD_NOMINAL] = 560000000;
+	video_cc_mvs0_clk_src.clkr.vdd_data.rate_max[VDD_HIGH_L1] = 800000000;
+	video_cc_mvs0_clk_src.clkr.vdd_data.rate_max[VDD_HIGH_L3] = 1000000000;
+	video_cc_mvs0b_clk_src.freq_tbl = ftbl_video_cc_mvs0b_clk_src_art_v2;
+	video_cc_mvs0b_clk_src.clkr.vdd_data.rate_max[VDD_LOWER] = 338000000;
+	video_cc_mvs0b_clk_src.clkr.vdd_data.rate_max[VDD_HIGH_L1] = 710000000;
+	video_cc_mvs0b_clk_src.clkr.vdd_data.rate_max[VDD_HIGH_L3] = 850000000;
+	video_cc_mvs0c_clk_src.freq_tbl = ftbl_video_cc_mvs0c_clk_src_art_v2;
+	video_cc_mvs0c_clk_src.clkr.vdd_data.rate_max[VDD_LOWER] = 507000000;
+	video_cc_mvs0c_clk_src.clkr.vdd_data.rate_max[VDD_LOW] = 630000000;
+	video_cc_mvs0c_clk_src.clkr.vdd_data.rate_max[VDD_LOW_L1] = 666000000;
+	video_cc_mvs0c_clk_src.clkr.vdd_data.rate_max[VDD_NOMINAL] = 800000000;
+	video_cc_mvs0c_clk_src.clkr.vdd_data.rate_max[VDD_HIGH] = 1104000000;
+	video_cc_mvs0c_clk_src.clkr.vdd_data.rate_max[VDD_HIGH_L1] = 1260000000;
+	video_cc_mvs0c_clk_src.clkr.vdd_data.rate_max[VDD_HIGH_L3] = 1260000000;
+}
+
+static int video_cc_art_fixup(struct platform_device *pdev, struct regmap *regmap)
+{
+	const char *compat = NULL;
+	int compatlen = 0;
+
+	compat = of_get_property(pdev->dev.of_node, "compatible", &compatlen);
+	if (!compat || compatlen <= 0)
+		return -EINVAL;
+
+	if (!strcmp(compat, "qcom,art-videocc-v2"))
+		video_cc_art_fixup_artv2(regmap);
+
+	return 0;
+}
 
 static int video_cc_art_probe(struct platform_device *pdev)
 {
@@ -954,6 +1082,10 @@ static int video_cc_art_probe(struct platform_device *pdev)
 	clk_taycan_eha_t_pll_configure(&video_cc_pll1, regmap, &video_cc_pll1_config);
 	clk_taycan_eha_t_pll_configure(&video_cc_pll2, regmap, &video_cc_pll2_config);
 	clk_taycan_eha_t_pll_configure(&video_cc_pll3, regmap, &video_cc_pll3_config);
+
+	ret = video_cc_art_fixup(pdev, regmap);
+	if (ret)
+		return ret;
 
 	/*
 	 * Keep clocks always enabled:

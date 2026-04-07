@@ -342,6 +342,12 @@ void ufs_qcom_phy_qmp_v5_eom_vstep_set(struct ufs_qcom_phy *phy, u32 lane, u32 d
 	writel(phy_vstep_val, phy->mmio + UFS_MEM_QSERDES_AUXDATA_TB(lane));
 }
 
+static void ufs_qcom_phy_qmp_v5_eom_vstep_clear(struct ufs_qcom_phy *phy, u32 lane)
+{
+	writel(EOM_MODE_VTH_NO_DFE_IMPACT, phy->mmio + UFS_MEM_QSERDES_EOM_CTRL1(lane));
+	writel(0, phy->mmio + UFS_MEM_QSERDES_AUXDATA_TB(lane));
+}
+
 static
 u32 ufs_qcom_phy_qmp_v5_get_vth_status(struct ufs_qcom_phy *phy, u32 lane,
 				       enum ufs_eom_eye_pos eye_pos)
@@ -385,6 +391,7 @@ static struct ufs_qcom_phy_specific_ops phy_v5_ops = {
 	.dbg_register_save	= ufs_qcom_phy_qmp_v5_dbg_register_save,
 	.eom_pam4_eye_sel	= ufs_qcom_phy_qmp_v5_eom_pam4_eye_sel,
 	.eom_vstep_set		= ufs_qcom_phy_qmp_v5_eom_vstep_set,
+	.eom_vstep_clear	= ufs_qcom_phy_qmp_v5_eom_vstep_clear,
 	.get_vth_status		= ufs_qcom_phy_qmp_v5_get_vth_status,
 };
 
