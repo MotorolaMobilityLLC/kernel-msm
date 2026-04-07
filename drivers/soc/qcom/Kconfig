@@ -19,6 +19,15 @@ config WUKONG_DTB
     help
         Only include Motorola Leap device specific device tree.
 
+config MOT_DRV_CCI_DEBUG_INTF
+    default n
+    bool "enable cci debug"
+    help
+        Enable a character device interface (/dev/cci_intf) for userspace tools
+        to directly read from and write to camera sensor registers via
+        the CCI or I2C bus. This is intended for advanced debugging and
+        diagnostics and should only be enabled in eng or userdebug builds.
+
 config SPS
 	tristate "SPS support"
 	select GENERIC_ALLOCATOR
