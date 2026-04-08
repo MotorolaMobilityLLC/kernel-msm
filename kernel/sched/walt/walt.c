@@ -3118,11 +3118,15 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 
 	walt_flag_set(p, WALT_LRB_PIPELINE_BIT, 1);
 	wrq->lrb_pipeline_start_time = wallclock;
+	if (!wrq->util_at_lrpb_onset)
+		wrq->util_at_lrpb_onset = wrq->recent_util;
 
 out_trace:
 	trace_sched_update_busy_bitmap(p, rq, wts, wrq, event,
 			wallclock, next_ms_boundary, no_boost_reason, lrpb_criteria);
 out:
+	if (!wrq->lrb_pipeline_start_time)
+		wrq->util_at_lrpb_onset = 0;
 	wts->mark_start_lrpb = wallclock;
 }
 
@@ -5154,6 +5158,7 @@ static void walt_sched_init_rq(struct rq *rq)
 	wrq->push_task = NULL;
 	wrq->cpu_capacity_orig = arch_scale_cpu_capacity(cpu_of(rq));
 	wrq->lrb_pipeline_start_time = 0;
+	wrq->util_at_lrpb_onset = 0;
 
 	wrq->curr_runnable_sum = wrq->prev_runnable_sum = 0;
 	wrq->nt_curr_runnable_sum = wrq->nt_prev_runnable_sum = 0;
