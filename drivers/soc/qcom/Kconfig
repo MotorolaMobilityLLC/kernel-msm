@@ -102,6 +102,14 @@ config MOT_DRV_OIS_AF_DRIFT
         mechanical drift, improving focus accuracy over time and across different operating
         conditions. This feature is enabled via the `af-drift-support` device tree property.
 
+config MOT_DRV_OIS_AFTER_SALES_SERVICE
+    default n
+    bool "enable OIS after-sales service support"
+    help
+        Enable this option to support OIS functionalities required for after-sales service
+        and diagnostics. This may include features for recalibration or error checking
+        performed by service tools.
+
 config SPS
 	tristate "SPS support"
 	select GENERIC_ALLOCATOR
