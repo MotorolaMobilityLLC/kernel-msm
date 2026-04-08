@@ -91,6 +91,17 @@ config MOT_DRV_OIS_DW9784_DRIVER
         controller IC. This should be enabled for products that utilize this
         specific hardware component for camera stabilization.
 
+config MOT_DRV_OIS_AF_DRIFT
+    default n
+    bool "Enable OIS AF drift compensation feature"
+    help
+        enable a feature that compensates for AF drift on OIS modules.
+        When enabled, this feature allows the actuator driver to send the current AF DAC
+        position to the OIS driver. The OIS driver then uses this information, along
+        with calibration data stored in its flash memory, to correct for thermal or
+        mechanical drift, improving focus accuracy over time and across different operating
+        conditions. This feature is enabled via the `af-drift-support` device tree property.
+
 config SPS
 	tristate "SPS support"
 	select GENERIC_ALLOCATOR
