@@ -68,6 +68,15 @@ config MOT_DRV_OIS_DEINIT
         This can help reduce power consumption and prevent potential resource conflicts when the camera
         is not in use.
 
+config MOT_DRV_OIS_AF_USE_SAME_IC
+    default n
+    bool "Support OIS and AF function on the same IC"
+    help
+        Add the Kconfig `CONFIG_MOT_DRV_OIS_AF_USE_SAME_IC` to support camera modules where
+        the Optical Image Stabilization (OIS) and Auto-Focus (AF) functionalities are controlled
+        by a single Integrated Circuit. This allows the driver to manage both features through a
+        unified interface.
+
 config SPS
 	tristate "SPS support"
 	select GENERIC_ALLOCATOR
