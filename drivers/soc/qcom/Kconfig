@@ -77,6 +77,12 @@ config MOT_DRV_OIS_AF_USE_SAME_IC
         by a single Integrated Circuit. This allows the driver to manage both features through a
         unified interface.
 
+config MOT_DRV_OIS_AVOID_DOUBLE_POWER_DOWN
+    default n
+    bool "Avoid OIS double power down on FW failure"
+    help
+        This option prevents the OIS driver from being powered down twice when a firmware download fails.
+
 config SPS
 	tristate "SPS support"
 	select GENERIC_ALLOCATOR
