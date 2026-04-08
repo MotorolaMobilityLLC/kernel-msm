@@ -83,6 +83,14 @@ config MOT_DRV_OIS_AVOID_DOUBLE_POWER_DOWN
     help
         This option prevents the OIS driver from being powered down twice when a firmware download fails.
 
+config MOT_DRV_OIS_DW9784_DRIVER
+    default n
+    bool "enable OIS dw9784 driver"
+    help
+        Enables the driver for the DW9784 OIS (Optical Image Stabilization)
+        controller IC. This should be enabled for products that utilize this
+        specific hardware component for camera stabilization.
+
 config SPS
 	tristate "SPS support"
 	select GENERIC_ALLOCATOR
