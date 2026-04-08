@@ -59,6 +59,15 @@ config MOT_DRV_AON_CUSTOM_POWER_SUPPORT
 	  This requires the "aon-custom-power-support" property to be set in
 	  the device tree.
 
+config MOT_DRV_OIS_DEINIT
+    default n
+    bool "Enable OIS deinitialization on camera close"
+    help
+        Enable this option to control the ois de-initialization.
+        When enabled, this feature de-initializes the OIS gyro auxiliary interface when the camera is closed.
+        This can help reduce power consumption and prevent potential resource conflicts when the camera
+        is not in use.
+
 config SPS
 	tristate "SPS support"
 	select GENERIC_ALLOCATOR
