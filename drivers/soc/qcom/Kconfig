@@ -49,6 +49,16 @@ config MOT_DRV_OIS_EARLY_UPGRADE_FW
         This provides more flexibility in managing OIS firmware and can help resolve
         initialization-related issues on certain hardware.
 
+config MOT_DRV_AON_CUSTOM_POWER_SUPPORT
+	default n
+	bool "enable aon custom power support"
+	help
+	  Enable this to support a custom power sequence for Always-On (AON)
+	  camera sensors. When enabled, the driver will use direct GPIO control
+	  for power management instead of the standard regulator framework.
+	  This requires the "aon-custom-power-support" property to be set in
+	  the device tree.
+
 config SPS
 	tristate "SPS support"
 	select GENERIC_ALLOCATOR
