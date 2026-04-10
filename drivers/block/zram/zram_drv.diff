@@ -34,9 +34,9 @@ index e2ec9eaf2319..cea1c1779cac 100644
 +		/* Do sw decompression if -EAGAIN */
 +	}
 +
-	handle = get_slot_handle(zram, index);
-	size = get_slot_size(zram, index);
-	prio = get_slot_comp_priority(zram, index);
+ 	handle = get_slot_handle(zram, index);
+ 	size = get_slot_size(zram, index);
+ 	prio = get_slot_comp_priority(zram, index);
 @@ -2243,21 +2255,24 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
  {
  	int ret = 0;
@@ -66,11 +66,11 @@ index e2ec9eaf2319..cea1c1779cac 100644
  	kunmap_local(mem);
 
 @@ -2293,6 +2308,7 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
-	slot_free(zram, index);
-	set_slot_handle(zram, index, handle);
-	set_slot_size(zram, index, comp_len);
+ 	slot_free(zram, index);
+ 	set_slot_handle(zram, index, handle);
+ 	set_slot_size(zram, index, comp_len);
 +	set_slot_comp_priority(zram, index, comp_idx);
-	slot_unlock(zram, index);
+ 	slot_unlock(zram, index);
 
  	/* Update stats */
 @@ -2794,7 +2810,10 @@ static void zram_submit_bio(struct bio *bio)
@@ -114,5 +114,5 @@ index e2ec9eaf2319..cea1c1779cac 100644
  	&dev_attr_comp_algorithm.attr,
 +	&dev_attr_sw_fallback.attr,
  #ifdef CONFIG_ZRAM_WRITEBACK
-	&dev_attr_bd_stat.attr,
+ 	&dev_attr_bd_stat.attr,
  	&dev_attr_backing_dev.attr,
