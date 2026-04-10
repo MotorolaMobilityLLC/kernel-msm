@@ -31,6 +31,8 @@ enum slc_monitor_type {
 	SLC_FE_BYTES_W,
 	SLC_BE_BYTES_R,
 	SLC_BE_BYTES_W,
+	SLC_TOTAL_FE,
+	SLC_TOTAL_BE,
 	MAX_SLC_MON_TYPES,
 };
 
