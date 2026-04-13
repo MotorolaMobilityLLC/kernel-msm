@@ -714,25 +714,25 @@ static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason,
 		kutil = task_util(cpu_ksoftirqd);
 		if (kutil > util) {
 			util = kutil;
-			*reason = CPUFREQ_REASON_KSOFTIRQD_BIT;
+			*reason |= CPUFREQ_REASON_KSOFTIRQD_BIT;
 		}
 	}
 
 	if (should_apply_suh_freq_boost(cluster)) {
 		util = div64_u64(util * sysctl_sched_user_hint, (u64)100);
-		*reason = CPUFREQ_REASON_SUH_BIT;
+		*reason |= CPUFREQ_REASON_SUH_BIT;
 	}
 
 	if (wrq->ed_task) {
 		util = mult_frac(util, 100 + sysctl_ed_boost_pct, 100);
-		*reason = CPUFREQ_REASON_EARLY_DET_BIT;
+		*reason |= CPUFREQ_REASON_EARLY_DET_BIT;
 	}
 
 	if (wrq->lrb_pipeline_start_time) {
 		unsigned long boost_limit = arch_scale_cpu_capacity(cpu_of(rq)) >> 1;
 
 		util = mult_frac(util, 100 + sysctl_pipeline_busy_boost_pct, 100);
-		*reason = CPUFREQ_REASON_PIPELINE_BUSY_BIT;
+		*reason |= CPUFREQ_REASON_PIPELINE_BUSY_BIT;
 		util = min(util, wrq->util_at_lrpb_onset + boost_limit);
 	}
 
