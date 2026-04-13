@@ -832,7 +832,7 @@ static void prepare_sync(int cpu)
 		cluster = sched_cluster[i];
 		for_each_cpu(cpu, &cluster->cpus) {
 			max_wl[i].util = max(max_wl[i].util,
-					__cpu_util_freq_walt(cpu, &wl, &reason, false));
+					__cpu_util_freq_walt(cpu, &wl, &reason, true));
 			max_wl[i].nl = max(max_wl[i].nl, wl.nl);
 			max_wl[i].pl = max(max_wl[i].pl, wl.pl);
 		}
@@ -852,7 +852,7 @@ static void prepare_sync(int cpu)
 		cluster = sched_cluster[j];
 		for_each_cpu(cpu, &cluster->cpus) {
 			max_wl[j].util = max(max_wl[j].util,
-					__cpu_util_freq_walt(cpu, &wl, &reason, false));
+					__cpu_util_freq_walt(cpu, &wl, &reason, true));
 			max_wl[j].nl = max(max_wl[j].nl, wl.nl);
 			max_wl[j].pl = max(max_wl[j].pl, wl.pl);
 		}
