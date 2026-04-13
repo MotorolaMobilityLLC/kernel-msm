@@ -807,9 +807,10 @@ static int get_sync_pct(int from_cluster, int to_cluster, unsigned long util)
 }
 
 struct cluster_sync_load {
-	unsigned long util;
+unsigned long util;
 	unsigned long nl;
 	unsigned long pl;
+	unsigned int reason;
 	bool inited;
 };
 
@@ -831,8 +832,12 @@ static void prepare_sync(int cpu)
 	if (!max_wl[i].inited) {
 		cluster = sched_cluster[i];
 		for_each_cpu(cpu, &cluster->cpus) {
-			max_wl[i].util = max(max_wl[i].util,
-					__cpu_util_freq_walt(cpu, &wl, &reason, true));
+			unsigned long cpu_util =
+				__cpu_util_freq_walt(cpu, &wl, &reason, true);
+			if (cpu_util > max_wl[i].util) {
+				max_wl[i].util = cpu_util;
+				max_wl[i].reason = reason;
+			}
 			max_wl[i].nl = max(max_wl[i].nl, wl.nl);
 			max_wl[i].pl = max(max_wl[i].pl, wl.pl);
 		}
@@ -851,8 +856,12 @@ static void prepare_sync(int cpu)
 
 		cluster = sched_cluster[j];
 		for_each_cpu(cpu, &cluster->cpus) {
-			max_wl[j].util = max(max_wl[j].util,
-					__cpu_util_freq_walt(cpu, &wl, &reason, true));
+			unsigned long cpu_util =
+				__cpu_util_freq_walt(cpu, &wl, &reason, true);
+			if (cpu_util > max_wl[j].util) {
+				max_wl[j].util = cpu_util;
+				max_wl[j].reason = reason;
+			}
 			max_wl[j].nl = max(max_wl[j].nl, wl.nl);
 			max_wl[j].pl = max(max_wl[j].pl, wl.pl);
 		}
@@ -909,6 +918,8 @@ cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *reaso
 		util = max_wl[my_cluster].util;
 		walt_load->nl = max_wl[my_cluster].nl;
 		walt_load->pl = max_wl[my_cluster].pl;
+		if (reason)
+			*reason = max_wl[my_cluster].reason;
 
 		for (j = 0; j < num_sched_clusters; j++) {
 			int mpct;
