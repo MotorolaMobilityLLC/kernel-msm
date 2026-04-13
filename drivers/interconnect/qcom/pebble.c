@@ -2578,35 +2578,35 @@ static struct qcom_icc_bcm bcm_sn3 = {
 static struct qcom_icc_bcm bcm_acv_cam_ife_0 = {
 	.name = "ACV",
 	.type = QCOM_ICC_BCM_TYPE_MASK,
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_0,
 	.num_nodes = 1,
 	.nodes = { &ebi_cam_ife_0 },
 };
 
 static struct qcom_icc_bcm bcm_mc0_cam_ife_0 = {
 	.name = "MC0",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_0,
 	.num_nodes = 1,
 	.nodes = { &ebi_cam_ife_0 },
 };
 
 static struct qcom_icc_bcm bcm_mc5_cam_ife_0 = {
 	.name = "MC5",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_0,
 	.num_nodes = 1,
 	.nodes = { &ddr_rt_slave_cam_ife_0 },
 };
 
 static struct qcom_icc_bcm bcm_mm0_cam_ife_0 = {
 	.name = "MM0",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_0,
 	.num_nodes = 1,
 	.nodes = { &qns_mem_noc_hf_cam_ife_0 },
 };
 
 static struct qcom_icc_bcm bcm_mm1_cam_ife_0 = {
 	.name = "MM1",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_0,
 	.enable_mask = 0x1,
 	.num_nodes = 5,
 	.nodes = { &qnm_camnoc_hf_cam_ife_0, &qnm_camnoc_nrt_icp_sf_cam_ife_0,
@@ -2616,14 +2616,14 @@ static struct qcom_icc_bcm bcm_mm1_cam_ife_0 = {
 
 static struct qcom_icc_bcm bcm_sh0_cam_ife_0 = {
 	.name = "SH0",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_0,
 	.num_nodes = 1,
 	.nodes = { &qns_llcc_cam_ife_0 },
 };
 
 static struct qcom_icc_bcm bcm_sh1_cam_ife_0 = {
 	.name = "SH1",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_0,
 	.enable_mask = 0x1,
 	.num_nodes = 3,
 	.nodes = { &qnm_mnoc_hf_cam_ife_0, &qnm_mnoc_sf_cam_ife_0,
@@ -2633,35 +2633,35 @@ static struct qcom_icc_bcm bcm_sh1_cam_ife_0 = {
 static struct qcom_icc_bcm bcm_acv_cam_ife_1 = {
 	.name = "ACV",
 	.type = QCOM_ICC_BCM_TYPE_MASK,
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_1,
 	.num_nodes = 1,
 	.nodes = { &ebi_cam_ife_1 },
 };
 
 static struct qcom_icc_bcm bcm_mc0_cam_ife_1 = {
 	.name = "MC0",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_1,
 	.num_nodes = 1,
 	.nodes = { &ebi_cam_ife_1 },
 };
 
 static struct qcom_icc_bcm bcm_mc5_cam_ife_1 = {
 	.name = "MC5",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_1,
 	.num_nodes = 1,
 	.nodes = { &ddr_rt_slave_cam_ife_1 },
 };
 
 static struct qcom_icc_bcm bcm_mm0_cam_ife_1 = {
 	.name = "MM0",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_1,
 	.num_nodes = 1,
 	.nodes = { &qns_mem_noc_hf_cam_ife_1 },
 };
 
 static struct qcom_icc_bcm bcm_mm1_cam_ife_1 = {
 	.name = "MM1",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_1,
 	.enable_mask = 0x1,
 	.num_nodes = 5,
 	.nodes = { &qnm_camnoc_hf_cam_ife_1, &qnm_camnoc_nrt_icp_sf_cam_ife_1,
@@ -2671,14 +2671,14 @@ static struct qcom_icc_bcm bcm_mm1_cam_ife_1 = {
 
 static struct qcom_icc_bcm bcm_sh0_cam_ife_1 = {
 	.name = "SH0",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_1,
 	.num_nodes = 1,
 	.nodes = { &qns_llcc_cam_ife_1 },
 };
 
 static struct qcom_icc_bcm bcm_sh1_cam_ife_1 = {
 	.name = "SH1",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_1,
 	.enable_mask = 0x1,
 	.num_nodes = 3,
 	.nodes = { &qnm_mnoc_hf_cam_ife_1, &qnm_mnoc_sf_cam_ife_1,
@@ -2688,35 +2688,35 @@ static struct qcom_icc_bcm bcm_sh1_cam_ife_1 = {
 static struct qcom_icc_bcm bcm_acv_cam_ife_2 = {
 	.name = "ACV",
 	.type = QCOM_ICC_BCM_TYPE_MASK,
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_2,
 	.num_nodes = 1,
 	.nodes = { &ebi_cam_ife_2 },
 };
 
 static struct qcom_icc_bcm bcm_mc0_cam_ife_2 = {
 	.name = "MC0",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_2,
 	.num_nodes = 1,
 	.nodes = { &ebi_cam_ife_2 },
 };
 
 static struct qcom_icc_bcm bcm_mc5_cam_ife_2 = {
 	.name = "MC5",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_2,
 	.num_nodes = 1,
 	.nodes = { &ddr_rt_slave_cam_ife_2 },
 };
 
 static struct qcom_icc_bcm bcm_mm0_cam_ife_2 = {
 	.name = "MM0",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_2,
 	.num_nodes = 1,
 	.nodes = { &qns_mem_noc_hf_cam_ife_2 },
 };
 
 static struct qcom_icc_bcm bcm_mm1_cam_ife_2 = {
 	.name = "MM1",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_2,
 	.enable_mask = 0x1,
 	.num_nodes = 5,
 	.nodes = { &qnm_camnoc_hf_cam_ife_2, &qnm_camnoc_nrt_icp_sf_cam_ife_2,
@@ -2726,14 +2726,14 @@ static struct qcom_icc_bcm bcm_mm1_cam_ife_2 = {
 
 static struct qcom_icc_bcm bcm_sh0_cam_ife_2 = {
 	.name = "SH0",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_2,
 	.num_nodes = 1,
 	.nodes = { &qns_llcc_cam_ife_2 },
 };
 
 static struct qcom_icc_bcm bcm_sh1_cam_ife_2 = {
 	.name = "SH1",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_2,
 	.enable_mask = 0x1,
 	.num_nodes = 3,
 	.nodes = { &qnm_mnoc_hf_cam_ife_2, &qnm_mnoc_sf_cam_ife_2,
@@ -2896,6 +2896,9 @@ static struct qcom_icc_node *gem_noc_nodes[] = {
 
 static char *gem_noc_voters[] = {
 	[VOTER_IDX_HLOS] = "hlos",
+	[VOTER_IDX_CAM_IFE_0] = "cam_ife_0",
+	[VOTER_IDX_CAM_IFE_1] = "cam_ife_1",
+	[VOTER_IDX_CAM_IFE_2] = "cam_ife_2",
 };
 
 static struct qcom_icc_desc pebble_gem_noc = {
@@ -3038,6 +3041,9 @@ static struct qcom_icc_node *mc_virt_nodes[] = {
 
 static char *mc_virt_voters[] = {
 	[VOTER_IDX_HLOS] = "hlos",
+	[VOTER_IDX_CAM_IFE_0] = "cam_ife_0",
+	[VOTER_IDX_CAM_IFE_1] = "cam_ife_1",
+	[VOTER_IDX_CAM_IFE_2] = "cam_ife_2",
 };
 
 static struct qcom_icc_desc pebble_mc_virt = {
@@ -3097,6 +3103,9 @@ static struct qcom_icc_node *mmss_noc_nodes[] = {
 
 static char *mmss_noc_voters[] = {
 	[VOTER_IDX_HLOS] = "hlos",
+	[VOTER_IDX_CAM_IFE_0] = "cam_ife_0",
+	[VOTER_IDX_CAM_IFE_1] = "cam_ife_1",
+	[VOTER_IDX_CAM_IFE_2] = "cam_ife_2",
 };
 
 static struct qcom_icc_desc pebble_mmss_noc = {
