@@ -690,6 +690,7 @@ static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason,
 
 	*non_boosted_load = wrq->recent_non_boosted_util;
 	util = wrq->recent_util;
+	*reason = wrq->recent_util_reason;
 
 	/*
 	 * util indicates of load based on walt accounting,
@@ -4456,7 +4457,7 @@ static inline void update_freq_policy_load(struct rq *rq)
 	if (walt_rotation_enabled) {
 		wrq->recent_util = SCHED_CAPACITY_SCALE;
 		wrq->recent_non_boosted_util = SCHED_CAPACITY_SCALE;
-		reason = CPUFREQ_REASON_BTR_BIT;
+		wrq->recent_util_reason = CPUFREQ_REASON_BTR_BIT;
 		return;
 	}
 
@@ -4480,6 +4481,7 @@ static inline void update_freq_policy_load(struct rq *rq)
 	wrq->recent_non_boosted_util = wrq->recent_util;
 	if (sysctl_walt_feat(WALT_FEAT_TOPAPP_BASED_HISPEED))
 		wrq->recent_non_boosted_util = scale_time_to_util(wrq->grp_time.prev_runnable_sum);
+	wrq->recent_util_reason = reason;
 }
 
 u64 walt_rotation_stop_hyst_start_ts;
