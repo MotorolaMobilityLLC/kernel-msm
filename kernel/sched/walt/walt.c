@@ -923,6 +923,7 @@ cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *reaso
 
 		for (j = 0; j < num_sched_clusters; j++) {
 			int mpct;
+			unsigned long old_util;
 
 			if (j == my_cluster || !load_sync[my_cluster][j])
 				continue;
@@ -936,9 +937,17 @@ cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *reaso
 			 * reflected in my cluster's frequency vote?"
 			 */
 			mpct = get_sync_pct(j, my_cluster, max_wl[j].util);
+			old_util = util;
 			util = LOAD_SYNC_FLOOR(util, max_wl[j].util, mpct);
 			walt_load->nl = LOAD_SYNC_FLOOR(walt_load->nl, max_wl[j].nl, mpct);
 			walt_load->pl = LOAD_SYNC_FLOOR(walt_load->pl, max_wl[j].pl, mpct);
+			/*
+			 * If the synced cluster's load raised our util, replace
+			 * the reason with a single bit identifying the source
+			 * cluster driving the load-sync.
+			 */
+			if (reason && util > old_util)
+				*reason = CPUFREQ_REASON_SYNC_CLUST0 << j;
 			trace_sched_load_sync_settings(cpu, max_wl[j].util,
 					max_wl[my_cluster].util, mpct);
 		}
