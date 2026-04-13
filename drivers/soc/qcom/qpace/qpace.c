@@ -1017,6 +1017,8 @@ bool qpace_trigger_tr(int tr_num)
 
 	spin_unlock_irqrestore(&ev_ring->batch_lock, flags);
 
+	trace_start_qpace_compress(new_batch_idx);
+
 trigger:
 	last_processed_td->bei = 0;
 
@@ -1242,6 +1244,8 @@ static irqreturn_t event_or_word_error_interrupt_handler(int irq, void *unused)
 				    current_batch->ed_completion_ptr->cycle_bit ==
 					current_batch->expected_cycle_bit) {
 
+					trace_end_qpace_compress(current_batch_idx,
+						current_batch->nr_items);
 					complete(&ev_rings[er_num].ring_has_events);
 					current_batch->in_use = false;
 

@@ -68,6 +68,54 @@ TRACE_EVENT(end_qpace_urgent_decompress,
 	 TP_printk("src=0x%p dst=0x%p size=%d ret=%d",
 		 __entry->src, __entry->dst, __entry->size, __entry->ret)
 );
+
+/*
+ * start_qpace_compress - called when qpace compression begins
+ * @batch_id: id of the batch being compressed
+ *
+ */
+TRACE_EVENT(start_qpace_compress,
+
+	 TP_PROTO(int batch_idx),
+	 TP_ARGS(batch_idx),
+
+	 TP_STRUCT__entry(
+		 __field(u64, batch_idx)
+	 ),
+
+	 TP_fast_assign(
+		 __entry->batch_idx = batch_idx;
+	 ),
+
+	 TP_printk("batch_idx=%llu",
+		 __entry->batch_idx)
+);
+
+/*
+ * end_qpace_compress - called when qpace compress is done
+ * @batch_id: id of the batch being compressed
+ * @nr_items: number of items in the compressed batch
+ *
+ */
+TRACE_EVENT(end_qpace_compress,
+
+	 TP_PROTO(int batch_idx, int nr_items),
+	 TP_ARGS(batch_idx, nr_items),
+
+	 TP_STRUCT__entry(
+		 __field(u64, batch_idx)
+		 __field(u64, nr_items)
+	 ),
+
+	 TP_fast_assign(
+		 __entry->batch_idx = batch_idx;
+		 __entry->nr_items = nr_items;
+	 ),
+
+	 TP_printk("batch_idx=%llu nr_items=%llu",
+		 __entry->batch_idx, __entry->nr_items)
+);
+
 #endif /* _TRACE_QPACE_H */
 
 /* This part must be outside protection */
