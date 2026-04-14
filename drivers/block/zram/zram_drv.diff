@@ -110,14 +110,18 @@ index e2ec9eaf2319..a6fb62849af9 100644
  		zcomp_destroy(comp);
  		zram->num_active_comps--;
  	}
-@@ -2912,6 +2942,12 @@ static ssize_t disksize_store(struct device *dev, struct device_attribute *attr,
+@@ -2769,6 +2791,16 @@ static ssize_t disksize_store(struct device *dev,
  			goto out_free_comps;
  		}
 
 +		if (is_valid_qpace_algorithm(comp->ops->name)) {
 +			err = qpace_zram_init(zram);
-+			if (err)
-+				goto out_free_comps;
++			if (err) {
++				pr_err("Failed to initialize Qpace for ZRAM%d. Resetting the device.\n", zram->disk->first_minor);
++				up_write(&zram->init_lock);
++				zram_reset_device(zram);
++				return err;
++			}
 +		}
 +
  		zram->comps[prio] = comp;
