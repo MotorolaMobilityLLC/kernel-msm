@@ -221,6 +221,7 @@ enum smart_freq_legacy_reason {
 	PIPELINE_120FPS_OR_GREATER_SMART_FREQ,
 	THERMAL_ROTATION_SMART_FREQ,
 	LRPB_SMART_FREQ,
+	ASSIST_SMART_FREQ,
 	LEGACY_SMART_FREQ,
 };
 
@@ -2270,4 +2271,8 @@ extern struct votable *halt_votable[WALT_NR_CPUS];
 extern struct votable *unhalt_votable[WALT_NR_CPUS];
 extern unsigned int last_nr_big;
 extern int sbt_active_win;
+extern bool core_ctl_cluster_assist_needed(int cluster_id);
+extern unsigned int sysctl_core_ctl_assist_diff_threshold;
+extern bool cluster_assist_active[MAX_CLUSTERS];
+extern void check_assist(u64 window_start);
 #endif /* _WALT_H */

@@ -156,6 +156,7 @@ unsigned int sysctl_single_thread_pipeline;
 unsigned int sysctl_walt_features;
 unsigned int sysctl_pipeline_force_config = 1;
 unsigned int sysctl_topapp_weight_pct;
+unsigned int sysctl_core_ctl_assist_diff_threshold;
 
 /* range is [1 .. INT_MAX] */
 static int sysctl_task_read_pid = 1;
@@ -2489,6 +2490,15 @@ static struct ctl_table walt_table[] = {
 		.extra1		= SYSCTL_ZERO,
 		.extra2		= SYSCTL_INT_MAX,
 	},
+	{
+		.procname	= "core_ctl_assist_diff_threshold",
+		.data		= &sysctl_core_ctl_assist_diff_threshold,
+		.maxlen		= sizeof(unsigned int),
+		.mode		= 0644,
+		.proc_handler	= proc_dointvec_minmax,
+		.extra1		= SYSCTL_ZERO,
+		.extra2		= SYSCTL_INT_MAX,
+	},
 };
 
 void walt_register_sysctl(void)
@@ -2558,4 +2568,3 @@ void walt_register_sysctl(void)
 	kmemleak_not_leak(hdr);
 	kmemleak_not_leak(hdr2);
 }
-
