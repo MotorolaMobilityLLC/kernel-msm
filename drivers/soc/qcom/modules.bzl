@@ -1727,3 +1727,13 @@ def register_modules(registry):
             "drivers/soc/qcom/minidump",
         ],
     )
+
+    registry.register(
+        name = "drivers/soc/qcom/aiff_perf",
+        out = "aiff_perf.ko",
+        config = "CONFIG_AIFF_PERF",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/aiff_perf.c",
+        ],
+    )
