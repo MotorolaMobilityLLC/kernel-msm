@@ -3603,10 +3603,19 @@ static void ufs_qcom_qos_init(struct ufs_hba *hba)
 	struct device_node *group_node;
 	struct ufs_qcom_qos_req *qr;
 	struct qos_cpu_group *qcg;
+	bool is_perf;
+	u32 cluster_id;
 	int i, err;
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 
 	host->cpufreq_dis = true;
+
+	if (!host->cpu_info) {
+		dev_err(hba->dev, "%s: No cpu_info provided, disabling QoS\n",
+			__func__);
+		return;
+	}
+
 	/*
 	 * In a system where CPUs are partially populated, the cpu mapping
 	 * would be rearranged. Disable the QoS and CPU frequency scaling
@@ -3641,15 +3650,33 @@ static void ufs_qcom_qos_init(struct ufs_hba *hba)
 		return;
 	}
 	qr->qcg = qcg;
+
 	for_each_available_child_of_node(np, group_node) {
-		if (of_property_read_bool(group_node, "perf")) {
+		is_perf = of_property_read_bool(group_node, "perf");
+
+		/*
+		 * Enable per-cluster one-to-one mapping only when the DT property
+		 * "cluster-id" is present. Otherwise fall back to the original
+		 * perf/non-perf property-based mask assignment.
+		 */
+		if (!of_property_read_u32(group_node, "cluster-id", &cluster_id)) {
+			if (cluster_id >= host->num_cpus) {
+				dev_err(hba->dev, "Invalid cluster-id %u, max %d\n",
+					cluster_id, host->num_cpus - 1);
+				goto out_vote_err;
+			}
+			qcg->mask.bits[0] =
+				host->cpu_info[cluster_id].available_cluster_mask.bits[0];
+		} else {
+			qcg->mask.bits[0] = is_perf ? host->qos_perf_mask.bits[0]
+						    : host->qos_non_perf_mask.bits[0];
+		}
+
+		if (is_perf) {
 			qcg->perf_core = true;
 			host->cpufreq_dis = false;
-			qcg->mask.bits[0] = host->qos_perf_mask.bits[0];
-		} else {
-			qcg->mask.bits[0] = host->qos_non_perf_mask.bits[0];
-			if (host->enforce_high_irq_cpus)
-				qcg->perf_core = true;
+		} else if (host->enforce_high_irq_cpus) {
+			qcg->perf_core = true;
 		}
 
 		err = of_property_count_u32_elems(group_node, "vote");
