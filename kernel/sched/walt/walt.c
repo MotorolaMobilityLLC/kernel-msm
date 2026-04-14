@@ -433,21 +433,8 @@ static void fixup_walt_sched_stats_common(struct rq *rq, struct task_struct *p,
 	fixup_cumulative_runnable_avg(rq, p, &wrq->walt_stats, task_load_delta,
 				      pred_demand_delta);
 
-	if (walt_fair_task(p)) {
-		bool old_misfit = wts->misfit;
-
+	if (walt_fair_task(p))
 		fixup_nr_giant(rq, p, &wrq->walt_stats, updated_demand_scaled);
-		wts->misfit = !task_fits_max(p, cpu_of(rq));
-		if (old_misfit != wts->misfit) {
-			sched_update_nr_prod(rq->cpu, 0);
-			wrq->walt_stats.nr_big_tasks += wts->misfit - old_misfit;
-			BUG_ON(wrq->walt_stats.nr_big_tasks < 0);
-			if (old_misfit > wts->misfit)
-				per_cpu(misfit_nr_running, cpu_of(rq))--;
-			else if (old_misfit < wts->misfit)
-				per_cpu(misfit_nr_running, cpu_of(rq))++;
-		}
-	}
 }
 
 static void rollover_cpu_window(struct rq *rq, bool full_window);
@@ -1786,6 +1773,24 @@ out:
 	return ret;
 }
 
+static inline void update_misfit_status(struct task_struct *p, struct rq *rq)
+{
+	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
+	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
+	bool old_misfit = wts->misfit;
+
+	wts->misfit = !task_fits_max(p, cpu_of(rq));
+	if (old_misfit != wts->misfit) {
+		sched_update_nr_prod(rq->cpu, 0);
+		wrq->walt_stats.nr_big_tasks += wts->misfit - old_misfit;
+		BUG_ON(wrq->walt_stats.nr_big_tasks < 0);
+		if (old_misfit > wts->misfit)
+			per_cpu(misfit_nr_running, cpu_of(rq))--;
+		else if (old_misfit < wts->misfit)
+			per_cpu(misfit_nr_running, cpu_of(rq))++;
+	}
+}
+
 /*
  * predictive demand of a task was calculated at the last window roll-over.
  * if the task current window busy time exceeds the predicted
@@ -2650,6 +2655,9 @@ static void update_history(struct rq *rq, struct task_struct *p,
 	wts->demand_scaled = demand_scaled;
 	wts->coloc_demand = avg;
 	wts->pred_demand_scaled = pred_demand_scaled;
+
+	if (task_on_rq_queued(p) && task_is_runnable(p) && walt_fair_task(p))
+		update_misfit_status(p, rq);
 
 	if (demand_scaled > sysctl_sched_min_task_util_for_colocation)
 		wts->unfilter = sysctl_sched_task_unfilter_period;
