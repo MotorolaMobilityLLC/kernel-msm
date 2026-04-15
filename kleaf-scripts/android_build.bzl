@@ -94,6 +94,18 @@ def define_single_android_build(
         """.format(mod_list = " ".join(modules)),
     )
 
+    hermetic_genrule(
+        name = "{}_vendor_dlkm_modules_list_cpio".format(stem),
+        srcs = [":{}_vendor_dlkm_modules_list_generated".format(stem)],
+        outs = ["{}_vendor_dlkm_modules_list_package.cpio".format(stem)],
+        cmd = """
+          mkdir -p staging
+          cp $(SRCS) staging
+          cd staging
+          (find . -name * | cpio -H newc -o) > "../$(location {}_vendor_dlkm_modules_list_package.cpio)"
+        """.format(stem)
+    )
+
     if dtb_target:
         dtb_list, dtbo_list = define_qcom_dtbs(
             stem = stem,
@@ -165,7 +177,8 @@ def define_single_android_build(
         vendor_dlkm_modules_list = ":{}_vendor_dlkm_modules_list_generated".format(stem),
         system_dlkm_modules_blocklist = "modules-lists/modules.systemdlkm_blocklist.msm.{}".format(name),
         vendor_dlkm_modules_blocklist = "modules-lists/modules.vendor_blocklist.msm.{}".format(name),
-        vendor_ramdisk_binaries = get_vendor_ramdisk_binaries(stem),
+        vendor_ramdisk_binaries = get_vendor_ramdisk_binaries(stem) +
+            [":{}_vendor_dlkm_modules_list_cpio".format(stem)],
         deps = [
             "modules-lists/modules.list.msm.{}".format(name),
             "modules-lists/modules.vendor_blocklist.msm.{}".format(name),
