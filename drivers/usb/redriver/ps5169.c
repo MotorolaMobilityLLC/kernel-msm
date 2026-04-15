@@ -840,7 +840,7 @@ static int ps5169_i2c_probe(struct i2c_client *client)
 	ps5169->client = client;
 	ps5169_redriver_gpio_init(ps5169);
 
-	size = of_property_count_elems_of_size(dev->of_node, "config-seq", sizeof(u32));
+	size = of_property_count_u8_elems(dev->of_node, "config-seq");
 	if (!size || size % (3 * sizeof(unsigned int))) {
 		dev_err(dev, "no config-seq or size is wrong\n");
 		return -EINVAL;
