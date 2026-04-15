@@ -760,6 +760,14 @@ static void mhi_status_cb(struct mhi_device *mhi_dev, enum mhi_callback reason)
 /* .driver_data stores max mtu */
 static const struct mhi_device_id mhi_uci_match_table[] = {
 	{ .chan = "LOOPBACK", .driver_data = 0x1000 },
+	{ .chan = "LOOPBACK_NSP0", .driver_data = 0x1000 },
+	{ .chan = "LOOPBACK_NSP1", .driver_data = 0x1000 },
+	{ .chan = "LOOPBACK_NSP2", .driver_data = 0x1000 },
+	{ .chan = "LOOPBACK_NSP3", .driver_data = 0x1000 },
+	{ .chan = "LOOPBACK_NSP4", .driver_data = 0x1000 },
+	{ .chan = "LOOPBACK_NSP5", .driver_data = 0x1000 },
+	{ .chan = "LOOPBACK_NSP6", .driver_data = 0x1000 },
+	{ .chan = "LOOPBACK_NSP7", .driver_data = 0x1000 },
 	{ .chan = "DIAG", .driver_data = 0x1000 },
 	{ .chan = "EFS", .driver_data = 0x1000 },
 	{ .chan = "QMI0", .driver_data = 0x1000 },
