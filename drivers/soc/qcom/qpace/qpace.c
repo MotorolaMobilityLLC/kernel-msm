@@ -1625,7 +1625,7 @@ EXPORT_SYMBOL_GPL(is_qpace_dev_available);
  */
 static int qpace_llc_activate(struct qpace_llc *qpace_llc)
 {
-	int ret, i;
+	int ret = 0, i;
 	struct llcc_slice_desc *desc;
 
 	if (!qpace_llc->enable_llc)
@@ -1663,7 +1663,7 @@ out:
  */
 static int qpace_llc_deactivate(struct qpace_llc *qpace_llc)
 {
-	int ret, i;
+	int ret = 0, i;
 	struct llcc_slice_desc *desc;
 
 	if (!qpace_llc->enable_llc)
