@@ -1990,4 +1990,5 @@ enum corectl_client {
 extern int walt_init_unhalt_voter(void);
 extern struct votable *halt_votable[WALT_NR_CPUS];
 extern struct votable *unhalt_votable[WALT_NR_CPUS];
+extern unsigned int last_nr_big;
 #endif /* _WALT_H */

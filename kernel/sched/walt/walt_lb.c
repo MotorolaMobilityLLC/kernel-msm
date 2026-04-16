@@ -968,9 +968,10 @@ static int walt_select_busy_cpu_for_newidle(struct rq *this_rq, int this_cpu,
 				busy_cpu = -1;
 				continue;
 			} else {
-				if (walt_rotation_enabled &&
-				    capacity_orig_of(this_cpu) > capacity_orig_of(busy_cpu)) {
-					/* When BTR active help smallest immediately */
+				if (last_nr_big >= num_possible_cpus()) {
+					/* When system is filled with big tasks
+					 * help smallest immediately.
+					 */
 					return busy_cpu;
 				}
 			}
