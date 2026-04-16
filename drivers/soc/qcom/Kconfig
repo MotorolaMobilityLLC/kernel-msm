@@ -1216,6 +1216,15 @@ config QCOM_LPM_MONITOR
 	  then waits for the subsystem to return the data of the last ON/OFF timestamps
 	  for each clock.
 
+config QCOM_VM_CRASH_DMESG_DUMP
+	bool "Enable crash log access from VM to PVM"
+	depends on QCOM_VM_DMESG_DUMPER
+	help
+	  Enable support for accessing crash logs from
+	  VM to PVM.This is useful for debugging
+	  and post-mortem analysis of VM crashes.
+	  If not sure, say N.
+
 source "$(KCONFIG_EXT_PREFIX)drivers/soc/qcom/sahara/Kconfig"
 
 endmenu
