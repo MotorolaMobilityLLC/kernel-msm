@@ -158,6 +158,7 @@ void walt_config(void)
 		sysctl_walt_features |= WALT_FEAT_TOPAPP_BASED_HISPEED;
 		soc_feat_set(SOC_ENABLE_FT_BOOST_TO_ALL);
 		soc_feat_set(SOC_ENABLE_SPREADING_BIT);
+		soc_feat_set(SOC_ENABLE_OVERRIDE_CORECTL_ASSIST);
 
 		cpumask_copy(&pipeline_sync_cpus, cpu_possible_mask);
 		cpumask_or(&pipeline_support_cpus, &sched_cluster[0]->cpus,

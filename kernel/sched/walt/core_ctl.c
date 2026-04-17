@@ -1096,6 +1096,9 @@ static void update_running_avg(u64 window_start, u32 wakeup_ctr_sum)
 		else
 			cluster->nr_assist = 0;
 
+		if (soc_feat(SOC_ENABLE_OVERRIDE_CORECTL_ASSIST))
+			cluster->nr_assist = 0;
+
 		cluster->nr_busy = compute_cluster_nr_busy(index);
 
 		trace_core_ctl_update_nr_need(cluster->first_cpu, nr_need,

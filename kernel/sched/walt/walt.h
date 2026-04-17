@@ -122,6 +122,7 @@ enum freq_caps {
 #define SOC_ENABLE_LIMIT_PRIME_USAGE			BIT(12)
 #define SOC_ENABLE_SPREADING_BIT			BIT(13)
 #define SOC_ENABLE_RTG_MVP_BOOST_BIT			BIT(14)
+#define SOC_ENABLE_OVERRIDE_CORECTL_ASSIST		BIT(15)
 
 extern int soc_sched_lib_name_capacity;
 
