@@ -1221,15 +1221,15 @@ static bool check_for_higher_capacity(int cpu1, int cpu2)
 	return capacity_orig_of(cpu1) > capacity_orig_of(cpu2);
 }
 
-static inline bool task_fits_capacity(struct task_struct *p,
-					int dst_cpu)
+static inline bool __task_fits_capacity(struct task_struct *p,
+					int dst_cpu,
+					unsigned long capacity)
 {
 	struct cgroup_subsys_state *css;
 	struct task_group *tg;
 	struct walt_task_group *wtg = NULL;
 	struct walt_adaptive_cgroup *wacg = NULL;
 	unsigned int margin = 0;
-	unsigned long capacity = capacity_orig_of(dst_cpu);
 	bool down = check_for_higher_capacity(task_cpu(p), dst_cpu);
 	int id, cgroup_type = 0;
 
@@ -1275,6 +1275,112 @@ finish:
 	}
 
 	return capacity * 1024 > uclamp_task_util(p) * margin;
+}
+
+/*
+ * is_smart_freq_limiting - check if smart_freq is the marginal capacity limiter
+ * for the cluster that contains @cpu.
+ *
+ * Returns true when the CPU's current effective capacity (cpu_capacity_orig,
+ * in arch_scale units) differs from pre_smart_freq_capacity (also in
+ * arch_scale units), meaning smart_freq has further reduced the cluster's
+ * effective capacity beyond what thermal/other limiters already imposed.
+ * Covers both Legacy and IPC paths.
+ */
+static inline bool is_smart_freq_limiting(int cpu)
+{
+	struct walt_sched_cluster *cluster = cpu_cluster(cpu);
+
+	return capacity_orig_of(cpu) != cluster->pre_smart_freq_capacity;
+}
+
+/*
+ * task_fits_capacity - check if task fits on dst_cpu, incorporating
+ * the smart_freq misfit delay mechanism.
+ *
+ * The sf_misfit delay suppresses spurious migration away from the cluster
+ * the task is currently running on while smart_freq is throttling the
+ * cluster frequency. The delay is therefore only meaningful when dst_cpu
+ * belongs to the same cluster as task_cpu(p): the task has accumulated
+ * run-time there and the delay context is valid.
+ *
+ * Cross-cluster candidates have no accumulated run-time in dst_cpu's
+ * cluster, making the delay semantically meaningless; those checks
+ * bypass the delay logic entirely.
+ *
+ * NOTE: task_fits_max() and task_demand_fits() both tail-call this
+ * function and automatically inherit the delay behavior.
+ */
+static inline bool task_fits_capacity(struct task_struct *p,
+				       int dst_cpu)
+{
+	struct walt_task_struct *wts =
+		(struct walt_task_struct *)android_task_vendor_data(p);
+	struct walt_sched_cluster *cluster = cpu_cluster(dst_cpu);
+	unsigned long cap_orig = capacity_orig_of(dst_cpu);
+	unsigned long pre_cap  = cluster->pre_smart_freq_capacity;
+	bool fits;
+	u64 now;
+
+	fits = __task_fits_capacity(p, dst_cpu, cap_orig);
+
+	/*
+	 * The smart_freq delay is a per-cluster mechanism: sf_misfit_time
+	 * records a smart_freq-induced misfit in the context of the task's
+	 * current cluster. For a cross-cluster dst_cpu, skip the delay and
+	 * return the raw capacity fit result -- the destination cluster may
+	 * have a completely different smart_freq state.
+	 *
+	 * sf_misfit_time may also be stale (set on a prior cluster, cleared
+	 * lazily by android_rvh_set_task_cpu). Honoring it for a cross-cluster
+	 * check could make the task appear to fit a smaller cluster and
+	 * trigger a wrong down-migration.
+	 */
+	if (!same_cluster(task_cpu(p), dst_cpu))
+		return fits;
+
+	/* mart_freq not limiting, or task already fits: no delay needed. */
+	if (!is_smart_freq_limiting(dst_cpu) || fits) {
+		wts->sf_misfit_time = 0;
+		return fits;
+	}
+
+	/*
+	 * Task is a smart_freq misfit on its cluster which is under smart_freq
+	 * cap. Do check with pre_smart_freq_capacity which is either the max
+	 * physically possible capacity or it is the capacity lowered due to
+	 * thermals. If the task doesn't fit, it won't fit even when smart_freq
+	 * limits are removed; return false immediately.
+	 */
+	fits = __task_fits_capacity(p, dst_cpu, pre_cap);
+	if (!fits)
+		return false;
+
+	/* rq->clock is sufficiently current; avoids walt_sched_clock() overhead. */
+	now = cpu_rq(dst_cpu)->clock;
+
+	/* First detection: arm the timer and suppress migration. */
+	if (!wts->sf_misfit_time) {
+		wts->sf_misfit_time = now;
+		return true;
+	}
+
+	/* Within the delay window: keep suppressing. */
+	if (now - wts->sf_misfit_time < sched_ravg_window)
+		return true;
+
+	/*
+	 * Delay expired: keep reporting as misfit until the task actually
+	 * migrates to a new cluster.  Do NOT reset sf_misfit_time here;
+	 * it will be cleared by android_rvh_set_task_cpu() on a
+	 * cross-cluster migration, or by the fits branch above when
+	 * the task fits again.  Resetting here would re-arm the
+	 * sched_ravg_window suppression window on every failed migration
+	 * attempt, preventing the task from ever being upmigrated while
+	 * large CPUs are busy or isolated.
+	 */
+
+	return false;
 }
 
 extern int pipeline_fits_smaller_cpus(struct task_struct *p);
