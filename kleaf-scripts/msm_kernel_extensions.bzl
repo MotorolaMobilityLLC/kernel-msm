@@ -78,7 +78,7 @@ def get_dtstree(target):
     return "//soc-repo/arch/arm64/boot/dts/vendor:msm_dt"
 
 def get_vendor_ramdisk_binaries(target, flavor = None):
-    return None
+    return []
 
 def get_signed_abl(stem):
     return []
