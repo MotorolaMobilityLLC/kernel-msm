@@ -8,7 +8,9 @@
 #include <linux/configfs.h>
 #include <linux/cpumask.h>
 #include <linux/io.h>
+#include <linux/irq_work.h>
 #include <linux/limits.h>
+#include <linux/moduleparam.h>
 #include <linux/of.h>
 #include <linux/string.h>
 #include <linux/types.h>
@@ -66,6 +68,20 @@ static cpumask_t pipeline_special_cpumask;
  */
 static DEFINE_PER_CPU(u8, cpu_partid) = U8_MAX;
 static struct resource *cpu_mpam_res;
+
+static DEFINE_PER_CPU(struct irq_work, set_partid_remote);
+static struct walt_trailblazer_change_cb mpam_tb_cb;
+
+/* Trailblazer reserved partition IDs */
+#define TRAILBLAZER_MAIN_PARTID    (PARTID_AVAILABLE - 1)
+#define TRAILBLAZER_OTHERS_PARTID  (PARTID_AVAILABLE - 2)
+
+static bool trailblazer_active;
+static bool trailblazer_enabled = true;
+static uint32_t tb_main_cpbm = 0xFFF0;
+static uint32_t tb_others_cpbm = 0xF;
+static uint32_t tb_main_slc;
+static uint32_t tb_others_slc;
 
 struct resource *get_cpu_mpam_res(void)
 {
@@ -309,6 +325,13 @@ static inline u8 get_partid(struct task_struct *task)
 {
 	int cpu = smp_processor_id();
 	struct walt_task_struct *wts;
+
+	if (trailblazer_enabled) {
+		if (walt_flag_test(task, WALT_TRAILBLAZER_BIT))
+			return TRAILBLAZER_MAIN_PARTID;
+		if (trailblazer_active)
+			return TRAILBLAZER_OTHERS_PARTID;
+	}
 
 	if (pipeline_special_partid != U8_MAX &&
 			is_pipeline_special_task(task) &&
@@ -752,6 +775,90 @@ static void cpu_mpam_reset_param(int part_id)
 	}
 }
 
+static void cpu_mpam_set_trailblazer_param(int part_id,
+		uint32_t cpbm, uint32_t capacity, uint32_t dspri, uint32_t slc_id)
+{
+	int i;
+	struct mpam_set_cache_partition mpam_param;
+
+	for (i = 0; i < mpam_msc_cnt; i++) {
+		mpam_param.part_id = part_id + PARTID_RESERVED;
+		mpam_param.cpbm_mask = cpbm;
+		mpam_param.cache_capacity = capacity;
+		mpam_param.dspri = dspri;
+		mpam_param.slc_partition_id = slc_id;
+		mpam_param.mpam_config_ctrl = SET_ALL_CPU_TUNABLE;
+		mpam_param.msc_id = mpam_mscs[i].msc_id;
+		qcom_mpam_set_cache_partition(&mpam_param);
+	}
+}
+
+static int tb_param_set(const char *val, const struct kernel_param *kp)
+{
+	int ret;
+	uint32_t new_val;
+
+	ret = kstrtouint(val, 0, &new_val);
+	if (ret)
+		return ret;
+
+	*((uint32_t *)kp->arg) = new_val;
+
+	if (!mpam_mscs)
+		return 0;
+
+	if (kp->arg == &tb_main_cpbm || kp->arg == &tb_main_slc)
+		cpu_mpam_set_trailblazer_param(TRAILBLAZER_MAIN_PARTID,
+				tb_main_cpbm, 100, 0, tb_main_slc);
+	else if (kp->arg == &tb_others_cpbm || kp->arg == &tb_others_slc)
+		cpu_mpam_set_trailblazer_param(TRAILBLAZER_OTHERS_PARTID,
+				tb_others_cpbm, 100, 0, tb_others_slc);
+
+	return 0;
+}
+
+static int tb_param_get(char *buffer, const struct kernel_param *kp)
+{
+	return scnprintf(buffer, SZ_4K, "0x%x\n", *((uint32_t *)kp->arg));
+}
+
+static const struct kernel_param_ops tb_cpbm_param_ops = {
+	.set = tb_param_set,
+	.get = tb_param_get,
+};
+
+static const struct kernel_param_ops tb_slc_param_ops = {
+	.set = tb_param_set,
+	.get = param_get_uint,
+};
+
+module_param_cb(tb_main_cpbm, &tb_cpbm_param_ops, &tb_main_cpbm, 0644);
+module_param_cb(tb_others_cpbm, &tb_cpbm_param_ops, &tb_others_cpbm, 0644);
+module_param_cb(tb_main_slc, &tb_slc_param_ops, &tb_main_slc, 0644);
+module_param_cb(tb_others_slc, &tb_slc_param_ops, &tb_others_slc, 0644);
+
+static int tb_enabled_set(const char *val, const struct kernel_param *kp)
+{
+	bool new_val;
+	int ret = kstrtobool(val, &new_val);
+
+	if (ret)
+		return ret;
+
+	trailblazer_enabled = new_val;
+	if (!trailblazer_enabled)
+		trailblazer_active = false;
+
+	return 0;
+}
+
+static const struct kernel_param_ops tb_enabled_ops = {
+	.set = tb_enabled_set,
+	.get = param_get_bool,
+};
+
+module_param_cb(tb_enabled, &tb_enabled_ops, &trailblazer_enabled, 0644);
+
 static void cpu_mpam_drop_item(struct config_group *group,
 		struct config_item *item)
 {
@@ -882,6 +989,29 @@ static void cpu_mpam_write_partid(u8 part_id)
 	write_sysreg_s(reg, SYS_MPAM1_EL1);
 }
 
+static void cpu_set_partid_remote_fn(struct irq_work *work)
+{
+	cpu_mpam_write_partid(get_partid(current));
+}
+
+static void cpu_mpam_on_trailblazer_change(struct walt_trailblazer_change_cb *cb,
+		bool boosted)
+{
+	int cpu;
+
+	if (!trailblazer_enabled)
+		return;
+
+	trailblazer_active = boosted;
+
+	cpu_mpam_write_partid(get_partid(current));
+	for_each_online_cpu(cpu) {
+		if (cpu == smp_processor_id())
+			continue;
+		irq_work_queue_on(&per_cpu(set_partid_remote, cpu), cpu);
+	}
+}
+
 static void cpu_mpam_switch_task(void *unused, struct task_struct *prev,
 							struct task_struct *next)
 {
@@ -890,7 +1020,7 @@ static void cpu_mpam_switch_task(void *unused, struct task_struct *prev,
 
 static int cpu_mpam_configfs_init(void)
 {
-	int ret;
+	int ret, cpu;
 	struct config_group *default_group;
 
 	part_id_free_bitmap = bitmap_zalloc(PARTID_AVAILABLE, GFP_KERNEL);
@@ -899,6 +1029,8 @@ static int cpu_mpam_configfs_init(void)
 		pr_err("Error alloc bitmap\n");
 		return -ENOMEM;
 	}
+
+	bitmap_set(part_id_free_bitmap, TRAILBLAZER_OTHERS_PARTID, 2);
 
 	config_group_init(&cpu_mpam_subsys.su_group);
 	mutex_init(&cpu_mpam_subsys.su_mutex);
@@ -921,11 +1053,25 @@ static int cpu_mpam_configfs_init(void)
 
 	register_trace_android_vh_mpam_set(cpu_mpam_switch_task, NULL);
 
+	for_each_possible_cpu(cpu)
+		init_irq_work(&per_cpu(set_partid_remote, cpu),
+				cpu_set_partid_remote_fn);
+
+	walt_trailblazer_change_register_cb(&mpam_tb_cb,
+			cpu_mpam_on_trailblazer_change);
+
 	return 0;
 }
 
 static void cpu_mpam_configfs_remove(void)
 {
+	int cpu;
+
+	walt_trailblazer_change_unregister_cb();
+
+	for_each_possible_cpu(cpu)
+		irq_work_sync(&per_cpu(set_partid_remote, cpu));
+
 	configfs_unregister_subsystem(&cpu_mpam_subsys);
 	unregister_trace_android_vh_mpam_set(cpu_mpam_switch_task, NULL);
 }
@@ -1019,6 +1165,11 @@ static int cpu_mpam_probe(struct platform_device *pdev)
 	pipeline_special_partid = U8_MAX;
 	cpumask_setall(&pipeline_cpumask);
 	cpumask_setall(&pipeline_special_cpumask);
+
+	cpu_mpam_set_trailblazer_param(TRAILBLAZER_MAIN_PARTID,
+			tb_main_cpbm, 100, 0, tb_main_slc);
+	cpu_mpam_set_trailblazer_param(TRAILBLAZER_OTHERS_PARTID,
+			tb_others_cpbm, 100, 0, tb_others_slc);
 
 	ret = cpu_mpam_configfs_init();
 	if (ret) {
