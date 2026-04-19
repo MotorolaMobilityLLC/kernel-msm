@@ -204,12 +204,11 @@ bool qpace_trigger_tr(int tr_num);
 /*
  * qpace_wait_for_tr_consumption() - Wait for event completion interrupt for @tr_num
  * @tr_num: Transfer ring to have qpace take submissions from for processing
- * @no_sleep: If true, poll on the relevant completion event, go to sleep otherwise.
  *
  * Wait for there to be a completion event for the event ring corresponding to the
- * transfer ring @tr_num. Can be sleeping or non-sleeping based on @no_sleep.
+ * transfer ring @tr_num.
  */
-void qpace_wait_for_tr_consumption(int tr_num, bool no_sleep);
+void qpace_wait_for_tr_consumption(int tr_num);
 
 /*
  * qpace_consume_er() - process completed event descriptors in the event ring @er_num
@@ -304,7 +303,7 @@ static inline bool qpace_trigger_tr(int tr_num)
 	return false;
 }
 
-static inline void qpace_wait_for_tr_consumption(int tr_num, bool no_sleep)
+static inline void qpace_wait_for_tr_consumption(int tr_num)
 {
 
 }

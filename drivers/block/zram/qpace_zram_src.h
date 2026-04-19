@@ -447,7 +447,7 @@ static int zram_qpace(void *unused)
 	WARN_ON_ONCE(sched_setattr_nocheck(current, &attr) != 0);
 
 	while (!kthread_should_stop()) {
-		qpace_wait_for_tr_consumption(COMPRESS_RING, false);
+		qpace_wait_for_tr_consumption(COMPRESS_RING);
 
 		/* ensure qpace alive when queuing requests from overflow_list */
 		get_qpace();
