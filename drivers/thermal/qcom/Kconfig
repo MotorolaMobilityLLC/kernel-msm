@@ -156,6 +156,10 @@ config QTI_DYNAMIC_HW_THERMAL_TRIP
 	   different hardware mitigation. It registers for thermal framework
 	   as thermal zone and enable thermal zone sysfs interface to modify
 	   hardware mitigation threshold via SCMI communication.
+	   Additionally, this driver can optionally define sysfs nodes necessary
+	   to control dynamic thermal throttling for the CPU. Dynamic thermal
+	   throttling allows run-time specification of BCL (Battery Current
+	   Limiting) and thermal profiles based on different operating scenarios.
 
 config QTI_THERMAL_LMH_STATS
 	tristate "QTI Thermal lmh stats driver"
