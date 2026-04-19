@@ -6393,11 +6393,42 @@ static int ufs_qcom_get_rx_fom(struct ufs_hba *hba,
 	struct ufshcd_tx_eq_params *params __free(kfree) =
 		kzalloc(sizeof(*params), GFP_KERNEL);
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct ufs_dev_info *dev_info = &hba->dev_info;
 	struct ufs_pa_layer_attr old_pwr_info;
 	u32 fom[PA_MAXDATALANES] = { 0 };
 	u32 gear = pwr_mode->gear_tx;
 	u32 rate = pwr_mode->hs_rate;
 	int lane, ret;
+
+	/*
+	 * Some UFS devices gate RX_FOM updates with an internal control flag.
+	 * RX_FOM is updated after the first TX EQTR iteration, then remains
+	 * unchanged in later iterations while that flag stays set.
+	 *
+	 * Ideally, the device sets this flag when TX EQTR starts and clears it
+	 * when TX EQTR completes. On some devices, the flag is not cleared
+	 * automatically, so software keeps reading the same stale RX_FOM value.
+	 *
+	 * Add an explicit hibern8 enter/exit sequence after reading RX_FOM to
+	 * clear the flag, so RX_FOM is refreshed for the next TX EQTR iteration.
+	 */
+	if (dev_info->wmanufacturerid == UFS_VENDOR_TOSHIBA &&
+	    (!strncasecmp(dev_info->model, "THGJFST2E48BATM", 15) ||
+	     !strncasecmp(dev_info->model, "THGJFST3E88BATN", 15))) {
+		ret = ufshcd_uic_hibern8_enter(hba);
+		if (ret) {
+			dev_err(hba->dev, "%s: Failed to enter hibernate: %d\n",
+				__func__, ret);
+			return ret;
+		}
+
+		ret = ufshcd_uic_hibern8_exit(hba);
+		if (ret) {
+			dev_err(hba->dev, "%s: Failed to exit hibernate: %d\n",
+				__func__, ret);
+			return ret;
+		}
+	}
 
 	if (host->hw_ver.major != 0x7 || host->hw_ver.minor > 0x1 ||
 	    gear <= UFS_HS_G5 || !d_iter || !d_iter->is_updated)
