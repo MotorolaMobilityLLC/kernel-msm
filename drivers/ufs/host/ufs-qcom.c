@@ -6253,7 +6253,9 @@ static int ufs_qcom_host_sw_rx_fom(struct ufs_hba *hba, int num_lanes, u32 *fom)
 	const struct ufs_eom_coord *eom_coord = sw_rx_fom_eom_coords_g6;
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	struct phy *phy = host->generic_phy;
-	u32 eom_err_count[PA_MAXDATALANES] = { 0 };
+	u32 eom_err_count[PA_MAXDATALANES] = {
+		[0 ... PA_MAXDATALANES - 1] = 63
+	};
 	u32 curr_ahit, setting, vth;
 	int lane, i, ret;
 
@@ -6284,13 +6286,9 @@ static int ufs_qcom_host_sw_rx_fom(struct ufs_hba *hba, int num_lanes, u32 *fom)
 	}
 
 	for (i = 0; i < SW_RX_FOM_EOM_COORDS; i++, eom_coord++) {
-		ret = ufs_qcom_host_eom_scan(hba, num_lanes, eom_coord,
-					     UFS_QCOM_EOM_TARGET_TEST_COUNT_G6,
-					     eom_err_count);
-		if (ret) {
-			dev_err(hba->dev, "Failed to run Host EOM scan: %d\n", ret);
-			break;
-		}
+		ufs_qcom_host_eom_scan(hba, num_lanes, eom_coord,
+				       UFS_QCOM_EOM_TARGET_TEST_COUNT_G6,
+				       eom_err_count);
 
 		for (lane = 0; lane < num_lanes; lane++) {
 			/* Bad coordinates have no weights */
