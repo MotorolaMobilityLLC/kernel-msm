@@ -193,6 +193,10 @@ def register_modules(registry):
             "drivers/phy/qualcomm/phy-qcom-qmp-pcs-v10.h",
             "drivers/phy/qualcomm/phy-qcom-qmp-com-aon-v10.h",
         ],
+        deps = [
+            # do not sort
+            "drivers/eom/eom_driver",
+        ],
     )
 
     registry.register(
