@@ -11,3 +11,16 @@ config ZSMALLOC_NO_ZONE_NORMAL
 	  this feature stops zram from allocating any memory from the normal zone.
 	  if unsure, say No here.
 
+config QPACE_INTEGRITY_DEBUG
+	bool "QPace zram per-page CRC integrity check"
+	depends on ZRAM
+	select CRC32
+	help
+	  Stores a CRC32 for every compressed page and verifies it after
+	  hardware decompression. A mismatch triggers a kernel panic.
+
+	  WARNING: Debug/validation only. Adds u32 per zram table entry
+	  and a CRC computation on every read. Do NOT enable in production.
+
+	  If unsure, say N.
+
