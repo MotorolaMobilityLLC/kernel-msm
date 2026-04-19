@@ -123,10 +123,6 @@ static ssize_t sw_fallback_store(struct device *dev,
 	struct zram *zram = dev_to_zram(dev);
 	int ret;
 
-	if (is_valid_qpace_algorithm(buf)) {
-		pr_err("Can't use HW compression for SW fallback.\n");
-		return -EINVAL;
-	}
 	ret = __comp_algorithm_store(zram, ZRAM_FALLBACK_COMP, buf);
 	return ret ? ret : len;
 }
