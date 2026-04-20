@@ -13,6 +13,7 @@ arch/arm64/geniezone/hvc.c
 arch/arm64/geniezone/vcpu.c
 arch/arm64/geniezone/vgic.c
 arch/arm64/geniezone/vm.c
+arch/arm64/gunyah/gunyah_hypercall.c
 arch/arm64/include/asm/acpi.h
 arch/arm64/include/asm/alternative-macros.h
 arch/arm64/include/asm/alternative.h
@@ -69,6 +70,7 @@ arch/arm64/include/asm/ftrace.h
 arch/arm64/include/asm/futex.h
 arch/arm64/include/asm/gcs.h
 arch/arm64/include/asm/gpr-num.h
+arch/arm64/include/asm/gunyah.h
 arch/arm64/include/asm/hardirq.h
 arch/arm64/include/asm/hw_breakpoint.h
 arch/arm64/include/asm/hwcap.h
@@ -517,6 +519,7 @@ block/blk-crypto.c
 block/blk-flush.c
 block/blk-ia-ranges.c
 block/blk-ioc.c
+block/blk-iocost.c
 block/blk-ioprio.c
 block/blk-ioprio.h
 block/blk-lib.c
@@ -677,6 +680,8 @@ drivers/android/binder/range_alloc/tree.rs
 drivers/android/binder/rust_binder.h
 drivers/android/binder/rust_binder_events.c
 drivers/android/binder/rust_binder_events.h
+drivers/android/binder/rust_binder_hooks.c
+drivers/android/binder/rust_binder_hooks.h
 drivers/android/binder/rust_binder_internal.h
 drivers/android/binder/rust_binder_main.rs
 drivers/android/binder/rust_binderfs.c
@@ -1671,6 +1676,7 @@ drivers/pci/pcie/err.c
 drivers/pci/pcie/pme.c
 drivers/pci/pcie/portdrv.c
 drivers/pci/pcie/portdrv.h
+drivers/pci/pcie/ptm.c
 drivers/pci/pcie/rcec.c
 drivers/pci/pcie/tlp.c
 drivers/pci/probe.c
@@ -1692,6 +1698,7 @@ drivers/perf/arm_brbe.h
 drivers/perf/arm_pmu.c
 drivers/perf/arm_pmu_platform.c
 drivers/perf/arm_pmuv3.c
+drivers/perf/dwc_pcie_pmu.c
 drivers/phy/phy-core-mipi-dphy.c
 drivers/phy/phy-core.c
 drivers/pinctrl/core.c
@@ -2198,6 +2205,8 @@ drivers/video/of_display_timing.c
 drivers/video/of_videomode.c
 drivers/video/videomode.c
 drivers/virt/coco/pkvm-guest/arm-pkvm-guest.c
+drivers/virt/coco/pkvm-guest/pkvm-device-power.c
+drivers/virt/coco/pkvm-guest/pkvm-guest.h
 drivers/virt/geniezone/gzvm_common.h
 drivers/virt/geniezone/gzvm_exception.c
 drivers/virt/geniezone/gzvm_ioeventfd.c
@@ -2206,6 +2215,19 @@ drivers/virt/geniezone/gzvm_main.c
 drivers/virt/geniezone/gzvm_mmu.c
 drivers/virt/geniezone/gzvm_vcpu.c
 drivers/virt/geniezone/gzvm_vm.c
+drivers/virt/gunyah/gunyah.c
+drivers/virt/gunyah/gunyah_ioeventfd.c
+drivers/virt/gunyah/gunyah_irqfd.c
+drivers/virt/gunyah/gunyah_platform_hooks.c
+drivers/virt/gunyah/gunyah_qtvm.c
+drivers/virt/gunyah/gunyah_vcpu.c
+drivers/virt/gunyah/rsc_mgr.c
+drivers/virt/gunyah/rsc_mgr.h
+drivers/virt/gunyah/rsc_mgr_rpc.c
+drivers/virt/gunyah/vm_mgr.c
+drivers/virt/gunyah/vm_mgr.h
+drivers/virt/gunyah/vm_mgr_cma_mem.c
+drivers/virt/gunyah/vm_mgr_mem.c
 drivers/virt/vmgenid.c
 drivers/virtio/virtio.c
 drivers/virtio/virtio_anchor.c
@@ -2401,6 +2423,7 @@ fs/fuse/dev_uring.c
 fs/fuse/dev_uring_i.h
 fs/fuse/dir.c
 fs/fuse/file.c
+fs/fuse/fuse_bpf_backing.c
 fs/fuse/fuse_dev_i.h
 fs/fuse/fuse_i.h
 fs/fuse/fuse_trace.h
@@ -3095,6 +3118,7 @@ include/linux/cgroup_rdma.h
 include/linux/cgroup_refcnt.h
 include/linux/cgroup_subsys.h
 include/linux/circ_buf.h
+include/linux/cleancache.h
 include/linux/cleanup.h
 include/linux/clk-provider.h
 include/linux/clk.h
@@ -3295,6 +3319,7 @@ include/linux/futex.h
 include/linux/fwnode.h
 include/linux/fwnode_mdio.h
 include/linux/gcd.h
+include/linux/gcma.h
 include/linux/genalloc.h
 include/linux/generic-radix-tree.h
 include/linux/getcpu.h
@@ -3309,6 +3334,8 @@ include/linux/gpio/generic.h
 include/linux/gpio/machine.h
 include/linux/gpio_keys.h
 include/linux/group_cpus.h
+include/linux/gunyah.h
+include/linux/gunyah_qtvm.h
 include/linux/hardirq.h
 include/linux/hash.h
 include/linux/hashtable.h
@@ -4687,6 +4714,7 @@ include/trace/bpf_probe.h
 include/trace/define_trace.h
 include/trace/events/9p.h
 include/trace/events/alarmtimer.h
+include/trace/events/android_vendor_lmk.h
 include/trace/events/asoc.h
 include/trace/events/avc.h
 include/trace/events/block.h
@@ -4722,6 +4750,7 @@ include/trace/events/i2c.h
 include/trace/events/icmp.h
 include/trace/events/initcall.h
 include/trace/events/io_uring.h
+include/trace/events/iocost.h
 include/trace/events/iommu.h
 include/trace/events/ipi.h
 include/trace/events/irq.h
@@ -4814,6 +4843,7 @@ include/trace/hooks/fuse.h
 include/trace/hooks/futex.h
 include/trace/hooks/gic.h
 include/trace/hooks/gic_v3.h
+include/trace/hooks/gunyah.h
 include/trace/hooks/hung_task.h
 include/trace/hooks/iommu.h
 include/trace/hooks/logbuf.h
@@ -4828,6 +4858,7 @@ include/trace/hooks/preemptirq.h
 include/trace/hooks/printk.h
 include/trace/hooks/psci.h
 include/trace/hooks/psi.h
+include/trace/hooks/rcu.h
 include/trace/hooks/reboot.h
 include/trace/hooks/regmap.h
 include/trace/hooks/remoteproc.h
@@ -4840,9 +4871,11 @@ include/trace/hooks/suspend.h
 include/trace/hooks/sys.h
 include/trace/hooks/syscall_check.h
 include/trace/hooks/sysrqcrash.h
+include/trace/hooks/thermal.h
 include/trace/hooks/timer.h
 include/trace/hooks/topology.h
 include/trace/hooks/traps.h
+include/trace/hooks/ttm_pool.h
 include/trace/hooks/ufshcd.h
 include/trace/hooks/vendor_hooks.h
 include/trace/hooks/vmscan.h
@@ -4899,6 +4932,7 @@ include/uapi/linux/aio_abi.h
 include/uapi/linux/android/binder.h
 include/uapi/linux/android/binder_netlink.h
 include/uapi/linux/android/binderfs.h
+include/uapi/linux/android_fuse.h
 include/uapi/linux/arm_sdei.h
 include/uapi/linux/audit.h
 include/uapi/linux/auxvec.h
@@ -4975,6 +5009,7 @@ include/uapi/linux/futex.h
 include/uapi/linux/gen_stats.h
 include/uapi/linux/genetlink.h
 include/uapi/linux/gpio.h
+include/uapi/linux/gunyah.h
 include/uapi/linux/gzvm.h
 include/uapi/linux/hash_info.h
 include/uapi/linux/hdlc/ioctl.h
@@ -5509,6 +5544,7 @@ kernel/bpf/arena.c
 kernel/bpf/arraymap.c
 kernel/bpf/bloom_filter.c
 kernel/bpf/bpf_cgrp_storage.c
+kernel/bpf/bpf_fuse.c
 kernel/bpf/bpf_inode_storage.c
 kernel/bpf/bpf_iter.c
 kernel/bpf/bpf_local_storage.c
@@ -5933,6 +5969,7 @@ lib/crypto/curve25519-hacl64.c
 lib/crypto/curve25519.c
 lib/crypto/des.c
 lib/crypto/fips.h
+lib/crypto/fips140.c
 lib/crypto/gf128mul.c
 lib/crypto/hash_info.c
 lib/crypto/md5.c
@@ -6219,6 +6256,7 @@ lib/zstd/zstd_compress_module.c
 lib/zstd/zstd_decompress_module.c
 mm/backing-dev.c
 mm/balloon_compaction.c
+mm/cleancache.c
 mm/cma.c
 mm/cma.h
 mm/cma_debug.c
@@ -6231,6 +6269,9 @@ mm/execmem.c
 mm/fadvise.c
 mm/filemap.c
 mm/folio-compat.c
+mm/gcma.c
+mm/gcma_sysfs.c
+mm/gcma_sysfs.h
 mm/gup.c
 mm/highmem.c
 mm/hmm.c
