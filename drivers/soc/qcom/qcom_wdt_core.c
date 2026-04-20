@@ -6,6 +6,7 @@
 #include <linux/irqdomain.h>
 #include <linux/delay.h>
 #include <linux/jiffies.h>
+#include <linux/timer.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/kthread.h>
@@ -720,6 +721,9 @@ static irqreturn_t qcom_wdt_bark_handler(int irq, void *dev_id)
 
 	if (wdog_dd->freeze_in_progress)
 		dev_info(wdog_dd->dev, "Suspend in progress\n");
+
+	dev_info(wdog_dd->dev, "pet_timer expected on CPU%u\n",
+		 READ_ONCE(wdog_dd->pet_timer.flags) & TIMER_CPUMASK);
 
 	qcom_sdei_stack_dump();
 	md_dump_process();
