@@ -949,8 +949,8 @@ cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *reaso
 			 */
 			if (reason && util > old_util)
 				*reason = CPUFREQ_REASON_SYNC_CLUST0 << j;
-			trace_sched_load_sync_settings(cpu, max_wl[j].util,
-					max_wl[my_cluster].util, mpct);
+			trace_sched_load_sync_settings(cpu, j, max_wl[j].util,
+					my_cluster, max_wl[my_cluster].util, mpct);
 		}
 
 		/*

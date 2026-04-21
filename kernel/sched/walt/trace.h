@@ -2020,26 +2020,32 @@ TRACE_EVENT(sched_update_busy_bitmap,
 
 TRACE_EVENT(sched_load_sync_settings,
 
-	TP_PROTO(int cpu, unsigned long util_other, unsigned long util_prime, int mpct),
+	TP_PROTO(int cpu, int cluster_from, unsigned long util_from,
+		int cluster_to, unsigned long util_to, int mpct),
 
-	TP_ARGS(cpu, util_other, util_prime, mpct),
+	TP_ARGS(cpu, cluster_from, util_from, cluster_to, util_to, mpct),
 
 	TP_STRUCT__entry(
 		__field(int,		cpu)
-		__field(unsigned long,	util_other)
-		__field(unsigned long,	util_prime)
+		__field(int,		cluster_from)
+		__field(unsigned long,	util_from)
+		__field(int,		cluster_to)
+		__field(unsigned long,	util_to)
 		__field(int,		mpct)
 		),
 
 	TP_fast_assign(
 		__entry->cpu		= cpu;
-		__entry->util_other	= util_other;
-		__entry->util_prime	= util_prime;
+		__entry->cluster_from	= cluster_from;
+		__entry->util_from	= util_from;
+		__entry->cluster_to	= cluster_to;
+		__entry->util_to	= util_to;
 		__entry->mpct		= mpct;
 		),
 
-	TP_printk("cpu=%d util_other=%lu util_prime=%lu mpct=%d",
-			__entry->cpu, __entry->util_other, __entry->util_prime, __entry->mpct)
+	TP_printk("cpu=%d cluster_from=%d util_from=%lu cluster_to=%d util_to=%lu mpct=%d",
+			__entry->cpu, __entry->cluster_from, __entry->util_from,
+			__entry->cluster_to, __entry->util_to, __entry->mpct)
 );
 
 TRACE_EVENT(walt_oscillate,
