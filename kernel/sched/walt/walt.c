@@ -3015,22 +3015,29 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 	if (wallclock > wrq->lrb_pipeline_start_time + lrb_threshold_ns)
 		wrq->lrb_pipeline_start_time = 0;
 
-	if (!pipeline_in_progress())
+	if (!pipeline_in_progress()) {
+		wts->mark_start_lrpb = 0;
 		goto out;
+	}
 
 	/*
 	 * Figure out whether pipeline_cpu, cpu_of(rq) are both same or if it
 	 * even matters.
 	 */
-	if (wts->pipeline_cpu == -1)
+	if (wts->pipeline_cpu == -1) {
+		wts->mark_start_lrpb = 0;
 		goto out;
+	}
+
+	if (!wts->mark_start_lrpb)
+		wts->mark_start_lrpb = wts->mark_start;
 
 	if (wallclock < wts->mark_start_lrpb) {
-		printk_deferred("WALT-BUG CPU%d: %s task %s(%d) mark_start %llu is higher than wallclock %llu\n",
+		printk_deferred("WALT-BUG CPU%d: %s task %s(%d) mark_start_lrpb %llu is higher than wallclock %llu\n",
 				raw_smp_processor_id(), __func__, p->comm, p->pid,
-				wts->mark_start, wallclock);
+				wts->mark_start_lrpb, wallclock);
 		WALT_PANIC(1);
-		wallclock = wts->mark_start;
+		wallclock = wts->mark_start_lrpb;
 	}
 
 	running = account_busy_for_cpu_time(rq, p, 0, event);
@@ -3039,19 +3046,21 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 	if (!task_is_runnable(p))
 		walt_flag_set(p, WALT_LRB_PIPELINE_BIT, 0);
 
-	next_ms_boundary = ((wts->mark_start + (NSEC_PER_MSEC - 1)) / NSEC_PER_MSEC) *
+	next_ms_boundary = ((wts->mark_start_lrpb + (NSEC_PER_MSEC - 1)) / NSEC_PER_MSEC) *
 				NSEC_PER_MSEC;
 	if (wallclock < next_ms_boundary) {
 		if (running)
-			wts->period_contrib_run += wallclock - wts->mark_start;
+			wts->period_contrib_run += wallclock - wts->mark_start_lrpb;
+
+		wts->mark_start_lrpb = wallclock;
 		goto out_trace;
 	}
 
 	/* Exceeding a ms boundary */
 
-	/* Close the bit corresponding to the mark_start */
+	/* Close the bit corresponding to the mark_start_lrpb */
 	if (running)
-		wts->period_contrib_run += next_ms_boundary - wts->mark_start;
+		wts->period_contrib_run += next_ms_boundary - wts->mark_start_lrpb;
 	/* Set the bit representing the ms if runtime within that ms is more than 500us*/
 	if (wts->period_contrib_run > 500000)
 		set_bits(wts, 1, true);
@@ -3073,6 +3082,8 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 	/* Start contributions for latest ms */
 	if (running)
 		wts->period_contrib_run = wallclock % NSEC_PER_MSEC;
+
+	wts->mark_start_lrpb = wallclock;
 
 	/*
 	 * task is not on_rq - if it is in the process of waking up, boost will be applied on the
@@ -3151,7 +3162,6 @@ out_trace:
 out:
 	if (!wrq->lrb_pipeline_start_time)
 		wrq->util_at_lrpb_onset = 0;
-	wts->mark_start_lrpb = wallclock;
 }
 
 /* Reflect task activity on its demand and cpu's busy time statistics */
