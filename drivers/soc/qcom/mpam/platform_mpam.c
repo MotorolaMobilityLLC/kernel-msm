@@ -89,21 +89,21 @@ static ssize_t platform_mpam_schemata_show(struct config_item *item,
 	size_t len = 0;
 	struct platform_mpam_item *pm_item = get_pm_item(item);
 
-	len = scnprintf(page, PAGE_SIZE, "gear=%d\n",
+	len = scnprintf(page, SZ_4K, "gear=%d\n",
 		pm_item->cfg->platform_mpam_gear);
 
 	if (pm_item->bw_cfg) {
 		ret = qcom_mpam_get_bw_limit(pm_item);
 		len -= 1;
 		if (!ret) {
-			len += scnprintf(page + len, PAGE_SIZE - len,
+			len += scnprintf(page + len, SZ_4K - len,
 				",limit_ratio=%d,limit_mbps=%d\n",
 				pm_item->bw_cfg->bw_ratio,
 				pm_item->bw_cfg->bw_ratio *
 				pm_item->bw_cfg->bw_max / 100);
 		} else {
 			pr_err("get platform bw limit failed %d\n", ret);
-			len += scnprintf(page + len, PAGE_SIZE - len,
+			len += scnprintf(page + len, SZ_4K - len,
 				",limit_ratio=0,limit_mbps=0\n");
 		}
 	}
@@ -172,7 +172,7 @@ CONFIGFS_ATTR(platform_mpam_, schemata);
 static ssize_t platform_mpam_enable_monitor_show(struct config_item *item,
 		char *page)
 {
-	return scnprintf(page, PAGE_SIZE, "%s\n",
+	return scnprintf(page, SZ_4K, "%s\n",
 		(get_pm_item(item)->monitor_enabled) ? "enabled" : "disabled");
 }
 
@@ -238,12 +238,12 @@ static ssize_t platform_mpam_monitor_data_show(struct config_item *item,
 			(match_seq_cnt++ < MPAM_MAX_MATCH_SEQ_RETRY));
 
 		if (match_seq_cnt == MPAM_MAX_MATCH_SEQ_RETRY)
-			return scnprintf(page, PAGE_SIZE, "get monitor data failed\n");
+			return scnprintf(page, SZ_4K, "get monitor data failed\n");
 
-		return scnprintf(page, PAGE_SIZE, "timestamp=%llu,byte_cnt=%llu\n",
+		return scnprintf(page, SZ_4K, "timestamp=%llu,byte_cnt=%llu\n",
 			timestamp, byte_cnt);
 	} else
-		return scnprintf(page, PAGE_SIZE, "monitor not enabled\n");
+		return scnprintf(page, SZ_4K, "monitor not enabled\n");
 }
 CONFIGFS_ATTR_RO(platform_mpam_, monitor_data);
 
@@ -255,10 +255,10 @@ static ssize_t platform_mpam_available_gear_show(struct config_item *item,
 	struct platform_mpam_item *pm_item = get_pm_item(item);
 
 	if (!pm_item->support_gears || pm_item->support_gear_cnt <= 0)
-		return scnprintf(page, PAGE_SIZE, "No gears available\n");
+		return scnprintf(page, SZ_4K, "No gears available\n");
 
 	for (i = 0; i < pm_item->support_gear_cnt; i++) {
-		len += scnprintf(page + len, PAGE_SIZE - len,
+		len += scnprintf(page + len, SZ_4K - len,
 			"%d - %s\n", pm_item->support_gears[i].gear_id,
 			pm_item->support_gears[i].gear_name);
 	}
