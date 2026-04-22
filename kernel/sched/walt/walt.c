@@ -1716,6 +1716,7 @@ static inline int busy_to_bucket(u16 normalized_rt)
 	return bidx;
 }
 
+#define NON_TOPAPP_PL_IDLE_RESET_NS (3 * NSEC_PER_SEC)
 /*
  * get_pred_busy - calculate predicted demand for a task on runqueue
  *
@@ -1735,9 +1736,10 @@ static inline int busy_to_bucket(u16 normalized_rt)
  * time exists, it returns the medium of that bucket.
  */
 static u32 get_pred_busy(struct task_struct *p,
-				int start, u16 runtime_scaled, u16 bucket_bitmask)
+				int start, u16 runtime_scaled, u16 bucket_bitmask, u64 wallclock)
 {
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
+	struct walt_related_thread_group *grp;
 	u16 dmin, dmax;
 	int first = NUM_BUSY_BUCKETS, final = NUM_BUSY_BUCKETS;
 	u16 ret = runtime_scaled;
@@ -1751,6 +1753,25 @@ static u32 get_pred_busy(struct task_struct *p,
 	/* skip prediction for new tasks due to lack of history */
 	if (unlikely(is_new_task(p)))
 		goto out;
+
+	/*
+	 * Reset predicted-demand history for non-top-app tasks that have been
+	 * idle longer than NON_TOPAPP_PL_IDLE_RESET_NS. This avoids stale
+	 * bucket predictions inflating frequency requests after long sleeps.
+	 */
+	rcu_read_lock();
+	grp = task_related_thread_group(p);
+	if (!grp || grp->id != DEFAULT_CGROUP_COLOC_ID) {
+		if ((wallclock - wts->mark_start) >
+		    NON_TOPAPP_PL_IDLE_RESET_NS) {
+			memset(wts->busy_buckets, 0, sizeof(wts->busy_buckets));
+			wts->bucket_bitmask = 0;
+			ret = 0;
+			rcu_read_unlock();
+			goto out;
+		}
+	}
+	rcu_read_unlock();
 
 	/* find minimal bucket index to pick */
 	if (next_mask)
@@ -1820,7 +1841,7 @@ static inline void update_misfit_status(struct task_struct *p, struct rq *rq)
  * if the task current window busy time exceeds the predicted
  * demand, update it here to reflect the task needs.
  */
-static void update_task_pred_demand(struct rq *rq, struct task_struct *p, int event)
+static void update_task_pred_demand(struct rq *rq, struct task_struct *p, int event, u64 wallclock)
 {
 	u16 new_pred_demand_scaled;
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
@@ -1849,7 +1870,7 @@ static void update_task_pred_demand(struct rq *rq, struct task_struct *p, int ev
 		return;
 
 	new_pred_demand_scaled = get_pred_busy(p, busy_to_bucket(curr_window_scaled),
-			     curr_window_scaled, wts->bucket_bitmask);
+			     curr_window_scaled, wts->bucket_bitmask, wallclock);
 
 	if (task_on_rq_queued(p) && task_is_runnable(p))
 		fixup_walt_sched_stats_common(rq, p,
@@ -2424,13 +2445,13 @@ done:
 }
 
 static inline u16 predict_and_update_buckets(
-			struct task_struct *p, u16 runtime_scaled) {
+			struct task_struct *p, u16 runtime_scaled, u64 wallclock) {
 	int bidx;
 	u32 pred_demand_scaled;
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
 
 	bidx = busy_to_bucket(runtime_scaled);
-	pred_demand_scaled = get_pred_busy(p, bidx, runtime_scaled, wts->bucket_bitmask);
+	pred_demand_scaled = get_pred_busy(p, bidx, runtime_scaled, wts->bucket_bitmask, wallclock);
 	bucket_increase(wts->busy_buckets, &wts->bucket_bitmask, bidx);
 
 	return pred_demand_scaled;
@@ -2598,7 +2619,7 @@ static void update_obet_task(struct task_struct *p, struct rq *rq, u32 demand);
  * stretch.
  */
 static void update_history(struct rq *rq, struct task_struct *p,
-			 u32 runtime, int samples, int event)
+			 u32 runtime, int samples, int event, u64 wallclock)
 {
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
 	u32 *hist = &wts->sum_history[0];
@@ -2657,7 +2678,7 @@ static void update_history(struct rq *rq, struct task_struct *p,
 				&demand, &trailblazer_demand);
 	if (walt_fair_task(p))
 		update_obet_task(p, rq, demand);
-	pred_demand_scaled = predict_and_update_buckets(p, runtime_scaled);
+	pred_demand_scaled = predict_and_update_buckets(p, runtime_scaled, wallclock);
 	demand_scaled = scale_time_to_util(demand);
 
 	/*
@@ -2786,7 +2807,7 @@ static u64 update_task_demand(struct task_struct *p, struct rq *rq,
 			 * elapsed, but since empty windows are dropped,
 			 * it is not necessary to account those.
 			 */
-			update_history(rq, p, wts->sum, 1, event);
+			update_history(rq, p, wts->sum, 1, event, wallclock);
 		return 0;
 	}
 
@@ -2810,14 +2831,14 @@ static u64 update_task_demand(struct task_struct *p, struct rq *rq,
 	runtime = add_to_task_demand(rq, p, window_start - mark_start);
 
 	/* Push new sample(s) into task's demand history */
-	update_history(rq, p, wts->sum, 1, event);
+	update_history(rq, p, wts->sum, 1, event, wallclock);
 	if (nr_full_windows) {
 		u64 scaled_window = scale_exec_time(window_size, rq, wts);
 		int exmples = nr_full_windows;
 
 		if (nr_full_windows > RAVG_HIST_SIZE)
 			exmples = RAVG_HIST_SIZE;
-		update_history(rq, p, scaled_window, exmples, event);
+		update_history(rq, p, scaled_window, exmples, event, wallclock);
 		runtime += nr_full_windows * scaled_window;
 	}
 
@@ -3232,7 +3253,7 @@ static void walt_update_task_ravg(struct task_struct *p, struct rq *rq, int even
 	update_task_rq_cpu_cycles(p, rq, event, wallclock, irqtime);
 	update_task_demand(p, rq, event, wallclock);
 	update_cpu_busy_time(p, rq, event, wallclock, irqtime);
-	update_task_pred_demand(rq, p, event);
+	update_task_pred_demand(rq, p, event, wallclock);
 	update_busy_bitmap(p, rq, event, wallclock);
 	if (event == PUT_PREV_TASK && READ_ONCE(p->__state))
 		wts->iowaited = p->in_iowait;
