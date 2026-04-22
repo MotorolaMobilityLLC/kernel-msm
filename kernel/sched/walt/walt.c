@@ -2996,39 +2996,41 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 {
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
 	struct walt_rq *wrq = &per_cpu(walt_rq, task_cpu(p));
-	u64 next_ms_boundary, delta, lrb_threshold_ns;
+	u64 next_ms_boundary = 0, delta;
 	int periods;
 	bool running;
 	int no_boost_reason = 0;
 	int lrpb_criteria = frame_size_ns ? 2 : 1;
 
-	/*
-	 * If it has been active for more than threshold mS turn it off, the task that caused this
-	 * activation should have slept and if its still running it must have updated its load via
-	 * prs. No need to continue boosting.
-	 */
-	if (!frame_size_ns)
-		lrb_threshold_ns = (sched_ravg_window <= SCHED_RAVG_8MS_WINDOW) ? 8000000 : 4000000;
-	else
-		lrb_threshold_ns = (sysctl_frame_rate >= 120) ? 8000000 : 4000000;
-
-	if (wallclock > wrq->lrb_pipeline_start_time + lrb_threshold_ns)
-		wrq->lrb_pipeline_start_time = 0;
-
 	if (!pipeline_in_progress()) {
+		wrq->lrb_pipeline_start_time = 0;
 		wts->mark_start_lrpb = 0;
 		goto out;
 	}
 
-	/*
-	 * Figure out whether pipeline_cpu, cpu_of(rq) are both same or if it
-	 * even matters.
-	 */
+	if (wrq->lrb_pipeline_start_time) {
+		u64 lrb_threshold_ns;
+		/*
+		 * If it has been active for more than threshold mS turn it off, the task that
+		 * caused this * activation should have slept and if its still running it must
+		 * have updated its load via prs. No need to continue boosting.
+		 */
+		if (!frame_size_ns)
+			lrb_threshold_ns = (sched_ravg_window <= SCHED_RAVG_8MS_WINDOW) ?
+									8000000 : 4000000;
+		else
+			lrb_threshold_ns = (sysctl_frame_rate >= 120) ? 8000000 : 4000000;
+
+		if (wallclock > wrq->lrb_pipeline_start_time + lrb_threshold_ns)
+			wrq->lrb_pipeline_start_time = 0;
+	}
+
 	if (wts->pipeline_cpu == -1) {
 		wts->mark_start_lrpb = 0;
 		goto out;
 	}
 
+	/* Begin udpating bitmap of the pipeline task */
 	if (!wts->mark_start_lrpb)
 		wts->mark_start_lrpb = wts->mark_start;
 
@@ -3051,39 +3053,43 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 	if (wallclock < next_ms_boundary) {
 		if (running)
 			wts->period_contrib_run += wallclock - wts->mark_start_lrpb;
+	} else {
+		/* Exceeding a ms boundary */
 
-		wts->mark_start_lrpb = wallclock;
-		goto out_trace;
-	}
-
-	/* Exceeding a ms boundary */
-
-	/* Close the bit corresponding to the mark_start_lrpb */
-	if (running)
-		wts->period_contrib_run += next_ms_boundary - wts->mark_start_lrpb;
-	/* Set the bit representing the ms if runtime within that ms is more than 500us*/
-	if (wts->period_contrib_run > 500000)
-		set_bits(wts, 1, true);
-	else
-		set_bits(wts, 1, false);
-	wts->period_contrib_run = 0;
-
-	/* Account the action starting from next_ms_boundary to the closest ms boundary */
-	delta = wallclock - next_ms_boundary;
-	periods = delta / NSEC_PER_MSEC;
-
-	if (periods) {
+		/* Close the bit corresponding to the mark_start_lrpb */
 		if (running)
-			set_bits(wts, periods, true);
+			wts->period_contrib_run += next_ms_boundary - wts->mark_start_lrpb;
+		/* Set the bit representing the ms if runtime within that ms is more than 500us*/
+		if (wts->period_contrib_run > 500000)
+			set_bits(wts, 1, true);
 		else
-			set_bits(wts, periods, false);
-	}
+			set_bits(wts, 1, false);
+		wts->period_contrib_run = 0;
 
-	/* Start contributions for latest ms */
-	if (running)
-		wts->period_contrib_run = wallclock % NSEC_PER_MSEC;
+		/* Account the action starting from next_ms_boundary to the closest ms boundary */
+		delta = wallclock - next_ms_boundary;
+		periods = delta / NSEC_PER_MSEC;
+
+		if (periods) {
+			if (running)
+				set_bits(wts, periods, true);
+			else
+				set_bits(wts, periods, false);
+		}
+
+		/* Start contributions for latest ms */
+		if (running)
+			wts->period_contrib_run = wallclock % NSEC_PER_MSEC;
+	}
+	/* End udpating bitmap of the pipeline task */
 
 	wts->mark_start_lrpb = wallclock;
+
+	/* cpu already boosted, don't extend */
+	if (wrq->lrb_pipeline_start_time) {
+		no_boost_reason = 5;
+		goto out_trace;
+	}
 
 	/*
 	 * task is not on_rq - if it is in the process of waking up, boost will be applied on the
@@ -3143,12 +3149,6 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 			no_boost_reason = 2;
 			goto out_trace;
 		}
-	}
-
-	/* cpu already boosted, so don't extend */
-	if (wrq->lrb_pipeline_start_time != 0) {
-		no_boost_reason = 5;
-		goto out_trace;
 	}
 
 	walt_flag_set(p, WALT_LRB_PIPELINE_BIT, 1);
