@@ -3061,6 +3061,58 @@ static void __update_busy_bitmap(struct task_struct *p, struct rq *rq, int event
 	wts->mark_start_lrpb = wallclock;
 }
 
+static void check_busy_bitmap(struct task_struct *p, int *no_boost_reason)
+{
+	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
+
+	/*
+	 * If the frame rate is not set, the LRPB decisions will be taken based
+	 * on window size
+	 */
+	if (!frame_size_ns) {
+		if (sched_ravg_window <= SCHED_RAVG_8MS_WINDOW &&
+				((hweight16(wts->busy_bitmap & 0x00FF) <
+				  sysctl_sched_lrpb_active_ms[0]) ||
+				 !sysctl_sched_lrpb_active_ms[0])) {
+			*no_boost_reason = 2;
+			return;
+		}
+		if (sched_ravg_window == SCHED_RAVG_12MS_WINDOW &&
+				((hweight16(wts->busy_bitmap & 0x0FFF) <
+				  sysctl_sched_lrpb_active_ms[1]) ||
+				 !sysctl_sched_lrpb_active_ms[1])) {
+			*no_boost_reason = 3;
+			return;
+		}
+		if (sched_ravg_window >= SCHED_RAVG_16MS_WINDOW &&
+				((hweight16(wts->busy_bitmap) <
+				  sysctl_sched_lrpb_active_ms[2]) ||
+				 !sysctl_sched_lrpb_active_ms[2])) {
+			*no_boost_reason = 4;
+			return;
+		}
+	} else {
+		unsigned int frame_size_ms = frame_size_ns / NSEC_PER_MSEC;
+		u16 frame_size_mask;
+
+		/*
+		 * We don't support less than 60FPS frame rate in LRPB.  This
+		 * is just to populate default 60FPS mask, if someone sets
+		 * frame rate less than 60FPS
+		 */
+		if (sysctl_frame_rate < 60)
+			frame_size_mask = 0xFFFF;
+		else
+			frame_size_mask = (1 << frame_size_ms) - 1;
+
+		if (hweight16(wts->busy_bitmap & frame_size_mask) <
+				frame_lrpb_active_threshold_ms) {
+			*no_boost_reason = 2;
+			return;
+		}
+	}
+}
+
 static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 		u64 wallclock)
 {
@@ -3116,56 +3168,9 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 		goto out_trace;
 	}
 
-	/*
-	 * If the frame rate is not set, the LRPB decisions will be taken based
-	 * on window size
-	 */
-	if (!frame_size_ns) {
-		if (sched_ravg_window <= SCHED_RAVG_8MS_WINDOW &&
-				((hweight16(wts->busy_bitmap & 0x00FF) <
-				  sysctl_sched_lrpb_active_ms[0]) ||
-				 !sysctl_sched_lrpb_active_ms[0])) {
-			no_boost_reason = 2;
-			goto out_trace;
-		}
-
-		if (sched_ravg_window == SCHED_RAVG_12MS_WINDOW &&
-				((hweight16(wts->busy_bitmap & 0x0FFF) <
-				  sysctl_sched_lrpb_active_ms[1]) ||
-				 !sysctl_sched_lrpb_active_ms[1])) {
-			no_boost_reason = 3;
-			goto out_trace;
-		}
-
-		if (sched_ravg_window >= SCHED_RAVG_16MS_WINDOW &&
-				((hweight16(wts->busy_bitmap) <
-				  sysctl_sched_lrpb_active_ms[2]) ||
-				 !sysctl_sched_lrpb_active_ms[2])) {
-			no_boost_reason = 4;
-			goto out_trace;
-		}
-
-	} else {
-
-		unsigned int frame_size_ms = frame_size_ns / NSEC_PER_MSEC;
-		u16 frame_size_mask;
-
-		/*
-		 * We don't support less than 60FPS frame rate in LRPB.  This
-		 * is just to populate default 60FPS mask, if someone sets
-		 * frame rate less than 60FPS
-		 */
-		if (sysctl_frame_rate < 60)
-			frame_size_mask = 0xFFFF;
-		else
-			frame_size_mask = (1 << frame_size_ms) - 1;
-
-		if (hweight16(wts->busy_bitmap & frame_size_mask) <
-				frame_lrpb_active_threshold_ms) {
-			no_boost_reason = 2;
-			goto out_trace;
-		}
-	}
+	check_busy_bitmap(p, &no_boost_reason);
+	if (no_boost_reason)
+		goto out_trace;
 
 	walt_flag_set(p, WALT_LRB_PIPELINE_BIT, 1);
 	wrq->lrb_pipeline_start_time = wallclock;
