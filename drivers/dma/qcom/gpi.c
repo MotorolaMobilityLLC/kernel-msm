@@ -1424,7 +1424,10 @@ static void gpi_process_xfer_compl_event(struct gchan *gchan,
 	 * If unlock is not present, IEOB indicates freeing the descriptor
 	 * and IEOT indicates channel transfer completion.
 	 */
-	if (gpii->unlock_tre_set && chid == GPI_TX_CHAN) {
+	if (gpii->unlock_tre_set) {
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "unlock tre set chid %d\n", chid);
+		if (chid == GPI_RX_CHAN)
+			goto gpi_free_desc;
 		if (compl_event->code == MSM_GPI_TCE_EOT) {
 			result.residue = gpi_desc->len - compl_event->length;
 			GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
@@ -2219,7 +2222,14 @@ static int gpi_create_i2c_tre(struct gchan *chan, struct gpi_desc *desc,
 		"creating I2C TRE: direction=%d, sg_len=%u\n", direction, sg_dma_len(sgl));
 
 	/* create lock tre for first transfer */
-	if (i2c->first_msg && (i2c->is_le_vm && i2c->shared_se)) {
+	if (i2c->first_msg && (i2c->is_le_vm || i2c->shared_se)) {
+		/*
+		 * If a previous transfer fails due to a timeout, the unlock_tre_set flag is not
+		 * being cleared, which causes subsequent transfer failures. To prevent this,
+		 * ensure that unlock_tre_set is reset at the start of every new transfer.
+		 */
+		chan->gpii->unlock_tre_set = false;
+
 		tre = &desc->tre[tre_idx];
 		tre_idx++;
 
@@ -2227,7 +2237,7 @@ static int gpi_create_i2c_tre(struct gchan *chan, struct gpi_desc *desc,
 		tre->dword[1] = 0;
 		tre->dword[2] = 0;
 		/* For LE-VM: Lock TRE uses IEOB flag instead of CHAIN */
-		tre->dword[3] = u32_encode_bits(1, TRE_FLAGS_IEOB);
+		tre->dword[3] = u32_encode_bits(1, TRE_FLAGS_CHAIN);
 		tre->dword[3] |= u32_encode_bits(0, TRE_MINOR_TYPE);
 		tre->dword[3] |= u32_encode_bits(3, TRE_MAJOR_TYPE);
 
