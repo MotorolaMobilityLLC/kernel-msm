@@ -84,6 +84,7 @@ mem_buf_dev.ko
 mem_buf_msgq.ko
 msm_dma_iommu_mapping.ko
 msm_sharedmem.ko
+sc_tcm.ko
 qcom_dma_heaps.ko
 ufshcd-crypto-qti.ko
 qcom_ice.ko

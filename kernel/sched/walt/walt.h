@@ -159,6 +159,8 @@ struct load_subtractions {
 	u64			window_start;
 	u64			subs;
 	u64			new_subs;
+	u64			grp_subs;
+	u64			grp_new_subs;
 };
 
 /* ========================= SMART FREQ config =====================*/
@@ -1647,7 +1649,6 @@ static inline void walt_lockdep_assert(int cond, int cpu, struct task_struct *p)
 extern int pipeline_check(struct walt_rq *wrq);
 extern void pipeline_rearrange(struct walt_rq *wrq, int need_assign_heavy);
 extern void walt_configure_single_thread_pipeline(unsigned int val);
-extern bool enable_load_sync(int cpu);
 extern struct walt_related_thread_group *lookup_related_thread_group(unsigned int group_id);
 extern bool prev_is_sbt;
 extern unsigned int sysctl_sched_pipeline_special;
@@ -1740,13 +1741,21 @@ extern unsigned int sysctl_cluster03_load_sync[NUM_LOAD_SYNC_SETTINGS];
 extern unsigned int sysctl_cluster10_load_sync[NUM_LOAD_SYNC_SETTINGS];
 extern unsigned int sysctl_cluster10_load_sync_60fps[NUM_LOAD_SYNC_SETTINGS];
 extern unsigned int sysctl_cluster12_load_sync[NUM_LOAD_SYNC_SETTINGS];
+extern unsigned int sysctl_cluster12_load_sync_60fps[NUM_LOAD_SYNC_SETTINGS];
 extern unsigned int sysctl_cluster13_load_sync[NUM_LOAD_SYNC_SETTINGS];
 extern unsigned int sysctl_cluster20_load_sync[NUM_LOAD_SYNC_SETTINGS];
 extern unsigned int sysctl_cluster21_load_sync[NUM_LOAD_SYNC_SETTINGS];
+extern unsigned int sysctl_cluster21_load_sync_60fps[NUM_LOAD_SYNC_SETTINGS];
 extern unsigned int sysctl_cluster23_load_sync[NUM_LOAD_SYNC_SETTINGS];
 extern unsigned int sysctl_cluster30_load_sync[NUM_LOAD_SYNC_SETTINGS];
 extern unsigned int sysctl_cluster31_load_sync[NUM_LOAD_SYNC_SETTINGS];
 extern unsigned int sysctl_cluster32_load_sync[NUM_LOAD_SYNC_SETTINGS];
+struct votable;
+enum load_sync_client {
+	PIPELINE_SYNC,
+	TRAILBLAZER_SYNC,
+};
+extern struct votable *load_sync[MAX_CLUSTERS][MAX_CLUSTERS];
 extern unsigned int load_sync_util_thres[MAX_CLUSTERS][MAX_CLUSTERS];
 extern unsigned int load_sync_util_thres_60fps[MAX_CLUSTERS][MAX_CLUSTERS];
 extern unsigned int load_sync_low_pct[MAX_CLUSTERS][MAX_CLUSTERS];
@@ -1781,6 +1790,8 @@ extern unsigned int sysctl_topapp_weight_pct;
 extern u64 trailblazer_boost_state_ns;
 extern unsigned int trailblazer_boost_thresh_ipc;
 extern u64 oscillate_ts_ns;
+extern u8 trailblazer_sync_cluster_a;
+extern u8 trailblazer_sync_cluster_b;
 
 /*
  * Multiply the pct value by 10 so that division by 100 can be converted

@@ -54,6 +54,7 @@ struct carveout_heap {
 	bool is_secure;
 	phys_addr_t base;
 	ssize_t size;
+	bool uncached;
 };
 
 struct secure_carveout_heap {
@@ -147,8 +148,8 @@ carveout_setup_vmperm(struct carveout_heap *carveout_heap,
 
 static struct dma_buf *__carveout_heap_allocate(struct carveout_heap *carveout_heap,
 						unsigned long len,
-						unsigned long fd_flags,
-						unsigned long heap_flags,
+						u32 fd_flags,
+						u64 heap_flags,
 						void (*buffer_free)(struct qcom_sg_buffer *))
 {
 	struct sg_table *table;
@@ -167,7 +168,7 @@ static struct dma_buf *__carveout_heap_allocate(struct carveout_heap *carveout_h
 	buffer->heap = carveout_heap->heap;
 	buffer->len = len;
 	buffer->free = buffer_free;
-	buffer->uncached = true;
+	buffer->uncached = carveout_heap->uncached;
 
 	table = &buffer->sg_table;
 	ret = sg_alloc_table(table, 1, GFP_KERNEL);
@@ -323,6 +324,7 @@ int qcom_carveout_heap_create(struct platform_heap *heap_data)
 		goto err;
 
 	carveout_heap->is_secure = false;
+	carveout_heap->uncached = true;
 
 	exp_info.name = heap_data->name;
 	exp_info.ops = &carveout_heap_ops;
@@ -478,6 +480,7 @@ int qcom_secure_carveout_heap_create(struct platform_heap *heap_data)
 
 	sc_heap->token = heap_data->token;
 	sc_heap->carveout_heap.is_secure = true;
+	sc_heap->carveout_heap.uncached = true;
 
 	exp_info.name = heap_data->name;
 	exp_info.ops = &sc_heap_ops;
@@ -499,3 +502,127 @@ err:
 
 	return ret;
 }
+
+#ifdef CONFIG_QCOM_DMABUF_HEAPS_SC_TCM
+
+struct sc_tcm_carveout_heap {
+	struct carveout_heap carveout_heap;
+};
+
+static void sc_tcmc_heap_free(struct qcom_sg_buffer *buffer);
+
+static struct dma_buf *sc_tcmc_heap_allocate(struct dma_heap *h,
+					     unsigned long len,
+					     u32 fd_flags,
+					     u64 heap_flags)
+{
+	struct sc_tcm_carveout_heap *sc_tcm_heap;
+	struct qcom_sg_buffer *buffer;
+	struct sg_table *table;
+	void *virt_base;
+	phys_addr_t paddr;
+	int ret;
+	DEFINE_DMA_BUF_EXPORT_INFO(exp_info);
+	struct dma_buf *dmabuf;
+
+	sc_tcm_heap = dma_heap_get_drvdata(h);
+	virt_base = sc_tcm_mem_alloc(len);
+	if (IS_ERR(virt_base))
+		return ERR_CAST(virt_base);
+
+	paddr = virt_to_phys(virt_base);
+
+	buffer = kzalloc(sizeof(*buffer), GFP_KERNEL);
+	if (!buffer) {
+		ret = -ENOMEM;
+		goto err_free_tcm;
+	}
+
+	qcom_sg_buffer_init(buffer);
+	buffer->heap = h;
+	buffer->len = len;
+	buffer->free = sc_tcmc_heap_free;
+	buffer->uncached = sc_tcm_heap->carveout_heap.uncached;
+
+	table = &buffer->sg_table;
+	ret = sg_alloc_table(table, 1, GFP_KERNEL);
+	if (ret)
+		goto err_free_buffer;
+
+	sg_set_page(table->sgl, pfn_to_page(PFN_DOWN(paddr)), len, 0);
+
+	buffer->vmperm = carveout_setup_vmperm(&sc_tcm_heap->carveout_heap,
+					       buffer);
+	if (IS_ERR(buffer->vmperm)) {
+		ret = PTR_ERR(buffer->vmperm);
+		goto err_free_table;
+	}
+
+	exp_info.exp_name = dma_heap_get_name(h);
+	exp_info.size = buffer->len;
+	exp_info.flags = fd_flags;
+	exp_info.priv = buffer;
+	dmabuf = qcom_dma_buf_export(&exp_info, &qcom_sg_buf_ops);
+	if (IS_ERR(dmabuf)) {
+		ret = PTR_ERR(dmabuf);
+		goto err_free_vmperm;
+	}
+
+	return dmabuf;
+
+err_free_vmperm:
+	mem_buf_vmperm_free(buffer->vmperm);
+err_free_table:
+	sg_free_table(table);
+err_free_buffer:
+	kfree(buffer);
+err_free_tcm:
+	sc_tcm_mem_free(virt_base, len);
+	return ERR_PTR(ret);
+}
+
+static void sc_tcmc_heap_free(struct qcom_sg_buffer *buffer)
+{
+	struct sg_table *table = &buffer->sg_table;
+	struct page *page = sg_page(table->sgl);
+	void *virt_addr = phys_to_virt(page_to_phys(page));
+
+	memset(virt_addr, 0, buffer->len);
+	sc_tcm_mem_free(virt_addr, buffer->len);
+
+	sg_free_table(table);
+	kfree(buffer);
+}
+
+static struct dma_heap_ops sc_tcmc_heap_ops = {
+	.allocate = sc_tcmc_heap_allocate,
+};
+
+int qcom_sc_tcm_carveout_heap_create(struct platform_heap *heap_data)
+{
+	struct dma_heap_export_info exp_info;
+	struct sc_tcm_carveout_heap *sc_tcm_heap;
+	int ret;
+
+	sc_tcm_heap = kzalloc(sizeof(*sc_tcm_heap), GFP_KERNEL);
+	if (!sc_tcm_heap)
+		return -ENOMEM;
+
+	sc_tcm_heap->carveout_heap.dev = heap_data->dev;
+	sc_tcm_heap->carveout_heap.uncached = false;
+	sc_tcm_heap->carveout_heap.is_secure = false;
+
+	exp_info.name = heap_data->name;
+	exp_info.ops = &sc_tcmc_heap_ops;
+	exp_info.priv = sc_tcm_heap;
+
+	sc_tcm_heap->carveout_heap.heap = dma_heap_add(&exp_info);
+	if (IS_ERR(sc_tcm_heap->carveout_heap.heap)) {
+		ret = PTR_ERR(sc_tcm_heap->carveout_heap.heap);
+		kfree(sc_tcm_heap);
+		return ret;
+	}
+
+	return 0;
+}
+#endif

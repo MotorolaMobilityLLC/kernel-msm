@@ -349,6 +349,9 @@ static bool select_prev_cpu_fastpath(int prev_cpu, int start_cpu, int order_inde
 	if (is_reserved(prev_cpu))
 		return false;
 
+	if (cpumask_test_cpu(prev_cpu, &nonpreferred_cpu_mask))
+		return false;
+
 	valid_part_haltable_prev_cpu = cpumask_test_cpu(prev_cpu, &part_haltable_cpus) &&
 					((order_index == 0 && cpu_partial_halted(prev_cpu)) ||
 					 (order_index == 1 && !cpu_partial_halted(prev_cpu)));
@@ -1601,7 +1604,6 @@ preempt:
 		for (; se; se = NULL)
 #endif
 
-extern void set_next_entity(struct cfs_rq *cfs_rq, struct sched_entity *se);
 static void walt_cfs_replace_next_task_fair(void *unused, struct rq *rq, struct task_struct **p,
 					    struct task_struct *prev)
 {

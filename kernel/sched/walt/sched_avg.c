@@ -157,6 +157,20 @@ struct sched_avg_stats *sched_get_nr_running_avg(void)
 
 	if (trailblazer_boost_cpu)
 		trailblazer_boost_state_ns = curr_time;
+
+	if (trailblazer_sync_cluster_a != trailblazer_sync_cluster_b &&
+	    trailblazer_sync_cluster_a < num_sched_clusters &&
+	    trailblazer_sync_cluster_b < num_sched_clusters) {
+		struct votable *sync_votable =
+			load_sync[trailblazer_sync_cluster_a][trailblazer_sync_cluster_b];
+		bool vote_val =
+			sysctl_walt_feat(WALT_FEAT_TRAILBLAZER_BIT) && trailblazer_boost_cpu;
+
+		if (sync_votable && vote_val !=
+		    get_client_vote_locked(sync_votable, TRAILBLAZER_SYNC))
+			vote(sync_votable, TRAILBLAZER_SYNC, vote_val, 0);
+	}
+
 	/* collect cluster load stats */
 	for_each_sched_cluster(cluster) {
 		unsigned int num_cpus = cpumask_weight(&cluster->cpus);

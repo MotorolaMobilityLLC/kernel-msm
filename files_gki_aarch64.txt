@@ -13,7 +13,6 @@ arch/arm64/geniezone/hvc.c
 arch/arm64/geniezone/vcpu.c
 arch/arm64/geniezone/vgic.c
 arch/arm64/geniezone/vm.c
-arch/arm64/gunyah/gunyah_hypercall.c
 arch/arm64/include/asm/acpi.h
 arch/arm64/include/asm/alternative-macros.h
 arch/arm64/include/asm/alternative.h
@@ -70,7 +69,6 @@ arch/arm64/include/asm/ftrace.h
 arch/arm64/include/asm/futex.h
 arch/arm64/include/asm/gcs.h
 arch/arm64/include/asm/gpr-num.h
-arch/arm64/include/asm/gunyah.h
 arch/arm64/include/asm/hardirq.h
 arch/arm64/include/asm/hw_breakpoint.h
 arch/arm64/include/asm/hwcap.h
@@ -2200,8 +2198,6 @@ drivers/video/of_display_timing.c
 drivers/video/of_videomode.c
 drivers/video/videomode.c
 drivers/virt/coco/pkvm-guest/arm-pkvm-guest.c
-drivers/virt/coco/pkvm-guest/pkvm-device-power.c
-drivers/virt/coco/pkvm-guest/pkvm-guest.h
 drivers/virt/geniezone/gzvm_common.h
 drivers/virt/geniezone/gzvm_exception.c
 drivers/virt/geniezone/gzvm_ioeventfd.c
@@ -2210,19 +2206,6 @@ drivers/virt/geniezone/gzvm_main.c
 drivers/virt/geniezone/gzvm_mmu.c
 drivers/virt/geniezone/gzvm_vcpu.c
 drivers/virt/geniezone/gzvm_vm.c
-drivers/virt/gunyah/gunyah.c
-drivers/virt/gunyah/gunyah_ioeventfd.c
-drivers/virt/gunyah/gunyah_irqfd.c
-drivers/virt/gunyah/gunyah_platform_hooks.c
-drivers/virt/gunyah/gunyah_qtvm.c
-drivers/virt/gunyah/gunyah_vcpu.c
-drivers/virt/gunyah/rsc_mgr.c
-drivers/virt/gunyah/rsc_mgr.h
-drivers/virt/gunyah/rsc_mgr_rpc.c
-drivers/virt/gunyah/vm_mgr.c
-drivers/virt/gunyah/vm_mgr.h
-drivers/virt/gunyah/vm_mgr_cma_mem.c
-drivers/virt/gunyah/vm_mgr_mem.c
 drivers/virt/vmgenid.c
 drivers/virtio/virtio.c
 drivers/virtio/virtio_anchor.c
@@ -3112,7 +3095,6 @@ include/linux/cgroup_rdma.h
 include/linux/cgroup_refcnt.h
 include/linux/cgroup_subsys.h
 include/linux/circ_buf.h
-include/linux/cleancache.h
 include/linux/cleanup.h
 include/linux/clk-provider.h
 include/linux/clk.h
@@ -3313,7 +3295,6 @@ include/linux/futex.h
 include/linux/fwnode.h
 include/linux/fwnode_mdio.h
 include/linux/gcd.h
-include/linux/gcma.h
 include/linux/genalloc.h
 include/linux/generic-radix-tree.h
 include/linux/getcpu.h
@@ -3328,8 +3309,6 @@ include/linux/gpio/generic.h
 include/linux/gpio/machine.h
 include/linux/gpio_keys.h
 include/linux/group_cpus.h
-include/linux/gunyah.h
-include/linux/gunyah_qtvm.h
 include/linux/hardirq.h
 include/linux/hash.h
 include/linux/hashtable.h
@@ -4835,7 +4814,6 @@ include/trace/hooks/fuse.h
 include/trace/hooks/futex.h
 include/trace/hooks/gic.h
 include/trace/hooks/gic_v3.h
-include/trace/hooks/gunyah.h
 include/trace/hooks/hung_task.h
 include/trace/hooks/iommu.h
 include/trace/hooks/logbuf.h
@@ -4997,7 +4975,6 @@ include/uapi/linux/futex.h
 include/uapi/linux/gen_stats.h
 include/uapi/linux/genetlink.h
 include/uapi/linux/gpio.h
-include/uapi/linux/gunyah.h
 include/uapi/linux/gzvm.h
 include/uapi/linux/hash_info.h
 include/uapi/linux/hdlc/ioctl.h
@@ -6242,7 +6219,6 @@ lib/zstd/zstd_compress_module.c
 lib/zstd/zstd_decompress_module.c
 mm/backing-dev.c
 mm/balloon_compaction.c
-mm/cleancache.c
 mm/cma.c
 mm/cma.h
 mm/cma_debug.c
@@ -6255,9 +6231,6 @@ mm/execmem.c
 mm/fadvise.c
 mm/filemap.c
 mm/folio-compat.c
-mm/gcma.c
-mm/gcma_sysfs.c
-mm/gcma_sysfs.h
 mm/gup.c
 mm/highmem.c
 mm/hmm.c

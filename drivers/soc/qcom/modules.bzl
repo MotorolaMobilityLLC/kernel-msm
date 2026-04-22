@@ -620,6 +620,7 @@ def register_modules(registry):
         srcs = [
             # do not sort
             "drivers/soc/qcom/msm_performance.c",
+            "drivers/soc/qcom/msm_perf_qfast.c",
         ],
         deps = [
             # do not sort
@@ -1304,6 +1305,24 @@ def register_modules(registry):
             "drivers/virt/gunyah/gh_msgq",
             "drivers/virt/gunyah/gh_dbl",
             "arch/arm64/gunyah/gh_arm_drv",
+        ],
+    )
+
+    registry.register(
+        name = "drivers/soc/qcom/sc_tcm",
+        out = "sc_tcm.ko",
+        config = "CONFIG_QCOM_SC_TCM_MEM",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/sc_tcm.c",
+            "drivers/soc/qcom/sc_tcm_internal.h",
+        ],
+        hdrs = [
+            "include/linux/soc/qcom/sc_tcm.h",
+        ],
+        deps = [
+            # do not sort
+            "drivers/soc/qcom/llcc-qcom",
         ],
     )
 

@@ -851,6 +851,7 @@ static int report_iommu_fault_helper(struct arm_smmu_domain *smmu_domain,
 	u32 fsr, fsynr;
 	unsigned long iova;
 	int flags;
+	struct iommu_domain *domain;
 
 	fsr = arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_FSR);
 	fsynr = arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_FSYNR0);
@@ -867,9 +868,21 @@ static int report_iommu_fault_helper(struct arm_smmu_domain *smmu_domain,
 	if (fsr & ARM_SMMU_CB_FSR_SS)
 		flags |= IOMMU_FAULT_TRANSACTION_STALLED;
 
+	domain = &smmu_domain->domain;
+#ifdef CONFIG_ANDROID_VENDOR_OEM_DATA
+	if (domain->android_vendor_data1[0]) {
+		iommu_fault_handler_t handler =
+			(iommu_fault_handler_t)domain->android_vendor_data1[0];
+		void *token = (void *)domain->android_vendor_data1[1];
 
-	return report_iommu_fault(&smmu_domain->domain,
-				 smmu->dev, iova, flags);
+		return handler(domain, smmu->dev, iova, flags, token);
+	}
+
+	/* no client fault helper, print the default report. */
+	return -ENOSYS;
+#endif
+
+	return report_iommu_fault(domain, smmu->dev, iova, flags);
 }
 
 static int arm_smmu_get_fault_ids(struct iommu_domain *domain,
