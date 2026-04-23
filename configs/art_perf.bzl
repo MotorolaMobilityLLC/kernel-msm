@@ -180,6 +180,7 @@ art_perf_config = {
     "CONFIG_QCOM_DYNAMIC_MEMORY_DUMP": "y",
     "CONFIG_QCOM_DYNAMIC_RAMOOPS": "m",
     "CONFIG_QCOM_EUD": "m",
+    "CONFIG_QCOM_FDCVS": "m",
     "CONFIG_QCOM_FORCE_WDOG_BITE_ON_PANIC": "y",
     "CONFIG_QCOM_GENI_SE_MSM": "m",
     "CONFIG_QCOM_GLINK": "m",
