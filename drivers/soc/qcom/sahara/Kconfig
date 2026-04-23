@@ -5,9 +5,6 @@
 config QCOM_SAHARA_PROTOCOL
 	tristate "Qualcomm Sahara protocol"
 	depends on MHI_BUS
-	select FW_LOADER_COMPRESS
-	select FW_LOADER_COMPRESS_XZ
-	select FW_LOADER_COMPRESS_ZSTD
 	help
 	  The sahara protocol is primarily designed for transferring software
 	  images from a host device to a target device using a simplified data
