@@ -784,7 +784,6 @@ int qcom_tzmem_enable(struct device *dev)
 		return -EINVAL;
 	}
 	qcom_tzmem_using_shm_bridge = true;
-	return 0;
 #endif
 	return qcom_tzmem_init();
 }
