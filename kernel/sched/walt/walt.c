@@ -433,21 +433,8 @@ static void fixup_walt_sched_stats_common(struct rq *rq, struct task_struct *p,
 	fixup_cumulative_runnable_avg(rq, p, &wrq->walt_stats, task_load_delta,
 				      pred_demand_delta);
 
-	if (walt_fair_task(p)) {
-		bool old_misfit = wts->misfit;
-
+	if (walt_fair_task(p))
 		fixup_nr_giant(rq, p, &wrq->walt_stats, updated_demand_scaled);
-		wts->misfit = !task_fits_max(p, cpu_of(rq));
-		if (old_misfit != wts->misfit) {
-			sched_update_nr_prod(rq->cpu, 0);
-			wrq->walt_stats.nr_big_tasks += wts->misfit - old_misfit;
-			BUG_ON(wrq->walt_stats.nr_big_tasks < 0);
-			if (old_misfit > wts->misfit)
-				per_cpu(misfit_nr_running, cpu_of(rq))--;
-			else if (old_misfit < wts->misfit)
-				per_cpu(misfit_nr_running, cpu_of(rq))++;
-		}
-	}
 }
 
 static void rollover_cpu_window(struct rq *rq, bool full_window);
@@ -741,8 +728,11 @@ static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason,
 	}
 
 	if (wrq->lrb_pipeline_start_time) {
+		unsigned long boost_limit = arch_scale_cpu_capacity(cpu_of(rq)) >> 1;
+
 		util = mult_frac(util, 100 + sysctl_pipeline_busy_boost_pct, 100);
 		*reason = CPUFREQ_REASON_PIPELINE_BUSY_BIT;
+		util = min(util, wrq->util_at_lrpb_onset + boost_limit);
 	}
 
 out_max:
@@ -1786,6 +1776,24 @@ out:
 	return ret;
 }
 
+static inline void update_misfit_status(struct task_struct *p, struct rq *rq)
+{
+	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
+	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
+	bool old_misfit = wts->misfit;
+
+	wts->misfit = !task_fits_max(p, cpu_of(rq));
+	if (old_misfit != wts->misfit) {
+		sched_update_nr_prod(rq->cpu, 0);
+		wrq->walt_stats.nr_big_tasks += wts->misfit - old_misfit;
+		BUG_ON(wrq->walt_stats.nr_big_tasks < 0);
+		if (old_misfit > wts->misfit)
+			per_cpu(misfit_nr_running, cpu_of(rq))--;
+		else if (old_misfit < wts->misfit)
+			per_cpu(misfit_nr_running, cpu_of(rq))++;
+	}
+}
+
 /*
  * predictive demand of a task was calculated at the last window roll-over.
  * if the task current window busy time exceeds the predicted
@@ -2651,6 +2659,9 @@ static void update_history(struct rq *rq, struct task_struct *p,
 	wts->coloc_demand = avg;
 	wts->pred_demand_scaled = pred_demand_scaled;
 
+	if (task_on_rq_queued(p) && task_is_runnable(p) && walt_fair_task(p))
+		update_misfit_status(p, rq);
+
 	if (demand_scaled > sysctl_sched_min_task_util_for_colocation)
 		wts->unfilter = sysctl_sched_task_unfilter_period;
 	else
@@ -3110,11 +3121,15 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 
 	walt_flag_set(p, WALT_LRB_PIPELINE_BIT, 1);
 	wrq->lrb_pipeline_start_time = wallclock;
+	if (!wrq->util_at_lrpb_onset)
+		wrq->util_at_lrpb_onset = wrq->recent_util;
 
 out_trace:
 	trace_sched_update_busy_bitmap(p, rq, wts, wrq, event,
 			wallclock, next_ms_boundary, no_boost_reason, lrpb_criteria);
 out:
+	if (!wrq->lrb_pipeline_start_time)
+		wrq->util_at_lrpb_onset = 0;
 	wts->mark_start_lrpb = wallclock;
 }
 
@@ -5146,6 +5161,7 @@ static void walt_sched_init_rq(struct rq *rq)
 	wrq->push_task = NULL;
 	wrq->cpu_capacity_orig = arch_scale_cpu_capacity(cpu_of(rq));
 	wrq->lrb_pipeline_start_time = 0;
+	wrq->util_at_lrpb_onset = 0;
 
 	wrq->curr_runnable_sum = wrq->prev_runnable_sum = 0;
 	wrq->nt_curr_runnable_sum = wrq->nt_prev_runnable_sum = 0;

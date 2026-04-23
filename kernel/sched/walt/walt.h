@@ -309,6 +309,7 @@ struct walt_rq {
 	/* UCLAMP tracking */
 	unsigned long		uclamp_limit[UCLAMP_CNT];
 	u64			lrb_pipeline_start_time; /* lrb = long_running_boost */
+	unsigned long		util_at_lrpb_onset;
 };
 
 #define MAX_ZONES 10
