@@ -1928,7 +1928,6 @@ static void wcd_usbss_shutdown(struct i2c_client *i2c)
 		pm_runtime_put_sync(priv->dev);
 	pm_runtime_dont_use_autosuspend(priv->dev);
 	pm_runtime_disable(priv->dev);
-	device_init_wakeup(priv->dev, false);
 }
 
 #ifdef CONFIG_PM_SLEEP
