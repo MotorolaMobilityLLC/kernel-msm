@@ -1536,7 +1536,7 @@ static int mem_dump_alloc_with_rmem(struct platform_device *pdev,
 	}
 
 	used_size = sizeof(struct msm_dump_table) * 2;
-	used_size = ALIGN(used_size, SZ_4K);
+	used_size = ALIGN(used_size, PAGE_SIZE);
 	phys_addr = rmem->base;
 	memdump_vaddr = memremap(phys_addr, used_size, MEMREMAP_WB);
 	if (!memdump_vaddr)
@@ -1559,7 +1559,7 @@ static int mem_dump_alloc_with_rmem(struct platform_device *pdev,
 			node_size = mem_dump_calc_dump_total_size(child_node);
 			if (!node_size)
 				continue;
-			node_size = ALIGN(node_size, SZ_4K);
+			node_size = ALIGN(node_size, PAGE_SIZE);
 			dump_paddr = rmem->base + used_size;
 			dump_vaddr = memremap(dump_paddr, node_size, MEMREMAP_WB);
 			if (!dump_vaddr)
@@ -1672,7 +1672,7 @@ static int mem_dump_alloc_with_cma(struct platform_device *pdev,
 		return -ENOMEM;
 	/* For dump table registration with IMEM */
 	total_size += sizeof(struct msm_dump_table) * 2;
-	total_size = ALIGN(total_size, SZ_4K);
+	total_size = ALIGN(total_size, PAGE_SIZE);
 
 	dump_vaddr = dmam_alloc_coherent(&pdev->dev, total_size,
 						&dma_handle, GFP_KERNEL);
