@@ -587,6 +587,11 @@ spi_gsi_callback_result(void *cb, const struct dmaengine_result *result)
 	SPI_DBG_LOG(LOG_LVL_DEBUG, &spi->dev, "Entry - result=%d residue=%u\n",
 		    result->result, result->residue);
 
+	if (!spi->cur_msg) {
+		SPI_ERR_LOG(LOG_LVL_ERROR, &spi->dev, "null msg, residue: %d\n", result->residue);
+		return;
+	}
+
 	spi->cur_msg->status = -EIO;
 	if (result->result != DMA_TRANS_NOERROR) {
 		SPI_ERR_LOG(LOG_LVL_ERROR, &spi->dev, "DMA txn failed: %d\n", result->result);
