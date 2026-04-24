@@ -1294,10 +1294,11 @@ static phys_addr_t qtb500_trigger_atos(struct qsmmuv500_tbu_device *tbu, dma_add
 	}
 
 	val = readq_relaxed(qtb_base + QTB_OVR_ECATS_OUTFLD0);
-	if (val & QTB_OVR_ECATS_OUTFLD0_FAULT)
-		dev_err(tbu->dev, "ECATS generated a fault interrupt! OUTFLD0 = 0x%llx SID = 0x%x\n",
-			val, sid);
-	else if (ecats_timedout)
+	if (val & QTB_OVR_ECATS_OUTFLD0_FAULT) {
+		dev_err(tbu->dev, "ECATS generated a fault interrupt for iova 0x%llx OUTFLD0 = 0x%llx SID = 0x%x\n",
+			iova, val, sid);
+		WARN_ON_ONCE(1);
+	} else if (ecats_timedout)
 		dev_err_ratelimited(tbu->dev, "ECATS translation timed out!\n");
 	else
 		phys = FIELD_GET(QTB_OVR_ECATS_OUTFLD0_PA, val);
@@ -1371,7 +1372,7 @@ static struct qsmmuv500_tbu_device *qsmmuv500_find_tbu(struct arm_smmu_device *s
 	return NULL;
 }
 
-static int qsmmuv500_tbu_halt(struct qsmmuv500_tbu_device *tbu,
+static int __maybe_unused qsmmuv500_tbu_halt(struct qsmmuv500_tbu_device *tbu,
 			      struct arm_smmu_domain *smmu_domain)
 {
 	unsigned long flags;
@@ -1429,7 +1430,7 @@ out:
 	return ret;
 }
 
-static void qsmmuv500_tbu_resume(struct qsmmuv500_tbu_device *tbu)
+static void __maybe_unused qsmmuv500_tbu_resume(struct qsmmuv500_tbu_device *tbu)
 {
 	unsigned long flags;
 
@@ -1719,16 +1720,13 @@ static phys_addr_t qsmmuv500_iova_to_phys(struct arm_smmu_domain *smmu_domain, d
 	if (!tbu)
 		return 0;
 
-	if (arm_smmu_power_on(tbu->pwr))
-		return 0;
-
 	if (iova >= (1ULL << tbu->iova_width)) {
 		dev_err_ratelimited(tbu->dev, "ECATS: address too large: %pad\n", &iova);
 		return 0;
 	}
 
-	if (qsmmuv500_tbu_halt(tbu, smmu_domain))
-		goto out_power_off;
+	if (arm_smmu_power_on(tbu->pwr))
+		return 0;
 
 	/*
 	 * ECATS can trigger the fault interrupt, so disable it temporarily
@@ -1785,9 +1783,7 @@ static phys_addr_t qsmmuv500_iova_to_phys(struct arm_smmu_domain *smmu_domain, d
 
 	arm_smmu_cb_write(smmu, idx, ARM_SMMU_CB_SCTLR, sctlr_orig);
 	spin_unlock_irqrestore(&data->atos_lock, spinlock_flags);
-	qsmmuv500_tbu_resume(tbu);
 
-out_power_off:
 	/* Read to complete prior write transcations */
 	tbu->impl->write_sync(tbu);
 
