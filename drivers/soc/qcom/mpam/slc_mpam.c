@@ -13,6 +13,7 @@
 #include <soc/qcom/mpam_msc.h>
 #include <soc/qcom/mpam_slc.h>
 #include <soc/qcom/mpam_notifier.h>
+#include <soc/qcom/slc_mpam_monitor.h>
 
 #define NO_PARTID		(-1)
 #define MAX_RETRY_CNT		500
@@ -546,8 +547,15 @@ static int slc_mpam_probe(struct platform_device *pdev)
 
 	slc_capability = (struct qcom_slc_capability *)qcom_msc->msc_capability;
 	msc_system_get_mpam_version(SLC, &slc_firmware_ver);
-	if (slc_firmware_ver != SLC_MPAM_VERSION_0)
+	if (slc_firmware_ver != SLC_MPAM_VERSION_0) {
+		ret = slc_mpam_cdev_init(pdev);
+		if (ret)
+			dev_err(&pdev->dev,
+				"Error registering slc_mpam_misc device %d\n",
+				ret);
+
 		return slc_config_fs_register(&pdev->dev);
+	}
 
 	client_cnt = of_get_child_count(np);
 	if (!client_cnt) {
@@ -571,12 +579,18 @@ static int slc_mpam_probe(struct platform_device *pdev)
 		clientid++;
 	}
 
+	ret = slc_mpam_cdev_init(pdev);
+	if (ret)
+		dev_err(&pdev->dev,
+			"Error registering slc_mpam_misc device %d\n", ret);
+
 	slc_config_fs_register(&pdev->dev);
 	return 0;
 }
 
 static void slc_mpam_remove(struct platform_device *pdev)
 {
+	slc_mpam_cdev_remove(pdev);
 	configfs_unregister_group(root_group);
 	kfree(root_group);
 }
