@@ -18,6 +18,9 @@
 #include <linux/vmalloc.h>
 #include <linux/remoteproc/qcom_rproc.h>
 #include "qrtr.h"
+#if IS_ENABLED(CONFIG_GUNYAH_CRASH_CLEANER)
+#include <linux/gunyah/gunyah_crash_cleaner.h>
+#endif
 
 #define MAX_PKT_SZ		SZ_64K
 #define LABEL_SIZE		32
@@ -123,6 +126,7 @@ struct qrtr_genpool_pipe {
  * @reboot_handler: handle for getting reboot notifications
  * @ssr_handler: handle for getting ssr notifications
  * @ssr_notifier_handle: handle returned from SSR registration
+ * @vm_crash_nb: notifier block for VM crash events
  */
 struct qrtr_genpool_dev {
 	struct qrtr_endpoint ep;
@@ -161,6 +165,10 @@ struct qrtr_genpool_dev {
 	const char *ss_name;
 	struct notifier_block ssr_handler;
 	void *ssr_notifier_handle;
+
+#if defined(CONFIG_ARCH_QTI_VM) && IS_ENABLED(CONFIG_GUNYAH_CRASH_CLEANER)
+	struct notifier_block vm_crash_nb;
+#endif
 };
 
 static void qrtr_genpool_set_state(struct qrtr_genpool_dev *qdev)
@@ -931,6 +939,68 @@ static int qrtr_genpool_reboot_cb(struct notifier_block *nb,
 	return NOTIFY_DONE;
 }
 
+#if defined(CONFIG_ARCH_QTI_VM) && IS_ENABLED(CONFIG_GUNYAH_CRASH_CLEANER)
+/**
+ * qrtr_genpool_vm_crash_cb() - VM crash notification callback
+ * @nb: notifier block registered with the Gunyah crash cleaner framework
+ * @action: crash event code of type &enum gunyah_crash_event, unused
+ * @data: unused
+ *
+ * Runs in NMI/SDEI context. Signals the CDSP to stop, busy-polls for its
+ * acknowledgment, then releases the shared memory back to the PVM so the
+ * hypervisor can restart the TVM. Only NMI-safe operations are used.
+ *
+ * Return: %NOTIFY_DONE
+ */
+static int qrtr_genpool_vm_crash_cb(struct notifier_block *nb,
+				    unsigned long action, void *data)
+{
+	struct qrtr_genpool_dev *qdev = container_of(nb, struct qrtr_genpool_dev, vm_crash_nb);
+
+	if (qdev->state == GENPOOL_STATE_STOP)
+		return NOTIFY_DONE;
+
+	qdev->state = GENPOOL_STATE_STOP;
+	qdev->epoch++;
+	qrtr_genpool_set_state(qdev);
+	qrtr_genpool_signal_setup(qdev);
+
+	/* Busy-poll for CDSP acknowledgment*/
+	while (qrtr_genpool_get_device_ack_epoch(qdev) != qdev->epoch ||
+	       qrtr_genpool_get_device_state(qdev) != GENPOOL_STATE_STOP)
+		cpu_relax();
+
+	/* Release shared memory back to the PVM */
+	qrtr_genpool_memory_free(qdev);
+
+	return NOTIFY_DONE;
+}
+
+static void qrtr_genpool_register_vm_crash_notifier(struct qrtr_genpool_dev *qdev)
+{
+	int rc;
+
+	qdev->vm_crash_nb.notifier_call = qrtr_genpool_vm_crash_cb;
+	/* Register crash-cleaner notifier to stop genpool transport on VM crash */
+	rc = gunyah_crash_cleaner_register(&qdev->vm_crash_nb);
+	if (rc)
+		pr_err("Failed to register crash cleaner notifier: %d\n", rc);
+}
+
+static void qrtr_genpool_unregister_vm_crash_notifier(struct qrtr_genpool_dev *qdev)
+{
+	gunyah_crash_cleaner_unregister(&qdev->vm_crash_nb);
+}
+#else
+static void qrtr_genpool_register_vm_crash_notifier(struct qrtr_genpool_dev *qdev)
+{
+}
+
+static void qrtr_genpool_unregister_vm_crash_notifier(struct qrtr_genpool_dev *qdev)
+{
+}
+#endif
+
 /**
  * qrtr_genpool_probe() - Probe a genpool fifo transport
  * @pdev: Platform device corresponding to genpool fifo transport.
@@ -1010,6 +1080,8 @@ static int qrtr_genpool_probe(struct platform_device *pdev)
 		 qdev->ss_name);
 	dev_info(qdev->dev, "genpool transport probe successful\n");
 
+	qrtr_genpool_register_vm_crash_notifier(qdev);
+
 	return 0;
 
 err:
@@ -1026,6 +1098,8 @@ static void qrtr_genpool_remove(struct platform_device *pdev)
 	if (qdev->ssr_notifier_handle)
 		qcom_unregister_ssr_notifier(qdev->ssr_notifier_handle,
 					     &qdev->ssr_handler);
+
+	qrtr_genpool_unregister_vm_crash_notifier(qdev);
 
 	cancel_work_sync(&qdev->setup_work);
 

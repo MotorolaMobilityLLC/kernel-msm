@@ -43,6 +43,7 @@ def register_modules(registry):
             # do not sort
             "net/qrtr/qrtr",
             "drivers/remoteproc/rproc_qcom_common",
+            "drivers/virt/gunyah/gunyah_crash_cleaner",
         ],
     )
 
