@@ -1674,6 +1674,9 @@ static int adc5_get_dt_channel_data(struct adc5_chip *adc,
 	if (of_property_read_bool(node, "qcom,adc5-gen4")) {
 		prop->generation = ADC5_GEN4;
 		prop->data = &adc5_gen4_data_pmic;
+	} else if (of_property_read_bool(node, "qcom,adc5-gen3")) {
+		prop->generation = ADC5_GEN3;
+		prop->data = &adc5_gen3_data_pmic;
 	} else {
 		prop->generation = (data == &adc5_gen3_data_pmic) ? ADC5_GEN3 : ADC5_GEN4;
 		prop->data = data;
