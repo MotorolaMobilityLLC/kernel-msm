@@ -750,10 +750,10 @@ EXPORT_SYMBOL_GPL(put_qpace);
  * get_ring() - prepare a given ring for usage and ref count its usage
  * @ring_num: the ring we want to use
  *
- * Call the necessary PM callbacks on the first get_ring() call. Initialize
- * @ring_num if it has not been initialized already for the current usage
- * period. This function implicitly increments a reference counter that
- * tracks the number of items in the ring.
+ * Call the necessary PM callbacks on the first get_ring()
+ * call. Initialize @ring_num if it has not been initialized already for the
+ * current usage period. This function implicitly increments a reference
+ * counter that tracks the number of items in the ring.
  *
  * Returns 0 if successful, -EBUSY if qpace is suspended.
  */
@@ -831,7 +831,8 @@ static inline void transfer_ring_increment(struct transfer_ring *ring)
  *
  * Queue a copy request to a chosen transfer ring
  */
-int qpace_queue_copy(int tr_num, phys_addr_t src_addr, phys_addr_t dst_addr, size_t copy_size)
+int qpace_queue_copy(int tr_num, phys_addr_t src_addr, phys_addr_t dst_addr,
+			size_t copy_size)
 {
 	struct transfer_ring *ring = &tr_rings[tr_num];
 	struct qpace_transfer_descriptor *td;
@@ -850,7 +851,7 @@ int qpace_queue_copy(int tr_num, phys_addr_t src_addr, phys_addr_t dst_addr, siz
 	td->operation = COPY;
 
 	/* Deallocate cache line from system cache during copy */
-	td->rf = 1;
+	/* TODO: Seeing data inconsitence when set td->rf = 1; */
 
 	/* Page count not needed for copy */
 
@@ -979,6 +980,10 @@ bool qpace_trigger_tr(int tr_num)
 
 	td_index = last_processed_td - ring->ring_buffer_start;
 
+	/* Skip tracking batches for copy requests */
+	if (tr_num == COPY_RING)
+		goto trigger;
+
 	spin_lock_irqsave(&ev_ring->batch_lock, flags);
 
 	new_batch_idx = ev_ring->head_batch_idx + ev_ring->outstanding_batches_count;
@@ -1012,6 +1017,7 @@ bool qpace_trigger_tr(int tr_num)
 
 	spin_unlock_irqrestore(&ev_ring->batch_lock, flags);
 
+trigger:
 	last_processed_td->bei = 0;
 
 	write_ptr_addr = virt_to_phys(ring->hw_write_ptr);
@@ -1032,7 +1038,7 @@ EXPORT_SYMBOL_GPL(qpace_trigger_tr);
  * @tr_num: Transfer ring to have qpace take submissions from for processing
  *
  * Wait for there to be a completion event for the event ring corresponding to the
- * transfer ring @tr_num. Can be sleeping or non-sleeping based on @no_sleep.
+ * transfer ring @tr_num.
  */
 void qpace_wait_for_tr_consumption(int tr_num)
 {
@@ -1079,11 +1085,17 @@ static inline void qpace_free_er_entries(int er_num, int n_consumed_entries)
 	QPACE_WRITE_ER_REG(er_num, QPACE_DMA_ER_MGR_0_RD_PTR_L_OFFSET,
 			   FIELD_GET(GENMASK(31, 0), last_processed_ed_phys_addr));
 
+	/* Skip tracking batches for copy requests */
+	if (er_num == COPY_RING) {
+		pr_debug("%s: COPY, n_consumed_entries %d\n", __func__, n_consumed_entries);
+		return;
+	}
+
+	/* every time calling free_er_entries, means finishing one batch */
 	pr_debug("%s: consumed_batch_idx %d, consumed nr_items %d, n_consumed_entries %d\n",
 			__func__, ring->batch_irq_idx,
 		ring->batch_arr[ring->batch_irq_idx].nr_items, n_consumed_entries);
 
-	/* every time calling free_er_entries, means finishing one batch */
 	spin_lock_irqsave(&ring->batch_lock, flags);
 	consumed_batch_idx = ring->batch_irq_idx;
 	/*
@@ -1097,6 +1109,22 @@ static inline void qpace_free_er_entries(int er_num, int n_consumed_entries)
 	ring->batch_irq_idx %= MAX_NUM_BATCHES;
 	spin_unlock_irqrestore(&ring->batch_lock, flags);
 }
+
+/**
+ * qpace_free_tr_er_entries - Free transfer and event ring entries
+ * @ring_pair_num: The ring pair number to free entries from
+ * @n_entries: The number of entries to free
+ *
+ * This function frees the specified number of transfer and event ring entries
+ * for the given ring pair. It is a convenience wrapper around the individual
+ * functions for freeing transfer and event ring entries.
+ */
+void qpace_free_tr_er_entries(int ring_pair_num, int n_entries)
+{
+	qpace_free_tr_entries(ring_pair_num, n_entries);
+	qpace_free_er_entries(ring_pair_num, n_entries);
+}
+EXPORT_SYMBOL_GPL(qpace_free_tr_er_entries);
 
 static inline void consume_ed(struct qpace_event_descriptor *ed, int ed_index,
 			      process_ed_fn success_handler,
@@ -1166,8 +1194,6 @@ loop_again:
 	}
 
 	ring->hw_write_ptr = ed;
-	qpace_free_er_entries(er_num, n_consumed_entries);
-	qpace_free_tr_entries(er_num, n_consumed_entries);
 
 	return n_consumed_entries;
 }
@@ -1197,6 +1223,12 @@ static irqreturn_t event_or_word_error_interrupt_handler(int irq, void *unused)
 			/* re-enable interrupts for this event ring */
 			QPACE_WRITE_GEN_CMD_REG(QPACE_COMMON_EE_DMA_ER_COMPL_STAT_CLR_OFFSET,
 						1 << er_num);
+
+			/* no batch/overlap support for copy */
+			if (er_num == COPY_RING) {
+				complete(&ev_rings[er_num].ring_has_events);
+				goto exit;
+			}
 
 			spin_lock_irqsave(&ev_ring->batch_lock, flags);
 
@@ -1231,6 +1263,7 @@ static irqreturn_t event_or_word_error_interrupt_handler(int irq, void *unused)
 		}
 	}
 
+exit:
 	if (status_reg & (COMMON_EE_DMA_ER_COMPL_S_DMA_ER_BUS_ERR_STAT |
 			  COMMON_EE_DMA_ER_COMPL_S_DMA_TR_BUS_ERR_STAT))
 		panic("%s: word error detected, unrecoverable\n", __func__);

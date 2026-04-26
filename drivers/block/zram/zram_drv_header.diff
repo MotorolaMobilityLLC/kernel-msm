@@ -1,7 +1,16 @@
 diff --git a/drivers/block/zram/zram_drv.h b/drivers/block/zram/zram_drv.h
-index c6d94501376c..b02c726c051e 100644
+index ca3ddb38d834..b5904c9c927a 100644
 --- a/drivers/block/zram/zram_drv.h
 +++ b/drivers/block/zram/zram_drv.h
+@@ -16,7 +16,7 @@
+ #define _ZRAM_DRV_H_
+
+ #include <linux/rwsem.h>
+-#include <linux/zsmalloc.h>
++#include <linux/zsmalloc_qti.h>
+
+ #include "zcomp.h"
+
 @@ -92,12 +92,14 @@ struct zram_stats {
 
  #ifdef CONFIG_ZRAM_MULTI_COMP
