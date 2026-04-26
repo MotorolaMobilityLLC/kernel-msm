@@ -35,7 +35,7 @@ static struct qcom_icc_qosbox qhm_qspi_qos = {
 	.num_ports = 1,
 	.offsets = { 0x49000 },
 	.config = &(struct qos_config) {
-		.prio = 2,
+		.prio = 0,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -57,7 +57,7 @@ static struct qcom_icc_qosbox qhm_qup2_qos = {
 	.num_ports = 1,
 	.offsets = { 0x48000 },
 	.config = &(struct qos_config) {
-		.prio = 2,
+		.prio = 0,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -79,7 +79,7 @@ static struct qcom_icc_qosbox qhm_qup3_qos = {
 	.num_ports = 1,
 	.offsets = { 0x46000 },
 	.config = &(struct qos_config) {
-		.prio = 2,
+		.prio = 0,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -101,7 +101,7 @@ static struct qcom_icc_qosbox qhm_qup4_qos = {
 	.num_ports = 1,
 	.offsets = { 0x47000 },
 	.config = &(struct qos_config) {
-		.prio = 2,
+		.prio = 0,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -123,7 +123,7 @@ static struct qcom_icc_qosbox qhm_qup5_qos = {
 	.num_ports = 1,
 	.offsets = { 0x4e000 },
 	.config = &(struct qos_config) {
-		.prio = 2,
+		.prio = 0,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -145,8 +145,8 @@ static struct qcom_icc_qosbox qxm_crypto_qos = {
 	.num_ports = 1,
 	.offsets = { 0x40000 },
 	.config = &(struct qos_config) {
-		.prio = 2,
-		.urg_fwd = 1,
+		.prio = 0,
+		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
 };
@@ -167,8 +167,8 @@ static struct qcom_icc_qosbox qxm_ipa_qos = {
 	.num_ports = 1,
 	.offsets = { 0x41000 },
 	.config = &(struct qos_config) {
-		.prio = 2,
-		.urg_fwd = 1,
+		.prio = 0,
+		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
 };
@@ -189,8 +189,8 @@ static struct qcom_icc_qosbox qxm_qup1_qos = {
 	.num_ports = 1,
 	.offsets = { 0x4d000 },
 	.config = &(struct qos_config) {
-		.prio = 2,
-		.urg_fwd = 1,
+		.prio = 0,
+		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
 };
@@ -211,8 +211,8 @@ static struct qcom_icc_qosbox qxm_soccp_qos = {
 	.num_ports = 1,
 	.offsets = { 0x45000 },
 	.config = &(struct qos_config) {
-		.prio = 2,
-		.urg_fwd = 1,
+		.prio = 0,
+		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
 };
@@ -233,7 +233,7 @@ static struct qcom_icc_qosbox xm_qdss_etr_0_qos = {
 	.num_ports = 1,
 	.offsets = { 0x42000 },
 	.config = &(struct qos_config) {
-		.prio = 2,
+		.prio = 0,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -255,7 +255,7 @@ static struct qcom_icc_qosbox xm_qdss_etr_1_qos = {
 	.num_ports = 1,
 	.offsets = { 0x43000 },
 	.config = &(struct qos_config) {
-		.prio = 2,
+		.prio = 0,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -277,7 +277,7 @@ static struct qcom_icc_qosbox xm_sdc2_qos = {
 	.num_ports = 1,
 	.offsets = { 0x44000 },
 	.config = &(struct qos_config) {
-		.prio = 2,
+		.prio = 0,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -294,24 +294,12 @@ static struct qcom_icc_node xm_sdc2 = {
 	.links = { SLAVE_A1NOC_SNOC },
 };
 
-static struct qcom_icc_qosbox xm_sdc4_qos = {
-	.regs = icc_qnoc_qos_regs[ICC_QNOC_QOSGEN_TYPE_RPMH],
-	.num_ports = 1,
-	.offsets = { 0x4a000 },
-	.config = &(struct qos_config) {
-		.prio = 2,
-		.urg_fwd = 0,
-		.prio_fwd_disable = 1,
-	},
-};
-
 static struct qcom_icc_node xm_sdc4 = {
 	.name = "xm_sdc4",
 	.id = MASTER_SDCC_4,
 	.channels = 1,
 	.buswidth = 8,
 	.noc_ops = &qcom_qnoc4_ops,
-	.qosbox = &xm_sdc4_qos,
 	.num_links = 1,
 	.links = { SLAVE_A1NOC_SNOC },
 };
@@ -321,7 +309,7 @@ static struct qcom_icc_qosbox xm_ufs_mem_qos = {
 	.num_ports = 1,
 	.offsets = { 0x4b000 },
 	.config = &(struct qos_config) {
-		.prio = 2,
+		.prio = 0,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -343,7 +331,7 @@ static struct qcom_icc_qosbox xm_usb3_qos = {
 	.num_ports = 1,
 	.offsets = { 0x4c000 },
 	.config = &(struct qos_config) {
-		.prio = 2,
+		.prio = 0,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -536,7 +524,7 @@ static struct qcom_icc_qosbox qnm_gpu_qos = {
 	.offsets = { 0x51000, 0xd1000 },
 	.config = &(struct qos_config) {
 		.prio = 0,
-		.urg_fwd = 1,
+		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
 };
@@ -639,7 +627,7 @@ static struct qcom_icc_qosbox qnm_nsp_gemnoc_qos = {
 	.offsets = { 0x59000, 0xd9000 },
 	.config = &(struct qos_config) {
 		.prio = 0,
-		.urg_fwd = 1,
+		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
 };
@@ -661,7 +649,7 @@ static struct qcom_icc_qosbox qnm_pcie_qos = {
 	.num_ports = 1,
 	.offsets = { 0x14b000 },
 	.config = &(struct qos_config) {
-		.prio = 2,
+		.prio = 0,
 		.urg_fwd = 1,
 		.prio_fwd_disable = 0,
 	},
@@ -684,8 +672,8 @@ static struct qcom_icc_qosbox qnm_qpace_qos = {
 	.offsets = { 0x153000 },
 	.config = &(struct qos_config) {
 		.prio = 0,
-		.urg_fwd = 1,
-		.prio_fwd_disable = 0,
+		.urg_fwd = 0,
+		.prio_fwd_disable = 1,
 	},
 };
 
@@ -785,10 +773,20 @@ static struct qcom_icc_node llcc_mc = {
 	.links = { SLAVE_EBI1 },
 };
 
+static struct qcom_icc_node ddr_rt_mc = {
+	.name = "ddr_rt_mc",
+	.id = MASTER_DDR_RT,
+	.channels = 4,
+	.buswidth = 4,
+	.noc_ops = &qcom_qnoc4_ops,
+	.num_links = 1,
+	.links = { SLAVE_DDR_RT },
+};
+
 static struct qcom_icc_qosbox qnm_camnoc_hf_qos = {
 	.regs = icc_qnoc_qos_regs[ICC_QNOC_QOSGEN_TYPE_RPMH],
 	.num_ports = 2,
-	.offsets = { 0x10000, 0x11000 },
+	.offsets = { 0x50000, 0x51000 },
 	.config = &(struct qos_config) {
 		.prio = 0,
 		.urg_fwd = 1,
@@ -813,7 +811,7 @@ static struct qcom_icc_qosbox qnm_camnoc_nrt_icp_sf_qos = {
 	.offsets = { 0x20000 },
 	.config = &(struct qos_config) {
 		.prio = 4,
-		.urg_fwd = 1,
+		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
 };
@@ -835,7 +833,7 @@ static struct qcom_icc_qosbox qnm_camnoc_rt_cdm_sf_qos = {
 	.offsets = { 0x28000 },
 	.config = &(struct qos_config) {
 		.prio = 2,
-		.urg_fwd = 1,
+		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
 };
@@ -876,7 +874,7 @@ static struct qcom_icc_node qnm_camnoc_sf = {
 static struct qcom_icc_qosbox qnm_mdp_qos = {
 	.regs = icc_qnoc_qos_regs[ICC_QNOC_QOSGEN_TYPE_RPMH],
 	.num_ports = 2,
-	.offsets = { 0x12000, 0x13000 },
+	.offsets = { 0x52000, 0x53000 },
 	.config = &(struct qos_config) {
 		.prio = 0,
 		.urg_fwd = 1,
@@ -933,7 +931,7 @@ static struct qcom_icc_qosbox qnm_video_cv_cpu_qos = {
 	.offsets = { 0x24000 },
 	.config = &(struct qos_config) {
 		.prio = 4,
-		.urg_fwd = 1,
+		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
 };
@@ -999,7 +997,7 @@ static struct qcom_icc_qosbox qnm_video_v_cpu_qos = {
 	.offsets = { 0x27000 },
 	.config = &(struct qos_config) {
 		.prio = 4,
-		.urg_fwd = 1,
+		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
 };
@@ -1062,7 +1060,7 @@ static struct qcom_icc_qosbox xm_pcie_g4x1_qos = {
 	.num_ports = 1,
 	.offsets = { 0xd000 },
 	.config = &(struct qos_config) {
-		.prio = 3,
+		.prio = 2,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -1178,8 +1176,8 @@ static struct qcom_icc_qosbox qnm_aggre_noc_qos = {
 	.num_ports = 1,
 	.offsets = { 0x20000 },
 	.config = &(struct qos_config) {
-		.prio = 0,
-		.urg_fwd = 0,
+		.prio = 2,
+		.urg_fwd = 1,
 		.prio_fwd_disable = 0,
 	},
 };
@@ -1201,7 +1199,7 @@ static struct qcom_icc_qosbox qnm_apss_noc_qos = {
 	.offsets = { 0x1e000 },
 	.config = &(struct qos_config) {
 		.prio = 2,
-		.urg_fwd = 1,
+		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
 };
@@ -1277,6 +1275,16 @@ static struct qcom_icc_node llcc_mc_cam_ife_0 = {
 	.noc_ops = &qcom_qnoc4_ops,
 	.num_links = 1,
 	.links = { SLAVE_EBI1_CAM_IFE_0 },
+};
+
+static struct qcom_icc_node ddr_rt_mc_cam_ife_0 = {
+	.name = "ddr_rt_mc_cam_ife_0",
+	.id = MASTER_DDR_RT_CAM_IFE_0,
+	.channels = 4,
+	.buswidth = 4,
+	.noc_ops = &qcom_qnoc4_ops,
+	.num_links = 1,
+	.links = { SLAVE_DDR_RT_CAM_IFE_0 },
 };
 
 static struct qcom_icc_node qnm_camnoc_hf_cam_ife_0 = {
@@ -1359,6 +1367,16 @@ static struct qcom_icc_node llcc_mc_cam_ife_1 = {
 	.links = { SLAVE_EBI1_CAM_IFE_1 },
 };
 
+static struct qcom_icc_node ddr_rt_mc_cam_ife_1 = {
+	.name = "ddr_rt_mc_cam_ife_1",
+	.id = MASTER_DDR_RT_CAM_IFE_1,
+	.channels = 4,
+	.buswidth = 4,
+	.noc_ops = &qcom_qnoc4_ops,
+	.num_links = 1,
+	.links = { SLAVE_DDR_RT_CAM_IFE_1 },
+};
+
 static struct qcom_icc_node qnm_camnoc_hf_cam_ife_1 = {
 	.name = "qnm_camnoc_hf_cam_ife_1",
 	.id = MASTER_CAMNOC_HF_CAM_IFE_1,
@@ -1437,6 +1455,16 @@ static struct qcom_icc_node llcc_mc_cam_ife_2 = {
 	.noc_ops = &qcom_qnoc4_ops,
 	.num_links = 1,
 	.links = { SLAVE_EBI1_CAM_IFE_2 },
+};
+
+static struct qcom_icc_node ddr_rt_mc_cam_ife_2 = {
+	.name = "ddr_rt_mc_cam_ife_2",
+	.id = MASTER_DDR_RT_CAM_IFE_2,
+	.channels = 4,
+	.buswidth = 4,
+	.noc_ops = &qcom_qnoc4_ops,
+	.num_links = 1,
+	.links = { SLAVE_DDR_RT_CAM_IFE_2 },
 };
 
 static struct qcom_icc_node qnm_camnoc_hf_cam_ife_2 = {
@@ -1755,6 +1783,15 @@ static struct qcom_icc_node qns_lpi_aon_noc = {
 static struct qcom_icc_node ebi = {
 	.name = "ebi",
 	.id = SLAVE_EBI1,
+	.channels = 4,
+	.buswidth = 4,
+	.noc_ops = &qcom_qnoc4_ops,
+	.num_links = 0,
+};
+
+static struct qcom_icc_node ddr_rt_slave = {
+	.name = "ddr_rt_slave",
+	.id = SLAVE_DDR_RT,
 	.channels = 4,
 	.buswidth = 4,
 	.noc_ops = &qcom_qnoc4_ops,
@@ -2211,6 +2248,15 @@ static struct qcom_icc_node ebi_cam_ife_0 = {
 	.num_links = 0,
 };
 
+static struct qcom_icc_node ddr_rt_slave_cam_ife_0 = {
+	.name = "ddr_rt_slave_cam_ife_0",
+	.id = SLAVE_DDR_RT_CAM_IFE_0,
+	.channels = 4,
+	.buswidth = 4,
+	.noc_ops = &qcom_qnoc4_ops,
+	.num_links = 0,
+};
+
 static struct qcom_icc_node qns_mem_noc_hf_cam_ife_0 = {
 	.name = "qns_mem_noc_hf_cam_ife_0",
 	.id = SLAVE_MNOC_HF_MEM_NOC_CAM_IFE_0,
@@ -2250,6 +2296,15 @@ static struct qcom_icc_node ebi_cam_ife_1 = {
 	.num_links = 0,
 };
 
+static struct qcom_icc_node ddr_rt_slave_cam_ife_1 = {
+	.name = "ddr_rt_slave_cam_ife_1",
+	.id = SLAVE_DDR_RT_CAM_IFE_1,
+	.channels = 4,
+	.buswidth = 4,
+	.noc_ops = &qcom_qnoc4_ops,
+	.num_links = 0,
+};
+
 static struct qcom_icc_node qns_mem_noc_hf_cam_ife_1 = {
 	.name = "qns_mem_noc_hf_cam_ife_1",
 	.id = SLAVE_MNOC_HF_MEM_NOC_CAM_IFE_1,
@@ -2283,6 +2338,15 @@ static struct qcom_icc_node qns_llcc_cam_ife_2 = {
 static struct qcom_icc_node ebi_cam_ife_2 = {
 	.name = "ebi_cam_ife_2",
 	.id = SLAVE_EBI1_CAM_IFE_2,
+	.channels = 4,
+	.buswidth = 4,
+	.noc_ops = &qcom_qnoc4_ops,
+	.num_links = 0,
+};
+
+static struct qcom_icc_node ddr_rt_slave_cam_ife_2 = {
+	.name = "ddr_rt_slave_cam_ife_2",
+	.id = SLAVE_DDR_RT_CAM_IFE_2,
 	.channels = 4,
 	.buswidth = 4,
 	.noc_ops = &qcom_qnoc4_ops,
@@ -2383,6 +2447,13 @@ static struct qcom_icc_bcm bcm_mc0 = {
 	.keepalive = true,
 	.num_nodes = 1,
 	.nodes = { &ebi },
+};
+
+static struct qcom_icc_bcm bcm_mc5 = {
+	.name = "MC5",
+	.voter_idx = VOTER_IDX_HLOS,
+	.num_nodes = 1,
+	.nodes = { &ddr_rt_slave },
 };
 
 static struct qcom_icc_bcm bcm_mm0 = {
@@ -2507,28 +2578,35 @@ static struct qcom_icc_bcm bcm_sn3 = {
 static struct qcom_icc_bcm bcm_acv_cam_ife_0 = {
 	.name = "ACV",
 	.type = QCOM_ICC_BCM_TYPE_MASK,
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_0,
 	.num_nodes = 1,
 	.nodes = { &ebi_cam_ife_0 },
 };
 
 static struct qcom_icc_bcm bcm_mc0_cam_ife_0 = {
 	.name = "MC0",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_0,
 	.num_nodes = 1,
 	.nodes = { &ebi_cam_ife_0 },
 };
 
+static struct qcom_icc_bcm bcm_mc5_cam_ife_0 = {
+	.name = "MC5",
+	.voter_idx = VOTER_IDX_CAM_IFE_0,
+	.num_nodes = 1,
+	.nodes = { &ddr_rt_slave_cam_ife_0 },
+};
+
 static struct qcom_icc_bcm bcm_mm0_cam_ife_0 = {
 	.name = "MM0",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_0,
 	.num_nodes = 1,
 	.nodes = { &qns_mem_noc_hf_cam_ife_0 },
 };
 
 static struct qcom_icc_bcm bcm_mm1_cam_ife_0 = {
 	.name = "MM1",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_0,
 	.enable_mask = 0x1,
 	.num_nodes = 5,
 	.nodes = { &qnm_camnoc_hf_cam_ife_0, &qnm_camnoc_nrt_icp_sf_cam_ife_0,
@@ -2538,14 +2616,14 @@ static struct qcom_icc_bcm bcm_mm1_cam_ife_0 = {
 
 static struct qcom_icc_bcm bcm_sh0_cam_ife_0 = {
 	.name = "SH0",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_0,
 	.num_nodes = 1,
 	.nodes = { &qns_llcc_cam_ife_0 },
 };
 
 static struct qcom_icc_bcm bcm_sh1_cam_ife_0 = {
 	.name = "SH1",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_0,
 	.enable_mask = 0x1,
 	.num_nodes = 3,
 	.nodes = { &qnm_mnoc_hf_cam_ife_0, &qnm_mnoc_sf_cam_ife_0,
@@ -2555,28 +2633,35 @@ static struct qcom_icc_bcm bcm_sh1_cam_ife_0 = {
 static struct qcom_icc_bcm bcm_acv_cam_ife_1 = {
 	.name = "ACV",
 	.type = QCOM_ICC_BCM_TYPE_MASK,
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_1,
 	.num_nodes = 1,
 	.nodes = { &ebi_cam_ife_1 },
 };
 
 static struct qcom_icc_bcm bcm_mc0_cam_ife_1 = {
 	.name = "MC0",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_1,
 	.num_nodes = 1,
 	.nodes = { &ebi_cam_ife_1 },
 };
 
+static struct qcom_icc_bcm bcm_mc5_cam_ife_1 = {
+	.name = "MC5",
+	.voter_idx = VOTER_IDX_CAM_IFE_1,
+	.num_nodes = 1,
+	.nodes = { &ddr_rt_slave_cam_ife_1 },
+};
+
 static struct qcom_icc_bcm bcm_mm0_cam_ife_1 = {
 	.name = "MM0",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_1,
 	.num_nodes = 1,
 	.nodes = { &qns_mem_noc_hf_cam_ife_1 },
 };
 
 static struct qcom_icc_bcm bcm_mm1_cam_ife_1 = {
 	.name = "MM1",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_1,
 	.enable_mask = 0x1,
 	.num_nodes = 5,
 	.nodes = { &qnm_camnoc_hf_cam_ife_1, &qnm_camnoc_nrt_icp_sf_cam_ife_1,
@@ -2586,14 +2671,14 @@ static struct qcom_icc_bcm bcm_mm1_cam_ife_1 = {
 
 static struct qcom_icc_bcm bcm_sh0_cam_ife_1 = {
 	.name = "SH0",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_1,
 	.num_nodes = 1,
 	.nodes = { &qns_llcc_cam_ife_1 },
 };
 
 static struct qcom_icc_bcm bcm_sh1_cam_ife_1 = {
 	.name = "SH1",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_1,
 	.enable_mask = 0x1,
 	.num_nodes = 3,
 	.nodes = { &qnm_mnoc_hf_cam_ife_1, &qnm_mnoc_sf_cam_ife_1,
@@ -2603,28 +2688,35 @@ static struct qcom_icc_bcm bcm_sh1_cam_ife_1 = {
 static struct qcom_icc_bcm bcm_acv_cam_ife_2 = {
 	.name = "ACV",
 	.type = QCOM_ICC_BCM_TYPE_MASK,
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_2,
 	.num_nodes = 1,
 	.nodes = { &ebi_cam_ife_2 },
 };
 
 static struct qcom_icc_bcm bcm_mc0_cam_ife_2 = {
 	.name = "MC0",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_2,
 	.num_nodes = 1,
 	.nodes = { &ebi_cam_ife_2 },
 };
 
+static struct qcom_icc_bcm bcm_mc5_cam_ife_2 = {
+	.name = "MC5",
+	.voter_idx = VOTER_IDX_CAM_IFE_2,
+	.num_nodes = 1,
+	.nodes = { &ddr_rt_slave_cam_ife_2 },
+};
+
 static struct qcom_icc_bcm bcm_mm0_cam_ife_2 = {
 	.name = "MM0",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_2,
 	.num_nodes = 1,
 	.nodes = { &qns_mem_noc_hf_cam_ife_2 },
 };
 
 static struct qcom_icc_bcm bcm_mm1_cam_ife_2 = {
 	.name = "MM1",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_2,
 	.enable_mask = 0x1,
 	.num_nodes = 5,
 	.nodes = { &qnm_camnoc_hf_cam_ife_2, &qnm_camnoc_nrt_icp_sf_cam_ife_2,
@@ -2634,14 +2726,14 @@ static struct qcom_icc_bcm bcm_mm1_cam_ife_2 = {
 
 static struct qcom_icc_bcm bcm_sh0_cam_ife_2 = {
 	.name = "SH0",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_2,
 	.num_nodes = 1,
 	.nodes = { &qns_llcc_cam_ife_2 },
 };
 
 static struct qcom_icc_bcm bcm_sh1_cam_ife_2 = {
 	.name = "SH1",
-	.voter_idx = VOTER_IDX_HLOS,
+	.voter_idx = VOTER_IDX_CAM_IFE_2,
 	.enable_mask = 0x1,
 	.num_nodes = 3,
 	.nodes = { &qnm_mnoc_hf_cam_ife_2, &qnm_mnoc_sf_cam_ife_2,
@@ -2804,6 +2896,9 @@ static struct qcom_icc_node *gem_noc_nodes[] = {
 
 static char *gem_noc_voters[] = {
 	[VOTER_IDX_HLOS] = "hlos",
+	[VOTER_IDX_CAM_IFE_0] = "cam_ife_0",
+	[VOTER_IDX_CAM_IFE_1] = "cam_ife_1",
+	[VOTER_IDX_CAM_IFE_2] = "cam_ife_2",
 };
 
 static struct qcom_icc_desc pebble_gem_noc = {
@@ -2913,27 +3008,42 @@ static struct qcom_icc_desc pebble_lpass_lpicx_noc = {
 static struct qcom_icc_bcm *mc_virt_bcms[] = {
 	&bcm_acv,
 	&bcm_mc0,
+	&bcm_mc5,
 	&bcm_acv_cam_ife_0,
 	&bcm_mc0_cam_ife_0,
+	&bcm_mc5_cam_ife_0,
 	&bcm_acv_cam_ife_1,
 	&bcm_mc0_cam_ife_1,
+	&bcm_mc5_cam_ife_1,
 	&bcm_acv_cam_ife_2,
 	&bcm_mc0_cam_ife_2,
+	&bcm_mc5_cam_ife_2,
 };
 
 static struct qcom_icc_node *mc_virt_nodes[] = {
 	[MASTER_LLCC] = &llcc_mc,
+	[MASTER_DDR_RT] = &ddr_rt_mc,
 	[SLAVE_EBI1] = &ebi,
+	[SLAVE_DDR_RT] = &ddr_rt_slave,
 	[MASTER_LLCC_CAM_IFE_0] = &llcc_mc_cam_ife_0,
+	[MASTER_DDR_RT_CAM_IFE_0] = &ddr_rt_mc_cam_ife_0,
 	[SLAVE_EBI1_CAM_IFE_0] = &ebi_cam_ife_0,
+	[SLAVE_DDR_RT_CAM_IFE_0] = &ddr_rt_slave_cam_ife_0,
 	[MASTER_LLCC_CAM_IFE_1] = &llcc_mc_cam_ife_1,
+	[MASTER_DDR_RT_CAM_IFE_1] = &ddr_rt_mc_cam_ife_1,
 	[SLAVE_EBI1_CAM_IFE_1] = &ebi_cam_ife_1,
+	[SLAVE_DDR_RT_CAM_IFE_1] = &ddr_rt_slave_cam_ife_1,
 	[MASTER_LLCC_CAM_IFE_2] = &llcc_mc_cam_ife_2,
+	[MASTER_DDR_RT_CAM_IFE_2] = &ddr_rt_mc_cam_ife_2,
 	[SLAVE_EBI1_CAM_IFE_2] = &ebi_cam_ife_2,
+	[SLAVE_DDR_RT_CAM_IFE_2] = &ddr_rt_slave_cam_ife_2,
 };
 
 static char *mc_virt_voters[] = {
 	[VOTER_IDX_HLOS] = "hlos",
+	[VOTER_IDX_CAM_IFE_0] = "cam_ife_0",
+	[VOTER_IDX_CAM_IFE_1] = "cam_ife_1",
+	[VOTER_IDX_CAM_IFE_2] = "cam_ife_2",
 };
 
 static struct qcom_icc_desc pebble_mc_virt = {
@@ -2993,6 +3103,9 @@ static struct qcom_icc_node *mmss_noc_nodes[] = {
 
 static char *mmss_noc_voters[] = {
 	[VOTER_IDX_HLOS] = "hlos",
+	[VOTER_IDX_CAM_IFE_0] = "cam_ife_0",
+	[VOTER_IDX_CAM_IFE_1] = "cam_ife_1",
+	[VOTER_IDX_CAM_IFE_2] = "cam_ife_2",
 };
 
 static struct qcom_icc_desc pebble_mmss_noc = {
