@@ -620,6 +620,8 @@ struct gpi_data_desc {
 	bool is_le_vm;
 };
 
+static u32 gpi_read_ch_state(struct gchan *gchan);
+static int gpi_cleanup_hw_channel(struct gchan *gchan);
 static irqreturn_t gpi_handle_irq(int irq, void *data);
 static void gpi_ring_recycle_ev_element(struct gpi_ring *ring);
 static int gpi_ring_add_element(struct gpi_ring *ring, void **wp);
@@ -2609,7 +2611,7 @@ static int gpi_ch_init(struct gchan *gchan)
 {
 	struct gpii *gpii = gchan->gpii;
 	const int ev_factor = gpii->gpi_dev->ev_factor;
-	u32 elements;
+	u32 elements, ch_state;
 	int i = 0, ret = 0;
 
 	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
@@ -2647,6 +2649,25 @@ static int gpi_ch_init(struct gchan *gchan)
 		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
 			    "error config. interrupts, ret:%d\n", ret);
 		goto error_config_int;
+	}
+
+	if (gpii->gpi_dev->is_le_vm) {
+		/* Power on case expecting channel state should be NOT allocated.
+		 * For levm reboot case resetting the HW if channel already allocated.
+		 */
+		for (i = 0; i < MAX_CHANNELS_PER_GPII; i++) {
+			ch_state = gpi_read_ch_state(&gpii->gchan[i]);
+			if (ch_state != CH_STATE_NOT_ALLOCATED) {
+				GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+					    "gsi_ch_%d chstate:%d\n", i, ch_state);
+				ret = gpi_cleanup_hw_channel(&gpii->gchan[i]);
+				if (ret) {
+					GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+						    "gpi_cleanup_hw_channel failed\n");
+					goto error_config_int;
+				}
+			}
+		}
 	}
 
 	/* allocate event rings */
@@ -2856,9 +2877,6 @@ static int gpi_cleanup_hw_channel(struct gchan *gchan)
 	struct gpii *gpii = gchan->gpii;
 	int ret = 0;
 
-	/*update the pm_state to active */
-	gpii->pm_state = ACTIVE_STATE;
-
 	/* send channel stop */
 	ret = gpi_send_cmd(gpii, gchan, GPI_CH_CMD_STOP);
 	if (ret) {
@@ -2891,9 +2909,6 @@ static int gpi_cleanup_hw_channel(struct gchan *gchan)
 		}
 	}
 
-	/* update the pm state to disable */
-	gpii->pm_state = DISABLE_STATE;
-
 	return ret;
 }
 
@@ -2902,11 +2917,10 @@ static struct dma_chan *gpi_of_dma_xlate(struct of_phandle_args *args,
 					 struct of_dma *of_dma)
 {
 	struct gpi_dev *gpi_dev = (struct gpi_dev *)of_dma->of_dma_data;
-	u32 seid, chid, ch_state;
+	u32 seid, chid;
 	int gpii;
 	struct gchan *gchan;
 	struct dma_chan *dma_chan;
-	int ret = 0;
 
 	GPI_DBG_LOG(LOG_LVL_DEBUG, gpi_dev->dev,
 		"DMA xlate: args_count=%d\n", args->args_count);
@@ -2942,36 +2956,8 @@ static struct dma_chan *gpi_of_dma_xlate(struct of_phandle_args *args,
 
 	gchan->seid = seid;
 	gchan->protocol = args->args[2];
+
 	dma_chan = dma_get_slave_channel(&gchan->vc.chan);
-
-	if (gpi_dev->is_le_vm) {
-		/* Power on case expecting channel state should be NOT allocated.
-		 * For levm reboot case resetting the HW if channel already allocated.
-		 */
-		ch_state = gpi_read_ch_state(gchan);
-		if (ch_state != CH_STATE_NOT_ALLOCATED) {
-			struct gpii *gpi = gchan->gpii;
-
-			gpi->pm_state = ACTIVE_STATE;
-			/* Config interrupts only once doing here during tx channel deallocation */
-			if (gchan->chid == 0) {
-				ret = gpi_config_interrupts(gchan->gpii, DEFAULT_IRQ_SETTINGS, 0);
-				if (ret) {
-					GPI_ERR_LOG(LOG_LVL_ERROR, gpi_dev->dev,
-						    "gpi_config interrupts failed\n");
-					return NULL;
-				}
-			}
-
-			ret = gpi_cleanup_hw_channel(gchan);
-			if (ret) {
-				GPI_ERR_LOG(LOG_LVL_ERROR, gpi_dev->dev,
-					    "gpi_cleanup_hw_channel failed\n");
-				return NULL;
-			}
-		}
-	}
-
 	return dma_chan;
 }
 
