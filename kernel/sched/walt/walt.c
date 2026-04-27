@@ -2990,15 +2990,82 @@ static inline void set_bits(struct walt_task_struct *wts,
  *  |          |                         |                       |contrib->
  *  |          |                         |                       |
  * boundary                          next_ms_boundary
+ *
+ * __update_busy_bitmap - update period_contrib_run and busy_bitmap of a pipeline task
+ *
+ * Accounts running time into period_contrib_run and sets/clears bits in
+ * busy_bitmap for a pipeline task.
+ *
+ * Called only for pipeline tasks (pipeline_cpu != -1).
  */
+static void __update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
+		u64 wallclock)
+{
+	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
+	u64 next_ms_boundary, delta;
+	int periods;
+	bool running;
+
+	if (!wts->mark_start_lrpb)
+		wts->mark_start_lrpb = wts->mark_start;
+
+	if (wallclock < wts->mark_start_lrpb) {
+		printk_deferred("WALT-BUG CPU%d: %s task %s(%d) mark_start_lrpb %llu is higher than wallclock %llu\n",
+				raw_smp_processor_id(), __func__, p->comm, p->pid,
+				wts->mark_start_lrpb, wallclock);
+		WALT_PANIC(1);
+		wallclock = wts->mark_start_lrpb;
+	}
+
+	running = account_busy_for_cpu_time(rq, p, 0, event);
+
+	/* task woke up or utra happened while its asleep, clear old boosts */
+	if (!task_is_runnable(p))
+		walt_flag_set(p, WALT_LRB_PIPELINE_BIT, 0);
+
+	next_ms_boundary = ((wts->mark_start_lrpb + (NSEC_PER_MSEC - 1)) / NSEC_PER_MSEC) *
+				NSEC_PER_MSEC;
+	if (wallclock < next_ms_boundary) {
+		if (running)
+			wts->period_contrib_run += wallclock - wts->mark_start_lrpb;
+		/* no ms boundary crossed */
+	} else {
+		/* Exceeding a ms boundary */
+
+		/* Close the bit corresponding to the mark_start_lrpb */
+		if (running)
+			wts->period_contrib_run += next_ms_boundary - wts->mark_start_lrpb;
+		/* Set the bit representing the ms if runtime within that ms is more than 500us */
+		if (wts->period_contrib_run > 500000)
+			set_bits(wts, 1, true);
+		else
+			set_bits(wts, 1, false);
+		wts->period_contrib_run = 0;
+
+		/* Account the action starting from next_ms_boundary to the closest ms boundary */
+		delta = wallclock - next_ms_boundary;
+		periods = delta / NSEC_PER_MSEC;
+
+		if (periods) {
+			if (running)
+				set_bits(wts, periods, true);
+			else
+				set_bits(wts, periods, false);
+		}
+
+		/* Start contributions for latest ms */
+		if (running)
+			wts->period_contrib_run = wallclock % NSEC_PER_MSEC;
+	}
+
+	wts->mark_start_lrpb = wallclock;
+}
+
 static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 		u64 wallclock)
 {
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
 	struct walt_rq *wrq = &per_cpu(walt_rq, task_cpu(p));
-	u64 next_ms_boundary = 0, delta;
-	int periods;
-	bool running;
 	int no_boost_reason = 0;
 	int lrpb_criteria = frame_size_ns ? 2 : 1;
 
@@ -3026,64 +3093,13 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 	}
 
 	if (wts->pipeline_cpu == -1) {
+		/* not a pipeline task; reset lrpb anchor for when it joins a pipeline */
 		wts->mark_start_lrpb = 0;
 		goto out;
 	}
 
-	/* Begin udpating bitmap of the pipeline task */
-	if (!wts->mark_start_lrpb)
-		wts->mark_start_lrpb = wts->mark_start;
-
-	if (wallclock < wts->mark_start_lrpb) {
-		printk_deferred("WALT-BUG CPU%d: %s task %s(%d) mark_start_lrpb %llu is higher than wallclock %llu\n",
-				raw_smp_processor_id(), __func__, p->comm, p->pid,
-				wts->mark_start_lrpb, wallclock);
-		WALT_PANIC(1);
-		wallclock = wts->mark_start_lrpb;
-	}
-
-	running = account_busy_for_cpu_time(rq, p, 0, event);
-
-	/* task woke up or utra happened while its asleep, clear old boosts */
-	if (!task_is_runnable(p))
-		walt_flag_set(p, WALT_LRB_PIPELINE_BIT, 0);
-
-	next_ms_boundary = ((wts->mark_start_lrpb + (NSEC_PER_MSEC - 1)) / NSEC_PER_MSEC) *
-				NSEC_PER_MSEC;
-	if (wallclock < next_ms_boundary) {
-		if (running)
-			wts->period_contrib_run += wallclock - wts->mark_start_lrpb;
-	} else {
-		/* Exceeding a ms boundary */
-
-		/* Close the bit corresponding to the mark_start_lrpb */
-		if (running)
-			wts->period_contrib_run += next_ms_boundary - wts->mark_start_lrpb;
-		/* Set the bit representing the ms if runtime within that ms is more than 500us*/
-		if (wts->period_contrib_run > 500000)
-			set_bits(wts, 1, true);
-		else
-			set_bits(wts, 1, false);
-		wts->period_contrib_run = 0;
-
-		/* Account the action starting from next_ms_boundary to the closest ms boundary */
-		delta = wallclock - next_ms_boundary;
-		periods = delta / NSEC_PER_MSEC;
-
-		if (periods) {
-			if (running)
-				set_bits(wts, periods, true);
-			else
-				set_bits(wts, periods, false);
-		}
-
-		/* Start contributions for latest ms */
-		if (running)
-			wts->period_contrib_run = wallclock % NSEC_PER_MSEC;
-	}
-	/* End udpating bitmap of the pipeline task */
-
-	wts->mark_start_lrpb = wallclock;
+	/* pipeline task, proceed to update bitmap and boost checks */
+	__update_busy_bitmap(p, rq, event, wallclock);
 
 	/* cpu already boosted, don't extend */
 	if (wrq->lrb_pipeline_start_time) {
@@ -3158,7 +3174,7 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 
 out_trace:
 	trace_sched_update_busy_bitmap(p, rq, wts, wrq, event,
-			wallclock, next_ms_boundary, no_boost_reason, lrpb_criteria);
+			wallclock, no_boost_reason, lrpb_criteria);
 out:
 	if (!wrq->lrb_pipeline_start_time)
 		wrq->util_at_lrpb_onset = 0;
