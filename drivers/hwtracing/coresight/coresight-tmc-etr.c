@@ -1216,17 +1216,22 @@ static int __tmc_etr_qmi_enable_hw(struct tmc_drvdata *drvdata)
 	struct etr_buf *etr_buf = drvdata->etr_buf;
 	int rc = 0;
 
-	rc = coresight_qmi_tmc_assign_buffer(drvdata->tmc_id, etr_buf->hwaddr,
-				etr_buf->hwaddr, etr_buf->size);
-	if (rc)
-		return rc;
-
 	if (etr_buf->mode == ETR_MODE_ETR_SG) {
 		rc = coresight_qmi_tmc_set_param(drvdata->tmc_id,
 					CORESIGHT_QDCP_TMC_SG_MODE_V01, 0x1);
 		if (rc)
 			return rc;
+	} else {
+		rc = coresight_qmi_tmc_set_param(drvdata->tmc_id,
+					CORESIGHT_QDCP_TMC_SG_MODE_V01, 0x0);
+		if (rc)
+			return rc;
 	}
+
+	rc = coresight_qmi_tmc_assign_buffer(drvdata->tmc_id, etr_buf->hwaddr,
+				etr_buf->hwaddr, etr_buf->size);
+	if (rc)
+		return rc;
 
 	return coresight_qmi_tmc_enable(drvdata->tmc_id);
 }
