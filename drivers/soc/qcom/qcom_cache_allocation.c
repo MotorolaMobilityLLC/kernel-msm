@@ -666,22 +666,20 @@ static void fe_be_weight_gov(struct cache_allocation *pdev)
 		if (i == CAMERA) {
 			client_bw_wgt[i] = client_total_bw * 1000 / (sum_bw + client_total_bw);
 			client_cal_size_kb[i] = client_bw_wgt[i] * pdev->slc_size_kb / 1000;
-			if (client_cal_size_kb[i] < pdev->slc_size_kb / 4)
-				gear_lvl[i] = 0;
-			else
-				gear_lvl[i] = 1;
+			if (client_cal_size_kb[i] > lookup_table[GEAR_LVL_12][1])
+				client_cal_size_kb[i] = lookup_table[GEAR_LVL_12][1];
 		} else {
 			client_bw_wgt[i] = client_total_bw * 1000 / sum_bw;
 			client_cur_wgt[i] = client_ref[i].cap_kb * 1000 / pdev->slc_size_kb;
 			client_cal_size_kb[i] = (pdev->wt_prop * client_bw_wgt[i] +
 						(100 - pdev->wt_prop) * client_cur_wgt[i]) *
 						pdev->slc_size_kb / (100 * 1000);
+		}
 
-			gear_lvl[i] = lookup_ceil(client_cal_size_kb[i]);
-			if (gear_lvl[i] < 0) {
-				pr_err("fail to lookup gear level for client %d.\n", i);
-				return;
-			}
+		gear_lvl[i] = lookup_ceil(client_cal_size_kb[i]);
+		if (gear_lvl[i] < 0) {
+			pr_err("fail to lookup gear level for client %d.\n", i);
+			return;
 		}
 
 		if (gear_lvl[i] != pdev->client_input[i]) {
