@@ -125,6 +125,12 @@ config MOT_DRV_SHAKE_LENS_PROTECTION
             enable a feature that compensates for AF and OIS protection when shaking.
             To reduce audible noise produced by the AF/OIS mechanism because of module weight and size.
 
+config MOT_DRV_EVS_READ_TEMP
+        default n
+        bool "enable evs temperature read trigger"
+        help
+            enable a feature that compensates for evs temperature read.
+
 config SPS
 	tristate "SPS support"
 	select GENERIC_ALLOCATOR
