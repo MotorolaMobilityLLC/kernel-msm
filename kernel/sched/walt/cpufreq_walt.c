@@ -1024,7 +1024,10 @@ static ssize_t zone_max_util_pct_store(struct gov_attr_set *attr_set,
 	int i, j, k;
 	struct walt_sched_cluster *cluster;
 
-	size = strlen(buf) + 1;
+	if (count >= sizeof(str))
+		return -EINVAL;
+
+	size = strnlen(buf, count) + 1;
 	ex = str;
 	strscpy(str, buf, size);
 
