@@ -96,7 +96,7 @@ TRACE_EVENT(cache_alloc_config_check,
 	TP_printk("check config, gov=%d, clients=%s",
 		__entry->governor,
 		__print_array(__get_dynamic_array(clients),
-			__get_dynamic_array_len(clients) / sizeof(int), sizeof(int))
+		__get_dynamic_array_len(clients) / sizeof(int), sizeof(int))
 	)
 );
 
@@ -197,6 +197,137 @@ TRACE_EVENT(cache_alloc_cap_fe_be,
 		__entry->cap,
 		__entry->fe,
 		__entry->be)
+);
+
+TRACE_EVENT(cache_alloc_fe_be_update,
+
+	TP_PROTO(char *name, u64 bw_wgt, u64 cur_wgt, u64 cal_size_kb, int wt_prop, int gear_lvl),
+
+	TP_ARGS(name, bw_wgt, cur_wgt, cal_size_kb, wt_prop, gear_lvl),
+
+	TP_STRUCT__entry(
+		__string(name, name)
+		__field(u64, bw_wgt)
+		__field(u64, cur_wgt)
+		__field(u64, cal_size_kb)
+		__field(int, wt_prop)
+		__field(int, gear_lvl)
+	),
+
+	TP_fast_assign(
+		__assign_str(name);
+		__entry->bw_wgt = bw_wgt;
+		__entry->cur_wgt = cur_wgt;
+		__entry->cal_size_kb = cal_size_kb;
+		__entry->wt_prop = wt_prop;
+		__entry->gear_lvl = gear_lvl;
+	),
+
+	TP_printk("client=%s, bw_wgt=%llu, cur_wgt=%llu, cal_size_kb=%llu, wt_prop=%d, gear_lvl=%d",
+		__get_str(name),
+		__entry->bw_wgt,
+		__entry->cur_wgt,
+		__entry->cal_size_kb,
+		__entry->wt_prop,
+		__entry->gear_lvl)
+);
+
+TRACE_EVENT(cache_alloc_cpu_mpam_mon_ref,
+
+	TP_PROTO(int cluster, int monitor_id,
+		u32 csu_mon_cnt, u64 mbw_mon_bw, int bw_portion, int tp),
+
+	TP_ARGS(cluster, monitor_id, csu_mon_cnt, mbw_mon_bw, bw_portion, tp),
+
+	TP_STRUCT__entry(
+		__field(int, cluster)
+		__field(int, monitor_id)
+		__field(u32, csu_mon_cnt)
+		__field(u64, mbw_mon_bw)
+		__field(int, bw_portion)
+		__field(int, tp)
+	),
+
+	TP_fast_assign(
+		__entry->cluster = cluster;
+		__entry->monitor_id = monitor_id;
+		__entry->csu_mon_cnt = csu_mon_cnt;
+		__entry->mbw_mon_bw = mbw_mon_bw;
+		__entry->bw_portion = bw_portion;
+		__entry->tp = tp;
+	),
+
+	TP_printk("cluster%d, monitor_id=%d, csu_mon_cnt=%u, mbw_mon_bw=%llu, bw_portion=%d, l2_tp=%d",
+		__entry->cluster,
+		__entry->monitor_id,
+		__entry->csu_mon_cnt,
+		__entry->mbw_mon_bw,
+		__entry->bw_portion,
+		__entry->tp)
+);
+
+TRACE_EVENT(cache_alloc_monitor_id_update,
+
+	TP_PROTO(int monitor_id, int tp, int mbwu, int tp_thresh, int mbwu_thresh),
+
+	TP_ARGS(monitor_id, tp, mbwu, tp_thresh, mbwu_thresh),
+
+	TP_STRUCT__entry(
+		__field(int, monitor_id)
+		__field(int, tp)
+		__field(int, mbwu)
+		__field(int, tp_thresh)
+		__field(int, mbwu_thresh)
+	),
+
+	TP_fast_assign(
+		__entry->monitor_id = monitor_id;
+		__entry->tp = tp;
+		__entry->mbwu = mbwu;
+		__entry->tp_thresh = tp_thresh;
+		__entry->mbwu_thresh = mbwu_thresh;
+	),
+
+	TP_printk("monitor_id=%d, tp=%d, mbwu=%d, tp_thresh=%d, mbwu_thresh=%d",
+		__entry->monitor_id,
+		__entry->tp,
+		__entry->mbwu,
+		__entry->tp_thresh,
+		__entry->mbwu_thresh)
+);
+
+TRACE_EVENT(cache_alloc_cpu_mpam_value,
+
+	TP_PROTO(int part_id, int monitor_id, int monitor_en,
+		int apps_gear, int gpu_gear, u32 slc_partition_id),
+
+	TP_ARGS(part_id, monitor_id, monitor_en, apps_gear, gpu_gear, slc_partition_id),
+
+	TP_STRUCT__entry(
+		__field(int, part_id)
+		__field(int, monitor_id)
+		__field(int, monitor_en)
+		__field(int, apps_gear)
+		__field(int, gpu_gear)
+		__field(u32, slc_partition_id)
+	),
+
+	TP_fast_assign(
+		__entry->part_id = part_id;
+		__entry->monitor_id = monitor_id;
+		__entry->monitor_en = monitor_en;
+		__entry->apps_gear = apps_gear;
+		__entry->gpu_gear = gpu_gear;
+		__entry->slc_partition_id = slc_partition_id;
+	),
+
+	TP_printk("part_id=%d, monitor_id=%d, monitor_en=%d, apps_gear=%d, gpu_gear=%d, slc_partition_id=%u",
+		__entry->part_id,
+		__entry->monitor_id,
+		__entry->monitor_en,
+		__entry->apps_gear,
+		__entry->gpu_gear,
+		__entry->slc_partition_id)
 );
 
 #endif /* _TRACE_CACHE_ALLOC_H */

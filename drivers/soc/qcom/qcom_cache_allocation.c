@@ -14,6 +14,7 @@
 #include <linux/workqueue.h>
 #include <linux/units.h>
 #include <soc/qcom/mpam.h>
+#include <soc/qcom/cpu_mpam.h>
 #include <soc/qcom/mpam_msc.h>
 
 #define CREATE_TRACE_POINTS
@@ -62,9 +63,15 @@ struct bw_ratio_config {
 	int bw_gear_size;
 };
 
+struct cpu_mpam_config {
+	int tp;
+	int mbwu;
+};
+
 struct soc_config {
 	struct freq_mon_config *freq_cfg;
 	struct bw_ratio_config *bw_ratio_cfg;
+	struct cpu_mpam_config *cpu_mpam_cfg;
 };
 
 struct bw_monitor_data {
@@ -115,6 +122,31 @@ struct slc_mon_ref {
 	uint64_t be_mbps;
 };
 
+struct cpu_mpam_mon_ref {
+	uint32_t time_delta;
+	uint32_t mon_enable_map[MONITOR_MAX];
+	uint32_t csu_mon_cnt[MONITOR_MAX];
+	uint64_t mbw_mon_bw[MONITOR_MAX];
+	int bw_portion[MONITOR_MAX];
+	int l2_tp[MONITOR_MAX];
+	int slc_req[MONITOR_MAX];
+} __packed;
+
+struct cpu_mpam_mon_value {
+	struct monitors_value *cpu_mon_prev;
+	struct monitors_value *cpu_mon_curr;
+};
+
+struct cpu_mpam_part_config {
+	int part_id;
+	int monitor_id;
+	int monitor_en;
+	int apps_p0_gears;
+	int gpu_gears;
+	struct mpam_config_val *mpam_val;
+
+};
+
 struct cache_allocation {
 	struct device *dev;
 	struct devfreq *df;
@@ -126,17 +158,23 @@ struct cache_allocation {
 	u32 gpu_freq_curr;
 	int freq_mon_status;
 	bool enable_monitor;
+	bool enable_thread_mpam;
 	bool running_flag;
 	int cluster_num;
 	u32 slc_size_kb;
 	int *client_input;
 	int *client_input_ext;
+	int *thread_mpam_input;
 	int sampling_time_ms;
 	struct delayed_work work;
 	struct mutex lock;
 	void __iomem *mon_base;
+	struct monitors_value *cpu_mon_base;
 	struct bw_monitor_data *bw_monitor_data;
+	struct slc_msc_info *slc_msc_info;
 	struct slc_mon_value *slc_mon_value;
+	struct cpu_mpam_mon_value *cpu_mon_value;
+	struct cpu_mpam_mon_ref *cpu_mpam_ref;
 	bool bw_mon_ratio_gov_flag;
 	bool fe_be_weight_gov_flag;
 	int bw_mon_ratio_status;
@@ -146,6 +184,9 @@ struct cache_allocation {
 	bool win_active;
 	int current_governor;
 	int wt_prop;
+	int l2_tp_per_cache;
+	int l2_mbwu;
+	int cpu_mpam_bw_ratio;
 };
 
 struct slc_monitor_cfg {
@@ -198,6 +239,7 @@ int lookup_table[GEAR_LVL_MAX][2] = {
 };
 
 struct slc_mon_ref client_ref[CLIENT_MAX];
+static struct cpu_mpam_part_config cpu_mpam_value[MONITOR_MAX];
 
 static char *client[] = {
 	"cpu",
@@ -587,16 +629,309 @@ static void bw_mon_ratio_gov(struct cache_allocation *pdev)
 	}
 }
 
-static void platform_slc_monitor(struct cache_allocation *pdev)
+static void cpu_mpam_get_monitor_data(struct cache_allocation *pdev)
+{
+	int i, retry_cnt = 0;
+	uint64_t capture_status;
+	struct monitors_value *mpam_mon_data, *cpu_mon;
+
+	cpu_mon = pdev->cpu_mon_base;
+	for (i = 0; i < pdev->cluster_num; i++) {
+		memcpy(pdev->cpu_mon_value[i].cpu_mon_prev,
+				pdev->cpu_mon_value[i].cpu_mon_curr, sizeof(struct monitors_value));
+		mpam_mon_data = &cpu_mon[i];
+
+		do {
+			while (unlikely((capture_status =
+					mpam_mon_data->capture_status) % 2) &&
+					(retry_cnt < MPAM_MAX_RETRY))
+				retry_cnt++;
+			memcpy(pdev->cpu_mon_value[i].cpu_mon_curr,
+						mpam_mon_data, sizeof(struct monitors_value));
+		} while (capture_status != mpam_mon_data->capture_status);
+	}
+}
+
+static void cpu_mpam_calc_monitor(struct cache_allocation *pdev,
+				struct cpu_mpam_part_config *mpam_cur_value, int idx)
+{
+	int i;
+	uint64_t time_delta, bw_sum = 0;
+	struct monitors_value *prev, *curr;
+	struct cpu_mpam_mon_ref *ref;
+
+	prev  = pdev->cpu_mon_value[idx].cpu_mon_prev;
+	curr = pdev->cpu_mon_value[idx].cpu_mon_curr;
+	ref = &pdev->cpu_mpam_ref[idx];
+	time_delta = (curr->last_capture_time - prev->last_capture_time) * 100;
+
+	for (i = 0; i < MONITOR_MAX; i++) {
+		mpam_cur_value[i].monitor_en = curr->mbw_mon_enable_map[i];
+		mpam_cur_value[i].monitor_id = i;
+		mpam_cur_value[i].part_id = cpu_mpam_find_part_by_monitor_id(i);
+
+		if (!curr->csu_mon_enable_map[i] || !curr->mbw_mon_enable_map[i])
+			continue;
+
+		ref->mon_enable_map[i] = 1;
+		ref->csu_mon_cnt[i] = curr->csu_mon_value[i] / 16;
+
+		if (curr->mbw_mon_value[i] == 0 ||
+			curr->mbw_mon_value[i] <= prev->mbw_mon_value[i] ||
+			time_delta == 0)
+			continue;
+
+		ref->mbw_mon_bw[i] =
+			(curr->mbw_mon_value[i] - prev->mbw_mon_value[i]) * K_F / time_delta;
+
+		bw_sum += ref->mbw_mon_bw[i];
+
+		if (ref->csu_mon_cnt[i] != 0)
+			ref->l2_tp[i] = ref->mbw_mon_bw[i] * 1024 / ref->csu_mon_cnt[i];
+	}
+
+	if (bw_sum == 0)
+		return;
+
+	for (i = 0; i < MONITOR_MAX; i++)
+		ref->bw_portion[i] = ref->mbw_mon_bw[i] * 100 / bw_sum;
+}
+
+static void cpu_mpam_sync_config(struct cache_allocation *pdev,
+					struct cpu_mpam_part_config *mpam_cur_value, int idx)
+{
+	int i, ret;
+	struct cpu_mpam_part_config *val = &cpu_mpam_value[idx];
+	struct mpam_read_cache_portion mpam_param;
+
+	if (mpam_cur_value[idx].monitor_en == val->monitor_en &&
+		mpam_cur_value[idx].part_id == val->part_id)
+		return;
+
+	val->part_id = mpam_cur_value[idx].part_id;
+	val->monitor_en = mpam_cur_value[idx].monitor_en;
+	val->monitor_id = mpam_cur_value[idx].monitor_id;
+	val->apps_p0_gears = pdev->client_input[APPS];
+	val->gpu_gears = pdev->client_input[GPU];
+
+	if (!val->monitor_en)
+		return;
+
+	mpam_param.part_id = val->part_id + PARTID_RESERVED;
+
+	for (i = 0; i < pdev->cluster_num; i++) {
+		mpam_param.msc_id = i;
+		ret = qcom_mpam_get_cache_partition(&mpam_param, &val->mpam_val[i]);
+		if (ret) {
+			pr_err("Error getting default value %d\n", ret);
+			val->mpam_val[i].cpbm = UINT_MAX;
+		}
+		val->mpam_val[i].capacity = 100;
+	}
+}
+
+static void cpu_mpam_parse_monitor_data(struct cache_allocation *pdev)
+{
+	int i;
+	struct cpu_mpam_part_config mpam_cur_value[MONITOR_MAX] = {0};
+
+	for (i = 0; i < pdev->cluster_num; i++)
+		cpu_mpam_calc_monitor(pdev, mpam_cur_value, i);
+
+	for (i = 0; i < MONITOR_MAX; i++)
+		cpu_mpam_sync_config(pdev, mpam_cur_value, i);
+}
+
+static int cpu_mpam_get_tt_index(struct cache_allocation *pdev)
+{
+	int i, j, tl2tp_idx = 0, tp_max = 0, mbwu_sum = 0;
+
+	if (pdev->cpu_mpam_bw_ratio < 55)
+		return -EINVAL;
+
+	for (i = 0; i < pdev->cluster_num; i++) {
+		for (j = 0; j < MONITOR_MAX; j++) {
+			if (pdev->cpu_mpam_ref[i].mon_enable_map[j])
+				trace_cache_alloc_cpu_mpam_mon_ref(i, j,
+					pdev->cpu_mpam_ref[i].csu_mon_cnt[j],
+					pdev->cpu_mpam_ref[i].mbw_mon_bw[j],
+					pdev->cpu_mpam_ref[i].bw_portion[j],
+					pdev->cpu_mpam_ref[i].l2_tp[j]);
+
+			if (pdev->cpu_mpam_ref[i].l2_tp[j] > tp_max) {
+				tp_max = pdev->cpu_mpam_ref[i].l2_tp[j];
+				tl2tp_idx = j;
+			}
+		}
+	}
+
+	if (tp_max < pdev->l2_tp_per_cache)
+		return -EINVAL;
+
+	for (i = 0; i < pdev->cluster_num; i++)
+		mbwu_sum += pdev->cpu_mpam_ref[i].bw_portion[tl2tp_idx];
+
+	if (mbwu_sum < pdev->l2_mbwu)
+		return -EINVAL;
+
+	trace_cache_alloc_monitor_id_update(tl2tp_idx, tp_max, mbwu_sum,
+			pdev->l2_tp_per_cache, pdev->l2_mbwu);
+
+	return tl2tp_idx;
+}
+
+static int cpu_mpam_init_group_config(struct cache_allocation *pdev,
+			struct cpu_mpam_part_config *mpam_group_value,
+			bool btt, bool cpu_mpam_enabled)
+{
+	int i = 0;
+	u32 apps_gear, gpu_gear, slc_id;
+	struct mpam_config_val *mpam_val;
+
+	if (!mpam_group_value || !mpam_group_value->mpam_val) {
+		pr_err("cpu mpam init group has invalid input\n");
+		return -ENOMEM;
+	}
+
+	mpam_val = mpam_group_value->mpam_val;
+
+	if (cpu_mpam_enabled && btt) {
+		apps_gear = GEAR_LVL_MAX - 1;
+		gpu_gear = GEAR_BYPASS;
+		slc_id = 0x3;
+	} else {
+		apps_gear = pdev->client_input[APPS];
+		gpu_gear = pdev->client_input[GPU];
+		slc_id = (cpu_mpam_enabled ? 0x1 : 0x3);
+	}
+
+	mpam_group_value->apps_p0_gears = apps_gear;
+	mpam_group_value->gpu_gears = gpu_gear;
+
+	for (i = 0; i < pdev->cluster_num; i++)
+		mpam_val[i].slc_partition_id = slc_id;
+
+	return 0;
+}
+
+static int cpu_mpam_compare_group_config(struct cache_allocation *pdev,
+			struct cpu_mpam_part_config *mpam_group_value, bool btt,
+			int idx, bool cpu_mpam_enabled)
+{
+	int i;
+	struct mpam_config_val *mpam_val_prev;
+	struct mpam_config_val *mapm_val_cur;
+
+	if (!pdev || !mpam_group_value || !mpam_group_value->mpam_val) {
+		pr_err("invalid input\n");
+		return -EINVAL;
+	}
+
+	if (idx < 0) {
+		pr_err("invalid idx\n");
+		return -EINVAL;
+	}
+
+	mapm_val_cur = mpam_group_value->mpam_val;
+	mpam_val_prev = cpu_mpam_value[idx].mpam_val;
+	if (!mpam_val_prev) {
+		pr_err("previous mpam_val NULL\n");
+		return -EINVAL;
+	}
+
+	if (cpu_mpam_enabled && btt) {
+		cpu_mpam_value[idx].apps_p0_gears = mpam_group_value->apps_p0_gears;
+		cpu_mpam_value[idx].gpu_gears = mpam_group_value->gpu_gears;
+	} else {
+		cpu_mpam_value[idx].apps_p0_gears = pdev->client_input[APPS];
+		cpu_mpam_value[idx].gpu_gears = pdev->client_input[GPU];
+	}
+
+	for (i = 0; i < pdev->cluster_num; i++) {
+		if (mapm_val_cur[i].slc_partition_id !=
+						mpam_val_prev[i].slc_partition_id)
+			cpu_mpam_value[idx].mpam_val[i].slc_partition_id =
+						mapm_val_cur->slc_partition_id;
+	}
+
+	return 0;
+}
+
+static int cpu_mpam_update_config(struct cache_allocation *pdev, int tt_idx)
+{
+	int part_id = -1;
+	int i, j, ret;
+	bool cpu_mpam_enabled = false;
+	bool btt;
+	struct cpu_mpam_part_config mpam_group_value;
+
+	if (tt_idx < 0)
+		return -EINVAL;
+
+	part_id = cpu_mpam_find_part_by_monitor_id(tt_idx);
+
+	if (part_id > 0)
+		cpu_mpam_enabled = true;
+
+	mpam_group_value.mpam_val =
+		kmalloc_array(pdev->cluster_num, sizeof(struct mpam_config_val), GFP_KERNEL);
+	if (!mpam_group_value.mpam_val)
+		return -ENOMEM;
+
+	for (i = 0; i < MONITOR_MAX; i++) {
+		struct mpam_set_cache_partition mpam_param;
+
+		if (!cpu_mpam_value[i].monitor_en)
+			continue;
+
+		btt = (i == tt_idx);
+		ret = cpu_mpam_init_group_config(pdev, &mpam_group_value,
+					btt, cpu_mpam_enabled);
+		if (ret)
+			continue;
+
+		ret = cpu_mpam_compare_group_config(pdev, &mpam_group_value,
+							btt, i, cpu_mpam_enabled);
+		if (ret < 0)
+			continue;
+
+		for (j = 0; j < pdev->cluster_num; j++) {
+			mpam_param.msc_id = j;
+			mpam_param.part_id =
+				cpu_mpam_value[i].part_id + PARTID_RESERVED;
+			mpam_param.cache_capacity =
+				cpu_mpam_value[i].mpam_val[j].capacity;
+			mpam_param.cpbm_mask =
+				cpu_mpam_value[i].mpam_val[j].cpbm;
+			mpam_param.dspri =
+				cpu_mpam_value[i].mpam_val[j].dspri;
+			mpam_param.slc_partition_id =
+				cpu_mpam_value[i].mpam_val[j].slc_partition_id;
+			mpam_param.mpam_config_ctrl = SET_ALL_CPU_TUNABLE;
+
+			ret = qcom_mpam_set_cache_partition(&mpam_param);
+			if (ret)
+				pr_err("set mpam failed: ret=%d, tt=%d, monitor_id=%d, msc_id=%d\n",
+						ret, tt_idx, i, j);
+		}
+	}
+
+	for (i = 0; i < MONITOR_MAX; i++) {
+		if (cpu_mpam_value[i].monitor_en) {
+			trace_cache_alloc_cpu_mpam_value(cpu_mpam_value[i].part_id,
+				cpu_mpam_value[i].monitor_id, cpu_mpam_value[i].monitor_en,
+				cpu_mpam_value[i].apps_p0_gears, cpu_mpam_value[i].gpu_gears,
+				cpu_mpam_value[i].mpam_val->slc_partition_id);
+		}
+	}
+
+	return tt_idx;
+}
+
+static void slc_get_monitor_data(struct cache_allocation *pdev)
 {
 	union mon_values monitor_data;
 	int i;
-
-	pdev->win_count++;
-	if (pdev->win_count_config != pdev->win_count) {
-		pdev->win_active = false;
-		return;
-	}
 
 	for (i = 0; i < CLIENT_MAX; i++) {
 		memcpy(pdev->slc_mon_value[i].prev, pdev->slc_mon_value[i].curr,
@@ -619,10 +954,14 @@ static void platform_slc_monitor(struct cache_allocation *pdev)
 						monitor_data.mon_stats.slc_be_bytes * 4;
 		}
 	}
+}
+
+static void slc_parse_monitor_data(struct cache_allocation *pdev)
+{
+	int i;
+	u64 time_delta;
 
 	for (i = 0; i < CLIENT_MAX; i++) {
-		u64 time_delta;
-
 		time_delta = (pdev->slc_mon_value[i].curr->last_capture_time -
 					pdev->slc_mon_value[i].prev->last_capture_time) * 100;
 		client_ref[i].cap_kb = pdev->slc_mon_value[i].curr->num_cache_lines / 16;
@@ -636,9 +975,72 @@ static void platform_slc_monitor(struct cache_allocation *pdev)
 		trace_cache_alloc_cap_fe_be(client[i], client_ref[i].cap_kb,
 						client_ref[i].fe_mbps, client_ref[i].be_mbps);
 	}
+}
+
+static void platform_slc_monitor(struct cache_allocation *pdev)
+{
+	pdev->win_count++;
+	if (pdev->win_count_config != pdev->win_count) {
+		pdev->win_active = false;
+		return;
+	}
+
+	slc_get_monitor_data(pdev);
+
+	if (pdev->enable_thread_mpam)
+		cpu_mpam_get_monitor_data(pdev);
+
+	slc_parse_monitor_data(pdev);
+
+	if (pdev->enable_thread_mpam)
+		cpu_mpam_parse_monitor_data(pdev);
 
 	pdev->win_count = 0;
 	pdev->win_active = true;
+}
+
+static bool client_input_aggregation(struct cache_allocation *pdev,
+					int *gear_lvl, uint64_t sum_fe)
+{
+	int i;
+	int new_input[CLIENT_MAX];
+	bool config_changed = false;
+
+	for (i = 0; i < CLIENT_MAX; i++)
+		new_input[i] = gear_lvl[i];
+
+	if (pdev->enable_thread_mpam) {
+		int tt_index;
+		int apps_gear, gpu_gear;
+
+		pdev->cpu_mpam_bw_ratio = client_ref[APPS].fe_mbps * 100 / sum_fe;
+		tt_index = cpu_mpam_get_tt_index(pdev);
+
+		if (cpu_mpam_update_config(pdev, tt_index) > 0) {
+			apps_gear = cpu_mpam_value[tt_index].apps_p0_gears;
+			gpu_gear  = cpu_mpam_value[tt_index].gpu_gears;
+
+			if (apps_gear != pdev->thread_mpam_input[APPS] ||
+				gpu_gear != pdev->thread_mpam_input[GPU]) {
+				pdev->thread_mpam_input[APPS] = apps_gear;
+				pdev->thread_mpam_input[GPU]  = gpu_gear;
+			}
+
+			new_input[APPS] = pdev->thread_mpam_input[APPS];
+			new_input[GPU]  = pdev->thread_mpam_input[GPU];
+		}
+	}
+
+	for (i = 0; i < CLIENT_MAX; i++) {
+		if (new_input[i] != pdev->client_input[i]) {
+			pdev->fe_be_weight_status[i] = 1;
+			config_changed = true;
+		} else
+			pdev->fe_be_weight_status[i] = 0;
+		pdev->client_input[i] = new_input[i];
+	}
+
+	return config_changed;
 }
 
 static void fe_be_weight_gov(struct cache_allocation *pdev)
@@ -649,7 +1051,6 @@ static void fe_be_weight_gov(struct cache_allocation *pdev)
 	int gear_lvl[CLIENT_MAX];
 	uint64_t sum_fe = 0, sum_be = 0, sum_bw = 0, client_total_bw = 0;
 	int i, ret;
-	bool config_changed = false;
 
 	platform_slc_monitor(pdev);
 	if (!pdev->win_active)
@@ -682,18 +1083,11 @@ static void fe_be_weight_gov(struct cache_allocation *pdev)
 			return;
 		}
 
-		if (gear_lvl[i] != pdev->client_input[i]) {
-			pdev->fe_be_weight_status[i] = 1;
-			config_changed = true;
-		} else
-			pdev->fe_be_weight_status[i] = 0;
-
-		trace_cache_alloc_bw_ratio(client_bw_wgt[i], client_cur_wgt[i],
+		trace_cache_alloc_fe_be_update(client[i], client_bw_wgt[i], client_cur_wgt[i],
 					client_cal_size_kb[i], pdev->wt_prop, gear_lvl[i]);
-		pdev->client_input[i] = gear_lvl[i];
 	}
 
-	if (config_changed) {
+	if (client_input_aggregation(pdev, gear_lvl, sum_fe)) {
 		ret = cache_allocation_configure(pdev, CLIENT_MAX);
 		if (ret < 0)
 			WARN_ON(1);
@@ -724,9 +1118,9 @@ static ssize_t available_governors_show(struct device *dev,
 
 	for (i = 0; i < ARRAY_SIZE(gov_list); i++) {
 		if (i != ARRAY_SIZE(gov_list) - 1)
-			cnt += scnprintf(buf + cnt, PAGE_SIZE - cnt, "%s ", gov_list[i]);
+			cnt += scnprintf(buf + cnt, SZ_4K - cnt, "%s ", gov_list[i]);
 		else
-			cnt += scnprintf(buf + cnt, PAGE_SIZE - cnt, "%s\n", gov_list[i]);
+			cnt += scnprintf(buf + cnt, SZ_4K - cnt, "%s\n", gov_list[i]);
 	}
 
 	return cnt;
@@ -742,7 +1136,7 @@ static ssize_t current_governor_show(struct device *dev,
 
 	for (i = 0; i < ARRAY_SIZE(gov_list); i++) {
 		if (i == pd->current_governor)
-			cnt += scnprintf(buf + cnt, PAGE_SIZE - cnt, "%s\n", gov_list[i]);
+			cnt += scnprintf(buf + cnt, SZ_4K - cnt, "%s\n", gov_list[i]);
 	}
 
 	return cnt;
@@ -773,7 +1167,7 @@ static ssize_t win_count_config_show(struct device *dev,
 {
 	struct cache_allocation *pd = dev_get_drvdata(dev);
 
-	return scnprintf(buf, PAGE_SIZE, "%d\n", pd->win_count_config);
+	return scnprintf(buf, SZ_4K, "%d\n", pd->win_count_config);
 }
 
 QCOM_CACHE_ALLOCATION_ATTR_STORE(win_count_config);
@@ -784,7 +1178,7 @@ static ssize_t wt_proportion_show(struct device *dev,
 {
 	struct cache_allocation *pd = dev_get_drvdata(dev);
 
-	return scnprintf(buf, PAGE_SIZE, "%d\n", pd->wt_prop);
+	return scnprintf(buf, SZ_4K, "%d\n", pd->wt_prop);
 }
 
 static ssize_t wt_proportion_store(struct device *dev,
@@ -809,6 +1203,66 @@ static ssize_t wt_proportion_store(struct device *dev,
 }
 static DEVICE_ATTR_RW(wt_proportion);
 
+static ssize_t tp_proportion_show(struct device *dev,
+			struct device_attribute *attr, char *buf)
+{
+	struct cache_allocation *pd = dev_get_drvdata(dev);
+
+	return scnprintf(buf, SZ_4K, "%d\n", pd->l2_tp_per_cache);
+}
+
+static ssize_t tp_proportion_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct cache_allocation *pd = dev_get_drvdata(dev);
+	int val;
+
+	if (kstrtoint(buf, 0, &val))
+		return -EINVAL;
+
+	if (val < 0) {
+		pr_err("input error\n");
+		return -EINVAL;
+	}
+
+	mutex_lock(&pd->lock);
+	pd->l2_tp_per_cache =  val;
+	mutex_unlock(&pd->lock);
+
+	return count;
+}
+static DEVICE_ATTR_RW(tp_proportion);
+
+static ssize_t mbwu_proportion_show(struct device *dev,
+			struct device_attribute *attr, char *buf)
+{
+	struct cache_allocation *pd = dev_get_drvdata(dev);
+
+	return scnprintf(buf, SZ_4K, "%d\n", pd->l2_mbwu);
+}
+
+static ssize_t mbwu_proportion_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct cache_allocation *pd = dev_get_drvdata(dev);
+	int val;
+
+	if (kstrtoint(buf, 0, &val))
+		return -EINVAL;
+
+	if (val < 0 || val > 100) {
+		pr_err("input error\n");
+		return -EINVAL;
+	}
+
+	mutex_lock(&pd->lock);
+	pd->l2_mbwu =  val;
+	mutex_unlock(&pd->lock);
+
+	return count;
+}
+static DEVICE_ATTR_RW(mbwu_proportion);
+
 static ssize_t bw_mon_ratio_thresh_show(struct device *dev,
 			struct device_attribute *attr, char *buf)
 {
@@ -816,9 +1270,9 @@ static ssize_t bw_mon_ratio_thresh_show(struct device *dev,
 	int i, cnt = 0;
 
 	for (i = 0; i < pd->config->bw_ratio_cfg->bw_mon_ratio_thresh_size; i++)
-		cnt += scnprintf(buf + cnt, PAGE_SIZE - cnt, "%d ",
+		cnt += scnprintf(buf + cnt, SZ_4K - cnt, "%d ",
 					pd->config->bw_ratio_cfg->bw_mon_ratio_thresh[i]);
-	cnt += scnprintf(buf + cnt, PAGE_SIZE - cnt, "\n");
+	cnt += scnprintf(buf + cnt, SZ_4K - cnt, "\n");
 
 	return cnt;
 }
@@ -864,23 +1318,23 @@ static ssize_t freq_mon_thresh_show(struct device *dev,
 	int i, cnt = 0;
 
 	for (i = 0; i < pd->cluster_num; i++) {
-		cnt += scnprintf(buf + cnt, PAGE_SIZE - cnt, "%d ",
+		cnt += scnprintf(buf + cnt, SZ_4K - cnt, "%d ",
 					pd->config->freq_cfg[i].cpu_boost_thresh);
-		cnt += scnprintf(buf + cnt, PAGE_SIZE - cnt, "%d ",
+		cnt += scnprintf(buf + cnt, SZ_4K - cnt, "%d ",
 					pd->config->freq_cfg[i].cpu_restore_thresh);
 	}
 
-	cnt += scnprintf(buf + cnt, PAGE_SIZE - cnt, "%d\n",
+	cnt += scnprintf(buf + cnt, SZ_4K - cnt, "%d\n",
 				pd->config->freq_cfg[0].gpu_instant_thresh);
 
 	for (i = 0; i < pd->cluster_num; i++) {
-		cnt += scnprintf(buf + cnt, PAGE_SIZE - cnt, "%d ",
+		cnt += scnprintf(buf + cnt, SZ_4K - cnt, "%d ",
 					pd->config->freq_cfg[i].cpu_instant_thresh[0]);
-		cnt += scnprintf(buf + cnt, PAGE_SIZE - cnt, "%d ",
+		cnt += scnprintf(buf + cnt, SZ_4K - cnt, "%d ",
 					pd->config->freq_cfg[i].cpu_instant_thresh[1]);
 	}
 
-	cnt += scnprintf(buf + cnt, PAGE_SIZE - cnt, "%d\n",
+	cnt += scnprintf(buf + cnt, SZ_4K - cnt, "%d\n",
 				pd->config->freq_cfg[1].gpu_instant_thresh);
 
 	return cnt;
@@ -924,12 +1378,76 @@ out:
 }
 static DEVICE_ATTR_RW(freq_mon_thresh);
 
+static ssize_t cpu_mpam_status_show(struct device *dev,
+			struct device_attribute *attr, char *buf)
+{
+	int i, j, cnt = 0;
+	struct cache_allocation *pd = dev_get_drvdata(dev);
+
+	if (!pd->enable_thread_mpam) {
+		cnt += scnprintf(buf + cnt, SZ_4K,
+			"enable_thread_mpam: %d\n", pd->enable_thread_mpam);
+		return cnt;
+	}
+
+	for (i = 0; i < MONITOR_MAX; i++) {
+		if (cpu_mpam_value[i].monitor_en) {
+			cnt += scnprintf(buf + cnt, SZ_4K - cnt, "%d %d %d %d %d\n",
+				cpu_mpam_value[i].part_id, cpu_mpam_value[i].monitor_id,
+				cpu_mpam_value[i].monitor_en, cpu_mpam_value[i].apps_p0_gears,
+				cpu_mpam_value[i].gpu_gears);
+			for (j = 0; j < pd->cluster_num; j++) {
+				cnt += scnprintf(buf + cnt, SZ_4K - cnt,
+					"%d: cmax=%d, cpbm=0x%x, prio=%d, slc_partid=%d\n", j,
+					cpu_mpam_value[i].mpam_val[j].capacity,
+					cpu_mpam_value[i].mpam_val[j].cpbm,
+					cpu_mpam_value[i].mpam_val[j].dspri,
+					cpu_mpam_value[i].mpam_val[j].slc_partition_id);
+			}
+		}
+	}
+
+	return cnt;
+}
+static DEVICE_ATTR_RO(cpu_mpam_status);
+
+static ssize_t enable_thread_mpam_show(struct device *dev,
+			struct device_attribute *attr, char *buf)
+{
+	struct cache_allocation *pd = dev_get_drvdata(dev);
+
+	return scnprintf(buf, SZ_4K, "%d\n", pd->enable_thread_mpam);
+}
+
+static ssize_t enable_thread_mpam_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct cache_allocation *pd = dev_get_drvdata(dev);
+	bool val;
+
+	if (kstrtobool(buf, &val))
+		return -EINVAL;
+
+	mutex_lock(&pd->lock);
+
+	if (pd->enable_thread_mpam == val) {
+		mutex_unlock(&pd->lock);
+		return count;
+	}
+
+	pd->enable_thread_mpam = val;
+	mutex_unlock(&pd->lock);
+
+	return count;
+}
+static DEVICE_ATTR_RW(enable_thread_mpam);
+
 static ssize_t enable_monitor_show(struct device *dev,
 			struct device_attribute *attr, char *buf)
 {
 	struct cache_allocation *pd = dev_get_drvdata(dev);
 
-	return scnprintf(buf, PAGE_SIZE, "%d\n", pd->enable_monitor);
+	return scnprintf(buf, SZ_4K, "%d\n", pd->enable_monitor);
 }
 
 static ssize_t enable_monitor_store(struct device *dev,
@@ -942,10 +1460,13 @@ static ssize_t enable_monitor_store(struct device *dev,
 	if (kstrtobool(buf, &val))
 		return -EINVAL;
 
-	if (pd->enable_monitor == val)
-		return count;
-
 	mutex_lock(&pd->lock);
+
+	if (pd->enable_monitor == val) {
+		mutex_unlock(&pd->lock);
+		return count;
+	}
+
 	pd->enable_monitor = val;
 	pd->running_flag = val;
 	mutex_unlock(&pd->lock);
@@ -977,7 +1498,7 @@ static ssize_t sampling_time_ms_show(struct device *dev,
 {
 	struct cache_allocation *pd = dev_get_drvdata(dev);
 
-	return scnprintf(buf, PAGE_SIZE, "%d\n", pd->sampling_time_ms);
+	return scnprintf(buf, SZ_4K, "%d\n", pd->sampling_time_ms);
 }
 
 QCOM_CACHE_ALLOCATION_ATTR_STORE(sampling_time_ms);
@@ -989,9 +1510,13 @@ static struct attribute *cache_allocation_sysfs_attrs[] = {
 	&dev_attr_freq_mon_thresh.attr,
 	&dev_attr_win_count_config.attr,
 	&dev_attr_wt_proportion.attr,
+	&dev_attr_tp_proportion.attr,
+	&dev_attr_mbwu_proportion.attr,
 	&dev_attr_bw_mon_ratio_thresh.attr,
 	&dev_attr_current_governor.attr,
 	&dev_attr_available_governors.attr,
+	&dev_attr_enable_thread_mpam.attr,
+	&dev_attr_cpu_mpam_status.attr,
 	NULL,
 };
 
@@ -1007,7 +1532,7 @@ static void cache_allocation_monitor_work(struct work_struct *work)
 	cpu_gpu_freq_update(pdev);
 	cache_allocation_gov_select(pdev);
 	trace_cache_alloc_config_check(pdev->current_governor,
-					pdev->client_input, CLIENT_MAX);
+						pdev->client_input, CLIENT_MAX);
 
 	mutex_lock(&pdev->lock);
 	pdev->running_flag = true;
@@ -1020,7 +1545,7 @@ static int cache_allocation_probe(struct platform_device *pdev)
 {
 	struct cache_allocation *pd;
 	struct soc_config *config;
-	int ret = 0;
+	int ret = 0, i, j;
 	struct resource *res;
 
 	config = (struct soc_config *)of_device_get_match_data(&pdev->dev);
@@ -1074,6 +1599,11 @@ static int cache_allocation_probe(struct platform_device *pdev)
 	pd->client_input_ext = devm_kcalloc(&pdev->dev, ARRAY_SIZE(msc_queries),
 					sizeof(*pd->client_input_ext), GFP_KERNEL);
 	if (!pd->client_input_ext)
+		return -ENOMEM;
+
+	pd->thread_mpam_input = devm_kcalloc(&pdev->dev, 2,
+					sizeof(*pd->thread_mpam_input), GFP_KERNEL);
+	if (!pd->thread_mpam_input)
 		return -ENOMEM;
 
 #if IS_ENABLED(CONFIG_QTI_GPU_RESOURCE_ENABLED)
@@ -1131,6 +1661,13 @@ static int cache_allocation_probe(struct platform_device *pdev)
 		return -ENODEV;
 	}
 
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "cpu-mon-base");
+	pd->cpu_mon_base = devm_ioremap(&pdev->dev, res->start, resource_size(res));
+	if (IS_ERR_OR_NULL(pd->cpu_mon_base)) {
+		dev_err(&pdev->dev, "Error ioremap cpu mon base\n");
+		return -ENODEV;
+	}
+
 	pd->bw_monitor_data = devm_kcalloc(&pdev->dev, ARRAY_SIZE(slc_config),
 					sizeof(*pd->bw_monitor_data), GFP_KERNEL);
 	if (!pd->bw_monitor_data)
@@ -1141,11 +1678,40 @@ static int cache_allocation_probe(struct platform_device *pdev)
 	if (!pd->slc_mon_value)
 		return -ENOMEM;
 
-	for (int i = 0; i < ARRAY_SIZE(msc_queries); i++) {
+	for (i = 0; i < ARRAY_SIZE(msc_queries); i++) {
 		pd->slc_mon_value[i].prev = devm_kcalloc(&pdev->dev, 1,
 					sizeof(struct slc_mon_stats), GFP_KERNEL);
 		pd->slc_mon_value[i].curr = devm_kcalloc(&pdev->dev, 1,
 					sizeof(struct slc_mon_stats), GFP_KERNEL);
+	}
+
+	pd->cpu_mon_value = devm_kcalloc(&pdev->dev, pd->cluster_num,
+					sizeof(*pd->cpu_mon_value), GFP_KERNEL);
+	if (!pd->cpu_mon_value)
+		return -ENOMEM;
+
+	for (i = 0; i < pd->cluster_num; i++) {
+		pd->cpu_mon_value[i].cpu_mon_prev = devm_kcalloc(&pdev->dev, 1,
+					sizeof(struct monitors_value), GFP_KERNEL);
+		pd->cpu_mon_value[i].cpu_mon_curr = devm_kcalloc(&pdev->dev, 1,
+					sizeof(struct monitors_value), GFP_KERNEL);
+	}
+
+	pd->cpu_mpam_ref = devm_kcalloc(&pdev->dev, pd->cluster_num,
+					sizeof(struct cpu_mpam_mon_ref), GFP_KERNEL);
+	if (!pd->cpu_mpam_ref)
+		return -ENOMEM;
+
+	for (i = 0; i < MONITOR_MAX; i++) {
+		cpu_mpam_value[i].mpam_val = devm_kcalloc(&pdev->dev, pd->cluster_num,
+						sizeof(struct mpam_config_val), GFP_KERNEL);
+		if (!cpu_mpam_value[i].mpam_val)
+			return -ENOMEM;
+
+		for (j = 0; j < pd->cluster_num; j++) {
+			cpu_mpam_value[i].mpam_val[j].capacity = 100;
+			cpu_mpam_value[i].mpam_val[j].dspri = 0;
+		}
 	}
 
 	memcpy(pd->config->freq_cfg, config->freq_cfg,
@@ -1165,7 +1731,8 @@ static int cache_allocation_probe(struct platform_device *pdev)
 	pd->client_input[APPS] = 0;
 	pd->client_input[GPU] = 0;
 	pd->client_input[NSP] = 0;
-
+	pd->l2_tp_per_cache = config->cpu_mpam_cfg->tp;
+	pd->l2_mbwu = config->cpu_mpam_cfg->mbwu;
 
 	ret = devm_device_add_group(pd->dev, &cache_allocation_attribute_group);
 	if (ret < 0) {
@@ -1229,13 +1796,6 @@ static struct freq_mon_config art_cpu_gpu_freq_cfg[] = {
 		.cpu_instant_thresh = { 115200, 1996800 },
 		.gpu_instant_thresh = 443,
 	},
-	[1] = {
-		.cluster_id = 6,
-		.cpu_boost_thresh = 1500000,
-		.cpu_restore_thresh = 1400000,
-		.cpu_instant_thresh = { 1689600, 3072000 },
-		.gpu_instant_thresh = 607,
-	},
 };
 
 static int canoe_bw_mon_ratio_thresh[] = { 10, 50, 150, 1000};
@@ -1254,6 +1814,11 @@ static struct bw_ratio_config canoe_bw_ratio_cfg = {
 	.bw_gear_size = ARRAY_SIZE(canoe_bw_gear),
 };
 
+static struct cpu_mpam_config canoe_cpu_mpam_cfg = {
+	.tp = 600,
+	.mbwu = 30,
+};
+
 static int alor_bw_mon_ratio_thresh[] = { 10, 50, 150, 1000};
 static struct client_ratio_gear alor_bw_gear[] = {
 		{GEAR_BYPASS, GEAR_LVL_9},
@@ -1268,6 +1833,11 @@ static struct bw_ratio_config alor_bw_ratio_cfg = {
 	.bw_mon_ratio_thresh_size = ARRAY_SIZE(alor_bw_mon_ratio_thresh),
 	.bw_gear = alor_bw_gear,
 	.bw_gear_size = ARRAY_SIZE(alor_bw_gear),
+};
+
+static struct cpu_mpam_config alor_cpu_mpam_cfg = {
+	.tp = 600,
+	.mbwu = 30,
 };
 
 static int art_bw_mon_ratio_thresh[] = { 10, 50, 150, 1000};
@@ -1286,19 +1856,27 @@ static struct bw_ratio_config art_bw_ratio_cfg = {
 	.bw_gear_size = ARRAY_SIZE(art_bw_gear),
 };
 
+static struct cpu_mpam_config art_cpu_mpam_cfg = {
+	.tp = 600,
+	.mbwu = 30,
+};
+
 struct soc_config canoe_config = {
 	.freq_cfg = canoe_cpu_gpu_freq_cfg,
 	.bw_ratio_cfg = &canoe_bw_ratio_cfg,
+	.cpu_mpam_cfg = &canoe_cpu_mpam_cfg,
 };
 
 struct soc_config alor_config = {
 	.freq_cfg = alor_cpu_gpu_freq_cfg,
 	.bw_ratio_cfg = &alor_bw_ratio_cfg,
+	.cpu_mpam_cfg = &alor_cpu_mpam_cfg,
 };
 
 struct soc_config art_config = {
 	.freq_cfg = art_cpu_gpu_freq_cfg,
 	.bw_ratio_cfg = &art_bw_ratio_cfg,
+	.cpu_mpam_cfg = &art_cpu_mpam_cfg,
 };
 
 static const struct of_device_id cache_allocation_table[] = {
