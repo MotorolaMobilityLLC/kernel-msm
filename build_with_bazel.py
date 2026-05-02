@@ -221,10 +221,10 @@ class BazelBuilder:
         if os.path.exists(f):
             os.remove(f)
 
-        for root, _, files in os.walk(os.path.join(self.workspace, "bootable")):
-            for f in files:
-                if f.endswith(".pyc"):
-                    os.remove(os.path.join(root, f))
+        for pyc in glob.iglob(
+                os.path.join(self.workspace, 'bootable', '**', '*.pyc'),
+                recursive=True):
+            os.remove(pyc)
 
     def bazel(
         self,
@@ -236,14 +236,18 @@ class BazelBuilder:
         """Execute a bazel command"""
         if os.environ.get("BAZEL_BUILD_TRACER"):
             pkg_path = os.environ.get("PATH_TO_FILER")
-            cmd = "python3 %s/init_bazel_tracing.py --working-dir %s" % (pkg_path, os.getcwd())
-            print ("Running %s" % (cmd))
-            cmd_proc = subprocess.Popen(cmd, shell=True)
+            cmd = [
+                "python3",
+                os.path.join(pkg_path, "init_bazel_tracing.py"),
+                "--working-dir", os.getcwd(),
+            ]
+            print("Running %s" % " ".join(cmd))
+            cmd_proc = subprocess.Popen(cmd)
             self.process_list.append(cmd_proc)
             cmd_proc.wait()
             try:
                 if cmd_proc.returncode != 0:
-                    print("BAZEL_BUILD_TRACER: Failed to run %s" %(cmd))
+                    print("BAZEL_BUILD_TRACER: Failed to run %s" % " ".join(cmd))
                     sys.exit(cmd_proc.returncode)
             except Exception as e:
                 logging.error(e)
@@ -277,6 +281,7 @@ class BazelBuilder:
 
     def run_targets(self, targets):
         """Run "bazel run" on all dist targets serially (bazel run is single-target only)."""
+        opts_content = ("\n".join(self.user_opts) + "\n") if self.user_opts else "\n"
         for target in targets:
             # Set the output directory based on if it's a host target
             if any(
@@ -298,7 +303,7 @@ class BazelBuilder:
                 extra_options=self.user_opts,
                 bazel_target_opts=["--destdir", out_dir]
             )
-            self.write_opts(out_dir)
+            self.write_opts(out_dir, opts_content)
             if out_dir == target.get_out_dir("dist"):
                 self.setup_kbdev_symlinks(out_dir)
 
@@ -311,7 +316,8 @@ class BazelBuilder:
         for img in images:
             src_path = os.path.join(out_dir, img)
             dst_path = os.path.join(out_dir, "k" + img)
-            if os.path.isfile(src_path) and not os.path.isfile(dst_path):
+            dst_exists = os.path.islink(dst_path) or os.path.exists(dst_path)
+            if os.path.isfile(src_path) and not dst_exists:
                 try:
                     os.symlink(src_path, dst_path)
                 except OSError as e:
@@ -343,7 +349,7 @@ class BazelBuilder:
         fatgen_path = os.path.join(self.workspace, 'fatgen.py')
         fatadd_path = os.path.join(self.workspace, 'fatadd.py')
         if os.path.exists(fatgen_path) and os.path.exists(fatadd_path):
-            targets = self.get_build_targets()
+            targets = self._targets
             for target in targets:
                 out_dir = target.get_out_dir("dist")
                 efi_dir = os.path.join(out_dir, "EFI/Boot")
@@ -353,7 +359,7 @@ class BazelBuilder:
                 expected_gbl_efi = os.path.join(efi_dir, "bootaa64.efi")
                 final_gbl_bin = os.path.join(out_dir, "gbl.bin")
                 if not os.path.exists(generated_gbl_efi):
-                    logging.error("GBL EFI file not found at {generated_gbl_efi}")
+                    logging.error("GBL EFI file not found at %s", generated_gbl_efi)
                     return
                 shutil.copy2(generated_gbl_efi, expected_gbl_efi)
 
@@ -376,17 +382,18 @@ class BazelBuilder:
                         logging.error("Failed to add files to FAT image with fatadd.py")
                         return
                 except Exception as e:
-                    logging.error("Error creating GBL binary: {e}")
+                    logging.error("Error creating GBL binary: %s", e)
 
-    def write_opts(self, out_dir):
+    def write_opts(self, out_dir, content=None):
+        if content is None:
+            content = ("\n".join(self.user_opts) + "\n") if self.user_opts else "\n"
         with open(os.path.join(out_dir, "build_opts.txt"), "w") as opt_file:
-            if self.user_opts:
-                opt_file.write("{}".format("\n".join(self.user_opts)))
-            opt_file.write("\n")
+            opt_file.write(content)
 
     def build(self):
         """Determine which targets to build, then build them"""
         targets_to_build = self.get_build_targets()
+        self._targets = targets_to_build
 
         if not targets_to_build:
             logging.error("no targets to build")
