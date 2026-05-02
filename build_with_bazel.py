@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
 
@@ -59,7 +59,9 @@ class Target:
 class BazelBuilder:
     """Helper class for building with Bazel"""
 
-    def __init__(self, target_list, skip_list, out_dir, cache_dir, dry_run, target_build_variant, user_opts):
+    def __init__(
+            self, target_list, skip_list, out_dir, cache_dir,
+            dry_run, target_build_variant, user_opts):
         self.workspace = os.path.realpath(
             os.path.join(os.path.dirname(os.path.realpath(__file__)), "..")
         )
@@ -138,17 +140,19 @@ class BazelBuilder:
                     re.compile(r"//{}:{}[^-]*_.*_{}_dist".format(self.kernel_dir, t, s))
                     for s in self.skip_list
                 ]
-                query = 'filter("{}[^-]*_.*_dist$", attr(generator_function, define_{}, {}/...))'.format(
-                    t, t.replace("-", "_"), self.kernel_dir
-                )
+                query = (
+                    'filter("{}[^-]*_.*_dist$",'
+                    ' attr(generator_function, define_{}, {}/...))').format(
+                    t, t.replace("-", "_"), self.kernel_dir)
             else:
                 skip_list_re = [
                     re.compile(r"//{}:{}[^-]*_{}_{}_*_dist".format(self.kernel_dir, t, v, s))
                     for s in self.skip_list
                 ]
-                query = 'filter("{}[^-]*_{}.*_dist$", attr(generator_function, define_{}, {}/...))'.format(
-                    t, v, t.replace("-", "_"), self.kernel_dir
-                )
+                query = (
+                    'filter("{}[^-]*_{}.*_dist$",'
+                    ' attr(generator_function, define_{}, {}/...))').format(
+                    t, v, t.replace("-", "_"), self.kernel_dir)
 
             cmdline = [
                 self.bazel_bin,
@@ -206,10 +210,14 @@ class BazelBuilder:
 
     def clean_legacy_generated_files(self):
         """Clean generated files from legacy build to avoid conflicts with Bazel"""
-        for f in glob.glob("{}/soc-repo/arch/arm64/configs/vendor/*_defconfig".format(self.workspace)):
+        for f in glob.glob(
+                "{}/soc-repo/arch/arm64/configs/vendor/*_defconfig".format(
+                    self.workspace)):
             os.remove(f)
 
-        f = os.path.join(self.workspace, "bootable", "bootloader", "edk2", "Conf", ".AutoGenIdFile.txt")
+        f = os.path.join(
+            self.workspace, "bootable", "bootloader", "edk2",
+            "Conf", ".AutoGenIdFile.txt")
         if os.path.exists(f):
             os.remove(f)
 
@@ -252,7 +260,7 @@ class BazelBuilder:
         cmdline_str = " ".join(cmdline)
         try:
             logging.info('Running "%s"', cmdline_str)
-            build_proc = subprocess.Popen(cmdline_str, cwd=self.workspace, shell=True)
+            build_proc = subprocess.Popen(cmdline, cwd=self.workspace)
             self.process_list.append(build_proc)
             build_proc.wait()
             if build_proc.returncode != 0:
@@ -268,7 +276,7 @@ class BazelBuilder:
         self.bazel("build", targets, extra_options=self.user_opts)
 
     def run_targets(self, targets):
-        """Run "bazel run" on all targets in serial (since bazel run cannot have multiple targets)"""
+        """Run "bazel run" on all dist targets serially (bazel run is single-target only)."""
         for target in targets:
             # Set the output directory based on if it's a host target
             if any(
@@ -296,7 +304,10 @@ class BazelBuilder:
 
     def setup_kbdev_symlinks(self, out_dir):
         """Setup k*.img sylinks needed for test builds"""
-        images = ["abl.elf", "boot.img", "dtbo.img", "init_boot.img", "super.img", "vendor_boot.img"]
+        images = [
+            "abl.elf", "boot.img", "dtbo.img",
+            "init_boot.img", "super.img", "vendor_boot.img",
+        ]
         for img in images:
             src_path = os.path.join(out_dir, img)
             dst_path = os.path.join(out_dir, "k" + img)
@@ -346,8 +357,15 @@ class BazelBuilder:
                     return
                 shutil.copy2(generated_gbl_efi, expected_gbl_efi)
 
-                fatgen_cmdline = ['python3', 'fatgen.py', '--fat12', '--name={}'.format(final_gbl_bin), '--size=3']
-                fatadd_cmdline = ['python3', 'fatadd.py', '--name={}'.format(final_gbl_bin), '--from={}'.format(efi_dir), '--dir=EFI/Boot']
+                fatgen_cmdline = [
+                    'python3', 'fatgen.py', '--fat12',
+                    '--name={}'.format(final_gbl_bin), '--size=3',
+                ]
+                fatadd_cmdline = [
+                    'python3', 'fatadd.py',
+                    '--name={}'.format(final_gbl_bin),
+                    '--from={}'.format(efi_dir), '--dir=EFI/Boot',
+                ]
                 try:
                     subprocess_result = subprocess.call(fatgen_cmdline, cwd=self.workspace)
                     if subprocess_result != 0:
@@ -380,17 +398,27 @@ class BazelBuilder:
                 sys.exit(1)
 
         if self.skip_list:
-            self.user_opts.extend(["--//soc-repo:skip_{}=true".format(s) for s in self.skip_list if s != 'abi'])
+            self.user_opts.extend([
+                "--//soc-repo:skip_{}=true".format(s)
+                for s in self.skip_list if s != 'abi'])
 
         self.user_opts.append("--incompatible_sandbox_hermetic_tmp=false")
         self.user_opts.append("--noenable_workspace")
-        self.user_opts.append("--override_module=rules_kotlin=%workspace%/build/kernel/kleaf/bzlmod/fake_modules/rules_kotlin")
-        self.user_opts.append("--override_module=protobuf=%workspace%/build/kernel/kleaf/bzlmod/fake_modules/protobuf")
-        self.user_opts.append("--override_module=rules_java=%workspace%/build/kernel/kleaf/bzlmod/fake_modules/rules_java")
+        self.user_opts.append(
+            "--override_module=rules_kotlin="
+            "%workspace%/build/kernel/kleaf/bzlmod/fake_modules/rules_kotlin")
+        self.user_opts.append(
+            "--override_module=protobuf="
+            "%workspace%/build/kernel/kleaf/bzlmod/fake_modules/protobuf")
+        self.user_opts.append(
+            "--override_module=rules_java="
+            "%workspace%/build/kernel/kleaf/bzlmod/fake_modules/rules_java")
         self.user_opts.append("--symlink_prefix=/")
 
         if self.target_build_variant:
-          self.user_opts.extend(["--//bootable/bootloader/edk2:target_build_variant={}".format(self.target_build_variant)])
+          self.user_opts.extend([
+              "--//bootable/bootloader/edk2:target_build_variant={}".format(
+                  self.target_build_variant)])
           logging.info('The target_build_variant = %s', self.target_build_variant)
 
         if self.dry_run:
@@ -412,7 +440,12 @@ class BazelBuilder:
         if "abl" not in self.skip_list:
             fatgen_path = os.path.join(self.workspace, 'fatgen.py')
             fatadd_path = os.path.join(self.workspace, 'fatadd.py')
-            targets = self.get_build_targets()
+            if not os.path.exists(fatgen_path) or not os.path.exists(fatadd_path):
+                logging.warning(
+                    "fatgen.py or fatadd.py not found; skipping ABL bin packaging")
+                targets = []
+            else:
+                targets = targets_to_build
 
             for target in targets:
                 if any(
@@ -427,25 +460,23 @@ class BazelBuilder:
                 efi_dir = os.path.join(out_dir, "EFI/Boot")
                 os.makedirs(efi_dir, exist_ok=True)
 
+                abl_efi_rel = (
+                    "./{}_{}_abl_unpacked/{}/obj/ABL_OUT"
+                    "/Build/DEBUG_CLANG35/AARCH64/LinuxLoader.efi")
                 abl_userdebug_path = os.path.join(
-                    out_dir,
-                    "./{}_{}_abl_unpacked/abl-userdebug/obj/ABL_OUT/Build/DEBUG_CLANG35/AARCH64/LinuxLoader.efi".format(
-                        target.target, target.variant
-                    )
-                )
-
+                    out_dir, abl_efi_rel.format(
+                        target.target, target.variant, "abl-userdebug"))
                 abl_user_path = os.path.join(
-                    out_dir,
-                    "./{}_{}_abl_unpacked/abl-user/obj/ABL_OUT/Build/DEBUG_CLANG35/AARCH64/LinuxLoader.efi".format(
-                        target.target, target.variant
-                    )
-                )
+                    out_dir, abl_efi_rel.format(
+                        target.target, target.variant, "abl-user"))
 
                 if not os.path.exists(abl_userdebug_path) and not os.path.exists(abl_user_path):
                     logging.error("ABL EFI file not found in either userdebug or user paths")
                     continue
                 # Prefer userdebug, fall back to user path
-                generated_abl_efi = abl_userdebug_path if os.path.exists(abl_userdebug_path) else abl_user_path
+                generated_abl_efi = (
+                    abl_userdebug_path if os.path.exists(abl_userdebug_path)
+                    else abl_user_path)
 
                 expected_abl_efi = os.path.join(efi_dir, "bootaa64.efi")
                 final_abl_bin = os.path.join(out_dir, "abl.bin")
@@ -457,8 +488,15 @@ class BazelBuilder:
                     logging.error(f"Failed to copy ABL EFI to {expected_abl_efi}: {e}")
                     return
 
-                fatgen_cmdline = ['python3', 'fatgen.py', '--fat12', '--name={}'.format(final_abl_bin), '--size=3']
-                fatadd_cmdline = ['python3', 'fatadd.py', '--name={}'.format(final_abl_bin), '--from={}'.format(efi_dir), '--dir=EFI/Boot']
+                fatgen_cmdline = [
+                    'python3', 'fatgen.py', '--fat12',
+                    '--name={}'.format(final_abl_bin), '--size=3',
+                ]
+                fatadd_cmdline = [
+                    'python3', 'fatadd.py',
+                    '--name={}'.format(final_abl_bin),
+                    '--from={}'.format(efi_dir), '--dir=EFI/Boot',
+                ]
                 try:
                     subprocess_result = subprocess.call(fatgen_cmdline, cwd=self.workspace)
                     if subprocess_result != 0:
@@ -473,18 +511,14 @@ class BazelBuilder:
                     return
 
 def build_gvm_image(variant):
-    VM_BOOTLOADER_SRC = None
-    for root, dirs, files in os.walk('.'):
-        for file in files:
-            if file == "gvm-pilsplitter.sh":
-                VM_BOOTLOADER_SRC= os.path.join(root, file)
-
-    if VM_BOOTLOADER_SRC != None:
-        if variant == "ALL":
-            for gh_variant in GH_VARIANTS:
-                subprocess.check_call([VM_BOOTLOADER_SRC, gh_variant])
-        else:
-            subprocess.check_call([VM_BOOTLOADER_SRC, variant])
+    match = next(glob.iglob('./**/gvm-pilsplitter.sh', recursive=True), None)
+    if match is None:
+        return
+    if variant == "ALL":
+        for gh_variant in GH_VARIANTS:
+            subprocess.check_call([match, gh_variant])
+    else:
+        subprocess.check_call([match, variant])
 
 def main():
     """Main script entrypoint"""
@@ -497,7 +531,10 @@ def main():
         action="append",
         nargs=2,
         required=True,
-        help='Target and variant to build (e.g. -t kalama gki). May be passed multiple times. A special VARIANT may be passed, "ALL", which will build all variants for a particular target',
+        help=('Target and variant to build (e.g. -t kalama gki).'
+              ' May be passed multiple times.'
+              ' A special VARIANT may be passed, "ALL",'
+              ' which will build all variants for a particular target'),
     )
     parser.add_argument(
         "-s",
@@ -505,13 +542,15 @@ def main():
         metavar="BUILD_RULE",
         action="append",
         default=[],
-        help="Skip specific build rules (e.g. --skip abl will skip the //soc-repo:<target>_<variant>_abl build)",
+        help=("Skip specific build rules (e.g. --skip abl will skip"
+              " the //soc-repo:<target>_<variant>_abl build)"),
     )
     parser.add_argument(
         "-o",
         "--out_dir",
         metavar="OUT_DIR",
-        help='Specify the output distribution directory (by default, "$PWD/out/msm-kernel-<target>-variant")',
+        help=('Specify the output distribution directory'
+              ' (by default, "$PWD/out/msm-kernel-<target>-variant")'),
     )
     parser.add_argument(
         "--log",
