@@ -16,6 +16,7 @@
 #include <linux/scmi_protocol.h>
 #include <soc/qcom/mpam_msc.h>
 #include <soc/qcom/mpam_slc.h>
+#include <soc/qcom/mpam_notifier.h>
 
 static LIST_HEAD(qcom_mpam_list);
 
@@ -201,6 +202,74 @@ int msc_system_reset_partition(uint32_t msc_id, void *arg1, void *arg2)
 	return 0;
 }
 EXPORT_SYMBOL_GPL(msc_system_reset_partition);
+
+int msc_system_adjust_all_partitions(uint32_t msc_id, struct tcm_slice_desc *desc)
+{
+	struct qcom_mpam_msc *qcom_msc;
+	struct qcom_slc_capability *slc_capability;
+	int ret = -EINVAL, post_ret = -EINVAL;
+	int client_idx;
+
+	if (desc == NULL)
+		return -EINVAL;
+
+	qcom_msc = qcom_msc_lookup(msc_id);
+	if (qcom_msc == NULL) {
+		pr_err("msc_id is not correct %d\n", msc_id);
+		return -EINVAL;
+	}
+
+	if ((qcom_msc->mpam_available & MPAM_AVAILABLE) != MPAM_AVAILABLE) {
+		pr_err("qcom MSC %d is not available!\n", msc_id);
+		return -EINVAL;
+	}
+
+	switch (qcom_msc->qcom_msc_id.qcom_msc_type) {
+	case SLC:
+		if (qcom_msc->ops->adjust_all_clients_gear) {
+			slc_capability = (struct qcom_slc_capability *)qcom_msc->msc_capability;
+
+			if (!slc_capability) {
+				pr_err("SLC Capability is NULL\n");
+				return -EINVAL;
+			}
+			for (client_idx = 0;
+			     client_idx < slc_capability->num_clients;
+			     client_idx++) {
+				if (slc_capability->slc_client_cap[client_idx].enabled) {
+					ret = qcom_mpam_notifier_call_chain(
+						client_idx, MPAM_PRE_NOTIFIER, NULL);
+					if (ret != NOTIFY_OK)
+						pr_err("Failed to call pre-notifier for client %d, ret %d\n",
+						       client_idx, ret);
+				}
+			}
+
+			ret = qcom_msc->ops->adjust_all_clients_gear(qcom_msc->dev, desc);
+
+			for (client_idx = 0;
+			     client_idx < slc_capability->num_clients;
+			     client_idx++) {
+				if (slc_capability->slc_client_cap[client_idx].enabled) {
+					post_ret = qcom_mpam_notifier_call_chain(
+						client_idx, MPAM_POST_NOTIFIER, NULL);
+					if (post_ret != NOTIFY_OK)
+						pr_err("Failed to call post-notifier for client %d, ret %d\n",
+						       client_idx, post_ret);
+				}
+			}
+
+			return ret;
+		}
+
+		break;
+	default:
+		break;
+	}
+
+	return -ENODEV;
+}
+EXPORT_SYMBOL_GPL(msc_system_adjust_all_partitions);
 
 int msc_system_mon_fe_bw_info(uint32_t msc_id, void *arg1, void *arg2)
 {

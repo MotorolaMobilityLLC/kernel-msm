@@ -212,6 +212,21 @@ static int slc_reset_cache_partition(struct device *dev, void *msc_partid, void 
 			PARAM_RESET_CACHE_PARTITION_MSC);
 }
 
+static int slc_execute_all_clients_gear_adjustment(struct device *dev, void *tcm_desc)
+{
+	struct qcom_mpam_msc *qcom_msc;
+	struct tcm_slice_desc desc;
+
+	qcom_msc = (struct qcom_mpam_msc *)dev_get_drvdata(dev);
+	if (qcom_mpam_msc_enabled(qcom_msc))
+		return -EINVAL;
+
+	desc = *((struct tcm_slice_desc *)tcm_desc);
+
+	return mpam_msc_slc_set_params(dev, &desc, sizeof(struct tcm_slice_desc),
+			PARAM_SET_SLC_GEAR_ADJUST);
+}
+
 static int slc_firmware_version_query(struct device *dev, void *msc_partid, void *version)
 {
 	struct qcom_mpam_msc *qcom_msc;
@@ -1364,6 +1379,7 @@ static struct mpam_msc_ops slc_msc_ops = {
 	.mon_config = slc_mon_config,
 	.mon_stats_read = slc_mon_stats_read,
 	.mon_stats_print = slc_mon_stats_print,
+	.adjust_all_clients_gear  = slc_execute_all_clients_gear_adjustment,
 };
 
 static int slc_client_info_read(struct device *dev, struct device_node *node)

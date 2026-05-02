@@ -55,6 +55,10 @@ def register_modules(registry):
             # do not sort
             "drivers/soc/qcom/mpam/mpam_msc.c",
         ],
+        deps = [
+            # do not sort
+            "drivers/soc/qcom/mpam/mpam",
+        ],
     )
 
     registry.register(
