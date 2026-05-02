@@ -1665,7 +1665,6 @@ static inline void walt_lockdep_assert(int cond, int cpu, struct task_struct *p)
 	walt_lockdep_assert_held(&rq->__lock, cpu_of(rq), p)
 
 extern int pipeline_check(struct walt_rq *wrq);
-extern void pipeline_rearrange(struct walt_rq *wrq, int need_assign_heavy);
 extern void walt_configure_single_thread_pipeline(unsigned int val);
 extern struct walt_related_thread_group *lookup_related_thread_group(unsigned int group_id);
 extern bool prev_is_sbt;

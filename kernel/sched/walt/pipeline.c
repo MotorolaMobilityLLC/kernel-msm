@@ -914,7 +914,7 @@ static void update_initial_pipeline_alloc(void)
 	}
 }
 
-void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
+static void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 {
 	int i, j, nr, last_cluster = 0;
 	int cpu, prev_cluster;
@@ -1181,6 +1181,7 @@ int pipeline_check(struct walt_rq *wrq)
 	/* found_topapp should force rearrangement */
 	int found_topapp = find_heaviest_topapp(wrq->window_start);
 
+	pipeline_rearrange(wrq, found_topapp);
 	rearrange_pipeline_preferred_cpus(wrq->window_start);
 	pipeline_reset_unisolation_state();
 

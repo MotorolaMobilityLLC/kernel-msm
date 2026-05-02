@@ -5021,7 +5021,6 @@ static void walt_irq_work(struct irq_work *irq_work)
 	bool is_migration = false, is_asym_migration = false, is_pipeline_sync_migration = false;
 	u32 wakeup_ctr_sum = 0;
 	struct walt_sched_cluster *cluster;
-	int need_assign_heavy;
 
 #ifdef TRACEHOOK_INST_CNT
 	track_cpu = raw_smp_processor_id();
@@ -5088,10 +5087,9 @@ static void walt_irq_work(struct irq_work *irq_work)
 
 	if (!is_migration) {
 		wrq = &per_cpu(walt_rq, cpu_of(this_rq()));
-		need_assign_heavy = pipeline_check(wrq);
 		check_obet_set_boost();
+		pipeline_check(wrq);
 		core_ctl_check(wrq->window_start, wakeup_ctr_sum);
-		pipeline_rearrange(wrq, need_assign_heavy);
 		for_each_sched_cluster(cluster) {
 			update_smart_freq_legacy_reason_hyst_time(cluster);
 		}
