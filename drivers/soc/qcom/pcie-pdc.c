@@ -210,17 +210,6 @@ static const struct pdc_match_data art_pdc_match_data = {
 	.irq_select_offset = 0x4800,
 };
 
-static const struct irq_map pebble_irq_map[] = {
-	{ 103, 67, 10 },
-	{ 221, 88, 11 },
-};
-
-static const struct pdc_match_data pebble_pdc_match_data = {
-	.map = pebble_irq_map,
-	.size = ARRAY_SIZE(pebble_irq_map),
-	.irq_select_offset = 0x4800,
-};
-
 static const struct of_device_id qcom_pcie_pdc_match_table[] = {
 	{ .compatible = "qcom,sun-pcie-pdc", .data = &sun_pdc_match_data },
 	{ .compatible = "qcom,pineapple-pcie-pdc", .data = &pineapple_pdc_match_data },
@@ -229,7 +218,6 @@ static const struct of_device_id qcom_pcie_pdc_match_table[] = {
 	{ .compatible = "qcom,tuna-pcie-pdc", .data = &tuna_pdc_match_data },
 	{ .compatible = "qcom,alor-pcie-pdc", .data = &alor_pdc_match_data },
 	{ .compatible = "qcom,art-pcie-pdc", .data = &art_pdc_match_data },
-	{ .compatible = "qcom,pebble-pcie-pdc", .data = &pebble_pdc_match_data },
 	{}
 };
 MODULE_DEVICE_TABLE(of, qcom_pcie_pdc_match_table);
