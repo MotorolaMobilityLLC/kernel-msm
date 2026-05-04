@@ -665,8 +665,6 @@ static int find_heaviest_topapp(u64 window_start)
 		}
 	}
 
-	pipeline_set_unisolation(true, AUTO_PIPELINE);
-
 	/* sort heavy list based on demand */
 	sort_start = start ? start : top_wts_bias ? start + 1 : start;
 	if (((nr_pipeline_cnt - sort_start) > 1) && (!sort_start || (nr_prime_cpu > 1)))
@@ -931,6 +929,15 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 		goto out;
 	}
 
+	/*
+	 * no need to filter halted cpu, PIPELINE_FASTPATH in placement logic already
+	 * handles halted cpus.
+	 * ensure pipeline_cpus are allocated (even halted cpu)  which is later used in unisoltaion
+	 * logic, to unisolate pipeline cpus.
+	 *
+	 * TODO: This logic will be updated later as part of config changes where isolation is
+	 * based on NR and config.
+	 */
 	if (found_topapp == FIND_HEAVY_SUCCESS && !sysctl_single_thread_pipeline) {
 		cpumask_and(&available_gold_cpus, cpu_online_mask,
 			    &sched_cluster[pipeline_lower_cluster_id]->cpus);
@@ -938,8 +945,6 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 			    &sched_cluster[pipeline_higher_cluster_id]->cpus);
 		cpumask_and(&available_gold_cpus, &available_gold_cpus, &cpus_for_pipeline);
 		cpumask_and(&available_prime_cpus, &available_prime_cpus, &cpus_for_pipeline);
-		cpumask_andnot(&available_gold_cpus, &available_gold_cpus, cpu_halt_mask);
-		cpumask_andnot(&available_prime_cpus, &available_prime_cpus, cpu_halt_mask);
 
 		have_heavy_list = 0;
 		for (i = 0; i < MAX_NR_PIPELINE; i++) {
@@ -1177,6 +1182,7 @@ out:
 	}
 
 unlock:
+	pipeline_set_unisolation(true, AUTO_PIPELINE);
 	raw_spin_unlock(&heavy_lock);
 	pipeline_update_load_sync_votes();
 }

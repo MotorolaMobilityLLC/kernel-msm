@@ -396,12 +396,6 @@ static int walt_features_handler(const struct ctl_table *table,
 
 	sysctl_walt_features = val;
 
-#ifdef WALT_UNMET_DEPENDENCY
-	/* TODO whene dependency is met, one tim enable */
-	if (sysctl_walt_features & WALT_FEAT_PROXY_EXECUTION)
-		static_branch_enable(&__sched_proxy_exec);
-#endif
-
 unlock:
 	mutex_unlock(&mutex);
 	return ret;

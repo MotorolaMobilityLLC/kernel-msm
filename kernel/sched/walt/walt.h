@@ -103,7 +103,6 @@ extern int soc_sched_lib_name_capacity;
 #define WALT_FEAT_UCLAMP_FREQ_BIT	BIT_ULL(1)
 #define WALT_FEAT_SYNC_FREQ_CAP_BIT	BIT_ULL(2)
 #define WALT_FEAT_TOPAPP_BASED_HISPEED	BIT_ULL(3)
-#define WALT_FEAT_PROXY_EXECUTION	BIT_ULL(4)
 
 extern unsigned int trailblazer_floor_freq[MAX_CLUSTERS];
 
@@ -686,6 +685,7 @@ struct sched_avg_stats {
 	int nr_max;
 	int nr_scaled;
 	int nr_giant;
+	u64 cpu_util_scale;
 };
 
 struct waltgov_callback {
