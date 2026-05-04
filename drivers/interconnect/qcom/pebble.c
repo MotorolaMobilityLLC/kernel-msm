@@ -35,7 +35,7 @@ static struct qcom_icc_qosbox qhm_qspi_qos = {
 	.num_ports = 1,
 	.offsets = { 0x49000 },
 	.config = &(struct qos_config) {
-		.prio = 0,
+		.prio = 2,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -57,7 +57,7 @@ static struct qcom_icc_qosbox qhm_qup2_qos = {
 	.num_ports = 1,
 	.offsets = { 0x48000 },
 	.config = &(struct qos_config) {
-		.prio = 0,
+		.prio = 2,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -79,7 +79,7 @@ static struct qcom_icc_qosbox qhm_qup3_qos = {
 	.num_ports = 1,
 	.offsets = { 0x46000 },
 	.config = &(struct qos_config) {
-		.prio = 0,
+		.prio = 2,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -101,7 +101,7 @@ static struct qcom_icc_qosbox qhm_qup4_qos = {
 	.num_ports = 1,
 	.offsets = { 0x47000 },
 	.config = &(struct qos_config) {
-		.prio = 0,
+		.prio = 2,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -123,7 +123,7 @@ static struct qcom_icc_qosbox qhm_qup5_qos = {
 	.num_ports = 1,
 	.offsets = { 0x4e000 },
 	.config = &(struct qos_config) {
-		.prio = 0,
+		.prio = 2,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -145,8 +145,8 @@ static struct qcom_icc_qosbox qxm_crypto_qos = {
 	.num_ports = 1,
 	.offsets = { 0x40000 },
 	.config = &(struct qos_config) {
-		.prio = 0,
-		.urg_fwd = 0,
+		.prio = 2,
+		.urg_fwd = 1,
 		.prio_fwd_disable = 1,
 	},
 };
@@ -167,8 +167,8 @@ static struct qcom_icc_qosbox qxm_ipa_qos = {
 	.num_ports = 1,
 	.offsets = { 0x41000 },
 	.config = &(struct qos_config) {
-		.prio = 0,
-		.urg_fwd = 0,
+		.prio = 2,
+		.urg_fwd = 1,
 		.prio_fwd_disable = 1,
 	},
 };
@@ -189,8 +189,8 @@ static struct qcom_icc_qosbox qxm_qup1_qos = {
 	.num_ports = 1,
 	.offsets = { 0x4d000 },
 	.config = &(struct qos_config) {
-		.prio = 0,
-		.urg_fwd = 0,
+		.prio = 2,
+		.urg_fwd = 1,
 		.prio_fwd_disable = 1,
 	},
 };
@@ -211,8 +211,8 @@ static struct qcom_icc_qosbox qxm_soccp_qos = {
 	.num_ports = 1,
 	.offsets = { 0x45000 },
 	.config = &(struct qos_config) {
-		.prio = 0,
-		.urg_fwd = 0,
+		.prio = 2,
+		.urg_fwd = 1,
 		.prio_fwd_disable = 1,
 	},
 };
@@ -233,7 +233,7 @@ static struct qcom_icc_qosbox xm_qdss_etr_0_qos = {
 	.num_ports = 1,
 	.offsets = { 0x42000 },
 	.config = &(struct qos_config) {
-		.prio = 0,
+		.prio = 2,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -255,7 +255,7 @@ static struct qcom_icc_qosbox xm_qdss_etr_1_qos = {
 	.num_ports = 1,
 	.offsets = { 0x43000 },
 	.config = &(struct qos_config) {
-		.prio = 0,
+		.prio = 2,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -277,7 +277,7 @@ static struct qcom_icc_qosbox xm_sdc2_qos = {
 	.num_ports = 1,
 	.offsets = { 0x44000 },
 	.config = &(struct qos_config) {
-		.prio = 0,
+		.prio = 2,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -294,12 +294,24 @@ static struct qcom_icc_node xm_sdc2 = {
 	.links = { SLAVE_A1NOC_SNOC },
 };
 
+static struct qcom_icc_qosbox xm_sdc4_qos = {
+	.regs = icc_qnoc_qos_regs[ICC_QNOC_QOSGEN_TYPE_RPMH],
+	.num_ports = 1,
+	.offsets = { 0x4a000 },
+	.config = &(struct qos_config) {
+		.prio = 2,
+		.urg_fwd = 0,
+		.prio_fwd_disable = 1,
+	},
+};
+
 static struct qcom_icc_node xm_sdc4 = {
 	.name = "xm_sdc4",
 	.id = MASTER_SDCC_4,
 	.channels = 1,
 	.buswidth = 8,
 	.noc_ops = &qcom_qnoc4_ops,
+	.qosbox = &xm_sdc4_qos,
 	.num_links = 1,
 	.links = { SLAVE_A1NOC_SNOC },
 };
@@ -309,7 +321,7 @@ static struct qcom_icc_qosbox xm_ufs_mem_qos = {
 	.num_ports = 1,
 	.offsets = { 0x4b000 },
 	.config = &(struct qos_config) {
-		.prio = 0,
+		.prio = 2,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -331,7 +343,7 @@ static struct qcom_icc_qosbox xm_usb3_qos = {
 	.num_ports = 1,
 	.offsets = { 0x4c000 },
 	.config = &(struct qos_config) {
-		.prio = 0,
+		.prio = 2,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -524,7 +536,7 @@ static struct qcom_icc_qosbox qnm_gpu_qos = {
 	.offsets = { 0x51000, 0xd1000 },
 	.config = &(struct qos_config) {
 		.prio = 0,
-		.urg_fwd = 0,
+		.urg_fwd = 1,
 		.prio_fwd_disable = 1,
 	},
 };
@@ -627,7 +639,7 @@ static struct qcom_icc_qosbox qnm_nsp_gemnoc_qos = {
 	.offsets = { 0x59000, 0xd9000 },
 	.config = &(struct qos_config) {
 		.prio = 0,
-		.urg_fwd = 0,
+		.urg_fwd = 1,
 		.prio_fwd_disable = 1,
 	},
 };
@@ -649,7 +661,7 @@ static struct qcom_icc_qosbox qnm_pcie_qos = {
 	.num_ports = 1,
 	.offsets = { 0x14b000 },
 	.config = &(struct qos_config) {
-		.prio = 0,
+		.prio = 2,
 		.urg_fwd = 1,
 		.prio_fwd_disable = 0,
 	},
@@ -672,8 +684,8 @@ static struct qcom_icc_qosbox qnm_qpace_qos = {
 	.offsets = { 0x153000 },
 	.config = &(struct qos_config) {
 		.prio = 0,
-		.urg_fwd = 0,
-		.prio_fwd_disable = 1,
+		.urg_fwd = 1,
+		.prio_fwd_disable = 0,
 	},
 };
 
@@ -776,7 +788,7 @@ static struct qcom_icc_node llcc_mc = {
 static struct qcom_icc_qosbox qnm_camnoc_hf_qos = {
 	.regs = icc_qnoc_qos_regs[ICC_QNOC_QOSGEN_TYPE_RPMH],
 	.num_ports = 2,
-	.offsets = { 0x50000, 0x51000 },
+	.offsets = { 0x10000, 0x11000 },
 	.config = &(struct qos_config) {
 		.prio = 0,
 		.urg_fwd = 1,
@@ -801,7 +813,7 @@ static struct qcom_icc_qosbox qnm_camnoc_nrt_icp_sf_qos = {
 	.offsets = { 0x20000 },
 	.config = &(struct qos_config) {
 		.prio = 4,
-		.urg_fwd = 0,
+		.urg_fwd = 1,
 		.prio_fwd_disable = 1,
 	},
 };
@@ -823,7 +835,7 @@ static struct qcom_icc_qosbox qnm_camnoc_rt_cdm_sf_qos = {
 	.offsets = { 0x28000 },
 	.config = &(struct qos_config) {
 		.prio = 2,
-		.urg_fwd = 0,
+		.urg_fwd = 1,
 		.prio_fwd_disable = 1,
 	},
 };
@@ -864,7 +876,7 @@ static struct qcom_icc_node qnm_camnoc_sf = {
 static struct qcom_icc_qosbox qnm_mdp_qos = {
 	.regs = icc_qnoc_qos_regs[ICC_QNOC_QOSGEN_TYPE_RPMH],
 	.num_ports = 2,
-	.offsets = { 0x52000, 0x53000 },
+	.offsets = { 0x12000, 0x13000 },
 	.config = &(struct qos_config) {
 		.prio = 0,
 		.urg_fwd = 1,
@@ -921,7 +933,7 @@ static struct qcom_icc_qosbox qnm_video_cv_cpu_qos = {
 	.offsets = { 0x24000 },
 	.config = &(struct qos_config) {
 		.prio = 4,
-		.urg_fwd = 0,
+		.urg_fwd = 1,
 		.prio_fwd_disable = 1,
 	},
 };
@@ -987,7 +999,7 @@ static struct qcom_icc_qosbox qnm_video_v_cpu_qos = {
 	.offsets = { 0x27000 },
 	.config = &(struct qos_config) {
 		.prio = 4,
-		.urg_fwd = 0,
+		.urg_fwd = 1,
 		.prio_fwd_disable = 1,
 	},
 };
@@ -1050,7 +1062,7 @@ static struct qcom_icc_qosbox xm_pcie_g4x1_qos = {
 	.num_ports = 1,
 	.offsets = { 0xd000 },
 	.config = &(struct qos_config) {
-		.prio = 2,
+		.prio = 3,
 		.urg_fwd = 0,
 		.prio_fwd_disable = 1,
 	},
@@ -1166,8 +1178,8 @@ static struct qcom_icc_qosbox qnm_aggre_noc_qos = {
 	.num_ports = 1,
 	.offsets = { 0x20000 },
 	.config = &(struct qos_config) {
-		.prio = 2,
-		.urg_fwd = 1,
+		.prio = 0,
+		.urg_fwd = 0,
 		.prio_fwd_disable = 0,
 	},
 };
@@ -1189,7 +1201,7 @@ static struct qcom_icc_qosbox qnm_apss_noc_qos = {
 	.offsets = { 0x1e000 },
 	.config = &(struct qos_config) {
 		.prio = 2,
-		.urg_fwd = 0,
+		.urg_fwd = 1,
 		.prio_fwd_disable = 1,
 	},
 };
