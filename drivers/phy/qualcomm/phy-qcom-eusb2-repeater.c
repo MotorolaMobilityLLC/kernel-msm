@@ -97,12 +97,6 @@ static const struct eusb2_repeater_init_tbl_reg pmih010x_init_tbl[] = {
 	{ EUSB2_TUNE_USB2_PREEM, 0x3 },
 };
 
-static const struct eusb2_repeater_init_tbl_reg pmiv010x_init_tbl[] = {
-	{ EUSB2_TUNE_IUSB2, 0xa },
-	{ EUSB2_TUNE_SQUELCH_U, 0x3 },
-	{ EUSB2_TUNE_USB2_PREEM, 0x3 },
-};
-
 static const struct eusb2_repeater_cfg pm8550b_eusb2_cfg = {
 	.init_tbl	= pm8550b_init_tbl,
 	.init_tbl_num	= ARRAY_SIZE(pm8550b_init_tbl),
@@ -128,13 +122,6 @@ static const struct eusb2_repeater_cfg smb2360_eusb2_cfg = {
 static const struct eusb2_repeater_cfg pmih010x_eusb2_cfg = {
 	.init_tbl	= pmih010x_init_tbl,
 	.init_tbl_num	= ARRAY_SIZE(pmih010x_init_tbl),
-	.vreg_list	= pm8550b_vreg_l,
-	.num_vregs	= ARRAY_SIZE(pm8550b_vreg_l),
-};
-
-static const struct eusb2_repeater_cfg pmiv010x_eusb2_cfg = {
-	.init_tbl	= pmiv010x_init_tbl,
-	.init_tbl_num	= ARRAY_SIZE(pmiv010x_init_tbl),
 	.vreg_list	= pm8550b_vreg_l,
 	.num_vregs	= ARRAY_SIZE(pm8550b_vreg_l),
 };
@@ -402,10 +389,6 @@ static const struct of_device_id eusb2_repeater_of_match_table[] = {
 	{
 		.compatible = "qcom,pmih010x-eusb2-repeater",
 		.data = &pmih010x_eusb2_cfg,
-	},
-	{
-		.compatible = "qcom,pmiv010x-eusb2-repeater",
-		.data = &pmiv010x_eusb2_cfg,
 	},
 	{ },
 };
