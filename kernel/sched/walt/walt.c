@@ -3204,7 +3204,6 @@ static void walt_update_task_ravg(struct task_struct *p, struct rq *rq, int even
 {
 	u64 old_window_start;
 	int this_cpu_runs_window_rollover;
-	bool old_lrb_pipeline_task_state;
 	bool old_lrb_pipeline_cpu_state;
 	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
@@ -3232,7 +3231,6 @@ static void walt_update_task_ravg(struct task_struct *p, struct rq *rq, int even
 	walt_lockdep_assert_rq(rq, p);
 
 	old_window_start = update_window_start(rq, wallclock, event);
-	old_lrb_pipeline_task_state = walt_flag_test(p, WALT_LRB_PIPELINE_BIT);
 	old_lrb_pipeline_cpu_state = wrq->lrb_pipeline_start_time;
 	if (!wts->window_start)
 		wts->window_start = wrq->window_start;
@@ -3264,14 +3262,9 @@ done:
 			wts->mark_start, wts->window_start, rq->cpu, event);
 
 	this_cpu_runs_window_rollover = run_walt_irq_work_rollover(old_window_start, rq);
-	if (likely(!this_cpu_runs_window_rollover)) {
-		if ((unlikely(wts->pipeline_cpu != -1) &&
-				task_cpu(p) == cpu_of(rq) &&
-				!old_lrb_pipeline_task_state &&
-				walt_flag_test(p, WALT_LRB_PIPELINE_BIT)) ||
-				(old_lrb_pipeline_cpu_state && !wrq->lrb_pipeline_start_time))
-			waltgov_run_callback(rq, WALT_CPUFREQ_PIPELINE_BUSY_BIT, NULL);
-	}
+	if (likely(!this_cpu_runs_window_rollover) &&
+			(!!old_lrb_pipeline_cpu_state ^ !!wrq->lrb_pipeline_start_time))
+		waltgov_run_callback(rq, WALT_CPUFREQ_PIPELINE_BUSY_BIT, NULL);
 
 #ifdef TRACEHOOK_INST_CNT
 	per_cpu(utra_inst, track_cpu) += read_instruction_cnt() - per_cpu(utra_entry, track_cpu);
@@ -5725,10 +5718,13 @@ static void android_rvh_tick_entry(void *unused, struct rq *rq)
 		struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
 		u64 delta = wallclock - wrq->window_start;
 
-		if (delta >= sched_ravg_window)
+		if (delta >= sched_ravg_window) {
 			walt_update_task_ravg(rq->curr, rq, TASK_UPDATE, wallclock, 0);
-		else
+		} else {
 			update_busy_bitmap(rq->curr, rq, TASK_UPDATE, wallclock);
+			if (wrq->lrb_pipeline_start_time)
+				waltgov_run_callback(rq, WALT_CPUFREQ_PIPELINE_BUSY_BIT, NULL);
+		}
 	}
 
 	if (is_ed_task_present(rq, wallclock, NULL))
