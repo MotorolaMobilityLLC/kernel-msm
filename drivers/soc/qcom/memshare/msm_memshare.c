@@ -538,11 +538,12 @@ static void handle_query_size_req(struct qmi_handle *handle,
 	}
 
 	for (i = 0; i < num_clients; i++) {
-		if (memsh_child[i]->client_id == query_req->client_id) {
+		if (memsh_child[i]->peripheral == query_req->proc_id &&
+		    memsh_child[i]->client_id == query_req->client_id) {
 			client_node = memsh_child[i];
 			dev_dbg(memsh_drv->dev,
-				"memshare_query: found client with client_id: %d, index: %d\n",
-				query_req->client_id, index);
+				"memshare_query: found client with client_id: %d, proc_id: %d, index: %d\n",
+				query_req->client_id, query_req->proc_id, index);
 			break;
 		}
 	}
