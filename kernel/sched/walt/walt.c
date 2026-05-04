@@ -690,6 +690,7 @@ static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason,
 
 	*non_boosted_load = wrq->recent_non_boosted_util;
 	util = wrq->recent_util;
+	*reason = wrq->recent_util_reason;
 
 	/*
 	 * util indicates of load based on walt accounting,
@@ -713,25 +714,25 @@ static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason,
 		kutil = task_util(cpu_ksoftirqd);
 		if (kutil > util) {
 			util = kutil;
-			*reason = CPUFREQ_REASON_KSOFTIRQD_BIT;
+			*reason |= CPUFREQ_REASON_KSOFTIRQD_BIT;
 		}
 	}
 
 	if (should_apply_suh_freq_boost(cluster)) {
 		util = div64_u64(util * sysctl_sched_user_hint, (u64)100);
-		*reason = CPUFREQ_REASON_SUH_BIT;
+		*reason |= CPUFREQ_REASON_SUH_BIT;
 	}
 
 	if (wrq->ed_task) {
 		util = mult_frac(util, 100 + sysctl_ed_boost_pct, 100);
-		*reason = CPUFREQ_REASON_EARLY_DET_BIT;
+		*reason |= CPUFREQ_REASON_EARLY_DET_BIT;
 	}
 
 	if (wrq->lrb_pipeline_start_time) {
 		unsigned long boost_limit = arch_scale_cpu_capacity(cpu_of(rq)) >> 1;
 
 		util = mult_frac(util, 100 + sysctl_pipeline_busy_boost_pct, 100);
-		*reason = CPUFREQ_REASON_PIPELINE_BUSY_BIT;
+		*reason |= CPUFREQ_REASON_PIPELINE_BUSY_BIT;
 		util = min(util, wrq->util_at_lrpb_onset + boost_limit);
 	}
 
@@ -807,9 +808,10 @@ static int get_sync_pct(int from_cluster, int to_cluster, unsigned long util)
 }
 
 struct cluster_sync_load {
-	unsigned long util;
+unsigned long util;
 	unsigned long nl;
 	unsigned long pl;
+	unsigned int reason;
 	bool inited;
 };
 
@@ -831,8 +833,12 @@ static void prepare_sync(int cpu)
 	if (!max_wl[i].inited) {
 		cluster = sched_cluster[i];
 		for_each_cpu(cpu, &cluster->cpus) {
-			max_wl[i].util = max(max_wl[i].util,
-					__cpu_util_freq_walt(cpu, &wl, &reason, false));
+			unsigned long cpu_util =
+				__cpu_util_freq_walt(cpu, &wl, &reason, true);
+			if (cpu_util > max_wl[i].util) {
+				max_wl[i].util = cpu_util;
+				max_wl[i].reason = reason;
+			}
 			max_wl[i].nl = max(max_wl[i].nl, wl.nl);
 			max_wl[i].pl = max(max_wl[i].pl, wl.pl);
 		}
@@ -851,8 +857,12 @@ static void prepare_sync(int cpu)
 
 		cluster = sched_cluster[j];
 		for_each_cpu(cpu, &cluster->cpus) {
-			max_wl[j].util = max(max_wl[j].util,
-					__cpu_util_freq_walt(cpu, &wl, &reason, false));
+			unsigned long cpu_util =
+				__cpu_util_freq_walt(cpu, &wl, &reason, true);
+			if (cpu_util > max_wl[j].util) {
+				max_wl[j].util = cpu_util;
+				max_wl[j].reason = reason;
+			}
 			max_wl[j].nl = max(max_wl[j].nl, wl.nl);
 			max_wl[j].pl = max(max_wl[j].pl, wl.pl);
 		}
@@ -909,9 +919,12 @@ cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *reaso
 		util = max_wl[my_cluster].util;
 		walt_load->nl = max_wl[my_cluster].nl;
 		walt_load->pl = max_wl[my_cluster].pl;
+		if (reason)
+			*reason = max_wl[my_cluster].reason;
 
 		for (j = 0; j < num_sched_clusters; j++) {
 			int mpct;
+			unsigned long old_util;
 
 			if (j == my_cluster || !load_sync[my_cluster][j])
 				continue;
@@ -925,9 +938,17 @@ cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *reaso
 			 * reflected in my cluster's frequency vote?"
 			 */
 			mpct = get_sync_pct(j, my_cluster, max_wl[j].util);
+			old_util = util;
 			util = LOAD_SYNC_FLOOR(util, max_wl[j].util, mpct);
 			walt_load->nl = LOAD_SYNC_FLOOR(walt_load->nl, max_wl[j].nl, mpct);
 			walt_load->pl = LOAD_SYNC_FLOOR(walt_load->pl, max_wl[j].pl, mpct);
+			/*
+			 * If the synced cluster's load raised our util, replace
+			 * the reason with a single bit identifying the source
+			 * cluster driving the load-sync.
+			 */
+			if (reason && util > old_util)
+				*reason = CPUFREQ_REASON_SYNC_CLUST0 << j;
 			trace_sched_load_sync_settings(cpu, max_wl[j].util,
 					max_wl[my_cluster].util, mpct);
 		}
@@ -4436,7 +4457,7 @@ static inline void update_freq_policy_load(struct rq *rq)
 	if (walt_rotation_enabled) {
 		wrq->recent_util = SCHED_CAPACITY_SCALE;
 		wrq->recent_non_boosted_util = SCHED_CAPACITY_SCALE;
-		reason = CPUFREQ_REASON_BTR_BIT;
+		wrq->recent_util_reason = CPUFREQ_REASON_BTR_BIT;
 		return;
 	}
 
@@ -4460,6 +4481,7 @@ static inline void update_freq_policy_load(struct rq *rq)
 	wrq->recent_non_boosted_util = wrq->recent_util;
 	if (sysctl_walt_feat(WALT_FEAT_TOPAPP_BASED_HISPEED))
 		wrq->recent_non_boosted_util = scale_time_to_util(wrq->grp_time.prev_runnable_sum);
+	wrq->recent_util_reason = reason;
 }
 
 u64 walt_rotation_stop_hyst_start_ts;
