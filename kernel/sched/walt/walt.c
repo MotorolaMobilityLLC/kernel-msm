@@ -50,8 +50,6 @@ const char *migrate_type_names[] = {
 #define EARLY_DETECTION_DURATION 9500000
 #define MAX_NUM_CGROUP_COLOC_ID 20
 
-#define NEW_TASK_ACTIVE_TIME 100000000
-
 cpumask_t walt_cpus_taken_mask = { CPU_BITS_NONE };
 DEFINE_SPINLOCK(cpus_taken_lock);
 DEFINE_PER_CPU(int, cpus_taken_refcount);
@@ -1473,12 +1471,6 @@ static void migrate_top_tasks_addition(struct task_struct *p, struct rq *rq)
 	}
 }
 
-static inline bool is_new_task(struct task_struct *p)
-{
-	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
-
-	return wts->active_time < NEW_TASK_ACTIVE_TIME;
-}
 static inline int run_walt_irq_work_rollover(u64 old_window_start, struct rq *rq);
 
 static void migrate_busy_time_subtraction(struct task_struct *p, int new_cpu)
