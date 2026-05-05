@@ -22,9 +22,6 @@
 #include "voter.h"
 #include "walt.h"
 
-/* global to indicate which cpus to pause for sbt */
-cpumask_t cpus_for_sbt_pause = { CPU_BITS_NONE };
-
 struct cluster_data {
 	bool			inited;
 	unsigned int		min_cpus;
@@ -1357,7 +1354,7 @@ static bool core_ctl_non_large_cpus_below_busy_pct(void)
 bool prev_is_sbt;
 #define SBT_LIMIT 45
 /* is the system in a single-big-thread case? */
-static inline bool core_ctl_is_sbt(int prev_is_sbt_windows, u32 wakeup_ctr_sum)
+static inline bool core_ctl_is_sbt(u32 wakeup_ctr_sum)
 {
 	struct cluster_data *cluster = &cluster_state[num_sched_clusters - 1];
 	bool ret = false;
@@ -1385,8 +1382,7 @@ static inline bool core_ctl_is_sbt(int prev_is_sbt_windows, u32 wakeup_ctr_sum)
 
 	ret = true;
 out:
-	trace_core_ctl_sbt(&cpus_for_sbt_pause, prev_is_sbt, ret,
-			    prev_is_sbt_windows, cluster->nr_big);
+	trace_core_ctl_sbt(prev_is_sbt, ret, cluster->nr_big);
 
 	return ret;
 }
@@ -1404,33 +1400,8 @@ bool now_is_sbt;
  */
 static void sbt_ctl_check(u32 wakeup_ctr_sum)
 {
-	static int prev_is_sbt_windows;
-	now_is_sbt = core_ctl_is_sbt(prev_is_sbt_windows, wakeup_ctr_sum);
-	cpumask_t local_cpus;
+	now_is_sbt = core_ctl_is_sbt(wakeup_ctr_sum);
 
-	/* if there are cpus to adjust */
-	if (cpumask_weight(&cpus_for_sbt_pause) != 0) {
-
-		if (prev_is_sbt == now_is_sbt) {
-			if (prev_is_sbt_windows < sysctl_sched_sbt_delay_windows)
-				prev_is_sbt_windows = sysctl_sched_sbt_delay_windows;
-			return;
-		}
-
-		if (now_is_sbt && prev_is_sbt_windows-- > 0)
-			return;
-
-		cpumask_copy(&local_cpus, &cpus_for_sbt_pause);
-
-		if (!prev_is_sbt && now_is_sbt)
-			/*sbt entry*/
-			walt_pause_cpus(&local_cpus, PAUSE_SBT);
-		else if (prev_is_sbt && !now_is_sbt)
-			/* sbt exit */
-			walt_resume_cpus(&local_cpus, PAUSE_SBT);
-
-		prev_is_sbt_windows = sysctl_sched_sbt_delay_windows;
-	}
 	prev_is_sbt = now_is_sbt;
 }
 

@@ -287,31 +287,13 @@ static int walt_proc_sbt_pause_handler(const struct ctl_table *table,
 				       loff_t *ppos)
 {
 	int ret = 0;
-	unsigned int old_value;
-	unsigned long bitmask;
-	const unsigned long *bitmaskp = &bitmask;
-	static bool written_once;
 	static DEFINE_MUTEX(mutex);
 	struct ctl_table local_table = *table;
 
 	mutex_lock(&mutex);
 
-	old_value = sysctl_sched_sbt_pause_cpus;
 	ret = proc_dointvec_minmax(&local_table, write, buffer, lenp, ppos);
-	if (ret || !write || (old_value == sysctl_sched_sbt_pause_cpus))
-		goto unlock;
 
-	if (written_once) {
-		sysctl_sched_sbt_pause_cpus = old_value;
-		goto unlock;
-	}
-
-	bitmask = (unsigned long)sysctl_sched_sbt_pause_cpus;
-	bitmap_copy(sysctl_bitmap, bitmaskp, WALT_NR_CPUS);
-	cpumask_copy(&cpus_for_sbt_pause, to_cpumask(sysctl_bitmap));
-
-	written_once = true;
-unlock:
 	mutex_unlock(&mutex);
 	return ret;
 }
@@ -2277,6 +2259,7 @@ static struct ctl_table walt_table[] = {
 		.extra2		= SYSCTL_ONE,
 	},
 	{
+		/*Deprecate. Not in use anymore*/
 		.procname	= "sched_sbt_pause_cpus",
 		.data		= &sysctl_sched_sbt_pause_cpus,
 		.maxlen		= sizeof(unsigned int),
@@ -2286,6 +2269,7 @@ static struct ctl_table walt_table[] = {
 		.extra2		= SYSCTL_INT_MAX,
 	},
 	{
+		/*Deprecate. Not in use anymore*/
 		.procname	= "sched_sbt_delay_windows",
 		.data		= &sysctl_sched_sbt_delay_windows,
 		.maxlen		= sizeof(unsigned int),
