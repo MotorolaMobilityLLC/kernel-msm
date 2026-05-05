@@ -1712,6 +1712,64 @@ static int geni_i3c_fifo_dma_prep_xfer(struct geni_i3c_dev *gi3c,
 	return ret;
 }
 
+static int geni_i3c_get_dynamic_addr(struct geni_i3c_dev *gi3c, struct i3c_master_controller *m,
+				     u64 pid)
+{
+	u8 addr = I3C_START_ADDR;
+	bool enum_slv = false;
+	int ret;
+	struct i3c_dev_boardinfo *i3cboardinfo = NULL, *boardinfo = NULL;
+	struct i3c_dev_desc *i3cdev;
+	bool found = false;
+
+	list_for_each_entry(boardinfo, &m->boardinfo.i3c, node) {
+		if (pid == boardinfo->pid) {
+			i3c_trace_log(gi3c->se.dev, "PID 0x:%llx matched with boardinfo\n", pid);
+			i3cboardinfo = boardinfo;
+			found = true;
+			break;
+		}
+	}
+
+	if (found && i3cboardinfo->init_dyn_addr > I3C_START_ADDR &&
+	    i3cboardinfo->init_dyn_addr < I3C_MAX_ADDR)
+		addr = i3cboardinfo->init_dyn_addr;
+
+	ret = i3c_master_get_free_addr(m, addr);
+	if (ret < 0) {
+		dev_err(gi3c->se.dev,
+			"error:%d get_free_addr(), pid:0x%llx\n", ret, pid);
+		return ret;
+	}
+
+	addr = (u8)ret;
+	if (found && i3cboardinfo->init_dyn_addr) {
+		i3c_bus_for_each_i3cdev(&m->bus, i3cdev) {
+			if (i3cdev->info.pid == pid) {
+				enum_slv = true;
+				break;
+			}
+		}
+
+		if (enum_slv) {
+			addr = i3cdev->info.dyn_addr;
+			i3c_trace_log(gi3c->se.dev,
+				"assigning enumrated dev addr:0x%x for pid:%llx\n",
+				addr, pid);
+		} else {
+			i3c_trace_log(gi3c->se.dev, "new dev: assigning addr:0x%x for pid:0x%llx\n",
+				ret, pid);
+		}
+	} else {
+		i3c_trace_log(gi3c->se.dev, "assigning addr:0x%x for pid:0x%llx\n", ret, pid);
+	}
+
+	if (!enum_slv)
+		set_new_addr_slot(gi3c->newaddrslots, addr);
+
+	return addr;
+}
+
 static void geni_i3c_perform_daa(struct geni_i3c_dev *gi3c)
 {
 	int ret;
@@ -1744,13 +1802,10 @@ static void geni_i3c_perform_daa(struct geni_i3c_dev *gi3c)
 	i3c_trace_log(gi3c->se.dev, "DAA operation started\n");
 	while (1) {
 		u8 len = DAA_PID_LEN;
-		struct i3c_dev_desc *i3cdev;
 		u64 pid;
 		u16 mid;
 		u8 bcr, dcr, addr = 0;
 		struct geni_i3c_xfer_ccc_params ops_xfers;
-		u8 init_dyn_addr  = 0;
-		bool enum_slv = false;
 
 		/* Phase 1: Read PID from device */
 		is_write = false;
@@ -1845,44 +1900,12 @@ static void geni_i3c_perform_daa(struct geni_i3c_dev *gi3c)
 			FIELD_PREP(GENMASK(7, 0), (u64)gi3c->cur_buf[5]);
 		mid = FIELD_PREP(GENMASK(47, 40), (u16)gi3c->cur_buf[0]) | ((u16)gi3c->cur_buf[1]);
 
-		i3c_trace_log(gi3c->se.dev, "DAA time PID:%llx\n", pid);
-
-		/* Get free address */
-		if (addr < I3C_START_ADDR)
-			addr = I3C_START_ADDR;
-
-		addr = i3c_master_get_free_addr(m, addr);
-		addr = 0xa;
-		ret = addr;
-		if (ret < 0) {
-			dev_err(gi3c->se.dev,
-				"error:%d get_free_addr(), pid:%llu, mid:0x%x\n", ret, pid, mid);
+		i3c_trace_log(gi3c->se.dev, "DAA time PID:0x%llx mid:0x%x\n", pid, mid);
+		ret = geni_i3c_get_dynamic_addr(gi3c, m, pid);
+		if (ret < 0)
 			goto daa_err;
-		} else if (ret == init_dyn_addr) {
-			dev_dbg(gi3c->se.dev,
-				"assign requested addr:0x%x for pid:%llx\n", ret, pid);
-		} else if (init_dyn_addr) {
-			i3c_bus_for_each_i3cdev(&m->bus, i3cdev) {
-				if (i3cdev->info.pid == pid) {
-					enum_slv = true;
-					break;
-				}
-			}
-			if (enum_slv) {
-				addr = i3cdev->info.dyn_addr;
-				dev_dbg(gi3c->se.dev,
-					"assigning requested addr:0x%x for pid:%llx\n", addr, pid);
-			} else {
-				dev_dbg(gi3c->se.dev,
-					"new dev: assigning addr:0x%x for pid:%llx\n", ret, pid);
-			}
-		} else {
-			dev_dbg(gi3c->se.dev, "assigning addr:0x%x for pid:%llx\n", ret, pid);
-		}
 
-		if (!enum_slv)
-			set_new_addr_slot(gi3c->newaddrslots, addr);
-
+		addr = ret;
 		/* Encode address with parity */
 		tx_buf[0] = (addr & I3C_ADDR_MASK) << 1;
 		tx_buf[0] |= ~(hweight8(addr & I3C_ADDR_MASK) & 1);
