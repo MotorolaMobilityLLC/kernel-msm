@@ -66,7 +66,7 @@ def register_modules(registry):
                                 $$filename $(RULEDIR)/{target_variant}_librodata_objcopy/$$(basename $$filename)
                         ;;
                         *)
-                            cp $$filename $(RULEDIR)/{target_variant}_librodata_objcopy/$$(basename $$filename)
+                            cp -r $$filename $(RULEDIR)/{target_variant}_librodata_objcopy/$$(basename $$filename)
                         ;;
                     esac
                 done
