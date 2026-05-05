@@ -1496,11 +1496,12 @@ static int spi_geni_transfer_one(struct spi_controller *spi,
 
 	if (mas->cur_xfer_mode == GENI_SE_FIFO || mas->cur_xfer_mode == GENI_SE_DMA) {
 		ret = setup_se_xfer(xfer, mas, slv->mode, spi);
-		if (xfer->rx_buf)
-			spi_dump_trace(mas, "SPI Rx", (char *)xfer->rx_buf, xfer->len);
 	} else {
 		ret = setup_gsi_xfer(xfer, mas, slv, spi, mas->tx_rx_xfer);
 	}
+
+	if (xfer->rx_buf)
+		spi_dump_trace(mas, "SPI Rx", (char *)xfer->rx_buf, xfer->len);
 
 	return ret;
 }
