@@ -134,6 +134,7 @@ enum qcom_scm_custom_reset_type {
 #define QCOM_SCM_VMID_QECP_DEBUG_ELF		0x5E
 #define QCOM_SCM_VMID_AI_BITSTREAM		0x61
 #define QCOM_SCM_VMID_GH_RM			0xFF
+#define QCOM_SCM_VMID_NR			0x100
 
 #define QCOM_SCM_PERM_RW (QCOM_SCM_PERM_READ | QCOM_SCM_PERM_WRITE)
 #define QCOM_SCM_PERM_RWX (QCOM_SCM_PERM_RW | QCOM_SCM_PERM_EXEC)
@@ -303,6 +304,10 @@ int qcom_scm_mem_protect_video_var(u32 cp_start, u32 cp_size,
 int qcom_scm_assign_mem(phys_addr_t mem_addr, size_t mem_sz, u64 *src,
 			const struct qcom_scm_vmperm *newvm,
 			unsigned int dest_cnt);
+int qcom_scm_assign_mem_bitmap(phys_addr_t mem_addr, size_t mem_sz,
+			       unsigned long *src_bitmap, unsigned int nbits,
+			       const struct qcom_scm_vmperm *newvm,
+			       unsigned int dest_cnt);
 
 bool qcom_scm_ocmem_lock_available(void);
 int qcom_scm_ocmem_lock(enum qcom_scm_ocmem_client id, u32 offset, u32 size,
