@@ -37,6 +37,7 @@
 #include <asm/hardirq.h>
 #include <linux/suspend.h>
 #include <linux/notifier.h>
+#include <linux/kmsg_dump.h>
 
 #define MASK_SIZE        32
 
@@ -649,6 +650,8 @@ void qcom_wdt_remove(struct platform_device *pdev)
 	if (wdog_dd->irq_ppi)
 		free_percpu((void __percpu *)wdog_dd->wdog_cpu_dd);
 	irq_dispose_mapping(wdog_dd->bark_irq);
+	if (wdog_dd->reset_trigger_id_addr)
+		iounmap(wdog_dd->reset_trigger_id_addr);
 	dev_info(wdog_dd->dev, "QCOM Apps Watchdog Exit - Deactivated\n");
 	timer_delete_sync(&wdog_dd->pet_timer);
 	if (wdog_dd->user_pet_enabled)
@@ -661,25 +664,10 @@ EXPORT_SYMBOL(qcom_wdt_remove);
 
 static void qcom_wdt_set_reset_trigger_id(void)
 {
-	void __iomem *mem;
-	struct device_node *np_imem;
-
-	np_imem = of_find_compatible_node(NULL, NULL,
-			"qcom,msm-imem-reset-trigger-id");
-	if (!np_imem) {
-		pr_err("Cannot find reset-trigger-id node\n");
+	if (!wdog_data || !wdog_data->reset_trigger_id_addr)
 		return;
-	}
 
-	mem = of_iomap(np_imem, 0);
-	if (!mem) {
-		pr_err("Unable to map reset-trigger-id\n");
-		return;
-	}
-
-	iowrite32(0x1, mem);
-
-	iounmap(mem);
+	iowrite32(0x1, wdog_data->reset_trigger_id_addr);
 }
 
 /**
@@ -735,6 +723,12 @@ static irqreturn_t qcom_wdt_bark_handler(int irq, void *dev_id)
 		dev_info(wdog_dd->dev, "Suspend in progress\n");
 
 	qcom_sdei_stack_dump();
+
+#if defined(CONFIG_ARCH_QTI_VM) && !defined(MODULE)
+	/* Dump logs to shared memory for QTVM */
+	kmsg_dump(KMSG_DUMP_OOPS);
+#endif
+
 	md_dump_process();
 	qcom_wdt_trigger_bite();
 
@@ -904,6 +898,7 @@ int qcom_wdt_register(struct platform_device *pdev,
 			struct msm_watchdog_data *wdog_dd,
 			char *wdog_dd_name)
 {
+	struct device_node *np_imem;
 	struct md_region md_entry;
 	int ret;
 
@@ -916,6 +911,16 @@ int qcom_wdt_register(struct platform_device *pdev,
 	wdog_data = wdog_dd;
 	wdog_dd->dev = &pdev->dev;
 	platform_set_drvdata(pdev, wdog_dd);
+
+	np_imem = of_find_compatible_node(NULL, NULL,
+			"qcom,msm-imem-reset-trigger-id");
+	if (np_imem) {
+		wdog_dd->reset_trigger_id_addr = of_iomap(np_imem, 0);
+		if (!wdog_dd->reset_trigger_id_addr)
+			dev_warn(&pdev->dev, "Unable to map reset-trigger-id\n");
+	} else
+		dev_warn(&pdev->dev, "Cannot find reset-trigger-id node\n");
+
 	cpumask_clear(&wdog_dd->alive_mask);
 	wdog_dd->watchdog_task = kthread_create(qcom_wdt_kthread, wdog_dd,
 						wdog_dd_name);

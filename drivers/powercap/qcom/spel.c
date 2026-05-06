@@ -104,11 +104,11 @@ static u32 spel_readl(void __iomem *addr)
 		return 0;
 	}
 
-	pr_debug("reading from address: %p\n", addr);
-
 	val = readl(addr);
 	if (val == SUSPICIOUS_VALUE)
 		pr_warn("Suspicious register read value 0x%X\n", SUSPICIOUS_VALUE);
+
+	pr_debug("reading from address: %p=%d (0x%x)\n", addr, val, val);
 
 	return val;
 }
@@ -120,46 +120,54 @@ static void spel_writel(u32 val, void __iomem *addr)
 		return;
 	}
 
-	pr_debug("writing %d to address: %p\n", val, addr);
+	pr_debug("writing %d (0x%x) to address: %p\n", val, val, addr);
 
 	writel(val, addr);
 }
 
+/******************************************************************************
+ * Bits  Field Name	Description
+ * 19:16 ENERGY_UNITS	Energy units used for internal budgeting calculations,
+ *			in the format of 1/2^[19:16] J per LSB. This gives a
+ *			maximum of 1J per LSB and min of 1/(2^15) = 30uJ per LSB.
+ * NOTE:		We convert reported energy to uJ as defined by the
+ *			powercap interface.
+ * 11:8  TIME_UNITS	Time units in enforcing the system power limits in the
+ *			format of 1/2^[11:8] usec per LSB.
+ * NOTE:		The TIME_UNITS register value is unused and the time
+ *			units are always in milliseconds. We convert them to
+ *			microseconds as defined by the powercap interface.
+ * 2:0   POWER_UNITS	Power units in the format of 1/2^[2:0] watts per LSB.
+ *			This gives a maximum of 1W per LSB and min of 1/(2^7) =
+ *			7.8mW per LSB.
+ * NOTE:		We convert system power limits from uW to the specified
+ *			power units as defined by the powercap interface.
+ */
+
 static int spel_get_units(void __iomem *address)
 {
 	u32 val;
-	u32 energy_shift, time_shift, power_shift;
+	u32 energy_units, time_units, power_units;
 
 	val = spel_readl(address);
 
-	energy_shift = (val & ENERGY_UNITS_MASK) >> ENERGY_UNITS_SHIFT;
-	time_shift = (val & TIME_UNITS_MASK) >> TIME_UNITS_SHIFT;
-	power_shift = (val & POWER_UNITS_MASK) >> POWER_UNITS_SHIFT;
+	energy_units = (val & ENERGY_UNITS_MASK) >> ENERGY_UNITS_SHIFT;
+	time_units = (val & TIME_UNITS_MASK) >> TIME_UNITS_SHIFT;
+	power_units = (val & POWER_UNITS_MASK) >> POWER_UNITS_SHIFT;
 
-	if (energy_shift >= 32 || time_shift >= 32 || power_shift >= 32) {
-		pr_err("Invalid unit shift values: energy=%u, time=%u, power=%u\n",
-			energy_shift, time_shift, power_shift);
-		return -EINVAL;
-	}
-
-	budget_units.energy = 1 << energy_shift;
-	budget_units.time   = 1 << time_shift;
-	budget_units.power  = 1 << power_shift;
+	budget_units.energy = energy_units;
+	budget_units.time   = time_units;
+	budget_units.power  = power_units;
 
 	val = spel_readl(MMIO_OFFSET(address, REPORT_UNITS_OFFSET));
 
-	energy_shift = (val & ENERGY_UNITS_MASK) >> ENERGY_UNITS_SHIFT;
-	time_shift = (val & TIME_UNITS_MASK) >> TIME_UNITS_SHIFT;
-	power_shift = (val & POWER_UNITS_MASK) >> POWER_UNITS_SHIFT;
+	energy_units = (val & ENERGY_UNITS_MASK) >> ENERGY_UNITS_SHIFT;
+	time_units = (val & TIME_UNITS_MASK) >> TIME_UNITS_SHIFT;
+	power_units = (val & POWER_UNITS_MASK) >> POWER_UNITS_SHIFT;
 
-	if (energy_shift >= 32 || time_shift >= 32 || power_shift >= 32) {
-		pr_err("Invalid report unit shift values\n");
-		return -EINVAL;
-	}
-
-	report_units.energy = 1 << energy_shift;
-	report_units.time   = 1 << time_shift;
-	report_units.power  = 1 << power_shift;
+	report_units.energy = energy_units;
+	report_units.time   = time_units;
+	report_units.power  = power_units;
 
 	pr_debug("budget_units.energy: %d\n", budget_units.energy);
 	pr_debug("budget_units.time: %d\n", budget_units.time);
@@ -218,7 +226,8 @@ static int hw_get_enable(struct spel *spel, bool *enable)
 
 static u64 hw_get_spel_energy_uj(struct spel *spel)
 {
-	return (u64)spel_readl(spel->address) * report_units.energy;
+	/* Convert from reported units to uJ */
+	return ((u64)spel_readl(spel->address) * 1000000) >> report_units.energy;
 }
 
 static void hw_release(struct spel *spel)
@@ -230,13 +239,9 @@ static int decode_time_window(u32 *time_window)
 	u32 window = *time_window;
 	u32 final_window = 0;
 
-	if (!budget_units.time) {
-		pr_err("budget time window cannot be 0\n");
-		return -EINVAL;
-	}
 	final_window = (window & (TIME_WINDOW_MASK_H << 1)) >> 1;
 	final_window |= window & TIME_WINDOW_MASK_L;
-	final_window = final_window / budget_units.time;
+	final_window = final_window * 1000;	/* report in usec */
 	*time_window = final_window;
 
 	return 0;
@@ -268,15 +273,15 @@ static int encode_time_window(u32 *time_window)
 	u32 window;
 	u32 final_window = 0;
 
-	if (!budget_units.time) {
-		pr_err("budget time window cannot be 0\n");
+	window = (u32)div_u64(*time_window, 1000U);	/* convert from usec to msec */
+
+	if (window < MIN_TIME_WINDOW) {
+		pr_err("time window is lower than the minimum value of %d msec\n",
+			MIN_TIME_WINDOW);
 		return -EINVAL;
 	}
-
-	window = *time_window / budget_units.time;
-
 	if (window > MAX_TIME_WINDOW) {
-		pr_err("time window exceeds maximum value: %d\n",
+		pr_err("time window exceeds maximum value of %d msec\n",
 			MAX_TIME_WINDOW);
 		return -EINVAL;
 	}
@@ -307,18 +312,18 @@ static int set_time_window_us(struct powercap_zone *pcz, int cid, u64 time_windo
 	return -EINVAL;
 }
 
-static int decode_power_limit(u64 *power_limit)
+static int decode_power_limit_uw(u64 *power_limit_uw)
 {
-	u64 limit = *power_limit & MAX_POWER_LIMIT;
+	u64 limit = *power_limit_uw & MAX_POWER_LIMIT;
 
-	limit *= budget_units.power;
-	*power_limit = limit;
+	limit = (limit * 1000000) >> budget_units.power;
+	*power_limit_uw = limit;
 
 	return 0;
 }
 
 static int get_power_limit_uw(struct powercap_zone *pcz,
-			      int cid, u64 *power_limit)
+			      int cid, u64 *power_limit_uw)
 {
 	u64 limit;
 	int ret;
@@ -329,32 +334,30 @@ static int get_power_limit_uw(struct powercap_zone *pcz,
 			limit = (u64)spel_readl(MMIO_OFFSET(
 				base_address.constraints,
 				constraints[i].limit_offset));
-			ret = decode_power_limit(&limit);
+			ret = decode_power_limit_uw(&limit);
 			if (ret)
 				return ret;
-			*power_limit = limit;
+			*power_limit_uw = limit;
 			return 0;
 		}
 
 	return -EINVAL;
 }
 
-static int encode_power_limit(u32 *power_limit)
+static int encode_power_limit(u64 power_limit_uw, u32 *power_limit)
 {
+	u64 temp;
 	u32 limit;
 
-	if (!budget_units.power) {
-		pr_err("budget power units cannot be 0\n");
-		return -EINVAL;
-	}
+	temp = DIV_ROUND_UP_ULL(power_limit_uw << budget_units.power,
+				1000000ULL);
 
-	limit = *power_limit / budget_units.power;
-
-	if (limit > MAX_POWER_LIMIT) {
+	if (temp > MAX_POWER_LIMIT) {
 		pr_err("power limit exceeds maximum value: %d\n",
 			MAX_POWER_LIMIT);
 		return -EINVAL;
 	}
+	limit = (u32)temp;
 	limit |= ENABLE_POWER_LIMIT;
 	*power_limit = limit;
 
@@ -362,15 +365,15 @@ static int encode_power_limit(u32 *power_limit)
 }
 
 static int set_power_limit_uw(struct powercap_zone *pcz,
-			      int cid, u64 power_limit)
+			      int cid, u64 power_limit_uw)
 {
-	u32 limit = (u32)power_limit;
+	u32 limit;
 	int ret;
 
 	for (int i = 0; i < get_constraint_count(); i++)
 		if (!strcmp(pcz->name, constraints[i].zone_name) &&
 				constraints[i].cid == cid) {
-			ret = encode_power_limit(&limit);
+			ret = encode_power_limit(power_limit_uw, &limit);
 			if (ret)
 				return ret;
 			spel_writel(limit,
@@ -741,7 +744,7 @@ static int spel_create_hierarchy(struct spel_node *hierarchy)
 	if (sh->pct)
 		return -EBUSY;
 
-	sh->pct = powercap_register_control_type(NULL, "spel", &pc_ops);
+	sh->pct = powercap_register_control_type(NULL, "qpt", &pc_ops);
 	if (IS_ERR(sh->pct)) {
 		pr_err("Failed to register control type\n");
 		ret = PTR_ERR(sh->pct);

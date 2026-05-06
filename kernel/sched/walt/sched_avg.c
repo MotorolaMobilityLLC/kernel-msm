@@ -169,6 +169,11 @@ struct sched_avg_stats *sched_get_nr_running_avg(void)
 		if (sync_votable && vote_val !=
 		    get_client_vote_locked(sync_votable, TRAILBLAZER_SYNC))
 			vote(sync_votable, TRAILBLAZER_SYNC, vote_val, 0);
+
+		sync_votable = load_sync[trailblazer_sync_cluster_b][trailblazer_sync_cluster_a];
+		if (sync_votable && vote_val !=
+		    get_client_vote_locked(sync_votable, TRAILBLAZER_SYNC))
+			vote(sync_votable, TRAILBLAZER_SYNC, vote_val, 0);
 	}
 
 	/* collect cluster load stats */

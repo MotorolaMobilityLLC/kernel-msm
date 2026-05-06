@@ -67,6 +67,13 @@ static inline bool is_vm_supports_proxy(gh_vmid_t gh_vmid)
 	return false;
 }
 
+static inline bool is_vm_supports_sdei(gh_vmid_t gh_vmid)
+{
+	gh_vmid_t vmid;
+
+	return !ghd_rm_get_vmid(GH_TRUSTED_VM, &vmid) && vmid == gh_vmid;
+}
+
 static inline bool is_keep_running_enable(gh_vmid_t gh_vmid)
 {
 	gh_vmid_t vmid;
@@ -306,6 +313,7 @@ static void gh_populate_all_res_info(gh_vmid_t vmid, bool res_populated)
 		vm->is_vcpu_info_populated = true;
 		vm->is_active = true;
 	} else if (!res_populated && vm->is_vcpu_info_populated) {
+		cancel_delayed_work(&vm->vm_stop_work);
 		gh_reset_vm(vm);
 	}
 unlock:
@@ -695,12 +703,11 @@ static void android_rvh_gh_before_vm_release(void *unused, u16 vmid,
 	if (!vm || !vm->is_active)
 		goto unlock;
 
-	up_read(&gh_vm_rwsem);
 	ghd_rm_vm_stop(vmid, GH_VM_STOP_SHUTDOWN, 0);
 
-	mod_delayed_work(system_wq, &vm->vm_stop_work,
-			 msecs_to_jiffies(20000));
-	return;
+	if (is_vm_supports_sdei(vmid))
+		mod_delayed_work(system_wq, &vm->vm_stop_work,
+				 msecs_to_jiffies(20000));
 
 unlock:
 	up_read(&gh_vm_rwsem);

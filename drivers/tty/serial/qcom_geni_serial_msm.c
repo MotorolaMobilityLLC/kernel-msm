@@ -38,9 +38,13 @@
 #define SE_UART_TX_WORD_LEN		0x268
 #define SE_UART_TX_STOP_BIT_LEN		0x26c
 #define SE_UART_TX_TRANS_LEN		0x270
+#define GENI_CFG_REG95			0x27c
+#define GENI_CFG_REG96			0x280
 #define SE_UART_RX_TRANS_CFG		0x280
 #define SE_UART_RX_WORD_LEN		0x28c
 #define SE_UART_RX_STALE_CNT		0x294
+#define GENI_CFG_REG103			0x29c
+#define GENI_CFG_REG104			0x2a0
 #define SE_UART_TX_PARITY_CFG		0x2a4
 #define SE_UART_RX_PARITY_CFG		0x2a8
 #define SE_UART_MANUAL_RFR		0x2ac
@@ -52,6 +56,16 @@
 /* SE_UART_TX_STOP_BIT_LEN */
 #define TX_STOP_BIT_LEN_1		0
 #define TX_STOP_BIT_LEN_2		2
+
+/* GENI_CFG_REG96 bits */
+#define S_SW_COMP2			BIT(2)
+#define S_SW_COMP5			BIT(5)
+
+/* 10x oversampling configuration */
+#define GENI_CFG_REG95_10X_VAL		0x7
+#define GENI_CFG_REG96_10X_CLEAR_MASK	(S_SW_COMP2 | S_SW_COMP5)
+#define GENI_CFG_REG103_10X_VAL		0x101C0C
+#define GENI_CFG_REG104_10X_VAL		0x8
 
 /* SE_UART_RX_TRANS_CFG */
 #define UART_RX_PAR_EN			BIT(3)
@@ -168,6 +182,7 @@ struct qcom_geni_serial_port {
 	int wakeup_irq;
 	bool rx_tx_swap;
 	bool cts_rts_swap;
+	bool oversampling_10x;  /* DT flag for 10x oversampling */
 
 	struct qcom_geni_private_data private_data;
 	const struct qcom_geni_device_data *dev_data;
@@ -1363,6 +1378,21 @@ static void qcom_geni_serial_flush_buffer(struct uart_port *uport)
 	qcom_geni_serial_cancel_tx_cmd(uport);
 }
 
+static void qcom_geni_serial_config_oversampling(struct uart_port *uport)
+{
+	u32 cfg_reg96;
+
+	/* Configure TX sequencer */
+	writel(GENI_CFG_REG95_10X_VAL, uport->membase + GENI_CFG_REG95);
+
+	/* Configure RX sequencer - clear bits [2] and [5] only */
+	cfg_reg96 = readl(uport->membase + GENI_CFG_REG96);
+	cfg_reg96 &= ~GENI_CFG_REG96_10X_CLEAR_MASK;
+	writel(cfg_reg96, uport->membase + GENI_CFG_REG96);
+	writel(GENI_CFG_REG103_10X_VAL, uport->membase + GENI_CFG_REG103);
+	writel(GENI_CFG_REG104_10X_VAL, uport->membase + GENI_CFG_REG104);
+}
+
 static int qcom_geni_serial_port_setup(struct uart_port *uport)
 {
 	struct qcom_geni_serial_port *port = to_dev_port(uport);
@@ -1419,6 +1449,11 @@ static int qcom_geni_serial_port_setup(struct uart_port *uport)
 			       false, true, true);
 	geni_se_init(&port->se, UART_RX_WM, port->rx_fifo_depth - 2);
 	geni_se_select_mode(&port->se, port->dev_data->mode);
+
+	/* Configure GENI CFG registers for 10x oversampling (one-time setup) */
+	if (port->oversampling_10x)
+		qcom_geni_serial_config_oversampling(uport);
+
 	port->setup = true;
 
 	UART_INFO_LOG(LOG_LVL_INFO, uport->dev,
@@ -1528,11 +1563,18 @@ static int geni_serial_set_rate(struct uart_port *uport, unsigned long baud)
 	u32 ver, sampling_rate;
 	u32 ser_clk_cfg;
 
-	sampling_rate = UART_OVERSAMPLING;
-	/* Sampling rate is halved for IP versions >= 2.5 */
+	/* Determine sampling rate based on HW version and DT flag */
+	sampling_rate = UART_OVERSAMPLING;  /* 32 */
 	ver = geni_se_get_qup_hw_version(&port->se);
 	if (ver >= QUP_SE_VERSION_2_5)
-		sampling_rate /= 2;
+		sampling_rate /= 2;  /* 16x for version >= 2.5 */
+
+	/* Override with 10x if DT flag is set */
+	if (port->oversampling_10x)
+		sampling_rate = 10;
+
+	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+		     "Using %dx oversampling\n", sampling_rate);
 
 	clk_rate = get_clk_div_rate(port->se.clk, baud,
 		sampling_rate, &clk_div);
@@ -2156,6 +2198,12 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 
 	if (of_property_read_bool(pdev->dev.of_node, "cts-rts-swap"))
 		port->cts_rts_swap = true;
+
+	/* Read oversampling configuration from DT */
+	port->oversampling_10x =
+		of_property_read_bool(pdev->dev.of_node, "qcom,oversampling-10x");
+	if (port->oversampling_10x)
+		UART_INFO_LOG(LOG_LVL_INFO, &pdev->dev, "10x oversampling enabled\n");
 
 	port->private_data.drv = drv;
 	uport->private_data = &port->private_data;

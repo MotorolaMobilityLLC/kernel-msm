@@ -204,19 +204,17 @@ bool qpace_trigger_tr(int tr_num);
 /*
  * qpace_wait_for_tr_consumption() - Wait for event completion interrupt for @tr_num
  * @tr_num: Transfer ring to have qpace take submissions from for processing
- * @no_sleep: If true, poll on the relevant completion event, go to sleep otherwise.
  *
  * Wait for there to be a completion event for the event ring corresponding to the
- * transfer ring @tr_num. Can be sleeping or non-sleeping based on @no_sleep.
+ * transfer ring @tr_num.
  */
-void qpace_wait_for_tr_consumption(int tr_num, bool no_sleep);
+void qpace_wait_for_tr_consumption(int tr_num);
 
 /*
  * qpace_consume_er() - process completed event descriptors in the event ring @er_num
  * @er_num: Event ring for which we want process completed event descriptors
  * @success_handler: Callback for processing a successful event
  * @fail_handler: Callback for processing a failed event
- * @consume: If true, consume the event descriptors, otherwise just iterate over them.
  *
  * Process the completed events in the event ring corresponding to @er_num
  *
@@ -224,7 +222,7 @@ void qpace_wait_for_tr_consumption(int tr_num, bool no_sleep);
  */
 int qpace_consume_er(int er_num,
 		     process_ed_fn success_handler,
-		     process_ed_fn fail_handler, bool consume);
+		     process_ed_fn fail_handler);
 
 /*
  *  is_qpace_enabled() - return true if qpace is enabled
@@ -255,6 +253,17 @@ void put_ring(int ring_num, int n_consumed_entries);
  * Manually wake up zram_comp threads
  */
 void qpace_complete_events(int er_num);
+
+/**
+ * qpace_free_tr_er_entries - Free transfer and event ring entries
+ * @ring_pair_num: The ring pair number to free entries from
+ * @n_entries: The number of entries to free
+ *
+ * This function frees the specified number of transfer and event ring entries
+ * for the given ring pair. It is a convenience wrapper around the individual
+ * functions for freeing transfer and event ring entries.
+ */
+void qpace_free_tr_er_entries(int ring_pair_num, int n_entries);
 
 #else /* CONFIG_QTI_PAGE_COMPRESSION_ENGINE */
 
@@ -305,14 +314,14 @@ static inline bool qpace_trigger_tr(int tr_num)
 	return false;
 }
 
-static inline void qpace_wait_for_tr_consumption(int tr_num, bool no_sleep)
+static inline void qpace_wait_for_tr_consumption(int tr_num)
 {
 
 }
 
 static inline int qpace_consume_er(int er_num,
 				   process_ed_fn success_handler,
-				   process_ed_fn fail_handler, bool consume)
+				   process_ed_fn fail_handler)
 {
 	return 0;
 }
@@ -336,4 +345,10 @@ static inline void qpace_complete_events(int er_num)
 {
 
 }
+
+static inline void qpace_free_tr_er_entries(int ring_pair_num, int n_entries)
+{
+
+}
+
 #endif

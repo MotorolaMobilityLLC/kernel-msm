@@ -309,6 +309,7 @@ struct walt_rq {
 	/* UCLAMP tracking */
 	unsigned long		uclamp_limit[UCLAMP_CNT];
 	u64			lrb_pipeline_start_time; /* lrb = long_running_boost */
+	unsigned long		util_at_lrpb_onset;
 };
 
 #define MAX_ZONES 10
@@ -1990,4 +1991,5 @@ enum corectl_client {
 extern int walt_init_unhalt_voter(void);
 extern struct votable *halt_votable[WALT_NR_CPUS];
 extern struct votable *unhalt_votable[WALT_NR_CPUS];
+extern unsigned int last_nr_big;
 #endif /* _WALT_H */

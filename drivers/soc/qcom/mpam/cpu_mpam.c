@@ -16,6 +16,7 @@
 #include <trace/hooks/mpam.h>
 #include <soc/qcom/mpam.h>
 #include <soc/qcom/cpu_mpam.h>
+#include <soc/qcom/cpu_mpam_monitor.h>
 #include "walt.h"
 
 struct cpu_mpam_partition {
@@ -64,6 +65,12 @@ static cpumask_t pipeline_special_cpumask;
  * is bound to, represented by its assigned part_id.
  */
 static DEFINE_PER_CPU(u8, cpu_partid) = U8_MAX;
+static struct resource *cpu_mpam_res;
+
+struct resource *get_cpu_mpam_res(void)
+{
+	return READ_ONCE(cpu_mpam_res);
+}
 
 static inline struct cpu_mpam_partition *to_partition(
 					   struct config_item *item)
@@ -110,6 +117,21 @@ int cpu_mpam_find_monitor_by_part_id(int part_id)
 }
 EXPORT_SYMBOL_GPL(cpu_mpam_find_monitor_by_part_id);
 
+int cpu_mpam_find_part_by_monitor_id(int mon_id)
+{
+	int res;
+
+	if (mon_id < 0 || mon_id >= MONITOR_MAX)
+		return -EINVAL;
+
+	res = monitor_enabled[mon_id];
+	if (res == INT_MAX)
+		return -ENODEV;
+
+	return res;
+}
+EXPORT_SYMBOL_GPL(cpu_mpam_find_part_by_monitor_id);
+
 static void cpu_mpam_partition_transfer(int old, int new)
 {
 	struct task_struct *p, *t;
@@ -129,7 +151,7 @@ static void cpu_mpam_partition_transfer(int old, int new)
 
 static ssize_t cpu_mpam_part_id_show(struct config_item *item, char *page)
 {
-	return scnprintf(page, PAGE_SIZE, "%d\n", get_part_id(item));
+	return scnprintf(page, SZ_4K, "%d\n", get_part_id(item));
 }
 CONFIGFS_ATTR_RO(cpu_mpam_, part_id);
 
@@ -224,12 +246,12 @@ static ssize_t cpu_mpam_schemata_show(struct config_item *item,
 		msc_id = mpam_mscs[i].msc_id;
 		mpam_val = &partition->val[msc_id];
 		if (can_monitor)
-			ret += scnprintf(page + ret, PAGE_SIZE,
+			ret += scnprintf(page + ret, SZ_4K,
 				"%s:cmax=%d,cpbm=0x%x,prio=%d,slc_partid=%d\n",
 				mpam_mscs[i].msc_name, mpam_val->capacity,
 				mpam_val->cpbm, mpam_val->dspri, mpam_val->slc_partition_id);
 		else
-			ret += scnprintf(page + ret, PAGE_SIZE, "%s:cpbm=0x%x,slc_partid=%d\n",
+			ret += scnprintf(page + ret, SZ_4K, "%s:cpbm=0x%x,slc_partid=%d\n",
 				mpam_mscs[i].msc_name, mpam_val->cpbm, mpam_val->slc_partition_id);
 	}
 
@@ -313,7 +335,7 @@ static ssize_t cpu_mpam_tasks_show(struct config_item *item, char *page)
 	struct walt_task_struct *wts;
 
 	if (partition->task_mode == MODE_CPU)
-		return scnprintf(page, PAGE_SIZE,
+		return scnprintf(page, SZ_4K,
 			"Task list not applicable in CPU mode\n");
 
 	rcu_read_lock();
@@ -322,13 +344,13 @@ static ssize_t cpu_mpam_tasks_show(struct config_item *item, char *page)
 		for_each_process_thread(p, t) {
 			wts = (struct walt_task_struct *)android_task_vendor_data(t);
 			if (wts->mpam_part_id == partition->part_id)
-				len += scnprintf(page + len, PAGE_SIZE - len, "%d ", t->pid);
+				len += scnprintf(page + len, SZ_4K - len, "%d ", t->pid);
 		}
 		break;
 	case MODE_PIPELINE_SPECIAL:
 		for_each_process_thread(p, t) {
 			if (is_pipeline_special_task(t))
-				len += scnprintf(page + len, PAGE_SIZE - len, "%d ", t->pid);
+				len += scnprintf(page + len, SZ_4K - len, "%d ", t->pid);
 		}
 		break;
 	case MODE_PIPELINE:
@@ -337,13 +359,13 @@ static ssize_t cpu_mpam_tasks_show(struct config_item *item, char *page)
 				if (pipeline_special_partid != U8_MAX &&
 						is_pipeline_special_task(t))
 					continue;
-				len += scnprintf(page + len, PAGE_SIZE - len, "%d ", t->pid);
+				len += scnprintf(page + len, SZ_4K - len, "%d ", t->pid);
 			}
 		}
 		break;
 	}
 	rcu_read_unlock();
-	len += scnprintf(page + len, PAGE_SIZE - len, "\n");
+	len += scnprintf(page + len, SZ_4K - len, "\n");
 
 	return len;
 }
@@ -426,7 +448,7 @@ static ssize_t cpu_mpam_enable_monitor_show(struct config_item *item,
 	int monitor_id;
 
 	monitor_id = get_monitor_id(item);
-	return scnprintf(page, PAGE_SIZE, "%s\n", (monitor_id == INT_MAX) ?
+	return scnprintf(page, SZ_4K, "%s\n", (monitor_id == INT_MAX) ?
 		"disabled" : "enabled");
 }
 
@@ -496,14 +518,14 @@ static ssize_t cpu_mpam_monitor_data_show(struct config_item *item,
 				csu_value = mpam_mon_data->csu_mon_value[monitor_id];
 				mbw_value = mpam_mon_data->mbw_mon_value[monitor_id];
 			} while (capture_status != mpam_mon_data->capture_status);
-			len += scnprintf(page + len, PAGE_SIZE - len,
+			len += scnprintf(page + len, SZ_4K - len,
 				"%s:timestamp=%llu,csu=%u,mbwu=%llu\n",
 				mpam_mscs[i]. msc_name, timestamp,
 				csu_value, mbw_value);
 		}
 		return len;
 	} else
-		return scnprintf(page, PAGE_SIZE, "monitor not enabled\n");
+		return scnprintf(page, SZ_4K, "monitor not enabled\n");
 }
 CONFIGFS_ATTR_RO(cpu_mpam_, monitor_data);
 
@@ -512,7 +534,7 @@ static ssize_t cpu_mpam_task_mode_show(struct config_item *item,
 {
 	struct cpu_mpam_partition *partition = to_partition(item);
 
-	return scnprintf(page, PAGE_SIZE, "%d-%s\n",
+	return scnprintf(page, SZ_4K, "%d-%s\n",
 		partition->task_mode, mpam_task_mode_names[partition->task_mode]);
 }
 
@@ -601,10 +623,10 @@ static ssize_t cpu_mpam_cpu_mask_show(struct config_item *item,
 	struct cpu_mpam_partition *partition = to_partition(item);
 
 	if (partition->task_mode == MODE_PIPELINE)
-		return scnprintf(page, PAGE_SIZE, "%*pbl\n",
+		return scnprintf(page, SZ_4K, "%*pbl\n",
 			cpumask_pr_args(&pipeline_cpumask));
 	else if (partition->task_mode == MODE_PIPELINE_SPECIAL)
-		return scnprintf(page, PAGE_SIZE, "%*pbl\n",
+		return scnprintf(page, SZ_4K, "%*pbl\n",
 			cpumask_pr_args(&pipeline_special_cpumask));
 	else if (partition->task_mode == MODE_CPU) {
 		cpumask_clear(&cpumask_temp);
@@ -612,11 +634,11 @@ static ssize_t cpu_mpam_cpu_mask_show(struct config_item *item,
 			if (per_cpu(cpu_partid, cpu) == partition->part_id)
 				cpumask_set_cpu(cpu, &cpumask_temp);
 		}
-		return scnprintf(page, PAGE_SIZE, "%*pbl\n",
+		return scnprintf(page, SZ_4K, "%*pbl\n",
 			cpumask_pr_args(&cpumask_temp));
 	}
 
-	return scnprintf(page, PAGE_SIZE, "Not available\n");
+	return scnprintf(page, SZ_4K, "Not available\n");
 }
 
 static ssize_t cpu_mpam_cpu_mask_store(struct config_item *item,
@@ -682,7 +704,7 @@ static ssize_t cpu_mpam_monitors_data_show(struct config_item *item,
 	for (i = 0; i < mpam_msc_cnt; i++) {
 		mscid = mpam_mscs[i].msc_id;
 		mpam_mon_data = &mpam_mon_base[mscid];
-		len += scnprintf(page + len, PAGE_SIZE - len, "%s:\n", mpam_mscs[i].msc_name);
+		len += scnprintf(page + len, SZ_4K - len, "%s:\n", mpam_mscs[i].msc_name);
 		len_bak = len;
 		do {
 			while (unlikely((capture_status =
@@ -691,14 +713,14 @@ static ssize_t cpu_mpam_monitors_data_show(struct config_item *item,
 				retry_cnt++;
 			len = len_bak;
 			timestamp = mpam_mon_data->last_capture_time;
-			len += scnprintf(page + len, PAGE_SIZE - len,
+			len += scnprintf(page + len, SZ_4K - len,
 				"timestamp=%llu\n", timestamp);
 			for (j = 0; j < MONITOR_MAX; j++) {
 				if (monitor_enabled[j] == INT_MAX)
 					continue;
 				csu_value = mpam_mon_data->csu_mon_value[j];
 				mbw_value = mpam_mon_data->mbw_mon_value[j];
-				len += scnprintf(page + len, PAGE_SIZE - len,
+				len += scnprintf(page + len, SZ_4K - len,
 					"%d:csu=%u,mbwu=%llu\n",
 					monitor_enabled[j], csu_value, mbw_value);
 			}
@@ -975,6 +997,7 @@ static int cpu_mpam_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "cpu mpam does not have monitoring support\n");
 		can_monitor = false;
 	} else {
+		WRITE_ONCE(cpu_mpam_res, res);
 		mpam_mon_base = devm_ioremap_resource(&pdev->dev, res);
 		if (IS_ERR_OR_NULL(mpam_mon_base)) {
 			dev_err(&pdev->dev, "Error ioremap mpam_mon_base\n");
@@ -998,15 +1021,24 @@ static int cpu_mpam_probe(struct platform_device *pdev)
 	cpumask_setall(&pipeline_special_cpumask);
 
 	ret = cpu_mpam_configfs_init();
-	if (ret)
+	if (ret) {
 		dev_err(&pdev->dev, "Error creating configfs %d\n", ret);
+		return ret;
+	}
+
+	ret = cpu_mpam_cdev_init(pdev, mpam_msc_cnt, mpam_mon_base);
+	if (ret)
+		dev_err(&pdev->dev,
+			"Error registering cpu_mpam_misc device %d\n", ret);
 
 	return ret;
 }
 
 static void cpu_mpam_remove(struct platform_device *pdev)
 {
+	cpu_mpam_cdev_remove(pdev);
 	cpu_mpam_configfs_remove();
+	WRITE_ONCE(cpu_mpam_res, NULL);
 }
 
 static const struct of_device_id cpu_mpam_table[] = {
