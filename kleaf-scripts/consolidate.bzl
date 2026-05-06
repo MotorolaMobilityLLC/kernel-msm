@@ -24,7 +24,9 @@ def define_consolidated_kernel(name, page_size):
         make_goals = [
             "Image",
             "Image.lz4",
+            "Image.lzma",
             "Image.gz",
+            "Image.zst",
             "modules",
         ],
         implicit_outs = [

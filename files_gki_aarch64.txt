@@ -1949,6 +1949,7 @@ drivers/ufs/core/ufs-fault-injection.h
 drivers/ufs/core/ufs-mcq.c
 drivers/ufs/core/ufs-sysfs.c
 drivers/ufs/core/ufs-sysfs.h
+drivers/ufs/core/ufs-txeq.c
 drivers/ufs/core/ufs_bsg.c
 drivers/ufs/core/ufs_bsg.h
 drivers/ufs/core/ufs_trace.h
@@ -3378,6 +3379,15 @@ include/linux/icmp.h
 include/linux/icmpv6.h
 include/linux/idle_inject.h
 include/linux/idr.h
+include/linux/ieee80211-eht.h
+include/linux/ieee80211-he.h
+include/linux/ieee80211-ht.h
+include/linux/ieee80211-mesh.h
+include/linux/ieee80211-nan.h
+include/linux/ieee80211-p2p.h
+include/linux/ieee80211-s1g.h
+include/linux/ieee80211-uhr.h
+include/linux/ieee80211-vht.h
 include/linux/ieee80211.h
 include/linux/ieee802154.h
 include/linux/if_arp.h
@@ -7068,6 +7078,7 @@ rust/helpers/bug.c
 rust/helpers/build_assert.c
 rust/helpers/build_bug.c
 rust/helpers/clk.c
+rust/helpers/compat.c
 rust/helpers/completion.c
 rust/helpers/cpu.c
 rust/helpers/cpufreq.c
