@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/device.h>
@@ -576,6 +576,11 @@ static ssize_t temperature_threshold_store(struct device *dev, struct device_att
 		ret = sscanf(buf + offset, "%d %n", &val, &pos);
 		if (ret != 1) {
 			dev_err(btl->dev, "Failed to read temperature threshold list\n");
+			return -EINVAL;
+		}
+
+		if (pos <= 0 || offset + pos > count) {
+			dev_err(btl->dev, "Invalid offset in temperature threshold parsing\n");
 			return -EINVAL;
 		}
 
