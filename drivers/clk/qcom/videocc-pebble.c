@@ -735,12 +735,6 @@ static int video_cc_pebble_probe(struct platform_device *pdev)
 	regmap_update_bits(regmap, 0x8158, ACCU_CFG_MASK, ACCU_CFG_MASK);
 
 	/*
-	 *	 Update VIDEO_CC_SPARE1 to have same clk_on for video_cc_mvs0_clk,
-	 *	 video_cc_mvs0_vpp0_clk during core reset by default.
-	 */
-	regmap_update_bits(regmap, 0x9f24, BIT(0), BIT(0));
-
-	/*
 	 * Keep clocks always enabled:
 	 *	video_cc_ahb_clk
 	 *	video_cc_sleep_clk
