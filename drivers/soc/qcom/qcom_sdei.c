@@ -29,6 +29,9 @@
 #define SDEI_EVENT_WDG_BITE		0x40000000
 
 #define SDEI_1_0_FN_SDEI_EVENT_SIGNAL	0xC400002F
+#define GUNYAH_HVC_GET_SDEI_ERROR	0xC6008080
+#define SDEI_WDG_BITE_CASE_MASK		GENMASK_ULL(31, 0)
+#define SDEI_WDG_BITE_SYS_ERR_FLAG	BIT_ULL(63)
 
 static DEFINE_PER_CPU(u64, cpu_mpidr);
 static DEFINE_PER_CPU(struct pt_regs, regs_before_stop);
@@ -83,6 +86,18 @@ static int sdei_event_signal(u64 target_pe)
 	struct arm_smccc_res res = { 0 };
 
 	arm_smccc_1_1_hvc(SDEI_1_0_FN_SDEI_EVENT_SIGNAL, 0, target_pe, &res);
+
+	return res.a0;
+}
+
+static int qcom_sdei_get_sdei_error(u64 *flags)
+{
+	struct arm_smccc_res res = { 0 };
+
+	arm_smccc_1_1_hvc(GUNYAH_HVC_GET_SDEI_ERROR, 0, &res);
+
+	if (!res.a0 && flags)
+		*flags = res.a1;
 
 	return res.a0;
 }
@@ -191,9 +206,46 @@ void qcom_sdei_stack_dump(void)
 }
 EXPORT_SYMBOL_GPL(qcom_sdei_stack_dump);
 
+static enum sdei_wdg_bite_case get_sdei_bite_case(bool *sys_err)
+{
+	u64 flags;
+	int ret;
+
+	*sys_err = false;
+	ret = qcom_sdei_get_sdei_error(&flags);
+	if (ret) {
+		pr_err("get sdei error failed: %d\n", ret);
+		return SDEI_CASE_UNKNOWN;
+	}
+
+	*sys_err = !!(flags & SDEI_WDG_BITE_SYS_ERR_FLAG);
+	return flags & SDEI_WDG_BITE_CASE_MASK;
+}
+
+static const char *sdei_bite_case_str(enum sdei_wdg_bite_case reason, bool sys_err)
+{
+	switch (reason) {
+	case SDEI_CASE_SENT_BY_USER:
+		return "user";
+	case SDEI_CASE_VIRTUAL_WATCHDOG_BITE:
+		return "virtual wdg bite";
+	case SDEI_CASE_SENT_BY_EL3:
+		return sys_err ? "EL3 (system error)" : "EL3";
+	case SDEI_CASE_UNKNOWN:
+	default:
+		return "unknown trigger";
+	}
+}
+
 static int sdei_wdg_bite_cb(u32 event, struct pt_regs *regs, void *arg)
 {
-	pr_crit("SDEI event 0x%x triggered on cpu %d\n", event, smp_processor_id());
+	bool sys_err;
+	enum sdei_wdg_bite_case reason;
+
+	reason = get_sdei_bite_case(&sys_err);
+
+	pr_crit("SDEI event 0x%x triggered on cpu %d by %s\n",
+		event, smp_processor_id(), sdei_bite_case_str(reason, sys_err));
 
 	gunyah_crash_cleaner_sdei();
 
