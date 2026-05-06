@@ -728,10 +728,12 @@ static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason,
 
 	if (wrq->lrb_pipeline_start_time) {
 		unsigned long boost_limit = arch_scale_cpu_capacity(cpu_of(rq)) >> 1;
+		unsigned long base_util = wrq->lrpb_boosted_util ? wrq->lrpb_boosted_util : util;
 
-		util = mult_frac(util, 100 + sysctl_pipeline_busy_boost_pct, 100);
+		util = mult_frac(base_util, 100 + sysctl_pipeline_busy_boost_pct, 100);
 		*reason |= CPUFREQ_REASON_PIPELINE_BUSY_BIT;
 		util = min(util, wrq->util_at_lrpb_onset + boost_limit);
+		wrq->lrpb_boosted_util = util;
 	}
 
 out_max:
@@ -3194,8 +3196,10 @@ out_trace:
 	trace_sched_update_busy_bitmap(p, rq, wts, wrq, event,
 			wallclock, no_boost_reason, lrpb_criteria);
 out:
-	if (!wrq->lrb_pipeline_start_time)
+	if (!wrq->lrb_pipeline_start_time) {
 		wrq->util_at_lrpb_onset = 0;
+		wrq->lrpb_boosted_util = 0;
+	}
 }
 
 /* Reflect task activity on its demand and cpu's busy time statistics */
@@ -4519,6 +4523,8 @@ static inline void update_freq_policy_load(struct rq *rq)
 	if (sysctl_walt_feat(WALT_FEAT_TOPAPP_BASED_HISPEED))
 		wrq->recent_non_boosted_util = scale_time_to_util(wrq->grp_time.prev_runnable_sum);
 	wrq->recent_util_reason = reason;
+	/* reset so next LRPB call uses the new recent_util as base */
+	wrq->lrpb_boosted_util = 0;
 }
 
 u64 walt_rotation_stop_hyst_start_ts;
@@ -5221,6 +5227,7 @@ static void walt_sched_init_rq(struct rq *rq)
 	wrq->cpu_capacity_orig = arch_scale_cpu_capacity(cpu_of(rq));
 	wrq->lrb_pipeline_start_time = 0;
 	wrq->util_at_lrpb_onset = 0;
+	wrq->lrpb_boosted_util = 0;
 
 	wrq->curr_runnable_sum = wrq->prev_runnable_sum = 0;
 	wrq->nt_curr_runnable_sum = wrq->nt_prev_runnable_sum = 0;
