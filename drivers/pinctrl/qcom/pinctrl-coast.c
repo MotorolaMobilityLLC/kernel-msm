@@ -2309,8 +2309,20 @@ static const struct msm_pinctrl_soc_data coast_tlmm = {
 	.egpio_func = 11,
 };
 
+static const struct msm_pinctrl_soc_data coast_vm_tlmm = {
+	.pins = coast_pins,
+	.npins = ARRAY_SIZE(coast_pins),
+	.functions = coast_functions,
+	.nfunctions = ARRAY_SIZE(coast_functions),
+	.groups = coast_groups,
+	.ngroups = ARRAY_SIZE(coast_groups),
+	.ngpios = 179,
+	.egpio_func = 11,
+};
+
 static const struct of_device_id coast_tlmm_of_match[] = {
 	{ .compatible = "qcom,coast-tlmm", .data = &coast_tlmm },
+	{ .compatible = "qcom,coast-vm-tlmm", .data = &coast_vm_tlmm },
 	{}
 };
 
