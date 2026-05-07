@@ -29,6 +29,7 @@
 #include "trace-cluster-lpm.h"
 #include "qcom-lpm.h"
 
+bool cluster_prediction_disabled;
 LIST_HEAD(cluster_dev_list);
 
 static struct lpm_cluster *to_cluster(struct generic_pm_domain *genpd)
@@ -101,7 +102,7 @@ static void cluster_predict(struct lpm_cluster *cluster_gov)
 	int i, j, idx = genpd->state_idx;
 	u64 avg_residency = 0;
 
-	if (prediction_disabled || cluster_gov->use_bias_timer)
+	if (cluster_prediction_disabled || cluster_gov->use_bias_timer)
 		return;
 
 	cluster_gov->pred_wakeup = KTIME_MAX;
@@ -219,7 +220,9 @@ static void update_cluster_history(struct lpm_cluster *cluster_gov)
 	struct generic_pm_domain *genpd = cluster_gov->genpd;
 	int idx = genpd->state_idx, samples_idx = cluster_gov->samples_idx;
 
-	if (prediction_disabled || cluster_gov->entry_idx != idx || cluster_gov->use_bias_timer)
+	if (cluster_prediction_disabled ||
+		cluster_gov->entry_idx != idx ||
+		cluster_gov->use_bias_timer)
 		return;
 
 	residency = ktime_sub(cluster_gov->now, cluster_gov->entry_time);
