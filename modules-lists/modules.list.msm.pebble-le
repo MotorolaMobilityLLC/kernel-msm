@@ -29,12 +29,15 @@ gdsc-regulator.ko
 gpucc-art.ko
 tcsrcc-art.ko
 videocc-art.ko
+camcc-pebble.ko
+gcc-pebble.ko
 smem.ko
 socinfo.ko
 icc-bcm-voter.ko
 icc-debug.ko
 icc-rpmh.ko
 qcom_cpucp.ko
+bcl_soc.ko
 cpucp_fast.ko
 qcom_scmi_vendor.ko
 qcom_scmi_client.ko
@@ -61,6 +64,7 @@ qcom_logbuf_vendor_hooks.ko
 qcom_logbuf_boot_log.ko
 pinctrl-msm.ko
 pinctrl-art.ko
+pinctrl-coast.ko
 pinctrl-pebble.ko
 qcom_tsens.ko
 qcom-ipcc.ko
