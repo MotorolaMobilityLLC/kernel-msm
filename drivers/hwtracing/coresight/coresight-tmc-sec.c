@@ -151,15 +151,38 @@ static int coresight_sink_by_id(struct device *dev, const void *data)
 	return 0;
 }
 
+static int coresight_sink_by_name(struct device *dev, const void *data)
+{
+	struct coresight_device *csdev = to_coresight_device(dev);
+
+	if (csdev->type == CORESIGHT_DEV_TYPE_SINK ||
+	    csdev->type == CORESIGHT_DEV_TYPE_LINKSINK) {
+		if (!strcmp(dev_name(&csdev->dev), (const char *)data))
+			return 1;
+	}
+
+	return 0;
+}
+
 static struct tmc_drvdata *coresight_get_real_dev(
-			struct secure_etr_drvdata *drvdata, u32 id)
+			struct secure_etr_drvdata *drvdata, u32 id, const char *name)
 {
 	struct device *dev = NULL;
+	struct tmc_drvdata *tmc;
 
 	dev = bus_find_device(drvdata->csdev->dev.bus, NULL, &id,
 			      coresight_sink_by_id);
 
-	return dev ? dev_get_drvdata(dev->parent) : NULL;
+	if (!dev)
+		dev = bus_find_device(drvdata->csdev->dev.bus, NULL, name,
+				coresight_sink_by_name);
+
+	if (!dev)
+		return NULL;
+
+	tmc = dev_get_drvdata(dev->parent);
+	put_device(dev);
+	return tmc;
 }
 
 static ssize_t buffer_size_show(struct device *dev,
@@ -432,7 +455,7 @@ static int enable_secure_etr_sink(struct coresight_device *csdev,
 	 * secure ETR cannot be enabled.
 	 */
 	hash = hashlen_hash(hashlen_string(NULL, drvdata->real_name));
-	real_sink = coresight_get_real_dev(drvdata, hash);
+	real_sink = coresight_get_real_dev(drvdata, hash, drvdata->real_name);
 	if (!real_sink) {
 		dev_info(drvdata->dev, "real_sink config error\n");
 		ret = -EINVAL;
