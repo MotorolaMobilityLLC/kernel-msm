@@ -118,6 +118,12 @@ config MOT_DRV_AF_NOISE_ELIMINATION
             To reduce audible noise produced by the AF/OIS mechanism during lens movement.
             Enable this if AF/OIS operations are causing unwanted noise or abnormal issues.
 
+config MOT_DRV_STREAMOFF_CHECK
+	default n
+	bool "enable stream off process check"
+	help
+	  This is enabling stream off process check for Samsung sensor.
+
 config MOT_DRV_SHAKE_LENS_PROTECTION
         default n
         bool "enable lens protection when shaking"
