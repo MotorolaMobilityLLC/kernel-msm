@@ -694,6 +694,12 @@ static irqreturn_t tsens_irq_thread(int irq, void *data)
 		if (!tsens_threshold_violated(priv, hw_id, &d))
 			continue;
 
+		/**
+		 * Update thermal zone device state to READY in order to prevent
+		 * an IRQ storm under high temperature ambient conditions.
+		 */
+		s->tzd->state = TZ_STATE_READY;
+
 		thermal_zone_device_update(s->tzd, THERMAL_EVENT_UNSPECIFIED);
 
 		if (tsens_version(priv) < VER_0_1) {
