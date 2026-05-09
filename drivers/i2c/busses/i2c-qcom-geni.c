@@ -1252,6 +1252,8 @@ static int geni_i2c_fifo_xfer(struct geni_i2c_dev *gi2c,
 			    "FIFO msg[%d] - len:%d addr:0x%x flags:0x%x param:0x%x\n",
 			    i, msgs[i].len, msgs[i].addr, msgs[i].flags, m_param);
 
+		gi2c->dma_buf = NULL;
+		gi2c->dma_addr = 0;
 		gi2c->cur = &msgs[i];
 		if (msgs[i].flags & I2C_M_RD)
 			ret = geni_i2c_rx_one_msg(gi2c, &msgs[i], m_param);
