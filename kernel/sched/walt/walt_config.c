@@ -732,7 +732,13 @@ static int art_pipeline_config(cpumask_t *tmp)
 	for_each_sched_cluster(cluster)
 		cpumask_and(&mask[cluster->id], tmp, &cluster->cpus);
 
-	/* config 1: 1L_2ML or 2ML */
+	/* config 1: 1L_1M_2ML 1L_2ML or 2ML */
+	/* NR4 */
+	cpu = cpumask_first(&mask[0]);
+	cpumask_set_cpu(cpu, &pipeline_config[1][NR_4]);
+	cpumask_set_cpu(cpumask_next(cpu, &mask[0]), &pipeline_config[1][NR_4]);
+	cpumask_set_cpu(cpumask_first(&mask[1]), &pipeline_config[1][NR_4]);
+	cpumask_set_cpu(cpumask_first(&mask[2]), &pipeline_config[1][NR_4]);
 	/* NR3 */
 	cpu = cpumask_first(&mask[0]);
 	cpumask_set_cpu(cpu, &pipeline_config[1][NR_3]);
@@ -742,7 +748,13 @@ static int art_pipeline_config(cpumask_t *tmp)
 	cpumask_set_cpu(cpumask_first(&mask[0]), &pipeline_config[1][NR_2]);
 	cpumask_set_cpu(cpumask_next(cpu, &mask[0]), &pipeline_config[1][NR_2]);
 
-	/* config 2: 1L_1M_1ML or 1M_1ML */
+	/* config 2: 1L_2M_1ML 1L_1M_1ML or 1M_1ML */
+	/* NR4 */
+	cpumask_set_cpu(cpumask_first(&mask[0]), &pipeline_config[2][NR_4]);
+	cpu = cpumask_first(&mask[1]);
+	cpumask_set_cpu(cpu, &pipeline_config[2][NR_4]);
+	cpumask_set_cpu(cpumask_next(cpu, &mask[1]), &pipeline_config[2][NR_4]);
+	cpumask_set_cpu(cpumask_first(&mask[2]), &pipeline_config[2][NR_4]);
 	/* NR3 */
 	cpumask_set_cpu(cpumask_first(&mask[0]), &pipeline_config[2][NR_3]);
 	cpumask_set_cpu(cpumask_first(&mask[1]), &pipeline_config[2][NR_3]);
@@ -751,7 +763,13 @@ static int art_pipeline_config(cpumask_t *tmp)
 	cpumask_set_cpu(cpumask_first(&mask[0]), &pipeline_config[2][NR_2]);
 	cpumask_set_cpu(cpumask_first(&mask[1]), &pipeline_config[2][NR_2]);
 
-	/* config 3: 2L_1ML or 1L_1ML */
+	/* config 3: 2L_1M_1ML 2L_1ML or 1L_1ML */
+	/* NR4 */
+	cpumask_set_cpu(cpumask_first(&mask[0]), &pipeline_config[3][NR_4]);
+	cpumask_set_cpu(cpumask_first(&mask[1]), &pipeline_config[3][NR_4]);
+	cpu = cpumask_first(&mask[2]);
+	cpumask_set_cpu(cpu, &pipeline_config[3][NR_4]);
+	cpumask_set_cpu(cpumask_next(cpu, &mask[2]), &pipeline_config[3][NR_4]);
 	/* NR3 */
 	cpumask_set_cpu(cpumask_first(&mask[0]), &pipeline_config[3][NR_3]);
 	cpu = cpumask_first(&mask[2]);
@@ -761,7 +779,14 @@ static int art_pipeline_config(cpumask_t *tmp)
 	cpumask_set_cpu(cpumask_first(&mask[0]), &pipeline_config[3][NR_2]);
 	cpumask_set_cpu(cpumask_first(&mask[2]), &pipeline_config[3][NR_2]);
 
-	/* config 4: 1M_2ML or 2M */
+	/* config 4:2M_2ML 1M_2ML or 2M */
+	/* NR4 */
+	cpu = cpumask_first(&mask[0]);
+	cpumask_set_cpu(cpu, &pipeline_config[4][NR_4]);
+	cpumask_set_cpu(cpumask_next(cpu, &mask[0]), &pipeline_config[4][NR_4]);
+	cpu = cpumask_first(&mask[1]);
+	cpumask_set_cpu(cpu, &pipeline_config[4][NR_4]);
+	cpumask_set_cpu(cpumask_next(cpu, &mask[1]), &pipeline_config[4][NR_4]);
 	/* NR3 */
 	cpu = cpumask_first(&mask[0]);
 	cpumask_set_cpu(cpu, &pipeline_config[4][NR_3]);
@@ -772,7 +797,14 @@ static int art_pipeline_config(cpumask_t *tmp)
 	cpumask_set_cpu(cpu, &pipeline_config[4][NR_2]);
 	cpumask_set_cpu(cpumask_next(cpu, &mask[1]), &pipeline_config[4][NR_2]);
 
-	/* config 5: 2L_1M or 1L_1M */
+	/* config 5: 2L_2M 2L_1M or 1L_1M */
+	/* NR4 */
+	cpu = cpumask_first(&mask[1]);
+	cpumask_set_cpu(cpu, &pipeline_config[5][NR_4]);
+	cpumask_set_cpu(cpumask_next(cpu, &mask[1]), &pipeline_config[5][NR_4]);
+	cpu = cpumask_first(&mask[2]);
+	cpumask_set_cpu(cpu, &pipeline_config[5][NR_4]);
+	cpumask_set_cpu(cpumask_next(cpu, &mask[2]), &pipeline_config[5][NR_4]);
 	/* NR3 */
 	cpumask_set_cpu(cpumask_first(&mask[1]), &pipeline_config[5][NR_3]);
 	cpu = cpumask_first(&mask[2]);
@@ -782,7 +814,25 @@ static int art_pipeline_config(cpumask_t *tmp)
 	cpumask_set_cpu(cpumask_first(&mask[1]), &pipeline_config[5][NR_2]);
 	cpumask_set_cpu(cpumask_first(&mask[2]), &pipeline_config[5][NR_2]);
 
-	max_pipeline_configs = 5;
+	/* config 6: 1L_3M 1L_2M or 2M */
+	/* NR4 */
+	cpu = cpumask_first(&mask[1]);
+	cpumask_set_cpu(cpu, &pipeline_config[6][NR_4]);
+	cpu = cpumask_next(cpu, &mask[1]);
+	cpumask_set_cpu(cpu, &pipeline_config[6][NR_4]);
+	cpumask_set_cpu(cpumask_next(cpu, &mask[1]), &pipeline_config[6][NR_4]);
+	cpumask_set_cpu(cpumask_first(&mask[2]), &pipeline_config[6][NR_4]);
+	/* NR3 */
+	cpu = cpumask_first(&mask[1]);
+	cpumask_set_cpu(cpu, &pipeline_config[6][NR_3]);
+	cpumask_set_cpu(cpumask_next(cpu, &mask[1]), &pipeline_config[6][NR_3]);
+	cpumask_set_cpu(cpumask_first(&mask[2]), &pipeline_config[6][NR_3]);
+	/* NR2 */
+	cpu = cpumask_first(&mask[1]);
+	cpumask_set_cpu(cpu, &pipeline_config[6][NR_2]);
+	cpumask_set_cpu(cpumask_next(cpu, &mask[1]), &pipeline_config[6][NR_2]);
+
+	max_pipeline_configs = 6;
 
 	return 0;
 }

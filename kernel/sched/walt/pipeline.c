@@ -92,7 +92,7 @@ static void pipeline_update_load_sync_votes(void)
 	raw_spin_lock_irqsave(&heavy_lock, flags);
 
 	/* Only enable load sync when there are 3 or more auto pipeline tasks */
-	if (have_heavy_list < MAX_NR_PIPELINE) {
+	if (have_heavy_list < PIPELINE_SYNC_NR) {
 		raw_spin_unlock_irqrestore(&heavy_lock, flags);
 		if (old_clusters == 0)
 			return;
@@ -590,13 +590,22 @@ static int find_heaviest_topapp(u64 window_start)
 			heavy_wts[i] = NULL;
 	} else {
 		for (i = 0; i < MAX_NR_PIPELINE; i++) {
-			if (heavy_wts[i]) {
-				total_util += pipeline_demand(heavy_wts[i]);
+			if (i < 3) {
+				if (heavy_wts[i])
+					total_util += pipeline_demand(heavy_wts[i]);
+				else
+					heavy_wts[i] = NULL;
 			}
 		}
 
-		if (total_util < sysctl_sched_pipeline_util_thres)
-			heavy_wts[MAX_NR_PIPELINE - 1] = NULL;
+		/*
+		 * Note : For NR4 this is Not applicable, current design is NR4 always via
+		 * force
+		 */
+		if (total_util < sysctl_sched_pipeline_util_thres) {
+			for (i = 2; i < MAX_NR_PIPELINE; i++)
+				heavy_wts[i] = NULL;
+		}
 	}
 
 	/* reset tasks that are no longer eligible for pipeline */
@@ -907,16 +916,16 @@ static void update_initial_pipeline_alloc(void)
 
 void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 {
-	int i, j, last_cluster = 0;
+	int i, j, nr, last_cluster = 0;
 	int cpu, prev_cluster;
 	struct walt_sched_cluster *cluster;
-	int nr = (have_heavy_list <= 2) ? NR_2 : NR_3;
 
 	if ((found_topapp == FIND_HEAVY_FAIL) || (found_topapp == FIND_HEAVY_WAIT))
 		return;
 
 	raw_spin_lock(&heavy_lock);
 
+	nr = have_heavy_list >= 4 ? NR_4 : (have_heavy_list < 3) ? NR_2 : NR_3;
 	cpumask_copy(&current_pipeline_cpus, &pipeline_config[sysctl_pipeline_force_config][nr]);
 	i = 0;
 	for_each_sched_cluster(cluster) {
@@ -1041,7 +1050,7 @@ static void rearrange_pipeline_preferred_cpus(u64 window_start)
 	struct walt_task_struct *other_wts = NULL;
 	static int assign_cpu = -1;
 	static bool last_set_unisolation;
-	int i;
+	int i, nr = pipeline_nr >= 4 ? NR_4 : (pipeline_nr < 3) ? NR_2 : NR_3;
 	u32 demand;
 
 	if (sysctl_sched_heavy_nr || sysctl_sched_pipeline_util_thres)
@@ -1063,7 +1072,7 @@ static void rearrange_pipeline_preferred_cpus(u64 window_start)
 	 * configurations via sysctl should comply with the 2 cluster configuration.
 	 */
 	cpumask_copy(&current_pipeline_cpus,
-				&pipeline_config[sysctl_pipeline_force_config][pipeline_nr]);
+				&pipeline_config[sysctl_pipeline_force_config][nr]);
 	cpumask_and(&available_gold_cpus, cpu_online_mask,
 		&sched_cluster[cpu_cluster(cpumask_first(&current_pipeline_cpus))->id]->cpus);
 	cpumask_and(&available_prime_cpus, cpu_online_mask,

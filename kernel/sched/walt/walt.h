@@ -619,6 +619,7 @@ extern void walt_update_pipeline_force_config(int val);
 enum num_pipeline_task {
 	NR_2,
 	NR_3,
+	NR_4,
 	NR_MAX
 };
 extern cpumask_t pipeline_config[MAX_PIPELINE_CONFIG][NR_MAX];
@@ -1680,7 +1681,8 @@ extern void walt_attach_task(struct task_struct *p, struct rq *rq);
 
 extern void remove_heavy(struct walt_task_struct *wts);
 
-#define MAX_NR_PIPELINE 3
+#define MAX_NR_PIPELINE 4
+#define PIPELINE_SYNC_NR 3
 /* smart freq */
 #define SMART_FREQ_LEGACY_TUPLE_SIZE		3
 #define SMART_FREQ_IPC_TUPLE_SIZE		3
