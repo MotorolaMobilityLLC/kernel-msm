@@ -193,6 +193,7 @@ EXPORT_SYMBOL_GPL(is_valid_qpace_algorithm);
 static inline void program_urg_comp_context(int urg_reg_num, const struct algorithm *algo)
 {
 	u32 urg_cmd_settings = 0;
+	int page_cnt = (1 << (PAGE_SHIFT - 12)) - 1;
 
 	/* Set the limit of the compression output size */
 	urg_cmd_settings = FIELD_PREP(URG_CMD_0_CFG_CNTXT_SIZE_SIZE, PAGE_SIZE - 1);
@@ -202,9 +203,8 @@ static inline void program_urg_comp_context(int urg_reg_num, const struct algori
 
 	urg_cmd_settings = FIELD_PREP(URG_CMD_0_CFG_CNTXT_MISC_OPER, algo->comp_opcode);
 
-	/* Indicate that the compression imput size is an order 0 page */
-	/* TODO: Does not support 16k yet. */
-	urg_cmd_settings |= FIELD_PREP(URG_CMD_0_CFG_CNTXT_MISC_PAGE_CNT, 0);
+	/* Set page count for urgent compression input */
+	urg_cmd_settings |= FIELD_PREP(URG_CMD_0_CFG_CNTXT_MISC_PAGE_CNT, page_cnt);
 
 	/* Program part of the SMMU input and output SIDs */
 	urg_cmd_settings |= FIELD_PREP(URG_CMD_0_CFG_CNTXT_MISC_SCTX,
@@ -223,6 +223,7 @@ static inline void program_urg_comp_context(int urg_reg_num, const struct algori
 static inline void program_urg_decomp_context(int urg_reg_num, const struct algorithm *algo)
 {
 	u32 urg_cmd_settings = 0;
+	int page_cnt = (1 << (PAGE_SHIFT - 12)) - 1;
 
 	/* The input size will be programmed by a requestor */
 	urg_cmd_settings = FIELD_PREP(URG_CMD_0_CFG_CNTXT_SIZE_SIZE, 0);
@@ -231,6 +232,9 @@ static inline void program_urg_decomp_context(int urg_reg_num, const struct algo
 				    urg_cmd_settings);
 
 	urg_cmd_settings = FIELD_PREP(URG_CMD_0_CFG_CNTXT_MISC_OPER, algo->decomp_opcode);
+
+	/* Configure page count which will limit decompression output size */
+	urg_cmd_settings |= FIELD_PREP(URG_CMD_0_CFG_CNTXT_MISC_PAGE_CNT, page_cnt);
 
 	/* Program part of the SMMU input and output SIDs */
 	urg_cmd_settings |= FIELD_PREP(URG_CMD_0_CFG_CNTXT_MISC_SCTX,
@@ -896,7 +900,7 @@ int qpace_queue_compress(int tr_num, phys_addr_t src_addr,
 	/* Cache accesses in the system cache during compression */
 	td->wa = 1;
 
-	/* Leave page count as order 0 */
+	td->page_count = (1 << (PAGE_SHIFT - 12)) - 1;
 
 	/* Use default SIDs */
 
@@ -1412,47 +1416,47 @@ static void qpace_power_off(struct device *dev)
 static inline int qpace_register_ioremap(struct device *dev)
 {
 	qpace_gen_regs = devm_ioremap(dev, QPACE_GEN_REGS_BASE_ADDR,
-				      PAGE_SIZE);
+				      QPACE_REG_PAGE_SIZE);
 	if (!qpace_gen_regs)
 		return -EINVAL;
 
 	qpace_gen_core_regs = devm_ioremap(dev, QPACE_GEN_CORE_REGS_BASE_ADDR,
-					   PAGE_SIZE);
+					   QPACE_REG_PAGE_SIZE);
 	if (!qpace_gen_core_regs)
 		return -EINVAL;
 
 	qpace_comp_core_regs = devm_ioremap(dev, QPACE_COMP_CORE_REGS_BASE_ADDR,
-					    PAGE_SIZE);
+					    QPACE_REG_PAGE_SIZE);
 	if (!qpace_comp_core_regs)
 		return -EINVAL;
 
 	qpace_decomp_core_regs = devm_ioremap(dev, QPACE_DECOMP_CORE_REGS_BASE_ADDR,
-					      PAGE_SIZE);
+					      QPACE_REG_PAGE_SIZE);
 	if (!qpace_decomp_core_regs)
 		return -EINVAL;
 
 	qpace_copy_core_regs = devm_ioremap(dev, QPACE_COPY_CORE_REGS_BASE_ADDR,
-					    PAGE_SIZE);
+					    QPACE_REG_PAGE_SIZE);
 	if (!qpace_copy_core_regs)
 		return -EINVAL;
 
 	qpace_urg_regs = devm_ioremap(dev, QPACE_URG_REGS_BASE_ADDR,
-				      PAGE_SIZE * NUM_TRS_ERS_URG_CMD_REGS);
+				      QPACE_REG_PAGE_SIZE * NUM_TRS_ERS_URG_CMD_REGS);
 	if (!qpace_urg_regs)
 		return -EINVAL;
 
 	qpace_tr_regs = devm_ioremap(dev, QPACE_TR_REGS_BASE_ADDR,
-				     PAGE_SIZE * NUM_TRS_ERS_URG_CMD_REGS);
+				     QPACE_REG_PAGE_SIZE * NUM_TRS_ERS_URG_CMD_REGS);
 	if (!qpace_tr_regs)
 		return -EINVAL;
 
 	qpace_er_regs = devm_ioremap(dev, QPACE_ER_REGS_BASE_ADDR,
-				     PAGE_SIZE * NUM_TRS_ERS_URG_CMD_REGS);
+				     QPACE_REG_PAGE_SIZE * NUM_TRS_ERS_URG_CMD_REGS);
 	if (!qpace_er_regs)
 		return -EINVAL;
 
 	qpace_gen_cmd_regs = devm_ioremap(dev, QPACE_EE_REGS_BASE_ADDR,
-					  PAGE_SIZE);
+					  QPACE_REG_PAGE_SIZE);
 	if (!qpace_gen_cmd_regs)
 		return -EINVAL;
 
@@ -1481,15 +1485,12 @@ static int qpace_v2_init(void)
 	/* DECOMP_CORE_CFG init steps. */
 	reg_val = QPACE_READ_DECOMP_CORE_REG(QPACE_DECOMP_CORE_CFG_OFFSET);
 	reg_val &= ~(DECOMP_CORE_CFG_DMA_RD_MAX_OT |
-		DECOMP_CORE_CFG_DMA_WR_MAX_OT);
+				 DECOMP_CORE_CFG_DMA_WR_MAX_OT |
+				 DECOMP_CORE_CFG_DECOMP_DMA_MEM_MNG_PAGE_SIZE);
 	reg_val |= FIELD_PREP(DECOMP_CORE_CFG_DMA_RD_MAX_OT, 0x8) |
-		FIELD_PREP(DECOMP_CORE_CFG_DMA_WR_MAX_OT, 0x16);
+			   FIELD_PREP(DECOMP_CORE_CFG_DMA_WR_MAX_OT, 0x16) |
+			   FIELD_PREP(DECOMP_CORE_CFG_DECOMP_DMA_MEM_MNG_PAGE_SIZE, 0x2);
 	QPACE_WRITE_DECOMP_CORE_REG(QPACE_DECOMP_CORE_CFG_OFFSET, reg_val);
-
-	/*
-	 * Register configurations for DECOMP_CORE_DMA_MEM_MNG_PAGE_SIZE
-	 * is only needed if TD.size is not set. Skipping this.
-	 */
 
 	/* Below settings helps save pwr since all decomp cores are set to sync. */
 	reg_val = QPACE_READ_GEN_CORE_REG(QPACE_CORE_OPER_CFG_OFFSET);

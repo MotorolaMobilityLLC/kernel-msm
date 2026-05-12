@@ -1,5 +1,5 @@
 diff --git a/drivers/block/zram/zram_drv.c b/drivers/block/zram/zram_drv.c
-index e2ec9eaf2319..a109f45f35a9 100644
+index e2ec9eaf2319..a6fb62849af9 100644
 --- a/drivers/block/zram/zram_drv.c
 +++ b/drivers/block/zram/zram_drv.c
 @@ -35,7 +35,7 @@
@@ -25,19 +25,20 @@ index e2ec9eaf2319..a109f45f35a9 100644
  	guard(rwsem_write)(&zram->init_lock);
  	if (init_done(zram)) {
  		kfree(compressor);
-@@ -2063,6 +2070,11 @@ static int read_incompressible_page(struct zram *zram, struct page *page,
+@@ -2063,6 +2070,12 @@ static int read_incompressible_page(struct zram *zram, struct page *page,
  	return 0;
  }
 
 +static int write_incompressible_page(struct zram *zram, struct page *page, u32 index);
 +static int write_same_filled_page(struct zram *zram, unsigned long fill, u32 index);
 +static int zram_write_page(struct zram *zram, struct page *page, u32 index);
++static int zram_read_page(struct zram *zram, struct page *page, u32 index, struct bio *parent);
 +#include "qpace_zram_src.h"
 +
  static int read_compressed_page(struct zram *zram, struct page *page, u32 index)
  {
  	struct zcomp_strm *zstrm;
-@@ -2071,6 +2083,13 @@ static int read_compressed_page(struct zram *zram, struct page *page, u32 index)
+@@ -2071,6 +2084,13 @@ static int read_compressed_page(struct zram *zram, struct page *page, u32 index)
  	void *src, *dst;
  	int ret, prio;
 
@@ -51,7 +52,7 @@ index e2ec9eaf2319..a109f45f35a9 100644
  	handle = get_slot_handle(zram, index);
  	size = get_slot_size(zram, index);
  	prio = get_slot_comp_priority(zram, index);
-@@ -2243,21 +2262,24 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
+@@ -2243,21 +2263,24 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
  {
  	int ret = 0;
  	unsigned long handle;
@@ -79,7 +80,7 @@ index e2ec9eaf2319..a109f45f35a9 100644
  			     mem, &comp_len);
  	kunmap_local(mem);
 
-@@ -2293,6 +2315,7 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
+@@ -2293,6 +2316,7 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
  	slot_free(zram, index);
  	set_slot_handle(zram, index, handle);
  	set_slot_size(zram, index, comp_len);
@@ -87,7 +88,7 @@ index e2ec9eaf2319..a109f45f35a9 100644
  	slot_unlock(zram, index);
 
  	/* Update stats */
-@@ -2794,7 +2817,10 @@ static void zram_submit_bio(struct bio *bio)
+@@ -2794,7 +2818,10 @@ static void zram_submit_bio(struct bio *bio)
  		zram_bio_read(zram, bio);
  		break;
  	case REQ_OP_WRITE:
@@ -99,7 +100,7 @@ index e2ec9eaf2319..a109f45f35a9 100644
  		break;
  	case REQ_OP_DISCARD:
  	case REQ_OP_WRITE_ZEROES:
-@@ -2842,6 +2868,9 @@ static void zram_destroy_comps(struct zram *zram)
+@@ -2842,6 +2869,9 @@ static void zram_destroy_comps(struct zram *zram)
  		zram->comps[prio] = NULL;
  		if (!comp)
  			continue;
@@ -109,20 +110,24 @@ index e2ec9eaf2319..a109f45f35a9 100644
  		zcomp_destroy(comp);
  		zram->num_active_comps--;
  	}
-@@ -2912,6 +2941,12 @@ static ssize_t disksize_store(struct device *dev, struct device_attribute *attr,
+@@ -2769,6 +2791,16 @@ static ssize_t disksize_store(struct device *dev,
  			goto out_free_comps;
  		}
 
 +		if (is_valid_qpace_algorithm(comp->ops->name)) {
 +			err = qpace_zram_init(zram);
-+			if (err)
-+				goto out_free_comps;
++			if (err) {
++				pr_err("Failed to initialize Qpace for ZRAM%d. Resetting the device.\n", zram->disk->first_minor);
++				up_write(&zram->init_lock);
++				zram_reset_device(zram);
++				return err;
++			}
 +		}
 +
  		zram->comps[prio] = comp;
  		zram->num_active_comps++;
  	}
-@@ -3021,6 +3056,7 @@ static struct attribute *zram_disk_attrs[] = {
+@@ -3021,6 +3057,7 @@ static struct attribute *zram_disk_attrs[] = {
  	&dev_attr_mem_used_max.attr,
  	&dev_attr_idle.attr,
  	&dev_attr_comp_algorithm.attr,
