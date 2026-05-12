@@ -109,6 +109,7 @@ art_perf_config = {
     "CONFIG_MFD_I2C_PMIC": "m",
     "CONFIG_MFD_SPMI_PMIC": "m",
     "CONFIG_MFD_WCD934X": "n",
+    "CONFIG_MHI_BOOTLOG": "m",
     "CONFIG_MHI_BUS": "m",
     "CONFIG_MHI_BUS_MISC": "y",
     "CONFIG_MHI_SATELLITE": "m",
