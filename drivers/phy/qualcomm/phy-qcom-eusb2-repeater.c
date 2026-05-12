@@ -11,6 +11,7 @@
 #include <linux/regmap.h>
 #include <linux/of.h>
 #include <linux/phy/phy.h>
+#include <linux/mutex.h>
 
 /* eUSB2 status registers */
 #define EUSB2_RPTR_STATUS		0x08
@@ -73,6 +74,19 @@ struct eusb2_repeater {
 	u8			eusb_slew;
 	u8			eusb_equ;
 	u8			eusb_hs_comp_current;
+
+	u32			*param_override_seq;
+	u32			*host_param_override_seq;
+	u8			param_override_seq_cnt;
+	u8			host_param_override_seq_cnt;
+
+	u32                     *user_param_override_seq;
+	u8                      user_param_override_seq_cnt;
+	u8                      user_param_override_seq_len;
+	u32                     *user_host_param_override_seq;
+	u8                      user_host_param_override_seq_cnt;
+	u8                      user_host_param_override_seq_len;
+	struct mutex            user_param_lock;
 };
 
 static const char * const pm8550b_vreg_l[] = {
@@ -188,6 +202,49 @@ static int eusb2_repeater_init_vregs(struct eusb2_repeater *rptr)
 	return devm_regulator_bulk_get(dev, num, rptr->vregs);
 }
 
+static void eusb2_repeater_update_seq(struct eusb2_repeater *rptr,
+				      u32 *seq, u8 cnt)
+{
+	int i;
+
+	if (!cnt || !seq)
+		return;
+
+	dev_info(rptr->dev, "param override seq count:%d\n", cnt);
+	for (i = 0; i < cnt; i = i + 2) {
+		dev_info(rptr->dev, "write 0x%02x to 0x%02x\n",
+				seq[i], seq[i + 1]);
+		regmap_write(rptr->regmap, rptr->base + seq[i + 1], seq[i]);
+	}
+}
+
+static int eusb2_repeater_read_overrides(struct device *dev, const char *prop,
+					 u32 **seq, u8 *seq_cnt)
+{
+	int num_elem, ret;
+
+	num_elem = of_property_count_elems_of_size(dev->of_node, prop, sizeof(**seq));
+	if (num_elem > 0) {
+		if (num_elem % 2) {
+			dev_err(dev, "invalid len for %s\n", prop);
+			return -EINVAL;
+		}
+
+		*seq_cnt = num_elem;
+		*seq = devm_kcalloc(dev, num_elem, sizeof(**seq), GFP_KERNEL);
+		if (!*seq)
+			return -ENOMEM;
+
+		ret = of_property_read_u32_array(dev->of_node, prop, *seq, num_elem);
+		if (ret) {
+			dev_err(dev, "%s read failed %d\n", prop, ret);
+			return ret;
+		}
+	}
+
+	return 0;
+}
+
 static int eusb2_repeater_init(struct phy *phy)
 {
 	struct eusb2_repeater *rptr = phy_get_drvdata(phy);
@@ -224,6 +281,24 @@ static int eusb2_repeater_init(struct phy *phy)
 
 	if (!of_property_read_u8(np, "qcom,tune-squelch", &val))
 		regmap_write(regmap, base + EUSB2_TUNE_SQUELCH_U, val);
+
+	/* override init sequence using devicetree based values */
+	if (rptr->mode == PHY_MODE_USB_HOST)
+		eusb2_repeater_update_seq(rptr, rptr->host_param_override_seq,
+					  rptr->host_param_override_seq_cnt);
+	else
+		eusb2_repeater_update_seq(rptr, rptr->param_override_seq,
+					  rptr->param_override_seq_cnt);
+
+	/* override init sequence using values from userspace */
+	mutex_lock(&rptr->user_param_lock);
+	if (rptr->mode == PHY_MODE_USB_HOST)
+		eusb2_repeater_update_seq(rptr, rptr->user_host_param_override_seq,
+					  rptr->user_host_param_override_seq_cnt);
+	else
+		eusb2_repeater_update_seq(rptr, rptr->user_param_override_seq,
+					  rptr->user_param_override_seq_cnt);
+	mutex_unlock(&rptr->user_param_lock);
 
 	/* Override registers from debugfs values */
 	if (rptr->eusb_hs_comp_current <= 0x3)
@@ -304,6 +379,7 @@ static int eusb2_repeater_set_mode(struct phy *phy,
 	default:
 		return -EINVAL;
 	}
+	rptr->mode = mode;
 
 	return 0;
 }
@@ -321,6 +397,193 @@ static const struct phy_ops eusb2_repeater_ops = {
 	.set_mode	= eusb2_repeater_set_mode,
 	.owner		= THIS_MODULE,
 };
+
+static int update_user_param_override_seq(struct device *dev,
+				const char *buf, size_t count,
+				u32 **seq, u8 *seq_len, u8 *seq_cnt)
+{
+	int ret = 0;
+	int i = 0;
+	char *argbuf = NULL;
+	u8 param_data = 0;
+	int param_len = 0;
+	char *param_head = NULL;
+	u32 *param_seq = NULL;
+
+	if (!strncmp(buf, "none", 4)) {
+		*seq_cnt = 0;
+		dev_info(dev, "Clear user parameters override\n");
+		return count;
+	}
+
+	argbuf = kstrdup(buf, GFP_KERNEL);
+	if (!argbuf)
+		return -ENOMEM;
+
+	/* validate parameters sequence: val, reg, val, reg, ... */
+	for (i = 0; i < count; i++) {
+		if (argbuf[i] != ' ' &&
+		    argbuf[i] != ',' &&
+		    argbuf[i] != '\0' &&
+		    argbuf[i] != '\n' &&
+		    argbuf[i] != '\r') {
+			if (!param_head) {
+				param_len++;
+				param_head = &argbuf[i];
+			}
+		} else {
+			argbuf[i] = '\0';
+			if (param_head) {
+				ret = kstrtou8(param_head, 0, &param_data);
+				if (ret) {
+					dev_err(dev, "invalid data: %s\n",
+						param_head);
+					goto free_buf;
+				}
+				param_head = NULL;
+			}
+		}
+	}
+	if (param_len <= 0 || (param_len % 2) != 0) {
+		dev_err(dev, "invalid len=%d for %s\n", param_len, buf);
+		ret = -EINVAL;
+		goto free_buf;
+	}
+
+	if (param_len > *seq_len) {
+		param_seq = kzalloc(param_len * sizeof(*param_seq), GFP_KERNEL);
+		if (!param_seq) {
+			ret = -ENOMEM;
+			goto free_buf;
+		}
+		if (*seq)
+			kfree(*seq);
+		*seq_len = param_len;
+	} else {
+		param_seq = *seq;
+	}
+
+	dev_info(dev, "Update %d user parameters\n", param_len / 2);
+	param_len = 0;
+	param_head = NULL;
+	for (i = 0; i < count; i++) {
+		if (argbuf[i] != '\0') {
+			if (!param_head) {
+				param_head = &argbuf[i];
+				ret = kstrtou8(param_head, 0, &param_data);
+				if (ret) {
+					dev_err(dev, "invalid data: %s\n",
+						param_head);
+					goto free_buf;
+				}
+				if (param_len > 0 && (param_len % 2) > 0) {
+					dev_info(dev,
+						 "update: 0x%02x to 0x%02x\n",
+						 param_seq[param_len - 1],
+						 param_data);
+				}
+				param_seq[param_len++] = param_data;
+			}
+		} else {
+			if (param_head)
+				param_head = NULL;
+		}
+	}
+	*seq = param_seq;
+	*seq_cnt = param_len;
+
+free_buf:
+	kfree(argbuf);
+	return ret < 0 ? ret : count;
+}
+
+static ssize_t user_param_override_store(struct device *dev,
+					 struct device_attribute *attr,
+					 const char *buf, size_t count)
+{
+	int ret = 0;
+	struct eusb2_repeater *rptr = dev_get_drvdata(dev);
+
+	if (!rptr)
+		return -EINVAL;
+
+	mutex_lock(&rptr->user_param_lock);
+	ret = update_user_param_override_seq(dev, buf, count,
+		&rptr->user_param_override_seq,
+		&rptr->user_param_override_seq_len,
+		&rptr->user_param_override_seq_cnt);
+	mutex_unlock(&rptr->user_param_lock);
+	return ret < 0 ? ret : count;
+}
+
+static ssize_t user_param_override_show(struct device *dev,
+					struct device_attribute *attr,
+					char *buf)
+{
+	int i = 0, pos = 0;
+	u32 *param_seq = NULL;
+	struct eusb2_repeater *rptr = dev_get_drvdata(dev);
+
+	if (!rptr)
+		return -EINVAL;
+
+	mutex_lock(&rptr->user_param_lock);
+	param_seq = rptr->user_param_override_seq;
+	for (i = 0; i < rptr->user_param_override_seq_cnt; i++)
+		pos += sprintf(buf + pos, "0x%x,", param_seq[i]);
+
+	pos += sprintf(buf + pos, "\n");
+	mutex_unlock(&rptr->user_param_lock);
+
+	return pos;
+}
+static DEVICE_ATTR(user_param_override, 0664,
+		   user_param_override_show,
+		   user_param_override_store);
+
+static ssize_t user_host_param_override_store(struct device *dev,
+					      struct device_attribute *attr,
+					      const char *buf, size_t count)
+{
+	int ret = 0;
+	struct eusb2_repeater *rptr = dev_get_drvdata(dev);
+
+	if (!rptr)
+		return -EINVAL;
+
+	mutex_lock(&rptr->user_param_lock);
+	ret = update_user_param_override_seq(dev, buf, count,
+		&rptr->user_host_param_override_seq,
+		&rptr->user_host_param_override_seq_len,
+		&rptr->user_host_param_override_seq_cnt);
+	mutex_unlock(&rptr->user_param_lock);
+	return ret < 0 ? ret : count;
+}
+
+static ssize_t user_host_param_override_show(struct device *dev,
+					     struct device_attribute *attr,
+					     char *buf)
+{
+	int i = 0, pos = 0;
+	u32 *param_seq = NULL;
+	struct eusb2_repeater *rptr = dev_get_drvdata(dev);
+
+	if (!rptr)
+		return -EINVAL;
+
+	mutex_lock(&rptr->user_param_lock);
+	param_seq = rptr->user_host_param_override_seq;
+	for (i = 0; i < rptr->user_host_param_override_seq_cnt; i++)
+		pos += sprintf(buf + pos, "0x%x,", param_seq[i]);
+
+	pos += sprintf(buf + pos, "\n");
+	mutex_unlock(&rptr->user_param_lock);
+
+	return pos;
+}
+static DEVICE_ATTR(user_host_param_override, 0664,
+		   user_host_param_override_show,
+		   user_host_param_override_store);
 
 static int eusb2_repeater_probe(struct platform_device *pdev)
 {
@@ -366,11 +629,36 @@ static int eusb2_repeater_probe(struct platform_device *pdev)
 
 	phy_set_drvdata(rptr->phy, rptr);
 
+	ret = eusb2_repeater_read_overrides(dev, "qcom,param-override-seq",
+					   &rptr->param_override_seq,
+					   &rptr->param_override_seq_cnt);
+	if (ret < 0) {
+		rptr->param_override_seq = NULL;
+		rptr->param_override_seq_cnt = 0;
+	}
+
+	ret = eusb2_repeater_read_overrides(dev, "qcom,host-param-override-seq",
+					   &rptr->host_param_override_seq,
+					   &rptr->host_param_override_seq_cnt);
+	if (ret < 0) {
+		rptr->host_param_override_seq = NULL;
+		rptr->host_param_override_seq_cnt = 0;
+	}
+
 	phy_provider = devm_of_phy_provider_register(dev, of_phy_simple_xlate);
 	if (IS_ERR(phy_provider))
 		return PTR_ERR(phy_provider);
 
 	eusb2_repeater_create_debugfs(rptr);
+
+	mutex_init(&rptr->user_param_lock);
+	ret = device_create_file(dev, &dev_attr_user_param_override);
+	if (ret)
+		dev_err(dev, "unable to create user param seq attr\n");
+
+	ret = device_create_file(dev, &dev_attr_user_host_param_override);
+	if (ret)
+		dev_err(dev, "unable to create user host param seq attr\n");
 
 	return 0;
 }
@@ -381,6 +669,13 @@ static void eusb2_repeater_remove(struct platform_device *pdev)
 
 	if (!rptr)
 		return;
+
+	device_remove_file(rptr->dev, &dev_attr_user_param_override);
+	device_remove_file(rptr->dev, &dev_attr_user_host_param_override);
+	if (rptr->user_param_override_seq)
+		kfree(rptr->user_param_override_seq);
+	if (rptr->user_host_param_override_seq)
+		kfree(rptr->user_host_param_override_seq);
 
 	debugfs_remove_recursive(rptr->root);
 	eusb2_repeater_exit(rptr->phy);
