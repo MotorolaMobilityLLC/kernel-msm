@@ -602,7 +602,6 @@ extern char sched_lib_task[LIB_PATH_LENGTH];
 extern unsigned int sched_lib_mask_force;
 extern u8 lib_update_cnt;
 
-extern cpumask_t cpus_for_sbt_pause;
 extern unsigned int sysctl_sched_sbt_enable;
 extern unsigned int sysctl_sched_sbt_delay_windows;
 
