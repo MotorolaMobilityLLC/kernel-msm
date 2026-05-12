@@ -36,6 +36,7 @@
 #include <linux/sched/signal.h>
 #include <linux/timekeeping.h>
 #include <linux/string.h>
+#include <linux/sched/walt.h>
 
 #include <soc/qcom/msm_performance.h>
 #include <soc/qcom/msm_perf_qfast.h>
@@ -64,6 +65,7 @@ struct qfast_dev {
 	int gfr_boost_mhz_1;
 	int gfr_boost_mhz_2;
 	int gfr_boost_mhz_3;
+	int gfr_boost_clusters;
 
 	/* Timeout monitoring thread */
 	struct task_struct *timeout_thread;
@@ -104,6 +106,8 @@ static void qfast_cluster_boost_wrapper(struct qfast_dev *qd, int boost_freq)
 {
 	if (!qd->cluster_api)
 		return;
+
+	cpufreq_walt_gfr_boost(boost_freq, qd->gfr_boost_clusters);
 
 	qfast_pr_debug("cluster boost applied: freq=%d\n", boost_freq);
 }
@@ -535,6 +539,7 @@ int init_qfast_dev(struct kobject *parent)
 	qd->gfr_boost_mhz_1 = 0;
 	qd->gfr_boost_mhz_2 = 0;
 	qd->gfr_boost_mhz_3 = 0;
+	qd->gfr_boost_clusters = 0;
 
 	qd->current_boost_level = 0;
 	qd->current_boost_freq = 0;
