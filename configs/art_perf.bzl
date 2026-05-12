@@ -240,6 +240,7 @@ art_perf_config = {
     "CONFIG_QCOM_RPROC_BOTH_DUMPS": "y",
     "CONFIG_QCOM_RPROC_COMMON": "m",
     "CONFIG_QCOM_RUN_QUEUE_STATS": "m",
+    "CONFIG_QCOM_SAHARA_PROTOCOL": "m",
     "CONFIG_QCOM_SCM": "m",
     "CONFIG_QCOM_SC_TCM_MEM": "m",
     "CONFIG_QCOM_SDEI": "m",
