@@ -13,6 +13,7 @@ art_perf_config = {
     "CONFIG_ARM_SMMU_PMU": "m",
     "CONFIG_ARM_SMMU_QCOM": "m",
     "CONFIG_ARM_SMMU_SELFTEST": "n",
+    "CONFIG_ARM_SPE_PMU": "m",
     "CONFIG_CFG80211": "m",
     "CONFIG_CFG80211_CERTIFICATION_ONUS": "n",
     "CONFIG_CFG80211_CRDA_SUPPORT": "n",
