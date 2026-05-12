@@ -13,6 +13,9 @@
 #include <linux/kthread.h>
 #include <linux/highmem.h>
 
+#ifdef CONFIG_QPACE_INTEGRITY_DEBUG
+#include <linux/crc32.h>
+#endif
 #include "../../soc/qcom/qpace/qpace.h"
 
 #if IS_ENABLED(CONFIG_QTI_PAGE_COMPRESSION_ENGINE)
@@ -140,6 +143,18 @@ static ssize_t sw_fallback_store(struct device *dev,
 	return ret ? ret : len;
 }
 static DEVICE_ATTR_RW(sw_fallback);
+
+#ifdef CONFIG_QPACE_INTEGRITY_DEBUG
+static inline void zram_set_crc(struct zram *zram, u32 index, u32 crc)
+{
+	zram->table[index].crc = crc;
+}
+
+static inline u32 zram_get_crc(struct zram *zram, u32 index)
+{
+	return zram->table[index].crc;
+}
+#endif
 
 static long qpace_congestion_wait(unsigned long timeout)
 {
@@ -364,6 +379,18 @@ static inline void zram_copy_req_queue(struct qpace_request_meta *zmeta,
 	copy_out_queue[pos] = zmeta;
 }
 
+#ifdef CONFIG_QPACE_INTEGRITY_DEBUG
+static void zram_compute_crc(struct zram *zram, struct page *page, u32 index)
+{
+	u32 crc;
+
+	crc = crc32_le(0, page_to_virt(page), PAGE_SIZE);
+	zram_set_crc(zram, index, crc);
+}
+#else
+static void zram_compute_crc(struct zram *zram, struct page *page, u32 index) {}
+#endif
+
 static int zram_write_finish(struct qpace_request_meta *zmeta,
 			     unsigned int comp_len)
 {
@@ -389,6 +416,7 @@ static int zram_write_finish(struct qpace_request_meta *zmeta,
 	set_slot_handle(zram, index, handle);
 	set_slot_size(zram, index, comp_len);
 
+	zram_compute_crc(zram, zmeta->page, index);
 	mark_slot_accessed(zram, index);
 	slot_unlock(zram, index);
 
@@ -549,6 +577,18 @@ static int zram_qpace_swfb(struct zram *zram, struct page *page,
 		bio->bi_status = BLK_STS_IOERR;
 		goto done;
 	}
+
+#ifdef CONFIG_QPACE_INTEGRITY_DEBUG
+	/*
+	 * Set crc iff lz4 used, since the data might be decompressed succssfully
+	 * by QPACE further at later stage, do the check there.
+	 *
+	 * zram->comp_algs[ZRAM_FALLBACK_COMP] should not be NULL in
+	 * zram_qpace_swfb, skip the checking here.
+	 */
+	if (strcmp(zram->comp_algs[ZRAM_FALLBACK_COMP], "lz4") == 0)
+		zram_compute_crc(zram, page, index);
+#endif
 
 	slot_lock(zram, index);
 	mark_slot_accessed(zram, index);
@@ -781,6 +821,10 @@ static int qpace_zram_urgent_decompress_wrapper(struct zram *zram, struct page *
 	int ret, prio;
 	struct zcomp_params *param;
 	struct algorithm *algo;
+#ifdef CONFIG_QPACE_INTEGRITY_DEBUG
+	u32 crc;
+	unsigned long pfn;
+#endif
 
 	handle = get_slot_handle(zram, index);
 	size = get_slot_size(zram, index);
@@ -819,6 +863,16 @@ static int qpace_zram_urgent_decompress_wrapper(struct zram *zram, struct page *
 	pr_debug("%d: About to urgent-decomp: src: %p, dest: %p, size: %x!\n",
 		current->pid, src, dst, size);
 	ret = qpace_urgent_decompress(virt_to_phys(src), virt_to_phys(dst), size, algo);
+#ifdef CONFIG_QPACE_INTEGRITY_DEBUG
+	if (ret > 0) {
+		/* successfully decompressed by QPACE, do CRC check*/
+		crc = crc32_le(0, dst, PAGE_SIZE);
+		if (zram_get_crc(zram, index) != crc) {
+			pfn = page_to_pfn(page);
+			panic("zram_read_from_zspool: CRC check failed, dst pfn 0x%lx!\n", pfn);
+		}
+	}
+#endif
 	kunmap_local(dst);
 	zs_obj_read_end(zram->mem_pool, handle, src);
 	zcomp_stream_put(zstrm);
