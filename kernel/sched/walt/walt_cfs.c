@@ -227,7 +227,11 @@ static void walt_get_indicies(struct task_struct *p, int *order_index,
 	if (num_sched_clusters <= 1)
 		return;
 
-	if (per_task_boost > TASK_BOOST_ON_MID) {
+	if ((per_task_boost > TASK_BOOST_ON_MID) ||
+		(sbt_active_win &&
+		 is_new_task(p) &&
+		 task_in_related_thread_group(p) &&
+		 cpumask_weight(&cpu_array[0][num_sched_clusters - 1]) > 1)) {
 		*order_index = num_sched_clusters - 1;
 		*energy_eval_needed = false;
 		return;

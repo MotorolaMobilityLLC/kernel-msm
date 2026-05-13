@@ -1970,6 +1970,14 @@ static inline void get_entry_instr(enum trace_type type) {}
 static inline void update_instruction_data(enum trace_type type) {}
 #endif
 
+#define NEW_TASK_ACTIVE_TIME 100000000
+static inline bool is_new_task(struct task_struct *p)
+{
+	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
+
+	return wts->active_time < NEW_TASK_ACTIVE_TIME;
+}
+
 /* voter interface */
 /* halt */
 enum halt_type {
@@ -1995,4 +2003,5 @@ extern int walt_init_unhalt_voter(void);
 extern struct votable *halt_votable[WALT_NR_CPUS];
 extern struct votable *unhalt_votable[WALT_NR_CPUS];
 extern unsigned int last_nr_big;
+extern int sbt_active_win;
 #endif /* _WALT_H */
