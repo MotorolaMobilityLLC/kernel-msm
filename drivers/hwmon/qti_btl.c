@@ -237,7 +237,7 @@ static int adc_to_temp_map(struct batt_temp_log *btl, int adc_val)
 	return temp;
 }
 
-static u64 temp_to_adc_map(struct batt_temp_log *btl, int temp)
+static u16 temp_to_adc_map(struct batt_temp_log *btl, int temp)
 {
 	int adc_val;
 	int i = 0;
@@ -253,7 +253,7 @@ static u64 temp_to_adc_map(struct batt_temp_log *btl, int temp)
 		adc_val = fixp_linear_interpolate(btl->map[i - 1].y, btl->map[i - 1].x,
 						     btl->map[i].y, btl->map[i].x, temp);
 
-	return adc_val;
+	return (u16)clamp(adc_val, 0, 0xFFFF);
 }
 
 static int btl_read_temp_counts(struct batt_temp_log *btl)
@@ -271,35 +271,37 @@ static int btl_read_temp_counts(struct batt_temp_log *btl)
 		btl->temp_count[i] = data;
 	}
 
-	return ret;
+	return 0;
 }
 
 static int btl_reset_temp_counts(struct batt_temp_log *btl)
 {
-	int i, ret, val;
+	int i, ret;
+	u16 val1;
+	u32 val2;
 	u8 reg;
 
-	val = BATT_TEMP_MIN_TEMP_INIT_VAL;
+	val1 = BATT_TEMP_MIN_TEMP_INIT_VAL;
 	reg = BATT_TEMP_MIN_TEMP_REG;
-	ret = nvmem_device_write(btl->nvmem, reg, BATT_TEMP_MAX_MIN_REG_LEN, &val);
+	ret = nvmem_device_write(btl->nvmem, reg, BATT_TEMP_MAX_MIN_REG_LEN, &val1);
 	if (ret < 0)
 		return ret;
 
-	val = BATT_TEMP_MAX_TEMP_INIT_VAL;
+	val1 = BATT_TEMP_MAX_TEMP_INIT_VAL;
 	reg = BATT_TEMP_MAX_TEMP_REG;
-	ret = nvmem_device_write(btl->nvmem, reg, BATT_TEMP_MAX_MIN_REG_LEN, &val);
+	ret = nvmem_device_write(btl->nvmem, reg, BATT_TEMP_MAX_MIN_REG_LEN, &val1);
 	if (ret < 0)
 		return ret;
 
-	val = BATT_TEMP_DATA_LOGGING_INIT_VAL;
+	val2 = BATT_TEMP_DATA_LOGGING_INIT_VAL;
 	for (i = 0; i < BTL_TEMP_RANGE_COUNT; i++) {
 		reg = BATT_TEMP_DATA_LOGGING_UT_REG - (BATT_TEMP_DATA_LOGGING_REG_LEN * i);
-		ret = nvmem_device_write(btl->nvmem, reg, BATT_TEMP_DATA_LOGGING_REG_LEN, &val);
+		ret = nvmem_device_write(btl->nvmem, reg, BATT_TEMP_DATA_LOGGING_REG_LEN, &val2);
 		if (ret < 0)
 			return ret;
 	}
 
-	return ret;
+	return 0;
 }
 
 static int btl_read_temp_record(struct batt_temp_log *btl, unsigned int reg, int *temp)
@@ -347,7 +349,7 @@ static int btl_write_temp_thresholds(struct batt_temp_log *btl, int *temp_thresh
 		btl->temp_threshold[i] = temp_threshold[i + 1];
 	}
 
-	return ret;
+	return 0;
 }
 
 static int validate_thresholds(struct batt_temp_log *btl, int *threshold)
