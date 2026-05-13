@@ -366,8 +366,6 @@ static int find_heaviest_topapp(u64 window_start)
 	static struct walt_task_struct *top_wts;
 	static int top_wts_count;
 	bool top_wts_miss = false;
-	int nr_pipeline_cnt = 0;
-	int nr_prime_cpu = cpumask_weight(&sched_cluster[pipeline_higher_cluster_id]->cpus);
 
 	if (num_sched_clusters < 2)
 		return FIND_HEAVY_FAIL;
@@ -647,9 +645,10 @@ static int find_heaviest_topapp(u64 window_start)
 	 * the heavy tasks have WALT_LOW_LATENCY_HEAVY_BIT set.
 	 */
 	least_pipeline_demand = INT_MAX;
+	have_heavy_list = 0;
 	for (i = 0; i < MAX_NR_PIPELINE; i++) {
 		if (heavy_wts[i]) {
-			nr_pipeline_cnt++;
+			have_heavy_list++;
 			heavy_wts[i]->low_latency |= WALT_LOW_LATENCY_HEAVY_BIT;
 			/*
 			 * least_pipeline_demand: tracks smallest pipeline task, this is used
@@ -667,8 +666,8 @@ static int find_heaviest_topapp(u64 window_start)
 
 	/* sort heavy list based on demand */
 	sort_start = start ? start : top_wts_bias ? start + 1 : start;
-	if (((nr_pipeline_cnt - sort_start) > 1) && (!sort_start || (nr_prime_cpu > 1)))
-		sort(&heavy_wts[sort_start], sort_start ? nr_pipeline_cnt - 1 : nr_pipeline_cnt,
+	if ((have_heavy_list - sort_start) > 1)
+		sort(&heavy_wts[sort_start], sort_start ? have_heavy_list - 1 : have_heavy_list,
 			sizeof(heavy_wts[0]), load_cmp_func, NULL);
 
 	raw_spin_unlock(&heavy_lock);
@@ -946,10 +945,8 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 		cpumask_and(&available_gold_cpus, &available_gold_cpus, &cpus_for_pipeline);
 		cpumask_and(&available_prime_cpus, &available_prime_cpus, &cpus_for_pipeline);
 
-		have_heavy_list = 0;
 		for (i = 0; i < MAX_NR_PIPELINE; i++) {
 			if (heavy_wts[i]) {
-				have_heavy_list++;
 				if (heavy_wts[i]->pipeline_cpu != -1) {
 					if (cpumask_test_cpu(heavy_wts[i]->pipeline_cpu,
 							     &available_gold_cpus))
