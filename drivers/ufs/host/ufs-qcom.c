@@ -4789,6 +4789,7 @@ static int __ufs_qcom_core_clk_ctrl(struct ufs_hba *hba, u32 clk_1us_cycles,
 
 static int ufs_qcom_core_clk_ctrl(struct ufs_hba *hba, bool is_scale_up, unsigned long freq)
 {
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	u32 clk_1us_cycles, clk_40ns_cycles;
 	struct list_head *head = &hba->clk_list_head;
 	struct ufs_clk_info *clki;
@@ -4820,7 +4821,10 @@ static int ufs_qcom_core_clk_ctrl(struct ufs_hba *hba, bool is_scale_up, unsigne
 set_core_clk_ctrl:
 	switch (clk_freq) {
 	case 403000000:
-		clk_40ns_cycles = 16;
+		if (host->hw_ver.major >= 0x7)
+			clk_40ns_cycles = 17;
+		else
+			clk_40ns_cycles = 16;
 		break;
 	case 300000000:
 		clk_40ns_cycles = 12;
