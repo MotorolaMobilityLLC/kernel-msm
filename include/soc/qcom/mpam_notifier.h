@@ -27,6 +27,12 @@ int qcom_mpam_register_notifier(void *mpam_msc, const char *client_name,
 				struct notifier_block *nb);
 int qcom_mpam_unregister_notifier(void *mpam_msc, const char *client_name,
 				  struct notifier_block *nb);
+
+/*
+ * MPAM_PRE_NOTIFIER acquires the per-client mutex; MPAM_POST_NOTIFIER
+ * releases it.  Every PRE call MUST be paired with a POST call regardless
+ * of the PRE return value, otherwise the mutex is left permanently held.
+ */
 int qcom_mpam_notifier_call_chain(unsigned int client_id, unsigned long event,
 				  void *data);
 void __init qcom_mpam_notifier_init(void);
