@@ -53,4 +53,12 @@ config SCHED_WALT_MIDPOINT
 	help
 	  This feature will have a midpoint frequency voted qos request
 	  in fmin and fmax.
+
+config SCHED_MOTO_BINDERTRANS
+	tristate "Add the `binder_transaction` parameter"
+	default n
+	help
+	  This feature will fixed an error that might occur when directly using
+	  current task
+
 endmenu
