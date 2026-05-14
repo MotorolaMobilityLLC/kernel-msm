@@ -375,7 +375,7 @@ static void walt_find_best_target(struct sched_domain *sd,
 					bool *force_energy_eval)
 {
 	unsigned long min_task_util = uclamp_task_util(p);
-	long target_max_spare_cap = 0;
+	unsigned long target_min_cpu_util = ULONG_MAX;
 	unsigned long best_idle_cuml_util = ULONG_MAX;
 	unsigned int min_exit_latency = UINT_MAX;
 	int i, start_cpu;
@@ -443,7 +443,7 @@ retry:
 		int this_cluster_id = cpu_cluster(
 				cpumask_first(&cpu_array[order_index][cluster]))->id;
 
-		target_max_spare_cap = 0;
+		target_min_cpu_util = ULONG_MAX;
 		min_exit_latency = INT_MAX;
 		best_idle_cuml_util = ULONG_MAX;
 
@@ -461,7 +461,6 @@ retry:
 		for_each_cpu(i, &visit_cpus) {
 			unsigned long capacity_orig = capacity_orig_of(i);
 			unsigned long wake_cpu_util, new_cpu_util;
-			long spare_cap;
 			struct walt_rq *wrq = &per_cpu(walt_rq, i);
 
 			trace_sched_cpu_util(i, NULL);
@@ -589,13 +588,6 @@ set_best_idle:
 				continue;
 
 			/*
-			 * Compute the maximum possible capacity we expect
-			 * to have available on this CPU once the task is
-			 * enqueued here.
-			 */
-			spare_cap = capacity_orig - new_cpu_util;
-
-			/*
 			 * Try to spread the rtg high prio tasks so that they
 			 * don't preempt each other. This is a optimisitc
 			 * check assuming rtg high prio can actually preempt
@@ -606,17 +598,17 @@ set_best_idle:
 				if (walt_nr_rtg_high_prio(i) > target_nr_rtg_high_prio)
 					continue;
 
-				/* Favor CPUs with maximum spare capacity */
+				/* Favor CPUs with least utilization */
 				if (walt_nr_rtg_high_prio(i) == target_nr_rtg_high_prio &&
-						spare_cap < target_max_spare_cap)
+						wake_cpu_util >= target_min_cpu_util)
 					continue;
 			} else {
-				/* Favor CPUs with maximum spare capacity */
-				if (spare_cap < target_max_spare_cap)
+				/* Favor CPUs with least utilization */
+				if (wake_cpu_util >= target_min_cpu_util)
 					continue;
 			}
 
-			target_max_spare_cap = spare_cap;
+			target_min_cpu_util = wake_cpu_util;
 			target_nr_rtg_high_prio = walt_nr_rtg_high_prio(i);
 			target_cpu_cluster = i;
 		}
