@@ -5036,12 +5036,12 @@ static void walt_irq_work(struct irq_work *irq_work)
 	if (!is_migration) {
 		wrq = &per_cpu(walt_rq, cpu_of(this_rq()));
 		need_assign_heavy = pipeline_check(wrq);
+		check_obet_set_boost();
 		core_ctl_check(wrq->window_start, wakeup_ctr_sum);
 		pipeline_rearrange(wrq, need_assign_heavy);
 		for_each_sched_cluster(cluster) {
 			update_smart_freq_legacy_reason_hyst_time(cluster);
 		}
-		check_obet_set_boost();
 		if (trailblazer_boost_state_ns + TRAILBLAZER_BOOST_THRESH_NS < wrq->window_start)
 			trailblazer_boost_state_ns = 0;
 
