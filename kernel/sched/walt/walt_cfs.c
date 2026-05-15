@@ -378,6 +378,7 @@ struct fbt_cluster_state {
 	int	best_idle_cpu;		/* best idle CPU found so far, -1 = none */
 	int	target_cpu;		/* best busy CPU found so far, -1 = none */
 	bool	best_idle_is_pipeline;	/* pipeline status of best_idle_cpu */
+	bool	best_busy_is_pipeline;	/* pipeline status of target_cpu */
 	bool	best_is_nonpreferred;
 	u64	best_avg_irqload;
 	unsigned long	best_idle_cuml_util;
@@ -392,6 +393,7 @@ static inline void fbt_cluster_state_init(struct fbt_cluster_state *cs)
 	cs->best_idle_cpu		= -1;
 	cs->target_cpu			= -1;
 	cs->best_idle_is_pipeline	= false;
+	cs->best_busy_is_pipeline	= false;
 	cs->best_is_nonpreferred	= false;
 	cs->best_avg_irqload		= ULLONG_MAX;
 	cs->best_idle_cuml_util		= ULONG_MAX;
@@ -508,12 +510,24 @@ accept:
  * fbt_try_busy_cpu - consider cpu @i as a busy candidate.
  *
  * Updates @cs in place if @i has lower utilization than the current best.
+ * When a pipeline is active, pipeline CPUs are avoided in favour of
+ * non-pipeline CPUs regardless of utilization.
  * Must only be called when best_idle_cpu == -1 (idle wins over busy).
  */
 static void fbt_try_busy_cpu(int i, unsigned long wake_cpu_util,
-			     bool rtg_high_prio_task,
+			     bool rtg_high_prio_task, bool pipeline_active,
 			     struct fbt_cluster_state *cs)
 {
+	bool cand_is_pipeline = cpumask_test_cpu(i, &cpus_for_pipeline);
+
+	/* Pipeline preference: avoid pipeline CPUs when pipeline is active */
+	if (pipeline_active) {
+		if (cand_is_pipeline && !cs->best_busy_is_pipeline)
+			return;
+		if (!cand_is_pipeline && cs->best_busy_is_pipeline)
+			goto accept;
+	}
+
 	if (rtg_high_prio_task) {
 		if (walt_nr_rtg_high_prio(i) > cs->target_nr_rtg_high_prio)
 			return;
@@ -527,8 +541,10 @@ static void fbt_try_busy_cpu(int i, unsigned long wake_cpu_util,
 			return;
 	}
 
+accept:
 	cs->target_min_cpu_util     = wake_cpu_util;
 	cs->target_nr_rtg_high_prio = walt_nr_rtg_high_prio(i);
+	cs->best_busy_is_pipeline   = cand_is_pipeline;
 	cs->target_cpu              = i;
 }
 
@@ -666,7 +682,8 @@ retry:
 			if (cs.best_idle_cpu != -1)
 				continue;
 
-			fbt_try_busy_cpu(i, wake_cpu_util, rtg_high_prio_task, &cs);
+			fbt_try_busy_cpu(i, wake_cpu_util, rtg_high_prio_task,
+					pipeline_active, &cs);
 		}
 
 		/*
@@ -706,7 +723,8 @@ retry:
 				if (cs.best_idle_cpu != -1)
 					continue;
 
-				fbt_try_busy_cpu(i, wake_cpu_util, rtg_high_prio_task, &cs);
+				fbt_try_busy_cpu(i, wake_cpu_util, rtg_high_prio_task,
+						pipeline_active, &cs);
 			}
 		}
 
