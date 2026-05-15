@@ -200,7 +200,10 @@ enum slc_mon_function {
 	CACHE_READ_MISS_CONFIG,
 	CACHE_FE_MON_CONFIG,
 	CACHE_BE_MON_CONFIG,
+	CACHE_TOTAL_FE_MON_CONFIG,
+	CACHE_TOTAL_BE_MON_CONFIG,
 	CACHE_MON_STATS_READ,
+	CACHE_TOTAL_MON_STATS_READ,
 };
 
 enum {
@@ -932,6 +935,8 @@ static void slc_get_monitor_data(struct cache_allocation *pdev)
 {
 	union mon_values monitor_data;
 	int i;
+
+	monitor_data.ref.slc_mon_function = CACHE_MON_STATS_READ;
 
 	for (i = 0; i < CLIENT_MAX; i++) {
 		memcpy(pdev->slc_mon_value[i].prev, pdev->slc_mon_value[i].curr,
