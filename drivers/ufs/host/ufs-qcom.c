@@ -493,6 +493,20 @@ out:
 	return -ENOMEM;
 }
 
+static void ufs_qcom_queue_fwork(struct ufs_qcom_host *host,
+				 unsigned int delay_in_ms)
+{
+	if (host->cpufreq_dis || !host->ufs_qos ||
+	    atomic_read(&host->therm_mitigation) ||
+	    atomic_read(&host->fwork_queued))
+		return;
+
+	queue_delayed_work(host->ufs_qos->workq, &host->fwork,
+			   msecs_to_jiffies(delay_in_ms));
+
+	atomic_set(&host->fwork_queued, 1);
+}
+
 static inline void cancel_dwork_unvote_cpufreq(struct ufs_hba *hba)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
@@ -507,6 +521,7 @@ static inline void cancel_dwork_unvote_cpufreq(struct ufs_hba *hba)
 						true);
 
 	cancel_delayed_work_sync(&host->fwork);
+	atomic_set(&host->fwork_queued, 0);
 #if IS_ENABLED(CONFIG_SCHED_WALT)
 	if (host->esi_mask.bits[0] && host->enforce_high_irq_cpus)
 		walt_unset_enforce_high_irq_cpus(&host->esi_mask);
@@ -1949,12 +1964,18 @@ static void ufs_qcom_cpufreq_dwork(struct work_struct *work)
 	struct ufs_qcom_host *host = container_of(to_delayed_work(work),
 							struct ufs_qcom_host,
 							fwork);
-	unsigned long cur_thres = atomic_read(&host->num_reqs_threshold);
+	struct ufs_hba *hba = host->hba;
 	unsigned int freq_val = -1;
+	unsigned long cur_thres;
 	int err = -1;
 	int scale_up;
 	int i;
 
+	if (hba->ufshcd_state != UFSHCD_STATE_OPERATIONAL ||
+	    !hba->ufs_device_wlun)
+		goto out;
+
+	cur_thres = atomic_read(&host->num_reqs_threshold);
 	atomic_set(&host->num_reqs_threshold, 0);
 
 	if (cur_thres > host->max_boost_thres && !host->cur_freq_vote) {
@@ -2189,6 +2210,10 @@ static int ufs_qcom_resume(struct ufs_hba *hba, enum ufs_pm_op pm_op)
 		if (err)
 			return err;
 	}
+
+	if (!ufshcd_is_clkscaling_supported(hba) ||
+	    atomic_read(&host->scale_up))
+		ufs_qcom_queue_fwork(host, host->boost_monitor_timer);
 
 	ufs_qcom_log_str(host, "$,%d,%d,%d,%d,%d,%d\n",
 			pm_op, hba->rpm_lvl, hba->spm_lvl, hba->uic_link_state,
@@ -2936,6 +2961,7 @@ limit_HS_G5:
 
 static int ufs_qcom_apply_dev_quirks(struct ufs_hba *hba)
 {
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	unsigned long flags;
 	int err = 0;
 
@@ -2964,6 +2990,8 @@ static int ufs_qcom_apply_dev_quirks(struct ufs_hba *hba)
 
 	if (hba->dev_info.wmanufacturerid == UFS_VENDOR_MICRON)
 		hba->dev_quirks |= UFS_DEVICE_QUIRK_DELAY_BEFORE_LPM;
+
+	ufs_qcom_queue_fwork(host, host->boost_monitor_timer);
 
 	return err;
 }
@@ -3226,11 +3254,9 @@ static int ufs_qcom_setup_clocks(struct ufs_hba *hba, bool on,
 				idle_time[mode] += ktime_to_ms(ktime_sub(ktime_get(),
 									idle_start));
 
-			if (!host->cpufreq_dis && !atomic_read(&host->therm_mitigation) &&
-			    host->ufs_qos) {
-				queue_delayed_work(host->ufs_qos->workq, &host->fwork,
-						   msecs_to_jiffies(host->boost_monitor_timer));
-			}
+			if (!ufshcd_is_clkscaling_supported(hba) ||
+			    atomic_read(&host->scale_up))
+				ufs_qcom_queue_fwork(host, host->boost_monitor_timer);
 		}
 		if (!err)
 			atomic_set(&host->clks_on, on);
@@ -4855,10 +4881,7 @@ static int ufs_qcom_clk_scale_notify(struct ufs_hba *hba, bool scale_up,
 	} else {
 		if (scale_up) {
 			err = ufs_qcom_clk_scale_up_post_change(hba);
-			if (!host->cpufreq_dis && !atomic_read(&host->therm_mitigation) &&
-			    host->ufs_qos)
-				queue_delayed_work(host->ufs_qos->workq, &host->fwork,
-						   msecs_to_jiffies(host->boost_monitor_timer));
+			ufs_qcom_queue_fwork(host, host->boost_monitor_timer);
 		} else {
 			err = ufs_qcom_clk_scale_down_post_change(hba, target_freq);
 		}
