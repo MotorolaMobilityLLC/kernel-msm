@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef __DRIVERS_INTERCONNECT_QCOM_ICC_RPMH_H__
@@ -59,6 +59,29 @@ struct bcm_db {
 #define MAX_BCMS		64
 #define MAX_BCM_PER_NODE	3
 #define MAX_VCD			10
+#define NODE_STR_MAX_SIZE	48
+#define NODE_TYPE_INITIATOR	0
+#define NODE_TYPE_TARGET	1
+
+struct node_info {
+	__le32 id;
+	char name[NODE_STR_MAX_SIZE];
+	__le32 type;
+	__le32 width;
+	__le32 num_ports;
+};
+
+/**
+ * struct topo_db - Auxiliary data pertaining to each Topology
+ * @version: topology version
+ * @len: number of nodes
+ * @nodes: array of node information
+ */
+struct topo_db {
+	__le16 version;
+	__le16 len;
+	struct node_info nodes[];
+};
 
 struct qcom_icc_crm_voter {
 	const char *name;
@@ -71,6 +94,7 @@ struct qcom_icc_crm_voter {
 /**
  * struct qcom_icc_node - Qualcomm specific interconnect nodes
  * @name: the node name used in debugfs
+ * @cmd_db_name: cmd-db node name used to look up per-node information
  * @links: an array of nodes where we can go next while traversing
  * @id: a unique node identifier
  * @num_links: the total number of @links
@@ -91,6 +115,7 @@ struct qcom_icc_crm_voter {
  */
 struct qcom_icc_node {
 	const char *name;
+	const char *cmd_db_name;
 	u16 links[MAX_LINKS];
 	u16 id;
 	u16 num_links;
