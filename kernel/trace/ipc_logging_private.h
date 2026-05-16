@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2012-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 #ifndef _IPC_LOGGING_PRIVATE_H
 #define _IPC_LOGGING_PRIVATE_H
@@ -130,6 +130,10 @@ struct ipc_log_context {
 	struct kref refcount;
 	bool destroyed;
 	struct ipc_log_cdev cdev;
+
+	int pool_order;
+	size_t pool_bytes;
+	struct page *pool_pages;
 };
 
 struct dfunc_info {
