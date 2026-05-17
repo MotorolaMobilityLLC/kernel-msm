@@ -24,6 +24,9 @@ COPY_FILES = [
     "drivers/firmware/arm_ffa/driver.c",
     "drivers/firmware/arm_ffa/smccc.c",
     # arm_ffa.ko files end
+    # arm_spe_pmu.ko file start
+    "drivers/perf/arm_spe_pmu.c",
+    # arm_spe_pmu.ko file end
     # cfg80211.ko files start
     "net/wireless/ap.c",
     "net/wireless/certs/sforshee.hex",

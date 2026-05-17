@@ -27,3 +27,13 @@ def register_modules(registry):
             "drivers/firmware/qcom/qcom-scm",
         ],
     )
+
+    registry.register(
+        name = "drivers/perf/arm_spe_pmu",
+        out = "arm_spe_pmu.ko",
+        config = "CONFIG_ARM_SPE_PMU",
+        srcs = [
+            # do not sort
+            "drivers/perf/arm_spe_pmu.c",
+        ],
+    )
