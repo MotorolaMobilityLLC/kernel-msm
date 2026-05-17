@@ -202,6 +202,26 @@ static const struct __ufs_qcom_bw_table {
 	[MODE_MAX][0][0]		    = { 15286272,	1638400 },
 };
 
+static const char *pa_tfs_error_count_attr_id_to_name(u32 id)
+{
+	switch (id) {
+	case PA_TFS_FECERRORCOUNT:	return "PA_TFS_FECErrorCount";
+	case PA_TFS_CRCERRORCOUNT:	return "PA_TFS_CRCErrorCount";
+	case PA_TFS_FORMATERRORCOUNT:	return "PA_TFS_FormatErrorCount";
+	case PA_TFS_RECERRORCOUNTL:	return "PA_TFS_RecErrorCountL";
+	case PA_TFS_RECERRORCOUNTH:	return "PA_TFS_RecErrorCountH";
+	default:			return "UNKNOWN";
+	}
+};
+
+static const u32 pa_tfs_error_count_attr_id[] = {
+	PA_TFS_FECERRORCOUNT,
+	PA_TFS_CRCERRORCOUNT,
+	PA_TFS_FORMATERRORCOUNT,
+	PA_TFS_RECERRORCOUNTL,
+	PA_TFS_RECERRORCOUNTH,
+};
+
 static struct ufs_qcom_host *ufs_qcom_hosts[MAX_UFS_QCOM_HOSTS];
 
 static void ufs_qcom_get_default_testbus_cfg(struct ufs_qcom_host *host);
@@ -5414,6 +5434,26 @@ static void ufs_qcom_dump_mcq_dbg_regs(struct ufs_hba *hba)
 			 "HCI MCQ Debug Registers ");
 }
 
+static void ufs_qcom_dump_pa_tfs_error_count(struct ufs_hba *hba)
+{
+	struct ufs_pa_layer_attr *pwr_info = &hba->max_pwr_info.info;
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	int i, err;
+	u32 val;
+
+	if (host->hw_ver.major < 0x7 || pwr_info->gear_tx <= UFS_HS_G5 ||
+	    mutex_is_locked(&hba->uic_cmd_mutex))
+		return;
+
+	for (i = 0; i < ARRAY_SIZE(pa_tfs_error_count_attr_id); i++) {
+		err = ufshcd_dme_get(hba, UIC_ARG_MIB(pa_tfs_error_count_attr_id[i]), &val);
+		if (!err)
+			dev_err(hba->dev, "%s: %u\n",
+				pa_tfs_error_count_attr_id_to_name(pa_tfs_error_count_attr_id[i]),
+				val);
+	}
+}
+
 static void ufs_qcom_dump_dbg_regs(struct ufs_hba *hba)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
@@ -5449,6 +5489,7 @@ static void ufs_qcom_dump_dbg_regs(struct ufs_hba *hba)
 			ufs_qcom_dump_mcq_hci_regs(hba);
 			usleep_range(1000, 1100);
 		}
+		ufs_qcom_dump_pa_tfs_error_count(hba);
 		ufs_qcom_testbus_read(hba);
 		usleep_range(1000, 1100);
 		ufs_qcom_print_all_testbus(hba);
