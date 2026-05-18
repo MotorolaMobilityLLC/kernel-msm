@@ -644,7 +644,7 @@ class BazelBuilder:
 
                 abl_efi_rel = (
                     "./{}_{}_abl_unpacked/{}/obj/ABL_OUT"
-                    "/Build/DEBUG_CLANG35/AARCH64/MotoBootModule.efi")
+                    "/Build/RELEASE_CLANG35/AARCH64/MotoBootModule.efi")
                 abl_userdebug_path = os.path.join(
                     out_dir, abl_efi_rel.format(
                         target.target, target.variant, "abl-userdebug"))
