@@ -551,7 +551,8 @@ static void walt_find_best_target(struct sched_domain *sd,
 	bool rtg_high_prio_task = task_rtg_high_prio(p);
 	cpumask_t visit_cpus;
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
-	int packing_cpu, cpu;
+	int packing_cpu, cpu, j;
+	cpumask_t sync_visit_cpus;
 	unsigned int search_sibling_cluster = 0;
 	bool visited_clusters[MAX_CLUSTERS] = {[0 ... (MAX_CLUSTERS-1)] = false};
 	bool pipeline_active;
@@ -666,6 +667,47 @@ retry:
 				continue;
 
 			fbt_try_busy_cpu(i, wake_cpu_util, rtg_high_prio_task, &cs);
+		}
+
+		/*
+		 * Load-sync cluster scan: if this cluster is fully synced (100%)
+		 * with a partner cluster, treat that partner's CPUs as belonging
+		 * to the same cluster and let them compete for cs.best_idle_cpu
+		 * and cs.target_cpu using the same selection criteria.
+		 */
+		for (j = 0; j < num_sched_clusters; j++) {
+			if (j == this_cluster_id)
+				continue;
+			if (visited_clusters[j])
+				continue;
+			if (!should_spread_task_placements(this_cluster_id, j))
+				continue;
+			cpumask_and(&sync_visit_cpus, p->cpus_ptr,
+				    &sched_cluster[j]->cpus);
+			for_each_cpu(i, &sync_visit_cpus) {
+				unsigned long capacity_orig = capacity_orig_of(i);
+				unsigned long wake_cpu_util, new_cpu_util;
+				struct walt_rq *wrq = &per_cpu(walt_rq, i);
+
+				if (walt_should_reject_fbt_cpu(wrq, p, i, order_index, fbt_env))
+					continue;
+
+				wake_cpu_util = cpu_util_without(i, p);
+
+				new_cpu_util = wake_cpu_util + min_task_util;
+				if (new_cpu_util > capacity_orig)
+					continue;
+
+				if (available_idle_cpu(i)) {
+					fbt_try_idle_cpu(i, wrq, prev_cpu, pipeline_active, &cs);
+					continue;
+				}
+
+				if (cs.best_idle_cpu != -1)
+					continue;
+
+				fbt_try_busy_cpu(i, wake_cpu_util, rtg_high_prio_task, &cs);
+			}
 		}
 
 		if (cs.best_idle_cpu != -1)
