@@ -95,6 +95,7 @@ enum freq_caps {
 #define SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT		BIT(10)
 #define SOC_ENABLE_SINGLE_THREAD_PIPELINE_PINNING	BIT(11)
 #define SOC_ENABLE_LIMIT_PRIME_USAGE			BIT(12)
+#define SOC_ENABLE_SPREADING_BIT			BIT(13)
 
 extern int soc_sched_lib_name_capacity;
 
@@ -1761,12 +1762,21 @@ enum load_sync_client {
 	TRAILBLAZER_SYNC,
 };
 extern struct votable *load_sync[MAX_CLUSTERS][MAX_CLUSTERS];
+/* spread_tasks[i][j]: SET_ANY votable indicating whether tasks should be spread
+ * across cluster i and cluster j.
+ */
+enum spread_tasks_client {
+	PIPELINE_SPREAD,
+	TRAILBLAZER_SPREAD,
+};
+extern struct votable *spread_tasks[MAX_CLUSTERS][MAX_CLUSTERS];
 extern unsigned int load_sync_util_thres[MAX_CLUSTERS][MAX_CLUSTERS];
 extern unsigned int load_sync_util_thres_60fps[MAX_CLUSTERS][MAX_CLUSTERS];
 extern unsigned int load_sync_low_pct[MAX_CLUSTERS][MAX_CLUSTERS];
 extern unsigned int load_sync_low_pct_60fps[MAX_CLUSTERS][MAX_CLUSTERS];
 extern unsigned int load_sync_high_pct[MAX_CLUSTERS][MAX_CLUSTERS];
 extern unsigned int load_sync_high_pct_60fps[MAX_CLUSTERS][MAX_CLUSTERS];
+bool should_spread_task_placements(int from_cluster, int to_cluster);
 extern unsigned int sysctl_pipeline_special_task_util_thres;
 extern unsigned int sysctl_single_thread_pipeline;
 extern unsigned int sysctl_pipeline_non_special_task_util_thres;
@@ -1797,6 +1807,8 @@ extern unsigned int trailblazer_boost_thresh_ipc;
 extern u64 oscillate_ts_ns;
 extern u8 trailblazer_sync_cluster_a;
 extern u8 trailblazer_sync_cluster_b;
+extern u8 trailblazer_spread_cluster_a;
+extern u8 trailblazer_spread_cluster_b;
 
 /*
  * Multiply the pct value by 10 so that division by 100 can be converted

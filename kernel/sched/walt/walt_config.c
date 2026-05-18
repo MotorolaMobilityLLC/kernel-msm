@@ -23,6 +23,7 @@ unsigned int soc_cluster_freq_table[MAX_CLUSTERS][MAX_FREQ_TABLE_ENTRIES];
 unsigned int demand_scaling_factor;
 unsigned int min_demand_for_activity_cnt;
 u8 trailblazer_sync_cluster_a, trailblazer_sync_cluster_b;
+u8 trailblazer_spread_cluster_a, trailblazer_spread_cluster_b;
 
 void walt_config(void)
 {
@@ -140,6 +141,7 @@ void walt_config(void)
 		sysctl_walt_features |= WALT_FEAT_SYNC_FREQ_CAP_BIT;
 		sysctl_walt_features |= WALT_FEAT_TOPAPP_BASED_HISPEED;
 		soc_feat_set(SOC_ENABLE_FT_BOOST_TO_ALL);
+		soc_feat_set(SOC_ENABLE_SPREADING_BIT);
 
 		cpumask_copy(&pipeline_sync_cpus, cpu_possible_mask);
 		cpumask_or(&pipeline_support_cpus, &sched_cluster[0]->cpus,
@@ -192,6 +194,10 @@ void walt_config(void)
 		/* sync MLP and M during trailblazer */
 		trailblazer_sync_cluster_a = 0;
 		trailblazer_sync_cluster_b = 1;
+
+		/* spread tasks from cluster0 to cluster1 during trailblazer */
+		trailblazer_spread_cluster_a = 0;
+		trailblazer_spread_cluster_b = 1;
 
 	} else if (!strcmp(name, "SUN") || !strcmp(name, "SUNP") || !strcmp(name, "CANOE")
 			|| !strcmp(name, "ALOR_INTERPOSER") || !strcmp(name, "ALOR")

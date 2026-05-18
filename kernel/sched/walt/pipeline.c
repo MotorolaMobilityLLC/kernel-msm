@@ -113,6 +113,12 @@ vote:
 	old_clusters = new_clusters;
 }
 
+static void pipeline_update_spread_votes(bool enable)
+{
+	if (spread_tasks[0][1])
+		vote(spread_tasks[0][1], PIPELINE_SPREAD, enable, 0);
+}
+
 int add_pipeline(struct walt_task_struct *wts)
 {
 	int i, pos = -1, ret = -ENOSPC;
@@ -412,6 +418,7 @@ static int find_heaviest_topapp(u64 window_start)
 			raw_spin_unlock_irqrestore(&heavy_lock, flags);
 
 			pipeline_set_unisolation(false, AUTO_PIPELINE);
+			pipeline_update_spread_votes(false);
 			pipeline_update_load_sync_votes();
 		}
 		last_rearrange_ns = window_start;
@@ -1205,6 +1212,7 @@ out:
 
 unlock:
 	pipeline_set_unisolation(true, AUTO_PIPELINE);
+	pipeline_update_spread_votes(true);
 	raw_spin_unlock(&heavy_lock);
 	pipeline_update_load_sync_votes();
 }
@@ -1414,6 +1422,8 @@ void walt_configure_single_thread_pipeline(unsigned int val)
 	 */
 	if (val && (heavy_wts[0] && is_max_possible_cluster_cpu(cpumask_last(&cpus_for_pipeline))))
 		pipeline_set_unisolation(true, AUTO_PIPELINE);
+	pipeline_update_spread_votes(val && (heavy_wts[0] &&
+			     is_max_possible_cluster_cpu(cpumask_last(&cpus_for_pipeline))));
 
 
 	raw_spin_unlock_irqrestore(&heavy_lock, flags);
@@ -1447,4 +1457,3 @@ void get_running_pipeline_task_cpumask(struct cpumask *mask)
 		}
 	}
 }
-

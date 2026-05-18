@@ -828,6 +828,21 @@ unsigned long util;
 
 struct cluster_sync_load max_wl[MAX_CLUSTERS];
 
+/*
+ * should_spread_task_placements - check if task placements should be spread
+ * across from_cluster and to_cluster.  Returns true if:
+ *   - SOC_ENABLE_SPREADING_BIT is set, AND
+ *   - the spread_tasks votable for this cluster pair has an active vote.
+ */
+bool should_spread_task_placements(int from_cluster, int to_cluster)
+{
+	if (!soc_feat(SOC_ENABLE_SPREADING_BIT))
+		return false;
+	if (!spread_tasks[from_cluster][to_cluster])
+		return false;
+	return get_effective_result_locked(spread_tasks[from_cluster][to_cluster]) > 0;
+}
+
 static void clear_sync_loads(void)
 {
 	memset(max_wl, 0, sizeof(max_wl));
@@ -6292,7 +6307,12 @@ bool cpu_has_amu_support;
 /* load_sync[i][j]: SET_ANY votable indicating whether clust i should sync its load from clust j. */
 struct votable *load_sync[MAX_CLUSTERS][MAX_CLUSTERS];
 
-static void walt_load_sync_init(void)
+/* spread_tasks[i][j]: SET_ANY votable indicating whether tasks should be spread
+ * across cluster i and cluster j.
+ */
+struct votable *spread_tasks[MAX_CLUSTERS][MAX_CLUSTERS];
+
+static void walt_votables_init(void)
 {
 	int i, j;
 	char name[32];
@@ -6311,6 +6331,23 @@ static void walt_load_sync_init(void)
 				/* initialize votes from clients */
 				vote(load_sync[i][j], PIPELINE_SYNC, 0, 0);
 				vote(load_sync[i][j], TRAILBLAZER_SYNC, 0, 0);
+			}
+		}
+	}
+
+	for (i = 0; i < num_sched_clusters; i++) {
+		for (j = 0; j < num_sched_clusters; j++) {
+			if (i == j)
+				continue;
+			snprintf(name, sizeof(name), "SPREAD_TASKS_%d_%d", i, j);
+			v = create_votable(name, VOTE_SET_ANY, NULL, NULL, NULL);
+			if (IS_ERR(v))
+				spread_tasks[i][j] = NULL;
+			else {
+				spread_tasks[i][j] = v;
+				/* initialize votes from clients */
+				vote(spread_tasks[i][j], PIPELINE_SPREAD, 0, 0);
+				vote(spread_tasks[i][j], TRAILBLAZER_SPREAD, 0, 0);
 			}
 		}
 	}
@@ -6437,7 +6474,7 @@ static void walt_init(struct work_struct *work)
 	}
 
 	walt_update_cluster_topology();
-	walt_load_sync_init();
+	walt_votables_init();
 	walt_remove_cpufreq_efficiencies_available();
 	walt_config();
 	walt_init_cycle_counter();
