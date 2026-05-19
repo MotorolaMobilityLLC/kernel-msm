@@ -243,23 +243,14 @@ out:
  *     - The gh_vcpu_kthread() function then performs its own resource
  *       cleanup before terminating.
  */
-/*
- * Returns the wakeup_source that was attached to vcpu.
- * Caller must call wakeup_source_unregister() on the returned pointer.
- */
-static struct wakeup_source __must_check *
-gh_cleanup_proxy_vcpu(struct gh_proxy_vcpu *vcpu, struct gh_proxy_vm *vm)
+static void gh_cleanup_proxy_vcpu(struct gh_proxy_vcpu *vcpu, struct gh_proxy_vm *vm)
 {
-	struct wakeup_source *ws = vcpu->ws;
-
 	lockdep_assert_held_write(&gh_vm_rwsem);
 
-	vcpu->ws = NULL;
+	wakeup_source_unregister(vcpu->ws);
 	xa_erase(&vm->vcpus, vcpu->idx);
 	vm->vcpu_count--;
 	kfree(vcpu);
-
-	return ws;
 }
 
 static int gh_unpopulate_vm_vcpu_info(gh_vmid_t vmid, gh_label_t cpu_idx,
@@ -267,7 +258,6 @@ static int gh_unpopulate_vm_vcpu_info(gh_vmid_t vmid, gh_label_t cpu_idx,
 {
 	struct gh_proxy_vm *vm;
 	struct gh_proxy_vcpu *vcpu;
-	struct wakeup_source *ws = NULL;
 
 	if (!init_done) {
 		pr_err("%s: vcpu_mgr not initiatized\n", __func__);
@@ -291,17 +281,10 @@ static int gh_unpopulate_vm_vcpu_info(gh_vmid_t vmid, gh_label_t cpu_idx,
 			vcpu->gunyah_vcpu->vcpu_run->immediate_exit = true;
 			complete_all(&vcpu->gunyah_vcpu->ready);
 		} else {
-			ws = gh_cleanup_proxy_vcpu(vcpu, vm);
+			gh_cleanup_proxy_vcpu(vcpu, vm);
 		}
 	}
 	up_write(&gh_vm_rwsem);
-
-	/*
-	 * wakeup_source_unregister() may block in synchronize_srcu().
-	 * Do it outside gh_vm_rwsem to avoid serializing unrelated workers.
-	 */
-	if (ws)
-		wakeup_source_unregister(ws);
 
 out:
 	return 0;
@@ -540,7 +523,6 @@ static int __maybe_unused gh_vcpu_kthread(void *data)
 	struct gh_proxy_vcpu *proxy_vcpu = (struct gh_proxy_vcpu *)data;
 	struct gh_proxy_vm *vm = proxy_vcpu->vm;
 	struct gunyah_vcpu *vcpu = proxy_vcpu->gunyah_vcpu;
-	struct wakeup_source *ws = NULL;
 	unsigned long resume_data[3] = { 0 };
 	struct gunyah_hypercall_vcpu_run_resp vcpu_run_resp;
 	enum gunyah_error gunyah_error = GUNYAH_ERROR_OK;
@@ -616,11 +598,8 @@ static int __maybe_unused gh_vcpu_kthread(void *data)
 	 * Once kthread is already in the exit flow, cleanup can be skipped.
 	 */
 	down_write(&gh_vm_rwsem);
-	ws = gh_cleanup_proxy_vcpu(proxy_vcpu, vm);
+	gh_cleanup_proxy_vcpu(proxy_vcpu, vm);
 	up_write(&gh_vm_rwsem);
-
-	if (ws)
-		wakeup_source_unregister(ws);
 
 	gunyah_vm_put(vcpu->ghvm);
 
