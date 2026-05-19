@@ -2949,8 +2949,6 @@ static struct dma_chan *gpi_of_dma_xlate(struct of_phandle_args *args,
 	gchan->seid = seid;
 	gchan->protocol = args->args[2];
 	dma_chan = dma_get_slave_channel(&gchan->vc.chan);
-	GPI_INFO_LOG(LOG_LVL_INFO, gpi_dev->dev, "gpii:%d chid:%d seid:%d protocol:%d\n",
-		     gpii, chid, gchan->seid, gchan->protocol);
 
 	if (gpi_dev->is_le_vm) {
 		/* Power on case expecting channel state should be NOT allocated.

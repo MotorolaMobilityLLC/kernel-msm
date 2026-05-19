@@ -1878,7 +1878,6 @@ static int __maybe_unused spi_geni_runtime_suspend(struct device *dev)
 	if (mas->is_le_vm)
 		return 0;
 
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - runtime suspend\n");
 	/* Drop the performance state vote */
 	dev_pm_opp_set_rate(dev, 0);
 
@@ -1886,13 +1885,7 @@ static int __maybe_unused spi_geni_runtime_suspend(struct device *dev)
 	if (ret)
 		return ret;
 
-	ret = geni_icc_disable(&mas->se);
-	if (ret)
-		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Failed to disable ICC: %d\n", ret);
-	else
-		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Runtime suspend completed\n");
-
-	return ret;
+	return geni_icc_disable(&mas->se);
 }
 
 static int __maybe_unused spi_geni_runtime_resume(struct device *dev)
@@ -1901,7 +1894,6 @@ static int __maybe_unused spi_geni_runtime_resume(struct device *dev)
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
 	int ret;
 
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - runtime resume\n");
 	if (mas->is_le_vm)
 		return 0;
 
@@ -1913,10 +1905,7 @@ static int __maybe_unused spi_geni_runtime_resume(struct device *dev)
 	if (ret)
 		return ret;
 
-	ret = dev_pm_opp_set_rate(mas->dev, mas->cur_sclk_hz);
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Runtime resume completed :%d\n", ret);
-
-	return ret;
+	return dev_pm_opp_set_rate(mas->dev, mas->cur_sclk_hz);
 }
 
 static int __maybe_unused spi_geni_suspend(struct device *dev)
@@ -1928,18 +1917,13 @@ static int __maybe_unused spi_geni_suspend(struct device *dev)
 	if (mas->is_le_vm)
 		return 0;
 
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - geni suspend\n");
 	ret = spi_controller_suspend(spi);
-	if (ret) {
-		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Controller suspend :%d\n", ret);
+	if (ret)
 		return ret;
-	}
 
 	ret = pm_runtime_force_suspend(dev);
 	if (ret)
 		spi_controller_resume(spi);
-
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "geni suspend completed\n");
 
 	return ret;
 }
@@ -1953,18 +1937,13 @@ static int __maybe_unused spi_geni_resume(struct device *dev)
 	if (mas->is_le_vm)
 		return 0;
 
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - geni resume\n");
 	ret = pm_runtime_force_resume(dev);
 	if (ret)
 		return ret;
 
 	ret = spi_controller_resume(spi);
-	if (ret) {
+	if (ret)
 		pm_runtime_force_suspend(dev);
-		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "controller resume:%d\n", ret);
-	}
-
-	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "geni resume completed\n");
 
 	return ret;
 }
