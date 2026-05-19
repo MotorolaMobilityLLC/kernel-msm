@@ -4526,8 +4526,6 @@ static inline void update_freq_policy_load(struct rq *rq)
 	if (sysctl_walt_feat(WALT_FEAT_TOPAPP_BASED_HISPEED))
 		wrq->recent_non_boosted_util = scale_time_to_util(wrq->grp_time.prev_runnable_sum);
 	wrq->recent_util_reason = reason;
-	/* reset so next LRPB call uses the new recent_util as base */
-	wrq->lrpb_boosted_util = 0;
 }
 
 u64 walt_rotation_stop_hyst_start_ts;
