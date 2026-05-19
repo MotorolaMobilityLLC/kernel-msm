@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2019, Linaro Limited, All rights reserved.
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
  * Author: Mike Leach <mike.leach@linaro.org>
  */
 
@@ -368,8 +368,6 @@ static ssize_t sink_name_store(struct device *dev,
 
 	hash = hashlen_hash(hashlen_string(NULL, sink_name));
 	new_sink = coresight_get_sink_by_id(hash);
-	if (!new_sink)
-		new_sink = coresight_get_sink_by_name(sink_name);
 	current_sink = coresight_get_enabled_sink_from_bus(false);
 
 	if (!new_sink || (current_sink &&
