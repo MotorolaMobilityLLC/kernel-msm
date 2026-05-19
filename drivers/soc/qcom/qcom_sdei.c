@@ -33,6 +33,11 @@
 #define SDEI_WDG_BITE_CASE_MASK		GENMASK_ULL(31, 0)
 #define SDEI_WDG_BITE_SYS_ERR_FLAG	BIT_ULL(63)
 
+#define QTI_SIP_SVC_FATAL_ERR_DUMP_ID	0xC2000316
+#define TFA_ERR_LOG_BUF_SIZE		SZ_4K
+
+static char tfa_err_log_buf[TFA_ERR_LOG_BUF_SIZE] __aligned(TFA_ERR_LOG_BUF_SIZE);
+
 static DEFINE_PER_CPU(u64, cpu_mpidr);
 static DEFINE_PER_CPU(struct pt_regs, regs_before_stop);
 static DEFINE_PER_CPU(struct task_struct *, current_before_stop);
@@ -98,6 +103,16 @@ static int qcom_sdei_get_sdei_error(u64 *flags)
 
 	if (!res.a0 && flags)
 		*flags = res.a1;
+
+	return res.a0;
+}
+
+static int qcom_sdei_fatal_err_log(void *buf, u64 buf_size)
+{
+	struct arm_smccc_res res = { 0 };
+
+	arm_smccc_1_1_smc(QTI_SIP_SVC_FATAL_ERR_DUMP_ID, 0x3,
+			  (u64)virt_to_phys(buf), buf_size, &res);
 
 	return res.a0;
 }
@@ -237,6 +252,22 @@ static const char *sdei_bite_case_str(enum sdei_wdg_bite_case reason, bool sys_e
 	}
 }
 
+static void sdei_dump_tfa_err_log(void)
+{
+	int ret;
+
+	memset(tfa_err_log_buf, 0, TFA_ERR_LOG_BUF_SIZE);
+
+	ret = qcom_sdei_fatal_err_log(tfa_err_log_buf, TFA_ERR_LOG_BUF_SIZE);
+	if (ret) {
+		pr_err("TFA error log dump failed: %d\n", ret);
+		return;
+	}
+
+	tfa_err_log_buf[TFA_ERR_LOG_BUF_SIZE - 1] = '\0';
+	pr_crit("TFA error log:\n%s\n", tfa_err_log_buf);
+}
+
 static int sdei_wdg_bite_cb(u32 event, struct pt_regs *regs, void *arg)
 {
 	bool sys_err;
@@ -246,6 +277,9 @@ static int sdei_wdg_bite_cb(u32 event, struct pt_regs *regs, void *arg)
 
 	pr_crit("SDEI event 0x%x triggered on cpu %d by %s\n",
 		event, smp_processor_id(), sdei_bite_case_str(reason, sys_err));
+
+	if (reason == SDEI_CASE_SENT_BY_EL3)
+		sdei_dump_tfa_err_log();
 
 	gunyah_crash_cleaner_sdei();
 
