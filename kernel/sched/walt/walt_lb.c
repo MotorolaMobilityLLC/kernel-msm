@@ -247,7 +247,6 @@ static inline bool _walt_can_migrate_task(struct task_struct *p, int dst_cpu,
 					  bool to_lower, bool to_higher, bool force)
 {
 	struct walt_rq *wrq = &per_cpu(walt_rq, task_cpu(p));
-	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
 	struct rq *rq = task_rq(p);
 
 	if (p->se.sched_delayed)
@@ -264,8 +263,6 @@ static inline bool _walt_can_migrate_task(struct task_struct *p, int dst_cpu,
 		return false;
 
 	if (to_lower) {
-		if (wts->iowaited && (wts->demand_scaled < MIN_UTIL_FOR_STORAGE_BALANCING))
-			return false;
 		if (per_task_boost(p) == TASK_BOOST_STRICT_MAX &&
 				task_in_related_thread_group(p))
 			return false;
