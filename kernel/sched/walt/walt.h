@@ -405,6 +405,7 @@ extern unsigned int sched_capacity_margin_down[ANDROID_CGROUPS][MAX_CLUSTERS];
 extern unsigned int use_cgroup_margin;
 extern cpumask_t asym_cap_sibling_cpus;
 extern cpumask_t pipeline_sync_cpus;
+extern cpumask_t pipeline_support_cpus;
 extern cpumask_t storage_boost_cpus;
 extern cpumask_t __read_mostly **cpu_array;
 extern int cpu_l2_sibling[WALT_NR_CPUS];
@@ -1995,6 +1996,7 @@ enum corectl_client {
 	UNHALT_BOOST_STORAGE,
 	UNHALT_BOOST_BALANCE,
 	UNHALT_PIPELINE,
+	UNHALT_PIPELINE_SUPPORT,
 	UNHALT_OBET,
 
 	MAX_CORECTL_CLIENT,

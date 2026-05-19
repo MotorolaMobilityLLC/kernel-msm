@@ -232,8 +232,10 @@ static inline void pipeline_set_unisolation(bool set, int flag)
 	static bool unisolation_state;
 	static unsigned int enable_pipeline_unisolation;
 	static cpumask_t unisolated_cpus = CPU_MASK_NONE;
+	static int last_nr;
 	cpumask_t new_cpus = CPU_MASK_NONE;
 	int cpu, i;
+	bool nr_changed = false;
 
 	if (!set)
 		enable_pipeline_unisolation &= ~(1 << flag);
@@ -245,6 +247,10 @@ static inline void pipeline_set_unisolation(bool set, int flag)
 		for_each_cpu(cpu, &unisolated_cpus)
 			vote(unhalt_votable[cpu], UNHALT_PIPELINE, 1, HALT);
 		cpumask_clear(&unisolated_cpus);
+		for_each_cpu(cpu, &pipeline_support_cpus)
+			vote(unhalt_votable[cpu], UNHALT_PIPELINE_SUPPORT, 1, HALT);
+		last_nr = 0;
+
 		return;
 	}
 
@@ -253,11 +259,21 @@ static inline void pipeline_set_unisolation(bool set, int flag)
 
 	/* Build new set of actual pipeline CPUs being used */
 	if (flag == AUTO_PIPELINE) {
+		if (last_nr != have_heavy_list) {
+			nr_changed = true;
+			last_nr = have_heavy_list;
+		}
+
 		/* heavy_lock is held by caller */
 		if (sysctl_single_thread_pipeline) {
 			if (heavy_wts[0] && heavy_wts[0]->pipeline_cpu >= 0)
 				cpumask_set_cpu(heavy_wts[0]->pipeline_cpu, &new_cpus);
 		} else {
+			if (nr_changed) {
+				for_each_cpu(cpu, &pipeline_support_cpus)
+					vote(unhalt_votable[cpu], UNHALT_PIPELINE_SUPPORT, 1,
+						(last_nr > 2) ? UNHALT : HALT);
+			}
 			for (i = 0; i < MAX_NR_PIPELINE; i++) {
 				if (heavy_wts[i] && heavy_wts[i]->pipeline_cpu >= 0)
 					cpumask_set_cpu(heavy_wts[i]->pipeline_cpu, &new_cpus);
@@ -265,8 +281,17 @@ static inline void pipeline_set_unisolation(bool set, int flag)
 		}
 	} else {
 		unsigned long flags;
+		if (last_nr != pipeline_nr) {
+			nr_changed = true;
+			last_nr = pipeline_nr;
+		}
 
 		raw_spin_lock_irqsave(&pipeline_lock, flags);
+		if (nr_changed) {
+			for_each_cpu(cpu, &pipeline_support_cpus)
+				vote(unhalt_votable[cpu], UNHALT_PIPELINE_SUPPORT, 1,
+								(last_nr > 2) ? UNHALT : HALT);
+		}
 		for (i = 0; i < WALT_NR_CPUS; i++) {
 			if (pipeline_wts[i] && pipeline_wts[i]->pipeline_cpu >= 0)
 				cpumask_set_cpu(pipeline_wts[i]->pipeline_cpu, &new_cpus);
