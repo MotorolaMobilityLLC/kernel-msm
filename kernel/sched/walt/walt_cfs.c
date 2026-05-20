@@ -377,10 +377,11 @@ static bool select_prev_cpu_fastpath(int prev_cpu, int start_cpu, int order_inde
 struct fbt_cluster_state {
 	int	best_idle_cpu;		/* best idle CPU found so far, -1 = none */
 	int	target_cpu;		/* best busy CPU found so far, -1 = none */
-	bool	best_is_pipeline;
+	bool	best_idle_is_pipeline;	/* pipeline status of best_idle_cpu */
 	bool	best_is_nonpreferred;
 	u64	best_avg_irqload;
 	unsigned long	best_idle_cuml_util;
+	unsigned long	best_idle_capacity;	/* capacity_orig of best idle CPU */
 	unsigned int	min_exit_latency;
 	unsigned long	target_min_cpu_util;
 	unsigned int	target_nr_rtg_high_prio;
@@ -390,10 +391,11 @@ static inline void fbt_cluster_state_init(struct fbt_cluster_state *cs)
 {
 	cs->best_idle_cpu		= -1;
 	cs->target_cpu			= -1;
-	cs->best_is_pipeline		= false;
+	cs->best_idle_is_pipeline	= false;
 	cs->best_is_nonpreferred	= false;
 	cs->best_avg_irqload		= ULLONG_MAX;
 	cs->best_idle_cuml_util		= ULONG_MAX;
+	cs->best_idle_capacity		= ULONG_MAX;
 	cs->min_exit_latency		= UINT_MAX;
 	cs->target_min_cpu_util		= ULONG_MAX;
 	cs->target_nr_rtg_high_prio	= UINT_MAX;
@@ -404,6 +406,21 @@ static inline void fbt_cluster_state_init(struct fbt_cluster_state *cs)
  *
  * Updates @cs in place if @cand_cpu is a better idle choice than the current best.
  * Must only be called when available_idle_cpu(cand_cpu) is true.
+ */
+/*
+ * Priority order applied by fbt_try_idle_cpu():
+ *
+ *   Priority  Criterion                  Prefer
+ *   --------  -------------------------  ----------------------------------
+ *   1         No best yet                accept unconditionally
+ *   2         Pipeline avoidance         non-pipeline CPU
+ *   3         Nonpreferred avoidance     preferred CPU
+ *   4         Idle depth                 lower exit latency
+ *   5         Prev-CPU stickiness        keep prev_cpu on exit-latency tie
+ *   6         Cluster affinity           same cluster as prev_cpu
+ *   7         IRQ load                   lower avg_irqload
+ *   8         Capacity                   smaller capacity_orig_of()
+ *   9         Cumulative utilization     lower cpu_util_cum
  */
 static void fbt_try_idle_cpu(int cand_cpu, struct walt_rq *wrq, int prev_cpu,
 			     bool pipeline_active,
@@ -418,9 +435,9 @@ static void fbt_try_idle_cpu(int cand_cpu, struct walt_rq *wrq, int prev_cpu,
 		goto accept;
 
 	if (pipeline_active) {
-		if (!cand_is_pipeline && cs->best_is_pipeline)
+		if (!cand_is_pipeline && cs->best_idle_is_pipeline)
 			goto accept;
-		if (cand_is_pipeline && !cs->best_is_pipeline)
+		if (cand_is_pipeline && !cs->best_idle_is_pipeline)
 			return;
 	}
 
@@ -432,20 +449,58 @@ static void fbt_try_idle_cpu(int cand_cpu, struct walt_rq *wrq, int prev_cpu,
 	if (cand_exit_latency > cs->min_exit_latency)
 		return;
 
-	if (cs->min_exit_latency == cand_exit_latency &&
-			(cs->best_idle_cpu == prev_cpu ||
-			 (cand_cpu != prev_cpu &&
-			  (wrq->avg_irqload > cs->best_avg_irqload ||
-			   (wrq->avg_irqload == cs->best_avg_irqload &&
-			    cand_util_cuml > cs->best_idle_cuml_util)))))
+	if (cand_exit_latency < cs->min_exit_latency)
+		goto accept;
+
+	/* exit latency is equal from here on */
+
+	if (cs->best_idle_cpu == prev_cpu)
+		return;
+
+	if (cand_cpu == prev_cpu)
+		goto accept;
+
+	if (prev_cpu != -1) {
+		bool cand_in_prev_cluster = same_cluster(cand_cpu, prev_cpu);
+		bool best_in_prev_cluster = same_cluster(cs->best_idle_cpu, prev_cpu);
+
+		if (!cand_in_prev_cluster && best_in_prev_cluster)
+			return;
+		if (cand_in_prev_cluster && !best_in_prev_cluster)
+			goto accept;
+	}
+
+	/* same cluster (or prev_cpu == -1) from here on */
+
+	if (cand_cpu != prev_cpu &&
+			wrq->avg_irqload > cs->best_avg_irqload)
+		return;
+
+	if (cand_cpu != prev_cpu &&
+			wrq->avg_irqload < cs->best_avg_irqload)
+		goto accept;
+
+	/* IRQ load is equal from here on */
+
+	if (capacity_orig_of(cand_cpu) > cs->best_idle_capacity)
+		return;
+
+	if (capacity_orig_of(cand_cpu) < cs->best_idle_capacity)
+		goto accept;
+
+	/* capacity is equal from here on */
+
+	if (cand_cpu != prev_cpu &&
+			cand_util_cuml > cs->best_idle_cuml_util)
 		return;
 
 accept:
 	cs->min_exit_latency     = cand_exit_latency;
 	cs->best_idle_cuml_util  = cand_util_cuml;
+	cs->best_idle_capacity   = capacity_orig_of(cand_cpu);
 	cs->best_idle_cpu        = cand_cpu;
 	cs->best_avg_irqload     = wrq->avg_irqload;
-	cs->best_is_pipeline     = cand_is_pipeline;
+	cs->best_idle_is_pipeline = cand_is_pipeline;
 	cs->best_is_nonpreferred = cand_is_nonpreferred;
 }
 
