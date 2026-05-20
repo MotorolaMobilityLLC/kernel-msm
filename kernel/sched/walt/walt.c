@@ -4821,7 +4821,7 @@ static void check_obet(void)
 	if (is_obet_temp == -1 || is_obet_temp == 0)
 		is_obet = false;
 	else
-		is_obet = true;
+		is_obet = !pipeline_in_progress();
 
 	//reset per CPU big_task_pid for the upcoming window
 	for_each_cpu(cpu, &cpu_array[0][num_sched_clusters - 1]) {
