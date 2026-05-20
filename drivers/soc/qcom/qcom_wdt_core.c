@@ -487,7 +487,7 @@ static ssize_t wakeup_enable_store(struct device *dev, struct device_attribute *
 	ret = kstrtou8(buf, 10, &enable);
 	if (ret || enable > 1) {
 		dev_err(wdog_dd->dev, "invalid user input\n");
-		return ret ? : -EINVAL;
+		return ret ? ret : -EINVAL;
 	}
 	mutex_lock(&wdog_dd->disable_lock);
 	/* echo 1 > wakeup_enable means wakeup irq is enabled */
@@ -559,7 +559,7 @@ static __ref int qcom_wdt_kthread(void *arg)
 	struct msm_watchdog_data *wdog_dd = arg;
 	unsigned long delay_time = 0;
 	struct sched_param param = {.sched_priority = MAX_RT_PRIO-1};
-	int ret, cpu;
+	int ret = 0, cpu;
 
 	sched_setscheduler(current, SCHED_FIFO, &param);
 	while (!kthread_should_stop()) {
@@ -579,6 +579,7 @@ static __ref int qcom_wdt_kthread(void *arg)
 			ret = wait_event_interruptible(wdog_dd->pet_complete,
 						wdog_dd->user_pet_complete);
 		} while (ret != 0);
+		ret = 0;
 
 		wdog_dd->timer_expired = false;
 		wdog_dd->user_pet_complete = !wdog_dd->user_pet_enabled;

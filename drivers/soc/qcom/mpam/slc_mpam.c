@@ -455,6 +455,11 @@ static struct config_group *create_config_node(
 		}
 	}
 
+	if (!parent_group) {
+		pr_err("parent_group is NULL for %s\n", name);
+		return ERR_PTR(-EINVAL);
+	}
+
 	ret = configfs_register_group(parent_group, &new_item->group);
 	if (ret) {
 		pr_err("Error register group %s\n", name);

@@ -475,12 +475,11 @@ static int adsp_load(struct rproc *rproc, const struct firmware *fw)
 	goto exit_load;
 
 release_q6_subdev_metadata:
-	if (adsp->q6_subdev)
-		for (idx = 0; idx <= i; idx++)
-			qcom_scm_pas_metadata_release(&adsp->q6_subdev[i].pas_metadata, dev);
+	for (idx = 0; idx <= i; idx++)
+		qcom_scm_pas_metadata_release(&adsp->q6_subdev[idx].pas_metadata, dev);
 release_q6_subdev_firmware:
 	for (idx = 0; idx <= i; idx++)
-		release_firmware(adsp->q6_subdev[i].firmware);
+		release_firmware(adsp->q6_subdev[idx].firmware);
 release_dtb_metadata:
 	if (adsp->dtb_pas_id && adsp->dma_phys_below_32b)
 		qcom_scm_pas_shutdown(adsp->dtb_pas_id);

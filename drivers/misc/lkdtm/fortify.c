@@ -23,14 +23,14 @@ static void lkdtm_FORTIFY_STR_OBJECT(void)
 	 */
 	volatile int size = 20;
 
-	pr_info("trying to strcmp() past the end of a struct\n");
+	pr_info("trying to strscpy() past the end of a struct\n");
 
-	strncpy(target[0].a, target[1].a, size);
+	strscpy(target[0].a, target[1].a, size);
 
 	/* Store result to global to prevent the code from being eliminated */
 	fortify_scratch_space = target[0].a[3];
 
-	pr_err("FAIL: fortify did not block a strncpy() object write overflow!\n");
+	pr_err("FAIL: fortify did not block a strscpy() object write overflow!\n");
 	pr_expected_config(CONFIG_FORTIFY_SOURCE);
 }
 
@@ -47,19 +47,19 @@ static void lkdtm_FORTIFY_STR_MEMBER(void)
 	strscpy(src, "over ten bytes", size);
 	size = strlen(src) + 1;
 
-	pr_info("trying to strncpy() past the end of a struct member...\n");
+	pr_info("trying to strscpy() past the end of a struct member...\n");
 
 	/*
-	 * strncpy(target.a, src, 20); will hit a compile error because the
+	 * strscpy(target.a, src, 20); will hit a compile error because the
 	 * compiler knows at build time that target.a < 20 bytes. Use a
 	 * volatile to force a runtime error.
 	 */
-	strncpy(target.a, src, size);
+	strscpy(target.a, src, size);
 
 	/* Store result to global to prevent the code from being eliminated */
 	fortify_scratch_space = target.a[3];
 
-	pr_err("FAIL: fortify did not block a strncpy() struct member write overflow!\n");
+	pr_err("FAIL: fortify did not block a strscpy() struct member write overflow!\n");
 	pr_expected_config(CONFIG_FORTIFY_SOURCE);
 
 	kfree(src);
@@ -115,7 +115,7 @@ static void lkdtm_FORTIFY_MEM_MEMBER(void)
 	pr_info("trying to memcpy() past the end of a struct member...\n");
 
 	/*
-	 * strncpy(target.a, src, 20); will hit a compile error because the
+	 * strscpy(target.a, src, 20); will hit a compile error because the
 	 * compiler knows at build time that target.a < 20 bytes. Use a
 	 * volatile to force a runtime error.
 	 */

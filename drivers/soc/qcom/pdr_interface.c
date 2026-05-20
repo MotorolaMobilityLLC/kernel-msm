@@ -122,7 +122,7 @@ static int pdr_register_listener(struct pdr_handle *pdr,
 				 struct pdr_service *pds,
 				 bool enable)
 {
-	struct servreg_register_listener_resp resp;
+	struct servreg_register_listener_resp resp = {};
 	struct servreg_register_listener_req req;
 	struct qmi_txn txn;
 	int ret;
@@ -249,7 +249,7 @@ static const struct qmi_ops pdr_notifier_ops = {
 static int pdr_send_indack_msg(struct pdr_handle *pdr, struct pdr_service *pds,
 			       u16 tid)
 {
-	struct servreg_set_ack_resp resp;
+	struct servreg_set_ack_resp resp = {};
 	struct servreg_set_ack_req req;
 	struct qmi_txn txn;
 	int ret;
@@ -589,7 +589,7 @@ EXPORT_SYMBOL_GPL(pdr_add_lookup);
  */
 int pdr_restart_pd(struct pdr_handle *pdr, struct pdr_service *pds)
 {
-	struct servreg_restart_pd_resp resp;
+	struct servreg_restart_pd_resp resp = {};
 	struct servreg_restart_pd_req req = { 0 };
 	struct sockaddr_qrtr addr;
 	struct pdr_service *tmp;

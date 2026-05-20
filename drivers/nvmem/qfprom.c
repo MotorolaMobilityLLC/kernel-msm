@@ -568,6 +568,8 @@ static int qfprom_probe(struct platform_device *pdev)
 	priv->qfpcorrected = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
 	if (IS_ERR(priv->qfpcorrected))
 		return PTR_ERR(priv->qfpcorrected);
+	if (!res)
+		return -EINVAL;
 
 	econfig.size = resource_size(res);
 	econfig.dev = dev;

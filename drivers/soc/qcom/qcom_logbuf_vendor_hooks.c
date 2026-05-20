@@ -67,11 +67,16 @@ static void register_log_minidump(struct printk_ringbuffer *prb)
 static int logbuf_vh_driver_probe(struct platform_device *pdev)
 {
 	struct printk_ringbuffer *prb = NULL;
+	unsigned long prb_addr;
 
 	if (!debug_symbol_available())
 		return -EPROBE_DEFER;
 
-	prb = *(struct printk_ringbuffer **)DEBUG_SYMBOL_LOOKUP(prb);
+	prb_addr = debug_symbol_lookup_name("prb");
+	if (!prb_addr)
+		return -ENODEV;
+
+	prb = *(struct printk_ringbuffer **)prb_addr;
 	register_log_minidump(prb);
 
 	return 0;

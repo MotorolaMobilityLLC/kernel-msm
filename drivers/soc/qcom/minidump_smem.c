@@ -198,6 +198,11 @@ static int md_smem_init_md_table(void)
 		return -ENODEV;
 	}
 
+	if (MD_SS_HLOS_ID >= MAX_NUM_OF_SS) {
+		pr_err("Invalid HLOS subsystem ID\n");
+		return -EINVAL;
+	}
+
 	minidump_table.md_gbl_toc = md_global_toc;
 	minidump_table.revision = md_global_toc->md_revision;
 	md_ss_toc = &md_global_toc->md_ss_toc[MD_SS_HLOS_ID];

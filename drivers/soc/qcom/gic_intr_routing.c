@@ -103,6 +103,11 @@ static DECLARE_BITMAP(active_gic_class1, MAX_IRQS);
 static DECLARE_BITMAP(gic_class_initialized, MAX_IRQS);
 static DECLARE_BITMAP(gic_saved_class0, MAX_IRQS);
 
+static inline bool gic_bitpos_valid(u32 bitpos)
+{
+	return !WARN_ON_ONCE(bitpos >= MAX_IRQS);
+}
+
 static void affinity_initialize_workfn(struct work_struct *work);
 static DECLARE_DELAYED_WORK(affinity_initialize_work, affinity_initialize_workfn);
 
@@ -333,6 +338,9 @@ static void qcom_gic_enable_quirks(u32 iidr, const struct gic_quirk *quirks,
  */
 static bool gic_need_class_update(u32 bitpos, bool is_class0, bool is_class1)
 {
+	if (!gic_bitpos_valid(bitpos))
+		return false;
+
 	pr_debug("initialized: %d is_class0: %d test-class0: %d is_class1: %d test-class1: %d\n",
 		test_bit(bitpos, gic_class_initialized), is_class0,
 		test_bit(bitpos, active_gic_class0),
@@ -467,6 +475,8 @@ static void trace_gic_v3_set_affinity(void *unused, struct irq_data *d,
 	if (!is_hwirq_spi_or_espi(hwirq))
 		return;
 	bitpos = gic_hwirq_to_bitpos(hwirq);
+	if (!gic_bitpos_valid(bitpos))
+		return;
 
 	pr_debug("irq : %lu mask: %*pb current affinity: %*pb\n",
 		d->hwirq, cpumask_pr_args(cpu_affinity),
@@ -609,6 +619,8 @@ static bool need_affinity_setting(struct irq_desc *desc,
 	if (!is_hwirq_spi_or_espi(hwirq))
 		return false;
 	bitpos = gic_hwirq_to_bitpos(hwirq);
+	if (!gic_bitpos_valid(bitpos))
+		return false;
 
 	need_affinity = is_gic_chip(desc, gic_chip);
 
@@ -776,6 +788,8 @@ static void gic_irq_handler_entry_notifer(void *ignore, int irq,
 	if (!is_hwirq_spi_or_espi(hwirq))
 		return;
 	bitpos = gic_hwirq_to_bitpos(hwirq);
+	if (!gic_bitpos_valid(bitpos))
+		return;
 
 	if (READ_ONCE(gic_routing_data.gic_1_of_N_init_done)) {
 		/* Order .gic_1_of_N_init_done and .gic_chip read */

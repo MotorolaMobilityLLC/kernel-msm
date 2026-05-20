@@ -485,6 +485,9 @@ static int qcom_smem_alloc_global(struct qcom_smem *smem,
 	struct smem_header *header;
 
 	header = smem->regions[0].virt_base;
+	if (item >= ARRAY_SIZE(header->toc))
+		return -EINVAL;
+
 	entry = &header->toc[item];
 	if (entry->allocated)
 		return -EEXIST;
@@ -572,6 +575,9 @@ static void *qcom_smem_get_global(struct qcom_smem *smem,
 	unsigned i;
 
 	header = smem->regions[0].virt_base;
+	if (item >= ARRAY_SIZE(header->toc))
+		return ERR_PTR(-EINVAL);
+
 	entry = &header->toc[item];
 	if (!entry->allocated)
 		return ERR_PTR(-ENXIO);

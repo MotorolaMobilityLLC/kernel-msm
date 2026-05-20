@@ -93,7 +93,8 @@ static int find_slc_monitor_idx(void *mon_info)
 				}
 			}
 
-			if ((slc_monitor->client_id == part_info->client_id) &&
+			if (part_info &&
+			    (slc_monitor->client_id == part_info->client_id) &&
 			    (slc_monitor->part_id == part_info->part_id))
 				return mon_idx;
 
