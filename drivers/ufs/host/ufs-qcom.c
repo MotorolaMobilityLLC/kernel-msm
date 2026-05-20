@@ -2885,7 +2885,6 @@ static int ufs_qcom_apply_dev_quirks(struct ufs_hba *hba)
 		    FIELD_PREP(UFSHCI_AHIBERN8_SCALE_MASK, 3);
 	/* Set the clock gating delay to performance mode */
 	hba->clk_gating.delay_ms = UFS_QCOM_CLK_GATING_DELAY_MS_PERF;
-	hba->host->queuecommand_may_block = 1;
 	spin_unlock_irqrestore(hba->host->host_lock, flags);
 
 	ufs_qcom_fixup_tx_adapt_l0l1l2l3(hba);
