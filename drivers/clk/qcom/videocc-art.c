@@ -369,6 +369,7 @@ static const struct freq_tbl ftbl_video_cc_mvs0_clk_src[] = {
 	F(533000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	F(630000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	F(714000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
+	F(826000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	{ }
 };
 
@@ -381,6 +382,7 @@ static const struct freq_tbl ftbl_video_cc_mvs0_clk_src_art_v2[] = {
 	F(560000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	F(630000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	F(800000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
+	F(1000000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	{ }
 };
 
@@ -469,6 +471,7 @@ static const struct freq_tbl ftbl_video_cc_mvs0b_clk_src[] = {
 	F(533000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
 	F(630000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
 	F(667000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
+	F(710000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
 	{ }
 };
 
@@ -481,6 +484,7 @@ static const struct freq_tbl ftbl_video_cc_mvs0b_clk_src_art_v2[] = {
 	F(533000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
 	F(630000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
 	F(710000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
+	F(850000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
 	{ }
 };
 
@@ -525,6 +529,7 @@ static const struct freq_tbl ftbl_video_cc_mvs0c_clk_src[] = {
 	F(782000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	F(928000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	F(1060000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
+	F(1170000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	{ }
 };
 
