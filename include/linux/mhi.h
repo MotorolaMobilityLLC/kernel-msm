@@ -344,6 +344,8 @@ struct mhi_controller_config {
  * @fbc_image: Points to firmware image buffer
  * @rddm_image: Points to RAM dump buffer
  * @tme_supported_image: Flag to make decision about firmware download start address (optional)
+ * @session_id: BHI session ID when BHI is used
+ * @sequence_id: BHIE sequence ID when BHIE is used for firmware download
  * @mhi_chan: Points to the channel configuration table
  * @lpm_chans: List of channels that require LPM notifications
  * @irq: base irq # to request (required)
@@ -441,6 +443,8 @@ struct mhi_controller {
 	struct image_info *fbc_image;
 	struct image_info *rddm_image;
 	bool tme_supported_image;
+	u32 session_id;
+	u32 sequence_id;
 	struct mhi_chan *mhi_chan;
 	struct list_head lpm_chans;
 	int *irq;

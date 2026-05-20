@@ -65,3 +65,18 @@ def register_modules(registry):
             "kernel/trace/qcom_ipc_logging",
         ],
     )
+
+    registry.register(
+        name = "drivers/bus/mhi/devices/mhi_dev_bootlog",
+        out = "mhi_dev_bootlog.ko",
+        config = "CONFIG_MHI_BOOTLOG",
+        srcs = [
+            # do not sort
+            "drivers/bus/mhi/devices/mhi_bootlog.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/bus/mhi/host/mhi",
+            "kernel/trace/qcom_ipc_logging",
+        ],
+    )

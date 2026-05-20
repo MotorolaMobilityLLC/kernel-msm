@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2015-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
- *
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/bitfield.h>
@@ -493,7 +492,7 @@ static int iommu_debug_build_phoney_sg_table(struct device *dev,
 	int i, j;
 	struct page *page;
 
-	if (!IS_ALIGNED(total_size, PAGE_SIZE))
+	if (!IS_ALIGNED(total_size, IO_PAGE_SIZE))
 		return -EINVAL;
 	if (!IS_ALIGNED(total_size, chunk_size))
 		return -EINVAL;
@@ -630,7 +629,7 @@ static int __functional_dma_api_map_sg_test(struct device *dev, struct seq_file 
 	for (sz = sizes; *sz; ++sz) {
 		size_t size = *sz;
 		struct sg_table table;
-		unsigned long chunk_size = SZ_4K;
+		unsigned long chunk_size = IO_PAGE_SIZE;
 
 		/* Build us a table */
 		ret = iommu_debug_build_phoney_sg_table(dev, &table, size, chunk_size);
@@ -1366,7 +1365,7 @@ static void iommu_debug_device_profiling(struct seq_file *s, struct iommu_debug_
 		u32 map_elapsed_rem = 0, unmap_elapsed_rem = 0;
 		ktime_t tbefore, tafter, diff;
 		struct sg_table table;
-		unsigned long chunk_size = SZ_4K;
+		unsigned long chunk_size = IO_PAGE_SIZE;
 		int i;
 		unsigned long align_mask = iommu_debug_get_align_mask(size);
 

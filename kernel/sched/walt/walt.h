@@ -103,7 +103,6 @@ extern int soc_sched_lib_name_capacity;
 #define WALT_FEAT_UCLAMP_FREQ_BIT	BIT_ULL(1)
 #define WALT_FEAT_SYNC_FREQ_CAP_BIT	BIT_ULL(2)
 #define WALT_FEAT_TOPAPP_BASED_HISPEED	BIT_ULL(3)
-#define WALT_FEAT_PROXY_EXECUTION	BIT_ULL(4)
 
 extern unsigned int trailblazer_floor_freq[MAX_CLUSTERS];
 
@@ -655,6 +654,10 @@ extern bool single_cluster_pipeline;
 #define CPUFREQ_REASON_UCLAMP_BIT		BIT(19)
 #define CPUFREQ_REASON_PIPELINE_BUSY_BIT	BIT(20)
 #define CPUFREQ_REASON_GFR_BOOST_BIT		BIT(21)
+#define CPUFREQ_REASON_SYNC_CLUST0		BIT(22)
+#define CPUFREQ_REASON_SYNC_CLUST1		BIT(23)
+#define CPUFREQ_REASON_SYNC_CLUST2		BIT(24)
+#define CPUFREQ_REASON_SYNC_CLUST3		BIT(25)
 
 enum sched_boost_policy {
 	SCHED_BOOST_NONE,
@@ -682,6 +685,7 @@ struct sched_avg_stats {
 	int nr_max;
 	int nr_scaled;
 	int nr_giant;
+	u64 cpu_util_scale;
 };
 
 struct waltgov_callback {
@@ -1724,7 +1728,7 @@ extern bool move_storage_load(struct rq *rq);
 #define YIELD_SLEEP_HEADROOM			300000ULL
 #define FRAME120_WINDOW_NSEC			8333333
 #define FRAME90_WINDOW_NSEC			11111111
-#define FRAME60_WINDOW_NSEC			16666667
+#define FRAME60_WINDOW_NSEC			16666666
 
 extern unsigned int sysctl_frame_rate;
 extern unsigned int frame_lrpb_active_threshold_ms;

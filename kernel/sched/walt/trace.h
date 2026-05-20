@@ -1966,9 +1966,9 @@ TRACE_EVENT(sched_update_busy_bitmap,
 
 	TP_PROTO(struct task_struct *p, struct rq *rq,
 		struct walt_task_struct *wts, struct walt_rq *wrq, enum task_event evt,
-		u64 wallclock, u64 next_ms_boundary, int no_boost_reason, int criteria),
+		u64 wallclock, int no_boost_reason, int criteria),
 
-	TP_ARGS(p, rq, wts, wrq, evt, wallclock, next_ms_boundary, no_boost_reason, criteria),
+	TP_ARGS(p, rq, wts, wrq, evt, wallclock, no_boost_reason, criteria),
 
 	TP_STRUCT__entry(
 		__array(char,		comm, TASK_COMM_LEN)
@@ -1981,7 +1981,6 @@ TRACE_EVENT(sched_update_busy_bitmap,
 		__field(enum task_event,	evt)
 		__field(int,		busy_bitmap)
 		__field(u32,		period_contrib_run)
-		__field(u64,		next_ms_boundary)
 		__field(int,		no_boost_reason)
 		__field(u64,		lrb_pipeline_start_time)
 		__field(int,		lrpb_criteria)
@@ -2000,7 +1999,6 @@ TRACE_EVENT(sched_update_busy_bitmap,
 		__entry->evt		= evt;
 		__entry->busy_bitmap = wts->busy_bitmap;
 		__entry->period_contrib_run = wts->period_contrib_run;
-		__entry->next_ms_boundary = next_ms_boundary;
 		__entry->no_boost_reason = no_boost_reason;
 		__entry->lrb_pipeline_start_time = wrq->lrb_pipeline_start_time;
 		__entry->lrpb_criteria = criteria;
@@ -2009,37 +2007,43 @@ TRACE_EVENT(sched_update_busy_bitmap,
 
 		),
 
-	TP_printk("pid=%d comm=%s on_rq=%d wc=%llu ms=%llu rq_cpu=%d pipeline_cpu=%d event=%s busy_bits=0x%x period_contrib_run=%u next_ms_boundary=%llu lrpb_criteria=%d window_size=%u frame_rate=%u no_boost_reason=%d lrb_pipeline_start_time=%llu",
+	TP_printk("pid=%d comm=%s on_rq=%d wc=%llu ms=%llu rq_cpu=%d pipeline_cpu=%d event=%s busy_bits=0x%x period_contrib_run=%u lrpb_criteria=%d window_size=%u frame_rate=%u no_boost_reason=%d lrb_pipeline_start_time=%llu",
 			__entry->pid, __entry->comm, __entry->on_rq, __entry->wallclock,
 			__entry->mark_start, __entry->rq_cpu, __entry->pipeline_cpu,
 			task_event_names[__entry->evt],	__entry->busy_bitmap,
-			__entry->period_contrib_run, __entry->next_ms_boundary,
+			__entry->period_contrib_run,
 			__entry->lrpb_criteria, __entry->window_size, __entry->frame_rate,
 			__entry->no_boost_reason, __entry->lrb_pipeline_start_time)
 );
 
 TRACE_EVENT(sched_load_sync_settings,
 
-	TP_PROTO(int cpu, unsigned long util_other, unsigned long util_prime, int mpct),
+	TP_PROTO(int cpu, int cluster_from, unsigned long util_from,
+		int cluster_to, unsigned long util_to, int mpct),
 
-	TP_ARGS(cpu, util_other, util_prime, mpct),
+	TP_ARGS(cpu, cluster_from, util_from, cluster_to, util_to, mpct),
 
 	TP_STRUCT__entry(
 		__field(int,		cpu)
-		__field(unsigned long,	util_other)
-		__field(unsigned long,	util_prime)
+		__field(int,		cluster_from)
+		__field(unsigned long,	util_from)
+		__field(int,		cluster_to)
+		__field(unsigned long,	util_to)
 		__field(int,		mpct)
 		),
 
 	TP_fast_assign(
 		__entry->cpu		= cpu;
-		__entry->util_other	= util_other;
-		__entry->util_prime	= util_prime;
+		__entry->cluster_from	= cluster_from;
+		__entry->util_from	= util_from;
+		__entry->cluster_to	= cluster_to;
+		__entry->util_to	= util_to;
 		__entry->mpct		= mpct;
 		),
 
-	TP_printk("cpu=%d util_other=%lu util_prime=%lu mpct=%d",
-			__entry->cpu, __entry->util_other, __entry->util_prime, __entry->mpct)
+	TP_printk("cpu=%d cluster_from=%d util_from=%lu cluster_to=%d util_to=%lu mpct=%d",
+			__entry->cpu, __entry->cluster_from, __entry->util_from,
+			__entry->cluster_to, __entry->util_to, __entry->mpct)
 );
 
 TRACE_EVENT(walt_oscillate,

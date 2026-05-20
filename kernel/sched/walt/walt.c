@@ -690,6 +690,7 @@ static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason,
 
 	*non_boosted_load = wrq->recent_non_boosted_util;
 	util = wrq->recent_util;
+	*reason = wrq->recent_util_reason;
 
 	/*
 	 * util indicates of load based on walt accounting,
@@ -713,25 +714,25 @@ static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason,
 		kutil = task_util(cpu_ksoftirqd);
 		if (kutil > util) {
 			util = kutil;
-			*reason = CPUFREQ_REASON_KSOFTIRQD_BIT;
+			*reason |= CPUFREQ_REASON_KSOFTIRQD_BIT;
 		}
 	}
 
 	if (should_apply_suh_freq_boost(cluster)) {
 		util = div64_u64(util * sysctl_sched_user_hint, (u64)100);
-		*reason = CPUFREQ_REASON_SUH_BIT;
+		*reason |= CPUFREQ_REASON_SUH_BIT;
 	}
 
 	if (wrq->ed_task) {
 		util = mult_frac(util, 100 + sysctl_ed_boost_pct, 100);
-		*reason = CPUFREQ_REASON_EARLY_DET_BIT;
+		*reason |= CPUFREQ_REASON_EARLY_DET_BIT;
 	}
 
 	if (wrq->lrb_pipeline_start_time) {
 		unsigned long boost_limit = arch_scale_cpu_capacity(cpu_of(rq)) >> 1;
 
 		util = mult_frac(util, 100 + sysctl_pipeline_busy_boost_pct, 100);
-		*reason = CPUFREQ_REASON_PIPELINE_BUSY_BIT;
+		*reason |= CPUFREQ_REASON_PIPELINE_BUSY_BIT;
 		util = min(util, wrq->util_at_lrpb_onset + boost_limit);
 	}
 
@@ -790,10 +791,13 @@ __cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *rea
 static int get_sync_pct(int from_cluster, int to_cluster, unsigned long util)
 {
 
+	u64 current_frame_size = READ_ONCE(frame_size_ns);
+
 	if (get_effective_client_locked(load_sync[to_cluster][from_cluster]) != PIPELINE_SYNC)
 		return 100; /* 100 pct sync for non pipeline usecases */
 
-	if (sched_ravg_window >= SCHED_RAVG_16MS_WINDOW) {
+	if (current_frame_size ? (current_frame_size >= FRAME60_WINDOW_NSEC) :
+			    (sched_ravg_window >= SCHED_RAVG_16MS_WINDOW)) {
 		if (util <= load_sync_util_thres_60fps[from_cluster][to_cluster])
 			return load_sync_low_pct_60fps[from_cluster][to_cluster];
 		else
@@ -807,9 +811,10 @@ static int get_sync_pct(int from_cluster, int to_cluster, unsigned long util)
 }
 
 struct cluster_sync_load {
-	unsigned long util;
+unsigned long util;
 	unsigned long nl;
 	unsigned long pl;
+	unsigned int reason;
 	bool inited;
 };
 
@@ -831,8 +836,12 @@ static void prepare_sync(int cpu)
 	if (!max_wl[i].inited) {
 		cluster = sched_cluster[i];
 		for_each_cpu(cpu, &cluster->cpus) {
-			max_wl[i].util = max(max_wl[i].util,
-					__cpu_util_freq_walt(cpu, &wl, &reason, false));
+			unsigned long cpu_util =
+				__cpu_util_freq_walt(cpu, &wl, &reason, true);
+			if (cpu_util > max_wl[i].util) {
+				max_wl[i].util = cpu_util;
+				max_wl[i].reason = reason;
+			}
 			max_wl[i].nl = max(max_wl[i].nl, wl.nl);
 			max_wl[i].pl = max(max_wl[i].pl, wl.pl);
 		}
@@ -851,8 +860,12 @@ static void prepare_sync(int cpu)
 
 		cluster = sched_cluster[j];
 		for_each_cpu(cpu, &cluster->cpus) {
-			max_wl[j].util = max(max_wl[j].util,
-					__cpu_util_freq_walt(cpu, &wl, &reason, false));
+			unsigned long cpu_util =
+				__cpu_util_freq_walt(cpu, &wl, &reason, true);
+			if (cpu_util > max_wl[j].util) {
+				max_wl[j].util = cpu_util;
+				max_wl[j].reason = reason;
+			}
 			max_wl[j].nl = max(max_wl[j].nl, wl.nl);
 			max_wl[j].pl = max(max_wl[j].pl, wl.pl);
 		}
@@ -909,9 +922,12 @@ cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *reaso
 		util = max_wl[my_cluster].util;
 		walt_load->nl = max_wl[my_cluster].nl;
 		walt_load->pl = max_wl[my_cluster].pl;
+		if (reason)
+			*reason = max_wl[my_cluster].reason;
 
 		for (j = 0; j < num_sched_clusters; j++) {
 			int mpct;
+			unsigned long old_util;
 
 			if (j == my_cluster || !load_sync[my_cluster][j])
 				continue;
@@ -925,11 +941,19 @@ cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *reaso
 			 * reflected in my cluster's frequency vote?"
 			 */
 			mpct = get_sync_pct(j, my_cluster, max_wl[j].util);
+			old_util = util;
 			util = LOAD_SYNC_FLOOR(util, max_wl[j].util, mpct);
 			walt_load->nl = LOAD_SYNC_FLOOR(walt_load->nl, max_wl[j].nl, mpct);
 			walt_load->pl = LOAD_SYNC_FLOOR(walt_load->pl, max_wl[j].pl, mpct);
-			trace_sched_load_sync_settings(cpu, max_wl[j].util,
-					max_wl[my_cluster].util, mpct);
+			/*
+			 * If the synced cluster's load raised our util, replace
+			 * the reason with a single bit identifying the source
+			 * cluster driving the load-sync.
+			 */
+			if (reason && util > old_util)
+				*reason = CPUFREQ_REASON_SYNC_CLUST0 << j;
+			trace_sched_load_sync_settings(cpu, j, max_wl[j].util,
+					my_cluster, max_wl[my_cluster].util, mpct);
 		}
 
 		/*
@@ -1695,6 +1719,7 @@ static inline int busy_to_bucket(u16 normalized_rt)
 	return bidx;
 }
 
+#define NON_TOPAPP_PL_IDLE_RESET_NS (3 * NSEC_PER_SEC)
 /*
  * get_pred_busy - calculate predicted demand for a task on runqueue
  *
@@ -1714,9 +1739,10 @@ static inline int busy_to_bucket(u16 normalized_rt)
  * time exists, it returns the medium of that bucket.
  */
 static u32 get_pred_busy(struct task_struct *p,
-				int start, u16 runtime_scaled, u16 bucket_bitmask)
+				int start, u16 runtime_scaled, u16 bucket_bitmask, u64 wallclock)
 {
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
+	struct walt_related_thread_group *grp;
 	u16 dmin, dmax;
 	int first = NUM_BUSY_BUCKETS, final = NUM_BUSY_BUCKETS;
 	u16 ret = runtime_scaled;
@@ -1730,6 +1756,25 @@ static u32 get_pred_busy(struct task_struct *p,
 	/* skip prediction for new tasks due to lack of history */
 	if (unlikely(is_new_task(p)))
 		goto out;
+
+	/*
+	 * Reset predicted-demand history for non-top-app tasks that have been
+	 * idle longer than NON_TOPAPP_PL_IDLE_RESET_NS. This avoids stale
+	 * bucket predictions inflating frequency requests after long sleeps.
+	 */
+	rcu_read_lock();
+	grp = task_related_thread_group(p);
+	if (!grp || grp->id != DEFAULT_CGROUP_COLOC_ID) {
+		if ((wallclock - wts->mark_start) >
+		    NON_TOPAPP_PL_IDLE_RESET_NS) {
+			memset(wts->busy_buckets, 0, sizeof(wts->busy_buckets));
+			wts->bucket_bitmask = 0;
+			ret = 0;
+			rcu_read_unlock();
+			goto out;
+		}
+	}
+	rcu_read_unlock();
 
 	/* find minimal bucket index to pick */
 	if (next_mask)
@@ -1799,7 +1844,7 @@ static inline void update_misfit_status(struct task_struct *p, struct rq *rq)
  * if the task current window busy time exceeds the predicted
  * demand, update it here to reflect the task needs.
  */
-static void update_task_pred_demand(struct rq *rq, struct task_struct *p, int event)
+static void update_task_pred_demand(struct rq *rq, struct task_struct *p, int event, u64 wallclock)
 {
 	u16 new_pred_demand_scaled;
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
@@ -1828,7 +1873,7 @@ static void update_task_pred_demand(struct rq *rq, struct task_struct *p, int ev
 		return;
 
 	new_pred_demand_scaled = get_pred_busy(p, busy_to_bucket(curr_window_scaled),
-			     curr_window_scaled, wts->bucket_bitmask);
+			     curr_window_scaled, wts->bucket_bitmask, wallclock);
 
 	if (task_on_rq_queued(p) && task_is_runnable(p))
 		fixup_walt_sched_stats_common(rq, p,
@@ -2403,13 +2448,13 @@ done:
 }
 
 static inline u16 predict_and_update_buckets(
-			struct task_struct *p, u16 runtime_scaled) {
+			struct task_struct *p, u16 runtime_scaled, u64 wallclock) {
 	int bidx;
 	u32 pred_demand_scaled;
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
 
 	bidx = busy_to_bucket(runtime_scaled);
-	pred_demand_scaled = get_pred_busy(p, bidx, runtime_scaled, wts->bucket_bitmask);
+	pred_demand_scaled = get_pred_busy(p, bidx, runtime_scaled, wts->bucket_bitmask, wallclock);
 	bucket_increase(wts->busy_buckets, &wts->bucket_bitmask, bidx);
 
 	return pred_demand_scaled;
@@ -2577,7 +2622,7 @@ static void update_obet_task(struct task_struct *p, struct rq *rq, u32 demand);
  * stretch.
  */
 static void update_history(struct rq *rq, struct task_struct *p,
-			 u32 runtime, int samples, int event)
+			 u32 runtime, int samples, int event, u64 wallclock)
 {
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
 	u32 *hist = &wts->sum_history[0];
@@ -2636,7 +2681,7 @@ static void update_history(struct rq *rq, struct task_struct *p,
 				&demand, &trailblazer_demand);
 	if (walt_fair_task(p))
 		update_obet_task(p, rq, demand);
-	pred_demand_scaled = predict_and_update_buckets(p, runtime_scaled);
+	pred_demand_scaled = predict_and_update_buckets(p, runtime_scaled, wallclock);
 	demand_scaled = scale_time_to_util(demand);
 
 	/*
@@ -2765,7 +2810,7 @@ static u64 update_task_demand(struct task_struct *p, struct rq *rq,
 			 * elapsed, but since empty windows are dropped,
 			 * it is not necessary to account those.
 			 */
-			update_history(rq, p, wts->sum, 1, event);
+			update_history(rq, p, wts->sum, 1, event, wallclock);
 		return 0;
 	}
 
@@ -2789,14 +2834,14 @@ static u64 update_task_demand(struct task_struct *p, struct rq *rq,
 	runtime = add_to_task_demand(rq, p, window_start - mark_start);
 
 	/* Push new sample(s) into task's demand history */
-	update_history(rq, p, wts->sum, 1, event);
+	update_history(rq, p, wts->sum, 1, event, wallclock);
 	if (nr_full_windows) {
 		u64 scaled_window = scale_exec_time(window_size, rq, wts);
 		int exmples = nr_full_windows;
 
 		if (nr_full_windows > RAVG_HIST_SIZE)
 			exmples = RAVG_HIST_SIZE;
-		update_history(rq, p, scaled_window, exmples, event);
+		update_history(rq, p, scaled_window, exmples, event, wallclock);
 		runtime += nr_full_windows * scaled_window;
 	}
 
@@ -2969,47 +3014,31 @@ static inline void set_bits(struct walt_task_struct *wts,
  *  |          |                         |                       |contrib->
  *  |          |                         |                       |
  * boundary                          next_ms_boundary
+ *
+ * __update_busy_bitmap - update period_contrib_run and busy_bitmap of a pipeline task
+ *
+ * Accounts running time into period_contrib_run and sets/clears bits in
+ * busy_bitmap for a pipeline task.
+ *
+ * Called only for pipeline tasks (pipeline_cpu != -1).
  */
-static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
+static void __update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 		u64 wallclock)
 {
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
-	struct walt_rq *wrq = &per_cpu(walt_rq, task_cpu(p));
-	u64 next_ms_boundary, delta, lrb_threshold_ns;
+	u64 next_ms_boundary, delta;
 	int periods;
 	bool running;
-	int no_boost_reason = 0;
-	int lrpb_criteria = frame_size_ns ? 2 : 1;
 
-	/*
-	 * If it has been active for more than threshold mS turn it off, the task that caused this
-	 * activation should have slept and if its still running it must have updated its load via
-	 * prs. No need to continue boosting.
-	 */
-	if (!frame_size_ns)
-		lrb_threshold_ns = (sched_ravg_window <= SCHED_RAVG_8MS_WINDOW) ? 8000000 : 4000000;
-	else
-		lrb_threshold_ns = (sysctl_frame_rate >= 120) ? 8000000 : 4000000;
-
-	if (wallclock > wrq->lrb_pipeline_start_time + lrb_threshold_ns)
-		wrq->lrb_pipeline_start_time = 0;
-
-	if (!pipeline_in_progress())
-		goto out;
-
-	/*
-	 * Figure out whether pipeline_cpu, cpu_of(rq) are both same or if it
-	 * even matters.
-	 */
-	if (wts->pipeline_cpu == -1)
-		goto out;
+	if (!wts->mark_start_lrpb)
+		wts->mark_start_lrpb = wts->mark_start;
 
 	if (wallclock < wts->mark_start_lrpb) {
-		printk_deferred("WALT-BUG CPU%d: %s task %s(%d) mark_start %llu is higher than wallclock %llu\n",
+		printk_deferred("WALT-BUG CPU%d: %s task %s(%d) mark_start_lrpb %llu is higher than wallclock %llu\n",
 				raw_smp_processor_id(), __func__, p->comm, p->pid,
-				wts->mark_start, wallclock);
+				wts->mark_start_lrpb, wallclock);
 		WALT_PANIC(1);
-		wallclock = wts->mark_start;
+		wallclock = wts->mark_start_lrpb;
 	}
 
 	running = account_busy_for_cpu_time(rq, p, 0, event);
@@ -3018,49 +3047,47 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 	if (!task_is_runnable(p))
 		walt_flag_set(p, WALT_LRB_PIPELINE_BIT, 0);
 
-	next_ms_boundary = ((wts->mark_start + (NSEC_PER_MSEC - 1)) / NSEC_PER_MSEC) *
+	next_ms_boundary = ((wts->mark_start_lrpb + (NSEC_PER_MSEC - 1)) / NSEC_PER_MSEC) *
 				NSEC_PER_MSEC;
 	if (wallclock < next_ms_boundary) {
 		if (running)
-			wts->period_contrib_run += wallclock - wts->mark_start;
-		goto out_trace;
-	}
+			wts->period_contrib_run += wallclock - wts->mark_start_lrpb;
+		/* no ms boundary crossed */
+	} else {
+		/* Exceeding a ms boundary */
 
-	/* Exceeding a ms boundary */
-
-	/* Close the bit corresponding to the mark_start */
-	if (running)
-		wts->period_contrib_run += next_ms_boundary - wts->mark_start;
-	/* Set the bit representing the ms if runtime within that ms is more than 500us*/
-	if (wts->period_contrib_run > 500000)
-		set_bits(wts, 1, true);
-	else
-		set_bits(wts, 1, false);
-	wts->period_contrib_run = 0;
-
-	/* Account the action starting from next_ms_boundary to the closest ms boundary */
-	delta = wallclock - next_ms_boundary;
-	periods = delta / NSEC_PER_MSEC;
-
-	if (periods) {
+		/* Close the bit corresponding to the mark_start_lrpb */
 		if (running)
-			set_bits(wts, periods, true);
+			wts->period_contrib_run += next_ms_boundary - wts->mark_start_lrpb;
+		/* Set the bit representing the ms if runtime within that ms is more than 500us */
+		if (wts->period_contrib_run > 500000)
+			set_bits(wts, 1, true);
 		else
-			set_bits(wts, periods, false);
+			set_bits(wts, 1, false);
+		wts->period_contrib_run = 0;
+
+		/* Account the action starting from next_ms_boundary to the closest ms boundary */
+		delta = wallclock - next_ms_boundary;
+		periods = delta / NSEC_PER_MSEC;
+
+		if (periods) {
+			if (running)
+				set_bits(wts, periods, true);
+			else
+				set_bits(wts, periods, false);
+		}
+
+		/* Start contributions for latest ms */
+		if (running)
+			wts->period_contrib_run = wallclock % NSEC_PER_MSEC;
 	}
 
-	/* Start contributions for latest ms */
-	if (running)
-		wts->period_contrib_run = wallclock % NSEC_PER_MSEC;
+	wts->mark_start_lrpb = wallclock;
+}
 
-	/*
-	 * task is not on_rq - if it is in the process of waking up, boost will be applied on the
-	 * right cpu at PICK event
-	 */
-	if (!task_is_runnable(p)) {
-		no_boost_reason = 1;
-		goto out_trace;
-	}
+static void check_busy_bitmap(struct task_struct *p, int *no_boost_reason)
+{
+	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
 
 	/*
 	 * If the frame rate is not set, the LRPB decisions will be taken based
@@ -3071,28 +3098,24 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 				((hweight16(wts->busy_bitmap & 0x00FF) <
 				  sysctl_sched_lrpb_active_ms[0]) ||
 				 !sysctl_sched_lrpb_active_ms[0])) {
-			no_boost_reason = 2;
-			goto out_trace;
+			*no_boost_reason = 2;
+			return;
 		}
-
 		if (sched_ravg_window == SCHED_RAVG_12MS_WINDOW &&
 				((hweight16(wts->busy_bitmap & 0x0FFF) <
 				  sysctl_sched_lrpb_active_ms[1]) ||
 				 !sysctl_sched_lrpb_active_ms[1])) {
-			no_boost_reason = 3;
-			goto out_trace;
+			*no_boost_reason = 3;
+			return;
 		}
-
 		if (sched_ravg_window >= SCHED_RAVG_16MS_WINDOW &&
 				((hweight16(wts->busy_bitmap) <
 				  sysctl_sched_lrpb_active_ms[2]) ||
 				 !sysctl_sched_lrpb_active_ms[2])) {
-			no_boost_reason = 4;
-			goto out_trace;
+			*no_boost_reason = 4;
+			return;
 		}
-
 	} else {
-
 		unsigned int frame_size_ms = frame_size_ns / NSEC_PER_MSEC;
 		u16 frame_size_mask;
 
@@ -3108,16 +3131,70 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 
 		if (hweight16(wts->busy_bitmap & frame_size_mask) <
 				frame_lrpb_active_threshold_ms) {
-			no_boost_reason = 2;
-			goto out_trace;
+			*no_boost_reason = 2;
+			return;
 		}
 	}
+}
 
-	/* cpu already boosted, so don't extend */
-	if (wrq->lrb_pipeline_start_time != 0) {
+static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
+		u64 wallclock)
+{
+	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
+	struct walt_rq *wrq = &per_cpu(walt_rq, task_cpu(p));
+	int no_boost_reason = 0;
+	int lrpb_criteria = frame_size_ns ? 2 : 1;
+
+	if (!pipeline_in_progress()) {
+		wrq->lrb_pipeline_start_time = 0;
+		wts->mark_start_lrpb = 0;
+		goto out;
+	}
+
+	if (wrq->lrb_pipeline_start_time) {
+		u64 lrb_threshold_ns;
+		/*
+		 * If it has been active for more than threshold mS turn it off, the task that
+		 * caused this * activation should have slept and if its still running it must
+		 * have updated its load via prs. No need to continue boosting.
+		 */
+		if (!frame_size_ns)
+			lrb_threshold_ns = (sched_ravg_window <= SCHED_RAVG_8MS_WINDOW) ?
+									8000000 : 4000000;
+		else
+			lrb_threshold_ns = (sysctl_frame_rate >= 120) ? 8000000 : 4000000;
+
+		if (wallclock > wrq->lrb_pipeline_start_time + lrb_threshold_ns)
+			wrq->lrb_pipeline_start_time = 0;
+	}
+
+	if (wts->pipeline_cpu == -1) {
+		/* not a pipeline task; reset lrpb anchor for when it joins a pipeline */
+		wts->mark_start_lrpb = 0;
+		goto out;
+	}
+
+	/* pipeline task, proceed to update bitmap and boost checks */
+	__update_busy_bitmap(p, rq, event, wallclock);
+
+	/* cpu already boosted, don't extend */
+	if (wrq->lrb_pipeline_start_time) {
 		no_boost_reason = 5;
 		goto out_trace;
 	}
+
+	/*
+	 * task is not on_rq - if it is in the process of waking up, boost will be applied on the
+	 * right cpu at PICK event
+	 */
+	if (!task_is_runnable(p)) {
+		no_boost_reason = 1;
+		goto out_trace;
+	}
+
+	check_busy_bitmap(p, &no_boost_reason);
+	if (no_boost_reason)
+		goto out_trace;
 
 	walt_flag_set(p, WALT_LRB_PIPELINE_BIT, 1);
 	wrq->lrb_pipeline_start_time = wallclock;
@@ -3126,11 +3203,10 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 
 out_trace:
 	trace_sched_update_busy_bitmap(p, rq, wts, wrq, event,
-			wallclock, next_ms_boundary, no_boost_reason, lrpb_criteria);
+			wallclock, no_boost_reason, lrpb_criteria);
 out:
 	if (!wrq->lrb_pipeline_start_time)
 		wrq->util_at_lrpb_onset = 0;
-	wts->mark_start_lrpb = wallclock;
 }
 
 /* Reflect task activity on its demand and cpu's busy time statistics */
@@ -3180,7 +3256,7 @@ static void walt_update_task_ravg(struct task_struct *p, struct rq *rq, int even
 	update_task_rq_cpu_cycles(p, rq, event, wallclock, irqtime);
 	update_task_demand(p, rq, event, wallclock);
 	update_cpu_busy_time(p, rq, event, wallclock, irqtime);
-	update_task_pred_demand(rq, p, event);
+	update_task_pred_demand(rq, p, event, wallclock);
 	update_busy_bitmap(p, rq, event, wallclock);
 	if (event == PUT_PREV_TASK && READ_ONCE(p->__state))
 		wts->iowaited = p->in_iowait;
@@ -4436,7 +4512,7 @@ static inline void update_freq_policy_load(struct rq *rq)
 	if (walt_rotation_enabled) {
 		wrq->recent_util = SCHED_CAPACITY_SCALE;
 		wrq->recent_non_boosted_util = SCHED_CAPACITY_SCALE;
-		reason = CPUFREQ_REASON_BTR_BIT;
+		wrq->recent_util_reason = CPUFREQ_REASON_BTR_BIT;
 		return;
 	}
 
@@ -4460,6 +4536,7 @@ static inline void update_freq_policy_load(struct rq *rq)
 	wrq->recent_non_boosted_util = wrq->recent_util;
 	if (sysctl_walt_feat(WALT_FEAT_TOPAPP_BASED_HISPEED))
 		wrq->recent_non_boosted_util = scale_time_to_util(wrq->grp_time.prev_runnable_sum);
+	wrq->recent_util_reason = reason;
 }
 
 u64 walt_rotation_stop_hyst_start_ts;

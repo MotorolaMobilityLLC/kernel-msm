@@ -44,4 +44,12 @@ config MHI_SATELLITE
 	  management over IPC communication. It helps in HLOS power
 	  savings.
 
+config MHI_BOOTLOG
+	tristate "MHI BOOTLOG"
+	depends on MHI_BUS
+	help
+	  MHI based boot log collection for PCIe attaches. Enabling this driver
+	  will collect PCIe attach boot logs over the MHI BL channel and forward
+	  them to this host's IPC logging mechanism.
+
 endmenu

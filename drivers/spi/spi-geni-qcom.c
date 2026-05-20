@@ -587,6 +587,11 @@ spi_gsi_callback_result(void *cb, const struct dmaengine_result *result)
 	SPI_DBG_LOG(LOG_LVL_DEBUG, &spi->dev, "Entry - result=%d residue=%u\n",
 		    result->result, result->residue);
 
+	if (!spi->cur_msg) {
+		SPI_ERR_LOG(LOG_LVL_ERROR, &spi->dev, "null msg, residue: %d\n", result->residue);
+		return;
+	}
+
 	spi->cur_msg->status = -EIO;
 	if (result->result != DMA_TRANS_NOERROR) {
 		SPI_ERR_LOG(LOG_LVL_ERROR, &spi->dev, "DMA txn failed: %d\n", result->result);
@@ -1491,11 +1496,12 @@ static int spi_geni_transfer_one(struct spi_controller *spi,
 
 	if (mas->cur_xfer_mode == GENI_SE_FIFO || mas->cur_xfer_mode == GENI_SE_DMA) {
 		ret = setup_se_xfer(xfer, mas, slv->mode, spi);
-		if (xfer->rx_buf)
-			spi_dump_trace(mas, "SPI Rx", (char *)xfer->rx_buf, xfer->len);
 	} else {
 		ret = setup_gsi_xfer(xfer, mas, slv, spi, mas->tx_rx_xfer);
 	}
+
+	if (xfer->rx_buf)
+		spi_dump_trace(mas, "SPI Rx", (char *)xfer->rx_buf, xfer->len);
 
 	return ret;
 }
@@ -1878,6 +1884,7 @@ static int __maybe_unused spi_geni_runtime_suspend(struct device *dev)
 	if (mas->is_le_vm)
 		return 0;
 
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - runtime suspend\n");
 	/* Drop the performance state vote */
 	dev_pm_opp_set_rate(dev, 0);
 
@@ -1885,7 +1892,13 @@ static int __maybe_unused spi_geni_runtime_suspend(struct device *dev)
 	if (ret)
 		return ret;
 
-	return geni_icc_disable(&mas->se);
+	ret = geni_icc_disable(&mas->se);
+	if (ret)
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Failed to disable ICC: %d\n", ret);
+	else
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Runtime suspend completed\n");
+
+	return ret;
 }
 
 static int __maybe_unused spi_geni_runtime_resume(struct device *dev)
@@ -1894,6 +1907,7 @@ static int __maybe_unused spi_geni_runtime_resume(struct device *dev)
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
 	int ret;
 
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - runtime resume\n");
 	if (mas->is_le_vm)
 		return 0;
 
@@ -1905,7 +1919,10 @@ static int __maybe_unused spi_geni_runtime_resume(struct device *dev)
 	if (ret)
 		return ret;
 
-	return dev_pm_opp_set_rate(mas->dev, mas->cur_sclk_hz);
+	ret = dev_pm_opp_set_rate(mas->dev, mas->cur_sclk_hz);
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Runtime resume completed :%d\n", ret);
+
+	return ret;
 }
 
 static int __maybe_unused spi_geni_suspend(struct device *dev)
@@ -1917,13 +1934,18 @@ static int __maybe_unused spi_geni_suspend(struct device *dev)
 	if (mas->is_le_vm)
 		return 0;
 
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - geni suspend\n");
 	ret = spi_controller_suspend(spi);
-	if (ret)
+	if (ret) {
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Controller suspend :%d\n", ret);
 		return ret;
+	}
 
 	ret = pm_runtime_force_suspend(dev);
 	if (ret)
 		spi_controller_resume(spi);
+
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "geni suspend completed\n");
 
 	return ret;
 }
@@ -1937,13 +1959,18 @@ static int __maybe_unused spi_geni_resume(struct device *dev)
 	if (mas->is_le_vm)
 		return 0;
 
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "Entry - geni resume\n");
 	ret = pm_runtime_force_resume(dev);
 	if (ret)
 		return ret;
 
 	ret = spi_controller_resume(spi);
-	if (ret)
+	if (ret) {
 		pm_runtime_force_suspend(dev);
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "controller resume:%d\n", ret);
+	}
+
+	SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "geni resume completed\n");
 
 	return ret;
 }

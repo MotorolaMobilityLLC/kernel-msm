@@ -10,6 +10,16 @@ _unprotected_modules_map = {
         "drivers/block/zram/zram.ko",
         "mm/zsmalloc.ko",
     ],
+    "art16k_perf": [
+        # keep sorted
+        "drivers/block/zram/zram.ko",
+        "mm/zsmalloc.ko",
+    ],
+    "art16k_consolidate": [
+        # keep sorted
+        "drivers/block/zram/zram.ko",
+        "mm/zsmalloc.ko",
+    ],
     "sun_consolidate": [
         # keep sorted
         "drivers/block/zram/zram.ko",

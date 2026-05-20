@@ -39,6 +39,16 @@ enum mpam_state {
 	MPAM_MONITRS_AVAILABLE = 6,
 };
 
+enum slc_gear_op {
+	SLC_GEAR_SHRINK = 0,
+	SLC_GEAR_GROW = 1,
+};
+
+struct tcm_slice_desc {
+	uint32_t scid;
+	uint32_t gear_operation;
+};
+
 struct qcom_mpam_msc {
 	uint32_t msc_id;
 	const char *msc_name;
@@ -64,6 +74,7 @@ struct mpam_msc_ops {
 	int (*mon_stats_read)(struct device *dev, void *msc_partid, void *mon_val);
 	int (*mon_stats_print)(struct device *dev, void *msc_partid, void *mon_val);
 	int (*get_firmware_version)(struct device *dev, void *val);
+	int (*adjust_all_clients_gear)(struct device *dev, void *tcm_desc);
 };
 
 #if IS_ENABLED(CONFIG_QTI_MPAM_MSC)
@@ -82,6 +93,7 @@ int msc_system_mon_total_be_bw_info(uint32_t msc_id, void *arg1, void *arg2);
 int msc_system_mon_stats_read(uint32_t msc_id, void *arg1, void *arg2);
 int msc_system_mon_read_all(uint32_t msc_id, void *arg1, void *arg2);
 int msc_system_mon_config(uint32_t msc_id, void *arg1, void *arg2);
+int msc_system_adjust_all_partitions(uint32_t msc_id, struct tcm_slice_desc *desc);
 int attach_mpam_msc(struct device *dev, struct qcom_mpam_msc *qcom_msc, uint32_t msc_type);
 void detach_mpam_msc(struct device *dev, struct qcom_mpam_msc *qcom_msc, uint32_t msc_type);
 #else
@@ -170,6 +182,11 @@ static inline int attach_mpam_msc(struct device *dev, struct qcom_mpam_msc *qcom
 static inline void detach_mpam_msc(struct device *dev, struct qcom_mpam_msc *qcom_msc,
 		uint32_t msc_type)
 {
+}
+
+static inline int msc_system_adjust_all_partitions(uint32_t msc_id, struct tcm_slice_desc *desc)
+{
+	return -EINVAL;
 }
 
 #endif

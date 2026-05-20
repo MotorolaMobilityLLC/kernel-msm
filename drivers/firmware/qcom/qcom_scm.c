@@ -1375,6 +1375,36 @@ int qcom_scm_assign_mem(phys_addr_t mem_addr, size_t mem_sz,
 			const struct qcom_scm_vmperm *newvm,
 			unsigned int dest_cnt)
 {
+	DECLARE_BITMAP(src_bitmap, 64);
+	int ret;
+
+	bitmap_from_arr64(src_bitmap, srcvm, 64);
+	ret = qcom_scm_assign_mem_bitmap(mem_addr, mem_sz, src_bitmap, 64,
+					 newvm, dest_cnt);
+	if (!ret)
+		bitmap_to_arr64(srcvm, src_bitmap, 64);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(qcom_scm_assign_mem);
+
+/**
+ * qcom_scm_assign_mem_bitmap() - Make a secure call to reassign memory ownership
+ * @mem_addr:   mem region whose ownership needs to be reassigned
+ * @mem_sz:     size of the region.
+ * @src_bitmap: bitmap of VMIDs for the current set of owners; each set bit
+ *              indicates a unique owner.
+ * @nbits:      number of valid bits in @src_bitmap
+ * @newvm:      array of new owners and corresponding permission flags
+ * @dest_cnt:   number of owners in the next set.
+ *
+ * Return: 0 on success, negative errno on failure.
+ * On success, @src_bitmap is set to the new VMIDs.
+ */
+int qcom_scm_assign_mem_bitmap(phys_addr_t mem_addr, size_t mem_sz,
+			       unsigned long *src_bitmap, unsigned int nbits,
+			       const struct qcom_scm_vmperm *newvm,
+			       unsigned int dest_cnt)
+{
 	struct qcom_scm_current_perm_info *destvm;
 	struct qcom_scm_mem_map_info *mem_to_map;
 	phys_addr_t mem_to_map_phys;
@@ -1384,15 +1414,20 @@ int qcom_scm_assign_mem(phys_addr_t mem_addr, size_t mem_sz,
 	size_t dest_sz;
 	size_t src_sz;
 	size_t ptr_sz;
-	u64 next_vm;
 	__le32 *src;
 	int ret, i, b;
-	u64 srcvm_bits = *srcvm;
 
-	if (!gh_rm_needs_scm_assign(srcvm, newvm, dest_cnt))
+	if (!gh_rm_needs_scm_assign(src_bitmap, nbits, newvm, dest_cnt))
 		return 0;
 
-	src_sz = hweight64(srcvm_bits) * sizeof(*src);
+	for (i = 0; i < dest_cnt; i++) {
+		if (WARN(newvm[i].vmid >= nbits,
+			 "newvm[%d].vmid=%d does not fit in src_bitmap of %u bits\n",
+			 i, newvm[i].vmid, nbits))
+			return -EINVAL;
+	}
+
+	src_sz = bitmap_weight(src_bitmap, nbits) * sizeof(*src);
 	mem_to_map_sz = sizeof(*mem_to_map);
 	dest_sz = dest_cnt * sizeof(*destvm);
 	ptr_sz = ALIGN(src_sz, SZ_64) + ALIGN(mem_to_map_sz, SZ_64) +
@@ -1408,10 +1443,8 @@ int qcom_scm_assign_mem(phys_addr_t mem_addr, size_t mem_sz,
 	/* Fill source vmid detail */
 	src = ptr;
 	i = 0;
-	for (b = 0; b < BITS_PER_TYPE(u64); b++) {
-		if (srcvm_bits & BIT(b))
-			src[i++] = cpu_to_le32(b);
-	}
+	for_each_set_bit(b, src_bitmap, nbits)
+		src[i++] = cpu_to_le32(b);
 
 	/* Fill details of mem buff to map */
 	mem_to_map = ptr + ALIGN(src_sz, SZ_64);
@@ -1419,16 +1452,14 @@ int qcom_scm_assign_mem(phys_addr_t mem_addr, size_t mem_sz,
 	mem_to_map->mem_addr = cpu_to_le64(mem_addr);
 	mem_to_map->mem_size = cpu_to_le64(mem_sz);
 
-	next_vm = 0;
 	/* Fill details of next vmid detail */
 	destvm = ptr + ALIGN(mem_to_map_sz, SZ_64) + ALIGN(src_sz, SZ_64);
 	dest_phys = ptr_phys + ALIGN(mem_to_map_sz, SZ_64) + ALIGN(src_sz, SZ_64);
-	for (i = 0; i < dest_cnt; i++, destvm++, newvm++) {
-		destvm->vmid = cpu_to_le32(newvm->vmid);
-		destvm->perm = cpu_to_le32(newvm->perm);
+	for (i = 0; i < dest_cnt; i++, destvm++) {
+		destvm->vmid = cpu_to_le32(newvm[i].vmid);
+		destvm->perm = cpu_to_le32(newvm[i].perm);
 		destvm->ctx = 0;
 		destvm->ctx_size = 0;
-		next_vm |= BIT(newvm->vmid);
 	}
 
 	ret = __qcom_scm_assign_mem(__scm->dev, mem_to_map_phys, mem_to_map_sz,
@@ -1439,10 +1470,13 @@ int qcom_scm_assign_mem(phys_addr_t mem_addr, size_t mem_sz,
 		return -EINVAL;
 	}
 
-	*srcvm = next_vm;
+	bitmap_clear(src_bitmap, 0, nbits);
+	for (i = 0; i < dest_cnt; i++)
+		set_bit(newvm[i].vmid, src_bitmap);
+
 	return 0;
 }
-EXPORT_SYMBOL_GPL(qcom_scm_assign_mem);
+EXPORT_SYMBOL_GPL(qcom_scm_assign_mem_bitmap);
 
 /**
  * qcom_scm_assign_mem_regions() - Make a secure call to reassign memory

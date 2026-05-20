@@ -396,12 +396,6 @@ static int walt_features_handler(const struct ctl_table *table,
 
 	sysctl_walt_features = val;
 
-#ifdef WALT_UNMET_DEPENDENCY
-	/* TODO whene dependency is met, one tim enable */
-	if (sysctl_walt_features & WALT_FEAT_PROXY_EXECUTION)
-		static_branch_enable(&__sched_proxy_exec);
-#endif
-
 unlock:
 	mutex_unlock(&mutex);
 	return ret;
@@ -1240,6 +1234,10 @@ static int sched_load_sync_handler(const struct ctl_table *table, int write,
 		load_sync_util_thres[1][2] = data[0];
 		load_sync_low_pct[1][2] = data[1];
 		load_sync_high_pct[1][2] = data[2];
+	} else if (data == &sysctl_cluster12_load_sync_60fps[0]) {
+		load_sync_util_thres_60fps[1][2] = data[0];
+		load_sync_low_pct_60fps[1][2] = data[1];
+		load_sync_high_pct_60fps[1][2] = data[2];
 	} else if (data == &sysctl_cluster13_load_sync[0]) {
 		load_sync_util_thres[1][3] = data[0];
 		load_sync_low_pct[1][3] = data[1];
@@ -1252,6 +1250,10 @@ static int sched_load_sync_handler(const struct ctl_table *table, int write,
 		load_sync_util_thres[2][1] = data[0];
 		load_sync_low_pct[2][1] = data[1];
 		load_sync_high_pct[2][1] = data[2];
+	} else if (data == &sysctl_cluster21_load_sync_60fps[0]) {
+		load_sync_util_thres_60fps[2][1] = data[0];
+		load_sync_low_pct_60fps[2][1] = data[1];
+		load_sync_high_pct_60fps[2][1] = data[2];
 	} else if (data == &sysctl_cluster23_load_sync[0]) {
 		load_sync_util_thres[2][3] = data[0];
 		load_sync_low_pct[2][3] = data[1];
@@ -1503,6 +1505,13 @@ static struct ctl_table cluster_12[] = {
 		.mode		= 0644,
 		.proc_handler	= sched_load_sync_handler,
 	},
+	{
+		.procname	= "load_sync_settings_60fps",
+		.data		= &sysctl_cluster12_load_sync_60fps,
+		.maxlen		= NUM_LOAD_SYNC_SETTINGS * sizeof(unsigned int),
+		.mode		= 0644,
+		.proc_handler	= sched_load_sync_handler,
+	},
 };
 
 static struct ctl_table cluster_13[] = {
@@ -1530,6 +1539,13 @@ static struct ctl_table cluster_21[] = {
 	{
 		.procname	= "load_sync_settings",
 		.data		= &sysctl_cluster21_load_sync,
+		.maxlen		= NUM_LOAD_SYNC_SETTINGS * sizeof(unsigned int),
+		.mode		= 0644,
+		.proc_handler	= sched_load_sync_handler,
+	},
+	{
+		.procname	= "load_sync_settings_60fps",
+		.data		= &sysctl_cluster21_load_sync_60fps,
 		.maxlen		= NUM_LOAD_SYNC_SETTINGS * sizeof(unsigned int),
 		.mode		= 0644,
 		.proc_handler	= sched_load_sync_handler,

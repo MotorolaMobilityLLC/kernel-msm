@@ -95,6 +95,7 @@ struct msm_pingroup {
 
 	u32 ctl_reg;
 	u32 io_reg;
+	u32 sb_reg;
 	u32 intr_cfg_reg;
 	u32 intr_status_reg;
 	u32 intr_target_reg;
@@ -133,6 +134,9 @@ struct msm_pingroup {
 
 	u32 wake_reg;
 	unsigned int wake_bit;
+	/* check if side band i2c pull bit is present */
+	unsigned int sb_i2c_pull:1;
+	unsigned int sb_i2c_pull_bit:5;
 };
 
 /**

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2015-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef __DRIVERS_IOMMU_QCOM_IOMMU_DEBUG_H__
@@ -42,11 +42,24 @@ struct device *iommu_debug_switch_usecase(struct iommu_debug_device *ddev, u32 u
 
 int iommu_debug_check_mapping_flags(struct device *dev, dma_addr_t iova, size_t size,
 				    phys_addr_t expected_pa, u32 flags);
+
+#ifndef IO_PAGE_SIZE
+/*
+ * IO_PAGE_SIZE is the smallest mapping that iommu-debug tests test and
+ * is independent of PAGE_SIZE and FAST_PAGE_SIZE.
+ */
+#define IO_PAGE_SIZE		4096
+#endif
+
+#ifndef IO_PAGE_ALIGN
+#define IO_PAGE_ALIGN(x)	ALIGN(x, IO_PAGE_SIZE)
+#endif
+
 #define iommu_debug_check_mapping(d, i, s, p) \
 	iommu_debug_check_mapping_flags(d, i, s, p, 0)
 /* Only checks a single page */
 #define iommu_debug_check_mapping_fast(d, i, s, p) \
-	iommu_debug_check_mapping_flags(d, i, PAGE_SIZE, p, 0)
+	iommu_debug_check_mapping_flags(d, i, IO_PAGE_SIZE, p, 0)
 
 int iommu_debug_check_mapping_sg_flags(struct device *dev, struct scatterlist *sgl,
 				       unsigned int pgoffset, unsigned int dma_nents,

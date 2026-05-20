@@ -1144,6 +1144,17 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 			    "Processing msg[%d] - len:%d addr:0x%x flags:0x%x\n",
 			    i, gi2c->cur->len, gi2c->cur->addr, gi2c->cur->flags);
 
+		/*
+		 * Reset per-message DMA buffer tracking to prevent stale values
+		 * from a previous READ iteration being used in a subsequent WRITE
+		 * iteration, which would cause a spurious dma_unmap_single and
+		 * double-free via i2c_put_dma_safe_msg_buf.
+		 */
+		tx_buf = NULL;
+		tx_addr = 0;
+		rx_buf = NULL;
+		rx_addr = 0;
+
 		peripheral.stretch = 0;
 		if (i < num - 1)
 			peripheral.stretch = 1;

@@ -875,8 +875,8 @@ static const struct llcc_slice_config canoe_data[] = {
 	{LLCC_CVPFW,          19,  512, 5, 1, 0xFFFFFFFF, 0, 0, 0, 0,
 							  0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
 							  1, 33},
-	{LLCC_CPU_MTE,         7,  256, 1, 1, 0xFFFFFFFF, 0, 0, 0, 0,
-							  0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
+	{LLCC_CPU_MTE,         7,  256, 5, 1, 0xFFFFFFFF, 0, 0, 0, 0,
+							  0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1,
 							  0, 0},
 	{LLCC_CMPTHCP,        15,  256, 4, 1, 0xFFFFFFFF, 0, 0, 0, 0,
 							  0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
@@ -2117,6 +2117,10 @@ int llcc_configure_staling_mode(struct llcc_slice_desc *desc,
 	sid = desc->slice_id;
 	m = p->staling_mode;
 
+#ifdef CONFIG_QCOM_LLCC_FORCE_CAPACITY_ON_MTE
+	if (kasan_hw_tags_enabled())
+		m = LLCC_STALING_MODE_CAPACITY;
+#endif
 	/*
 	 * Look up op corresponding to staling mode and call it
 	 * with the params passed
