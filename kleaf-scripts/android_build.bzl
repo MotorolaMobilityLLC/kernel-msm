@@ -7,44 +7,26 @@ load("//build/kernel/kleaf:hermetic_tools.bzl", "hermetic_genrule")
 load(
     "//build/kernel/kleaf:kernel.bzl",
     "ddk_headers",
+    "initramfs",
     "kernel_build_config",
-    "kernel_images",
     "merged_kernel_uapi_headers",
     "super_image",
+    "system_dlkm_image",
     "unsparsed_image",
+    "vendor_boot_image",
+    "vendor_dlkm_image",
 )
 load(":kleaf-scripts/abl.bzl", "define_abl_dist")
 load(":kleaf-scripts/avb_boot_img.bzl", "avb_sign_boot_image")
 load(":kleaf-scripts/consolidate.bzl", "define_consolidated_kernel")
 load(":kleaf-scripts/dtbs.bzl", "define_qcom_dtbs")
 load(":kleaf-scripts/modules_unprotected.bzl", "get_unprotected_vendor_modules_list")
-load(":kleaf-scripts/msm_common.bzl", "get_out_dir")
+load(":kleaf-scripts/msm_common.bzl", "define_combined_config", "get_out_dir")
 load(":kleaf-scripts/msm_dtc.bzl", "define_dtc_dist")
 load(":kleaf-scripts/techpack_modules.bzl", "define_techpack_modules")
 load(":qcom_modules.bzl", "registry")
 
 def define_common_android_rules():
-    write_file(
-        name = "qcom_la_image_config",
-        out = "la.image.config",
-        content = [
-            "KERNEL_DIR=common",
-            "SOC_DIR=soc-repo",
-            "KERNEL_BINARY=Image",
-            "DO_NOT_STRIP_MODULES=0",
-            "",
-        ],
-    )
-
-    kernel_build_config(
-        name = "build.config.qcom.la.images",
-        srcs = [
-            # do not sort
-            ":qcom_la_image_config",
-            "//common:build.config.gki.aarch64",
-        ],
-    )
-
     define_consolidated_kernel(name = "kernel_aarch64_consolidate", page_size = "4k")
 
     define_consolidated_kernel(name = "kernel_aarch64_consolidate_16k", page_size = "16k")
@@ -67,7 +49,6 @@ def define_single_android_build(
         config_fragment,
         base_kernel,
         page_size,
-        build_img_opts = None,
         dtb_target = None,
         ddk_config_deps = None,
         implicit_config_fragment = None,
@@ -82,108 +63,72 @@ def define_single_android_build(
         config_path = config_path,
     )
 
-    hermetic_genrule(
-        name = "{}_vendor_dlkm_modules_list_generated".format(stem),
-        srcs = [],
-        outs = ["modules.list.vendor_dlkm.{}".format(stem)],
-        cmd = """
-          touch "$@"
-          for module in {mod_list}; do
-            basename "$$module".ko >> "$@"
-          done
-        """.format(mod_list = " ".join(modules)),
-    )
+    dist_data = []
+    dtb_bins = []
 
-    hermetic_genrule(
-        name = "{}_vendor_dlkm_modules_list_cpio".format(stem),
-        srcs = [":{}_vendor_dlkm_modules_list_generated".format(stem)],
-        outs = ["{}_vendor_dlkm_modules_list_package.cpio".format(stem)],
-        cmd = """
-          mkdir -p staging
-          cp $(SRCS) staging
-          cd staging
-          (find . -name * | cpio -H newc -o) > "../$(location {}_vendor_dlkm_modules_list_package.cpio)"
-        """.format(stem)
-    )
-
+    # Build and install dtbs, and related images
     if dtb_target:
-        dtb_list, dtbo_list = define_qcom_dtbs(
+        define_qcom_dtbs(
             stem = stem,
             target = dtb_target,
-            page_size = page_size,
-            defconfig = "//common:arch/arm64/configs/gki_defconfig",
-            cmdline = build_img_opts.kernel_vendor_cmdline_extras if build_img_opts else [""],
         )
-    else:
-        dtb_list = None
-        dtbo_list = None
+        dist_data = ["{}_dtb_image".format(stem), "{}_dtbo_image".format(stem)]
+        dtb_bins = ["//qcom/opensource/devicetree:{}_dt_files".format(dtb_target)]
 
-    kernel_build_config(
-        name = "{}_build_config".format(stem),
-        srcs = [
-            # do not sort
-            ":qcom_la_image_config",
-            "//common:build.config.gki.aarch64",
-            "build.config.msm.common",
-            "build.config.msm.perf",
-        ],
-    )
+    consolidate_bootconfig = ["androidboot.first_stage_console=1", "androidboot.hardware=qcom_kp", "androidboot.serialconsole=1"]
 
-    if build_img_opts != None:
-        board_cmdline_extras = " ".join(build_img_opts.board_kernel_cmdline_extras)
+    consolidate_kernel_cmdline = '"console=ttyMSM0,115200n8 qcom_geni_serial.con_enabled=1 earlycon=qcom_geni,0x00a9C000 ufshcd_core.uic_cmd_timeout=2000 bootconfig"'
 
-        if board_cmdline_extras:
-            hermetic_genrule(
-                name = "{}_extra_cmdline".format(stem),
-                outs = ["board_extra_cmdline_{}".format(stem)],
-                cmd = """
-                    echo {} > "$@"
-                """.format(board_cmdline_extras),
-            )
+    perf_bootconfig = ["androidboot.first_stage_console=1", "androidboot.hardware=qcom_kp", "androidboot.serialconsole=1"]
 
-        board_bc_extras = " ".join(build_img_opts.board_bootconfig_extras)
+    perf_kernel_cmdline = '"nosoftlockup console=ttynull qcom_geni_serial.con_enabled=0 bootconfig"'
 
-        if board_bc_extras:
-            hermetic_genrule(
-                name = "{}_extra_bootconfig".format(stem),
-                outs = ["board_extra_bootconfig_{}".format(stem)],
-                cmd = """
-                    echo {} > "$@"
-                """.format(board_bc_extras),
-            )
+    define_combined_config(stem = stem, base_kernel = base_kernel)
 
-    copy_file(
-        name = "{}_system_dlkm_blocklist".format(stem),
-        src = "modules-lists/modules.systemdlkm_blocklist.msm.{}".format(name),
-        out = "{}/system_dlkm.modules.blocklist".format(stem),
-    )
-
-    kernel_images(
-        name = "{}_images".format(stem),
+    system_dlkm_image(
+        name = "{}_system_dlkm".format(stem),
         kernel_modules_install = ":{}_modules_install".format(stem),
-        kernel_build = "{}_dtb_build".format(stem),
-        base_kernel_images = "{}_images".format(base_kernel),
-        dtbo_srcs = [":{}_dtb_build/{}".format(stem, dtbo) for dtbo in dtbo_list] if dtbo_list else None,
-        build_vendor_boot = True,
-        build_vendor_kernel_boot = False,
-        build_initramfs = True,
-        build_dtbo = True,
-        build_vendor_dlkm = True,
-        dedup_dlkm_modules = True,  # removes system_dlkm modules from vendor_dlkm
-        build_system_dlkm = True,
-        build_system_dlkm_flatten = True,
-        system_dlkm_modules_list = "//common:gki_system_dlkm_modules_arm64",
+        base = None,
+        modules_list = "//common:gki_system_dlkm_modules_arm64",
+        modules_blocklist = "modules-lists/modules.systemdlkm_blocklist.msm.{}".format(name),
+        build_flatten = True,
+    )
+
+    vendor_dlkm_image(
+        name = "{}_vendor_dlkm".format(stem),
+        kernel_modules_install = ":{}_modules_install".format(stem),
+        modules_blocklist = "modules-lists/modules.vendor_blocklist.msm.{}".format(name),
+        vendor_boot_modules_load = "{}_initramfs".format(stem),
+        archive = True,
+        build_flatten = False,
+        dedup_dlkm_modules = True,
+        system_dlkm_image = "{}_system_dlkm".format(stem),
+        base_system_dlkm_image = "{}_system_dlkm".format(stem),
+        create_modules_order = True,
+    )
+
+    initramfs(
+        name = "{}_initramfs".format(stem),
+        kernel_modules_install = "{}_modules_install".format(stem),
         modules_list = "modules-lists/modules.list.msm.{}".format(name),
-        vendor_dlkm_modules_list = ":{}_vendor_dlkm_modules_list_generated".format(stem),
-        system_dlkm_modules_blocklist = "modules-lists/modules.systemdlkm_blocklist.msm.{}".format(name),
-        vendor_dlkm_modules_blocklist = "modules-lists/modules.vendor_blocklist.msm.{}".format(name),
-        vendor_ramdisk_binaries = get_vendor_ramdisk_binaries(stem) +
-            [":{}_vendor_dlkm_modules_list_cpio".format(stem)],
-        deps = [
-            "modules-lists/modules.list.msm.{}".format(name),
-            "modules-lists/modules.vendor_blocklist.msm.{}".format(name),
-            "modules-lists/modules.systemdlkm_blocklist.msm.{}".format(name),
-        ],
+        create_modules_order = True,
+        trim_unused_modules = True,
+        vendor_boot_name = "vendor_boot",
+    )
+
+    vendor_boot_image(
+        name = "{}_vendor_boot".format(stem),
+        outs = ["vendor_boot.img"],
+        kernel_build = "{}_base_kernel".format(stem),
+        unpack_ramdisk = True,
+        dtb_image = ":{}_dtb_image".format(stem),
+        vendor_ramdisk_binaries = get_vendor_ramdisk_binaries(stem),
+        initramfs = ":{}_initramfs".format(stem),
+        header_version = 4,
+        vendor_bootconfig = consolidate_bootconfig if "consolidate" in stem else perf_bootconfig,
+        kernel_vendor_cmdline = consolidate_kernel_cmdline if "consolidate" in stem else perf_kernel_cmdline,
+        ramdisk_compression = "lz4",
+        ramdisk_compression_args = "-12",
     )
 
     avb_sign_boot_image(
@@ -195,19 +140,21 @@ def define_single_android_build(
             "com.android.build.boot.os_version:13",
             "com.android.build.boot.security_patch:2023-05-05",
         ],
-        boot_partition_size = build_img_opts.boot_partition_size,
+        boot_partition_size = 0x6000000,
     )
 
-    native.filegroup(
+    native.genrule(
         name = "{}_system_dlkm_image_file".format(stem),
-        srcs = ["{}_images".format(base_kernel)],
-        output_group = "system_dlkm.flatten.ext4.img",
+        srcs = [":{}_system_dlkm".format(stem)],
+        outs = ["{}_system_dlkm.img".format(stem)],
+        cmd = "find $(SRCS) -name 'system_dlkm.ext4.img' | xargs cat > $@",
     )
 
-    native.filegroup(
+    native.genrule(
         name = "{}_vendor_dlkm_image_file".format(stem),
-        srcs = [":{}_images".format(stem)],
-        output_group = "vendor_dlkm.img",
+        srcs = [":{}_vendor_dlkm".format(stem)],
+        outs = ["{}_vendor_dlkm.img".format(stem)],
+        cmd = "find $(SRCS) -name 'vendor_dlkm.img' | xargs cat > $@",
     )
 
     super_image(
@@ -244,7 +191,7 @@ def define_single_android_build(
 
     merged_kernel_uapi_headers(
         name = "{}_merged_kernel_uapi_headers".format(stem),
-        kernel_build = ":{}_dtb_build".format(stem),
+        kernel_build = ":{}_base_kernel".format(stem),
     )
 
     hermetic_genrule(
@@ -266,21 +213,25 @@ def define_single_android_build(
         """,
     )
 
-    dist_data = [
-        "{}_dtb_build".format(stem),
+    dist_data += [
         "{}_super_image".format(stem),
         "{}_unsparsed_image".format(stem),
         "{}_avb_sign_boot_image".format(stem),
         "{}_merge_msm_uapi_headers".format(stem),
         "{}_tar_kernel_headers".format(stem),
-        "{}_images".format(stem),
-    ] + [
-        ":{}/{}".format(stem, module)
-        for module in modules
+        "{}_vendor_boot".format(stem),
+        "{}_system_dlkm".format(stem),
+        "{}_vendor_dlkm".format(stem),
+        "{}_initramfs".format(stem),
+        "{}_base_kernel".format(stem),
+        "{}_combined_config".format(stem),
+        "{}_modules_install".format(stem),
     ]
 
     vendor_dlkm_module_unprotected_list = get_unprotected_vendor_modules_list(stem)
+
     vendor_unprotected_dlkm = " ".join(vendor_dlkm_module_unprotected_list)
+
     if vendor_unprotected_dlkm:
         write_file(
             name = "{}_vendor_dlkm_module_unprotectedlist".format(stem),
@@ -288,17 +239,6 @@ def define_single_android_build(
             content = [vendor_unprotected_dlkm, ""],
         )
         dist_data.extend(["{}_vendor_dlkm_module_unprotectedlist".format(stem)])
-
-    if build_img_opts != None:
-        board_cmdline_extras = " ".join(build_img_opts.board_kernel_cmdline_extras)
-
-        if board_cmdline_extras:
-            dist_data.append("{}_extra_cmdline".format(stem))
-
-        board_bc_extras = " ".join(build_img_opts.board_bootconfig_extras)
-
-        if board_bc_extras:
-            dist_data.append("{}_extra_bootconfig".format(stem))
 
     pkg_files(
         name = stem + "_dist_files",
@@ -309,15 +249,16 @@ def define_single_android_build(
 
     pkg_install(
         name = "{}_dist".format(stem),
-        srcs = [":{}_dist_files".format(stem)],
+        srcs = [":{}_dist_files".format(stem)] + dtb_bins,
         destdir = "{}/dist".format(get_out_dir(name, variant)),
     )
 
     define_dtc_dist(stem, name, variant)
 
-    define_techpack_modules(stem, name, variant)
+    if name != "art16k":
+        define_techpack_modules(stem, name, variant)
 
-    define_extras(stem, kbuild_config = base_kernel)
+    define_extras(stem)
 
     export_init_boot_prebuilt(name, variant)
 
@@ -340,8 +281,6 @@ def define_typical_android_build(
         consolidate_config,
         perf_kwargs = None,
         consolidate_kwargs = None,
-        consolidate_build_img_opts = None,
-        perf_build_img_opts = None,
         **kwargs):
     """Define a typical Android build target.
 
@@ -380,14 +319,12 @@ def define_typical_android_build(
         configs = {
             "perf": {
                 "config_fragment": perf_config,
-                "base_kernel": ":msm_kernel_build",
-                "build_img_opts": perf_build_img_opts,
+                "base_kernel": "//common:kernel_aarch64",
                 "ddk_config_deps": [common_info],
             } | perf_kwargs,
             "consolidate": {
                 "config_fragment": consolidate_config,
                 "base_kernel": "//soc-repo:kernel_aarch64_consolidate",
-                "build_img_opts": consolidate_build_img_opts,
                 "ddk_config_deps": [common_info],
                 "implicit_config_fragment": perf_config,
             } | consolidate_kwargs,

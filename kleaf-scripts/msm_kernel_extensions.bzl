@@ -62,7 +62,7 @@ def define_bootsys_image(target, variant, vm_size_ext4, vm_type):
 def export_init_boot_prebuilt(target, variant):
     return
 
-def define_extras(target, kbuild_config, flavor = None, alias = None):
+def define_extras(target, flavor = None, alias = None):
     return
 
 def get_build_config_fragments(target):
@@ -73,9 +73,6 @@ def get_dtb_list(target):
 
 def get_dtbo_list(target):
     return _get_dtbo_list(target)
-
-def get_dtstree(target):
-    return "//soc-repo/arch/arm64/boot/dts/vendor:msm_dt"
 
 def get_vendor_ramdisk_binaries(target, flavor = None):
     return []

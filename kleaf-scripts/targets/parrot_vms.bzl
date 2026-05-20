@@ -22,7 +22,10 @@ def define_parrot_vms(vm_image_opts = vm_image_opts()):
 
         pkg_files(
             name = "{}_{}_dtbs".format(base_target, variant),
-            srcs = ["{}_{}_dtb_build".format(base_target, variant)],
+            srcs = [
+                "{}_dtb_bins".format(base_target),
+                "{}_dtbos".format(base_target),
+            ],
             strip_prefix = strip_prefix.files_only(),
         )
 
