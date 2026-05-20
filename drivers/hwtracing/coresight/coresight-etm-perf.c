@@ -303,14 +303,6 @@ static bool sinks_compatible(struct coresight_device *a,
 	       (sink_ops(a) == sink_ops(b));
 }
 
-
-static bool coresight_is_cpu_local_sink(const struct coresight_device *sink)
-{
-	const char *name = dev_name(&sink->dev);
-
-	return name && strstr(name, "cpu");
-}
-
 static void *etm_setup_aux(struct perf_event *event, void **pages,
 			   int nr_pages, bool overwrite)
 {
@@ -331,9 +323,6 @@ static void *etm_setup_aux(struct perf_event *event, void **pages,
 	if (event->attr.config2 & GENMASK_ULL(31, 0)) {
 		id = (u32)event->attr.config2;
 		sink = user_sink = coresight_get_sink_by_id(id);
-		if (sink->type == CORESIGHT_DEV_TYPE_SINK &&
-			coresight_is_cpu_local_sink(sink))
-			sink = user_sink = NULL;
 	}
 
 	/* tell the trace ID allocator that a perf event is starting up */
