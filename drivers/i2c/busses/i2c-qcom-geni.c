@@ -187,6 +187,7 @@ struct geni_i2c_dev {
 	struct clk *core_clk;
 	u32 clk_freq_out;
 	const struct geni_i2c_clk_fld *clk_fld;
+	const struct geni_i2c_desc *desc;
 	int suspended;
 	void *dma_buf;
 	size_t xfer_len;
@@ -627,7 +628,7 @@ static int geni_i2c_rx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 {
 	dma_addr_t rx_dma = 0;
 	unsigned long time_left;
-	void *dma_buf;
+	void *dma_buf = NULL;
 	struct geni_se *se = &gi2c->se;
 	size_t len = msg->len;
 	struct i2c_msg *cur;
@@ -635,7 +636,9 @@ static int geni_i2c_rx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "RX transfer len=%zu addr=0x%x param=0x%x\n",
 		    len, msg->addr, m_param);
 
-	dma_buf = i2c_get_dma_safe_msg_buf(msg, 32);
+	if (!(gi2c->desc && gi2c->desc->no_dma_support))
+		dma_buf = i2c_get_dma_safe_msg_buf(msg, 32);
+
 	if (dma_buf) {
 		geni_se_select_mode(se, GENI_SE_DMA);
 		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "Using DMA mode for RX transfer\n");
@@ -681,7 +684,7 @@ static int geni_i2c_tx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 {
 	dma_addr_t tx_dma = 0;
 	unsigned long time_left;
-	void *dma_buf;
+	void *dma_buf = NULL;
 	struct geni_se *se = &gi2c->se;
 	size_t len = msg->len;
 	struct i2c_msg *cur;
@@ -689,7 +692,9 @@ static int geni_i2c_tx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "TX transfer len=%zu addr=0x%x param=0x%x\n",
 		    len, msg->addr, m_param);
 
-	dma_buf = i2c_get_dma_safe_msg_buf(msg, 32);
+	if (!(gi2c->desc && gi2c->desc->no_dma_support))
+		dma_buf = i2c_get_dma_safe_msg_buf(msg, 32);
+
 	if (dma_buf) {
 		geni_se_select_mode(se, GENI_SE_DMA);
 		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "Using DMA mode for TX transfer\n");
@@ -1510,7 +1515,7 @@ static int geni_i2c_init_hw_resources(struct geni_i2c_dev *gi2c,
 		goto err_clk;
 	}
 
-	ret = geni_i2c_proto_and_mode_check(gi2c, desc);
+	ret = geni_i2c_proto_and_mode_check(gi2c, gi2c->desc);
 	if (ret) {
 		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Protocol and mode check failed ret:%d\n", ret);
 		goto err_resources;
@@ -1609,7 +1614,6 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	struct geni_i2c_dev *gi2c;
 	int ret;
 	struct device *dev = &pdev->dev;
-	const struct geni_i2c_desc *desc = NULL;
 
 	gi2c = devm_kzalloc(dev, sizeof(*gi2c), GFP_KERNEL);
 	if (!gi2c) {
@@ -1625,9 +1629,9 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		return PTR_ERR(gi2c->se.base);
 	}
 
-	desc = device_get_match_data(&pdev->dev);
+	gi2c->desc = device_get_match_data(&pdev->dev);
 
-	ret = geni_i2c_read_dt_properties(pdev, desc, gi2c);
+	ret = geni_i2c_read_dt_properties(pdev, gi2c->desc, gi2c);
 	if (ret)
 		return ret;
 
@@ -1692,7 +1696,7 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	strscpy(gi2c->adap.name, "Geni-I2C", sizeof(gi2c->adap.name));
 
 	if (!gi2c->is_le_vm) {
-		ret = geni_i2c_init_hw_resources(gi2c, desc, pdev);
+		ret = geni_i2c_init_hw_resources(gi2c, gi2c->desc, pdev);
 		if (ret) {
 			I2C_ERR_LOG(LOG_LVL_ERROR, dev,
 				    "Failed to initialize hardware resources\n");
