@@ -23,6 +23,7 @@ struct tmc_usb_data {
 	struct tmc_drvdata	*tmcdrvdata;
 	bool			data_overwritten;
 	u64			drop_data_size;
+	u32			usb_buf_size;
 };
 
 extern int tmc_usb_enable(struct tmc_usb_data *usb_data);

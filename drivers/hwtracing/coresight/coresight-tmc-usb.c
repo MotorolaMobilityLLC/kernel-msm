@@ -17,7 +17,6 @@
 #include "coresight-tmc.h"
 
 #define USB_BLK_SIZE 65536
-#define USB_TOTAL_IRQ (TMC_ETR_SW_USB_BUF_SIZE/USB_BLK_SIZE)
 #define USB_SG_NUM (USB_BLK_SIZE / PAGE_SIZE)
 #define USB_BUF_NUM 255
 #define USB_TIME_OUT (5 * HZ)
@@ -85,6 +84,7 @@ static int usb_bypass_start(struct byte_cntr *byte_cntr_data)
 			byte_cntr_data->irqctrl_offset,
 			USB_BLK_SIZE / 8);
 
+	coresight_csr_set_hbeat(tmcdrvdata->swao_csr);
 	atomic_set(&byte_cntr_data->irq_cnt, 0);
 	byte_cntr_data->total_size = 0;
 	mutex_unlock(&byte_cntr_data->usb_bypass_lock);
@@ -107,6 +107,7 @@ static void usb_bypass_stop(struct byte_cntr *byte_cntr_data)
 	wake_up(&byte_cntr_data->usb_wait_wq);
 	pr_info("coresight: stop usb bypass\n");
 	byte_cntr_data->rwp_offset = tmc_get_rwp_offset(byte_cntr_data->tmcdrvdata);
+	coresight_csr_disable_hbeat(byte_cntr_data->tmcdrvdata->swao_csr);
 	coresight_csr_set_byte_cntr(byte_cntr_data->csr, byte_cntr_data->irqctrl_offset, 0);
 	dev_dbg(&byte_cntr_data->tmcdrvdata->csdev->dev,
 		"USB total size: %lld, total irq: %lld,current irq:%d, offset: %ld, rwp_offset: %ld, drop_data: %lld\n",
@@ -137,7 +138,8 @@ static int usb_transfer_small_packet(struct byte_cntr *drvdata, size_t *small_si
 		goto out;
 	}
 
-	if (unlikely(atomic_read(&drvdata->irq_cnt) > USB_TOTAL_IRQ)) {
+	if (unlikely(atomic_read(&drvdata->irq_cnt) >
+		     tmcdrvdata->usb_data->usb_buf_size / USB_BLK_SIZE)) {
 		tmcdrvdata->usb_data->data_overwritten = true;
 		dev_err_ratelimited(&tmcdrvdata->csdev->dev, "ETR data is overwritten.\n");
 	}
@@ -150,9 +152,9 @@ static int usb_transfer_small_packet(struct byte_cntr *drvdata, size_t *small_si
 	 * When irq_cnt is 0 and pending data size is more than block size,
 	 * calculate the irq_cnt by SW.
 	 */
-	if (req_size + *small_size >= USB_BLK_SIZE
-			&& atomic_read(&drvdata->irq_cnt) == 0) {
-		atomic_set(&drvdata->irq_cnt, (req_size + *small_size)/USB_BLK_SIZE);
+	if (req_size + *small_size >= USB_BLK_SIZE) {
+		if (atomic_read(&drvdata->irq_cnt) == 0)
+			atomic_set(&drvdata->irq_cnt, (req_size + *small_size)/USB_BLK_SIZE);
 		goto out;
 	}
 
@@ -231,27 +233,42 @@ static void usb_read_work_fn(struct work_struct *work)
 	while (coresight_get_mode(tmcdrvdata->csdev) == CS_MODE_SYSFS
 		&& tmcdrvdata->out_mode == TMC_ETR_OUT_MODE_USB) {
 		if (!atomic_read(&drvdata->irq_cnt)) {
-			ret =  wait_event_interruptible_timeout(
-				drvdata->usb_wait_wq,
-				atomic_read(&drvdata->irq_cnt) > 0
-				|| coresight_get_mode(tmcdrvdata->csdev) != CS_MODE_SYSFS
-				|| tmcdrvdata->out_mode != TMC_ETR_OUT_MODE_USB
-				|| !drvdata->read_active, USB_TIME_OUT);
-			if (ret == -ERESTARTSYS
-			    || coresight_get_mode(tmcdrvdata->csdev) != CS_MODE_SYSFS
-			    || tmcdrvdata->out_mode != TMC_ETR_OUT_MODE_USB
-			    || !drvdata->read_active)
-				break;
+			if (tmcdrvdata->tmc_id) {
+				ret =  wait_event_interruptible(
+					drvdata->usb_wait_wq,
+					atomic_read(&drvdata->irq_cnt) > 0
+					|| coresight_get_mode(tmcdrvdata->csdev) != CS_MODE_SYSFS
+					|| tmcdrvdata->out_mode != TMC_ETR_OUT_MODE_USB
+					|| !drvdata->read_active);
+				if (ret == -ERESTARTSYS
+				    || coresight_get_mode(tmcdrvdata->csdev) != CS_MODE_SYSFS
+				    || tmcdrvdata->out_mode != TMC_ETR_OUT_MODE_USB
+				    || !drvdata->read_active)
+					break;
+			} else {
+				ret =  wait_event_interruptible_timeout(
+					drvdata->usb_wait_wq,
+					atomic_read(&drvdata->irq_cnt) > 0
+					|| coresight_get_mode(tmcdrvdata->csdev) != CS_MODE_SYSFS
+					|| tmcdrvdata->out_mode != TMC_ETR_OUT_MODE_USB
+					|| !drvdata->read_active, USB_TIME_OUT);
+				if (ret == -ERESTARTSYS
+				    || coresight_get_mode(tmcdrvdata->csdev) != CS_MODE_SYSFS
+				    || tmcdrvdata->out_mode != TMC_ETR_OUT_MODE_USB
+				    || !drvdata->read_active)
+					break;
 
-			if (ret == 0) {
-				ret = usb_transfer_small_packet(drvdata, &small_size);
-				if (ret && ret != -EAGAIN)
-					return;
-				continue;
+				if (ret == 0) {
+					ret = usb_transfer_small_packet(drvdata, &small_size);
+					if (ret && ret != -EAGAIN)
+						return;
+					continue;
+				}
 			}
 		}
 
-		if (unlikely(atomic_read(&drvdata->irq_cnt) > USB_TOTAL_IRQ)) {
+		if (unlikely(atomic_read(&drvdata->irq_cnt) >
+			     tmcdrvdata->usb_data->usb_buf_size / USB_BLK_SIZE)) {
 			tmcdrvdata->usb_data->data_overwritten = true;
 			dev_err_ratelimited(&tmcdrvdata->csdev->dev, "ETR data is overwritten.\n");
 		}
@@ -484,6 +501,9 @@ int tmc_etr_usb_init(struct device *dev,
 		usb_data->usb_mode = TMC_ETR_USB_SW;
 		usb_data->drop_data_size = 0;
 		usb_data->data_overwritten = false;
+		if (of_property_read_u32(dev->of_node, "qcom,usb-buf-size",
+					 &usb_data->usb_buf_size))
+			usb_data->usb_buf_size = TMC_ETR_SW_USB_BUF_SIZE;
 		if (!byte_cntr_data)
 			return -EINVAL;
 

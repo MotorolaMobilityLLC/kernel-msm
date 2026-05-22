@@ -1288,7 +1288,7 @@ tmc_etr_setup_sysfs_buf(struct tmc_drvdata *drvdata)
 {
 	if (drvdata->out_mode == TMC_ETR_OUT_MODE_USB &&
 		drvdata->usb_data->usb_mode == TMC_ETR_USB_SW)
-		return tmc_alloc_etr_buf(drvdata, TMC_ETR_SW_USB_BUF_SIZE,
+		return tmc_alloc_etr_buf(drvdata, drvdata->usb_data->usb_buf_size,
 				0, cpu_to_node(0), NULL);
 	else
 		return tmc_alloc_etr_buf(drvdata, drvdata->size,
