@@ -36,6 +36,7 @@ extern bool cluster_bias_disabled;
 extern bool premature_ext_disabled;
 extern bool sleep_disabled;
 extern bool prediction_disabled;
+extern bool cluster_prediction_disabled;
 
 struct qcom_cluster_node {
 	struct lpm_cluster *cluster;
