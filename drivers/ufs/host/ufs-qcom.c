@@ -2626,19 +2626,19 @@ static void ufs_qcom_override_pa_tx_hsg1_sync_len(struct ufs_hba *hba)
  *
  * ADAPT_length_L0_L1_L2_L3 formula from M-PHY spec:
  * if (ADAPT_range_L0_L1_L2_L3 == COARSE) {
- *	ADAPT_length_L0_L1_L2_L3 = [0, 12]
- *	TADAPT_L0_L1_L2_L3 = 215 × 2 ^ ADAPT_length_L0_L1_L2_L3
+ *   ADAPT_length_L0_L1_L2_L3 = [0, 12]
+ *   ADAPT_L0_L1_L2_L3 = 215 x 2^ADAPT_length_L0_L1_L2_L3
  * } else if (ADAPT_range_L0_L1_L2_L3 == FINE) {
- *	ADAPT_length_L0_L1_L2_L3 = [0, 127]
- *	TADAPT_L0_L1_L2_L3 = 215 * (ADAPT_length_L0_L1_L2_L3 + 1)
+ *   ADAPT_length_L0_L1_L2_L3 = [0, 127]
+ *   TADAPT_L0_L1_L2_L3 = 215 x (ADAPT_length_L0_L1_L2_L3 + 1)
  * }
  *
  * To double the adaptation duration TADAPT_L0_L1_L2_L3:
  * 1. If adapt range is COARSE (1'b1), new adapt = old adapt + 1.
  * 2. If adapt range is FINE (1'b0):
- *	a) If old adapt length is < 64, (new adapt + 1) = 2 * (old adapt + 1).
- *	b) If old adapt length is >= 64, set new adapt to 0x88 using COARSE
- *	   range, because new adapt get from equation in a) shall exceed 127.
+ *   a) If old adapt length is < 64, (new adapt + 1) = 2 * (old adapt + 1).
+ *   b) If old adapt length is >= 64, set new adapt to 0x88 using COARSE
+ *      range, because new adapt get from equation in a) shall exceed 127.
  *
  * Examples:
  * ADAPT_range_L0_L1_L2_L3 | ADAPT_length_L0_L1_L2_L3 | TADAPT_L0_L1_L2_L3 (PAM-4 UI)
@@ -2655,26 +2655,29 @@ static void ufs_qcom_override_pa_tx_hsg1_sync_len(struct ufs_hba *hba)
  *
  * Return: new adapt.
  */
-static inline u32 ufs_qcom_double_t_adapt_l0l1l2l3(u32 old_adapt)
+static u32 ufs_qcom_double_t_adapt_l0l1l2l3(u32 old_adapt)
 {
-	u32 adapt_length = old_adapt & 0x7F;
+	u32 adapt_length = old_adapt & ADAPT_LENGTH_MASK;
 	u32 new_adapt;
 
-	/* Adapt range == COARSE */
-	if (old_adapt & 0x80) {
-		new_adapt = (adapt_length + 1) | 0x80;
+	if (IS_ADAPT_RANGE_COARSE(old_adapt)) {
+		new_adapt = (adapt_length + 1) | ADAPT_RANGE_BIT;
 	} else {
 		if (adapt_length < 64)
 			new_adapt = (adapt_length << 1) + 1;
 		else
+			/*
+			 * 0x88 is the very coarse Adapt value which is two
+			 * times of the largest fine Adapt value (0x7F)
+			 */
 			new_adapt = 0x88;
 	}
 
 	return new_adapt;
 }
 
-static inline void ufs_qcom_limit_max_gear(struct ufs_hba *hba,
-					   enum ufs_hs_gear_tag gear)
+static void ufs_qcom_limit_max_gear(struct ufs_hba *hba,
+				    enum ufs_hs_gear_tag gear)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	struct ufs_pa_layer_attr *pwr_info = &hba->max_pwr_info.info;
@@ -2685,7 +2688,7 @@ static inline void ufs_qcom_limit_max_gear(struct ufs_hba *hba,
 	pwr_info->gear_tx = gear;
 	pwr_info->gear_rx = gear;
 
-	dev_warn(hba->dev, "Limited max gear of both sides to HS-G%d\n", gear);
+	dev_warn(hba->dev, "Limited max gear of host and device to HS-G%d\n", gear);
 }
 
 static void ufs_qcom_fixup_tx_adapt_l0l1l2l3(struct ufs_hba *hba)
@@ -2693,7 +2696,7 @@ static void ufs_qcom_fixup_tx_adapt_l0l1l2l3(struct ufs_hba *hba)
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	struct ufs_pa_layer_attr *pwr_info = &hba->max_pwr_info.info;
 	struct ufs_qcom_dev_params *host_pwr_cap = &host->host_pwr_cap;
-	u32 adapt_l0l1l2l3, new_adapt, actual_adapt;
+	u32 old_adapt, new_adapt, actual_adapt;
 	bool limit_speed = false;
 	int err;
 
@@ -2702,27 +2705,27 @@ static void ufs_qcom_fixup_tx_adapt_l0l1l2l3(struct ufs_hba *hba)
 	    pwr_info->gear_tx <= UFS_HS_G5)
 		return;
 
-	err = ufshcd_dme_get(hba, UIC_ARG_MIB(PA_PEERRXHSG6ADAPTINITIALL0L1L2L3), &adapt_l0l1l2l3);
+	err = ufshcd_dme_get(hba, UIC_ARG_MIB(PA_PEERRXHSG6ADAPTINITIALL0L1L2L3), &old_adapt);
 	if (err)
 		goto out;
 
-	if (adapt_l0l1l2l3 > ADAPT_L0L1L2L3_LENGTH_MAX) {
-		dev_err(hba->dev, "PA_PeerRxHsG6AdaptInitialL0L1L2L3 value (0x%x) exceeds max.\n",
-			adapt_l0l1l2l3);
-		err = -EINVAL;
+	if (old_adapt > ADAPT_L0L1L2L3_LENGTH_MAX) {
+		dev_err(hba->dev, "PA_PeerRxHsG6AdaptInitialL0L1L2L3 value (0x%x) exceeds MAX\n",
+			old_adapt);
+		err = -ERANGE;
 		goto out;
 	}
 
-	new_adapt = ufs_qcom_double_t_adapt_l0l1l2l3(adapt_l0l1l2l3);
-	dev_dbg(hba->dev, "Original PA_PeerRxHsG6AdaptInitialL0L1L2L3 value = 0x%x, new value = 0x%x\n",
-		adapt_l0l1l2l3, new_adapt);
+	new_adapt = ufs_qcom_double_t_adapt_l0l1l2l3(old_adapt);
+	dev_dbg(hba->dev, "Original PA_PeerRxHsG6AdaptInitialL0L1L2L3 = 0x%x, new value = 0x%x\n",
+		old_adapt, new_adapt);
 
 	/*
 	 * 0x8C is the max possible value allowed by UniPro v3.0 spec, some HWs
 	 * can accept 0x8D but some cannot.
 	 */
 	if (new_adapt <= ADAPT_L0L1L2L3_LENGTH_MAX ||
-	    (new_adapt == 0x8D && host->hw_ver.minor == 0x1)) {
+	    (new_adapt == ADAPT_L0L1L2L3_LENGTH_MAX + 1 && host->hw_ver.minor == 0x1)) {
 		err = ufshcd_dme_set(hba, UIC_ARG_MIB(PA_PEERRXHSG6ADAPTINITIALL0L1L2L3),
 				     new_adapt);
 		if (err)
@@ -2735,36 +2738,36 @@ static void ufs_qcom_fixup_tx_adapt_l0l1l2l3(struct ufs_hba *hba)
 
 		if (actual_adapt != new_adapt) {
 			limit_speed = true;
-			dev_info(hba->dev, "Failed to update host PA_PeerRxHsG6AdaptInitialL0L1L2L3 to new value 0x%x, actual value = 0x%x\n",
-				 new_adapt, actual_adapt);
+			dev_warn(hba->dev, "PA_PeerRxHsG6AdaptInitialL0L1L2L3 0x%x, expect 0x%x\n",
+				 actual_adapt, new_adapt);
 		}
 	} else {
 		limit_speed = true;
-		dev_info(hba->dev, "New PA_PeerRxHsG6AdaptInitialL0L1L2L3 value (0x%x) is too large!\n",
+		dev_warn(hba->dev, "New PA_PeerRxHsG6AdaptInitialL0L1L2L3 (0x%x) is too large!\n",
 			 new_adapt);
 	}
 
-	err = ufshcd_dme_get(hba, UIC_ARG_MIB(PA_PEERRXHSG6ADAPTREFRESHL0L1L2L3), &adapt_l0l1l2l3);
+	err = ufshcd_dme_get(hba, UIC_ARG_MIB(PA_PEERRXHSG6ADAPTREFRESHL0L1L2L3), &old_adapt);
 	if (err)
 		goto out;
 
-	if (adapt_l0l1l2l3 > ADAPT_L0L1L2L3_LENGTH_MAX) {
-		dev_err(hba->dev, "PA_PeerRxHsG6AdaptRefreshL0L1L2L3 value (0x%x) exceeds max.\n",
-			adapt_l0l1l2l3);
-		err = -EINVAL;
+	if (old_adapt > ADAPT_L0L1L2L3_LENGTH_MAX) {
+		dev_err(hba->dev, "PA_PeerRxHsG6AdaptRefreshL0L1L2L3 value (0x%x) exceeds MAX\n",
+			old_adapt);
+		err = -ERANGE;
 		goto out;
 	}
 
-	new_adapt = ufs_qcom_double_t_adapt_l0l1l2l3(adapt_l0l1l2l3);
-	dev_dbg(hba->dev, "Original PA_PeerRxHsG6AdaptRefreshL0L1L2L3 value = 0x%x, new value = 0x%x\n",
-		adapt_l0l1l2l3, new_adapt);
+	new_adapt = ufs_qcom_double_t_adapt_l0l1l2l3(old_adapt);
+	dev_dbg(hba->dev, "Original PA_PeerRxHsG6AdaptRefreshL0L1L2L3 = 0x%x, new value = 0x%x\n",
+		old_adapt, new_adapt);
 
 	/*
 	 * 0x8C is the max possible value allowed by UniPro v3.0 spec, some HWs
 	 * can accept 0x8D but some cannot.
 	 */
 	if (new_adapt <= ADAPT_L0L1L2L3_LENGTH_MAX ||
-	    (new_adapt == 0x8D && host->hw_ver.minor == 0x1)) {
+	    (new_adapt == ADAPT_L0L1L2L3_LENGTH_MAX + 1 && host->hw_ver.minor == 0x1)) {
 		err = ufshcd_dme_set(hba, UIC_ARG_MIB(PA_PEERRXHSG6ADAPTREFRESHL0L1L2L3),
 				     new_adapt);
 		if (err)
@@ -2777,12 +2780,12 @@ static void ufs_qcom_fixup_tx_adapt_l0l1l2l3(struct ufs_hba *hba)
 
 		if (actual_adapt != new_adapt) {
 			limit_speed = true;
-			dev_info(hba->dev, "Failed to update host PA_PeerRxHsG6AdaptRefreshL0L1L2L3 to new value 0x%x, actual value = 0x%x\n",
+			dev_warn(hba->dev, "PA_PeerRxHsG6AdaptRefreshL0L1L2L3 0x%x, expect 0x%x\n",
 				 new_adapt, actual_adapt);
 		}
 	} else {
 		limit_speed = true;
-		dev_info(hba->dev, "New PA_PeerRxHsG6AdaptRefreshL0L1L2L3 value (0x%x) is too large!\n",
+		dev_warn(hba->dev, "New PA_PeerRxHsG6AdaptRefreshL0L1L2L3 (0x%x) is too large!\n",
 			 new_adapt);
 	}
 
@@ -3032,6 +3035,9 @@ static void ufs_qcom_set_caps(struct ufs_hba *hba)
 
 	if (host->hw_ver.major == 0x5 || host->hw_ver.major == 0x6)
 		host->caps |= UFS_QCOM_CAP_SHARED_ICE;
+
+	if (host->hw_ver.major >= 0x7)
+		hba->caps |= UFSHCD_CAP_TX_EQUALIZATION;
 }
 
 static int ufs_qcom_unvote_qos_all(struct ufs_hba *hba)
@@ -6027,6 +6033,467 @@ static void ufs_qcom_config_scsi_dev(struct scsi_device *sdev)
 	sdev->broken_fua = 1;
 }
 
+static int ufs_qcom_host_eom_config(struct ufs_hba *hba, int lane,
+				    struct ufs_eom_coord *eom_coord,
+				    u32 target_test_count)
+{
+	enum ufs_eom_eye_mask eye_mask = eom_coord->eye_mask;
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct phy *phy = host->generic_phy;
+	int v_step = eom_coord->v_step;
+	int t_step = eom_coord->t_step;
+	u32 volt_step, timing_step;
+	int ret;
+
+	if (abs(v_step) > UFS_QCOM_EOM_VOLTAGE_STEPS_MAX) {
+		dev_err(hba->dev, "Invalid EOM Voltage Step: %d\n", v_step);
+		return -ERANGE;
+	}
+
+	if (abs(t_step) > UFS_QCOM_EOM_TIMING_STEPS_MAX) {
+		dev_err(hba->dev, "Invalid EOM Timing Step: %d\n", t_step);
+		return -ERANGE;
+	}
+
+	if (v_step < 0)
+		volt_step = RX_EYEMON_NEGATIVE_STEP_BIT | (u32)(-v_step);
+	else
+		volt_step = (u32)v_step;
+
+	if (t_step < 0)
+		timing_step = RX_EYEMON_NEGATIVE_STEP_BIT | (u32)(-t_step);
+	else
+		timing_step = (u32)t_step;
+
+	ret = ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(RX_EYEMON_ENABLE,
+				UIC_ARG_MPHY_RX_GEN_SEL_INDEX(lane)),
+			     BIT(eye_mask) | RX_EYEMON_EXTENDED_VRANGE_BIT);
+	if (ret) {
+		dev_err(hba->dev, "Failed to enable Host EOM on Lane %d: %d\n",
+			lane, ret);
+		return ret;
+	}
+
+	ret = ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(RX_EYEMON_TIMING_STEPS,
+				UIC_ARG_MPHY_RX_GEN_SEL_INDEX(lane)),
+			     timing_step);
+	if (ret) {
+		dev_err(hba->dev, "Failed to set Host EOM timing step on Lane %d: %d\n",
+			lane, ret);
+		return ret;
+	}
+
+	ret = ufs_qcom_phy_eom_vstep_set(phy, lane, v_step >= 0 ? 0 : 1,
+					 v_step >= 0 ? v_step : -v_step);
+	if (ret == -EOPNOTSUPP) {
+		ret = ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(RX_EYEMON_VOLTAGE_STEPS,
+					UIC_ARG_MPHY_RX_GEN_SEL_INDEX(lane)),
+				     volt_step);
+		if (ret) {
+			dev_err(hba->dev, "Failed to set Host EOM voltage step on Lane %d: %d\n",
+				lane, ret);
+			return ret;
+		}
+	} else if (ret) {
+		dev_err(hba->dev, "Failed to set Host EOM voltage step on Lane %d via PHY based register: %d\n",
+			lane, ret);
+		return ret;
+	}
+
+	ret = ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(RX_EYEMON_TARGET_TEST_COUNT,
+				UIC_ARG_MPHY_RX_GEN_SEL_INDEX(lane)),
+			     target_test_count);
+	if (ret)
+		dev_err(hba->dev, "Failed to set Host EOM target test count on Lane %d: %d\n",
+			lane, ret);
+
+	return ret;
+}
+
+static int ufs_qcom_host_eom_may_stop(struct ufs_hba *hba, int lane,
+				      u32 target_test_count, u32 *err_count)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct phy *phy = host->generic_phy;
+	u32 start, tested_count, error_count;
+	int ret;
+
+	ret = ufshcd_dme_get(hba, UIC_ARG_MIB_SEL(RX_EYEMON_START,
+				UIC_ARG_MPHY_RX_GEN_SEL_INDEX(lane)),
+			     &start);
+	if (ret) {
+		dev_err(hba->dev, "Failed to get Host EOM start status on Lane %d: %d\n",
+			lane, ret);
+		return ret;
+	}
+
+	if (start & 0x1)
+		return -EAGAIN;
+
+	ret = ufshcd_dme_get(hba, UIC_ARG_MIB_SEL(RX_EYEMON_TESTED_COUNT,
+				UIC_ARG_MPHY_RX_GEN_SEL_INDEX(lane)),
+			     &tested_count);
+	if (ret) {
+		dev_err(hba->dev, "Failed to get Host EOM tested count on Lane %d: %d\n",
+			lane, ret);
+		return ret;
+	}
+
+	ret = ufshcd_dme_get(hba, UIC_ARG_MIB_SEL(RX_EYEMON_ERROR_COUNT,
+				UIC_ARG_MPHY_RX_GEN_SEL_INDEX(lane)),
+			     &error_count);
+	if (ret) {
+		dev_err(hba->dev, "Failed to get Host EOM error count on Lane %d: %d\n",
+			lane, ret);
+		return ret;
+	}
+
+	/* EOM can stop */
+	if ((tested_count >= target_test_count - 3) || error_count > 0) {
+		*err_count = error_count;
+
+		ufs_qcom_phy_eom_vstep_clear(phy, lane);
+
+		/* Disable EOM */
+		ret = ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(RX_EYEMON_ENABLE,
+					UIC_ARG_MPHY_RX_GEN_SEL_INDEX(lane)),
+				     0x0);
+		if (ret) {
+			dev_err(hba->dev, "Failed to disable Host EOM on Lane %d: %d\n",
+				lane, ret);
+			return ret;
+		}
+	} else {
+		return -EAGAIN;
+	}
+
+	return 0;
+}
+
+static int ufs_qcom_adjust_v_step(struct ufs_hba *hba, int lane,
+				  const struct ufs_eom_coord *eom_coord,
+				  struct ufs_eom_coord *eom_coord_per_lane)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	int vth;
+
+	if (!eom_coord_per_lane)
+		return -EINVAL;
+
+	if (lane > PA_MAXDATALANES)
+		return -ERANGE;
+
+	memcpy(eom_coord_per_lane, eom_coord, sizeof(*eom_coord_per_lane));
+
+	/* No need to adjust voltage step */
+	if (!eom_coord->v_step_relative_to_vth ||
+	    eom_coord->eye_mask == UFS_EOM_EYE_MASK_M)
+		return 0;
+
+	switch (eom_coord->eye_mask) {
+	case UFS_EOM_EYE_MASK_U:
+		if (host->rx_vth[lane].h_vth <= UFS_QCOM_H_VTH_BOUND) {
+			dev_err(hba->dev, "Invalid H_VTH: %d\n",
+				host->rx_vth[lane].h_vth);
+			return -ERANGE;
+		}
+		vth = host->rx_vth[lane].h_vth;
+		break;
+	case UFS_EOM_EYE_MASK_L:
+		if (host->rx_vth[lane].l_vth >= UFS_QCOM_L_VTH_BOUND) {
+			dev_err(hba->dev, "Invalid L_VTH: %d\n",
+				host->rx_vth[lane].l_vth);
+			return -ERANGE;
+		}
+		vth = host->rx_vth[lane].l_vth;
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	eom_coord_per_lane->v_step += vth;
+
+	return 0;
+}
+
+static int ufs_qcom_host_eom_scan(struct ufs_hba *hba, int num_lanes,
+				  const struct ufs_eom_coord *eom_coord,
+				  u32 target_test_count, u32 *err_count)
+{
+	struct ufs_eom_coord eom_coord_per_lane[PA_MAXDATALANES] = {};
+	bool eom_stopped[PA_MAXDATALANES] = { 0 };
+	int lane, ret;
+	u32 setting;
+
+	if (!err_count || !eom_coord)
+		return -EINVAL;
+
+	if (target_test_count < UFS_QCOM_EOM_TARGET_TEST_COUNT_MIN) {
+		dev_err(hba->dev, "Target test count (%u) too small for Host EOM\n",
+			target_test_count);
+		return -ERANGE;
+	}
+
+	for (lane = 0; lane < num_lanes; lane++) {
+		ret = ufs_qcom_adjust_v_step(hba, lane, eom_coord,
+					     &eom_coord_per_lane[lane]);
+		if (ret) {
+			dev_err(hba->dev, "Failed to adjust v_step: %d\n", ret);
+			return ret;
+		}
+
+		ret = ufs_qcom_host_eom_config(hba, lane, &eom_coord_per_lane[lane],
+					       target_test_count);
+		if (ret) {
+			dev_err(hba->dev, "Failed to config Host RX EOM: %d\n", ret);
+			return ret;
+		}
+	}
+
+	/*
+	 * Trigger a PACP_PWR_req to kick start EOM, but not to really change
+	 * the Power Mode.
+	 */
+	ret = ufshcd_uic_change_pwr_mode(hba, FAST_MODE << 4 | FAST_MODE);
+	if (ret) {
+		dev_err(hba->dev, "Failed to change power mode to kick start Host EOM: %d\n",
+			ret);
+		return ret;
+	}
+
+more_burst:
+	/* Create burst on Host RX Lane. */
+	ufshcd_dme_peer_get(hba, UIC_ARG_MIB(PA_LOCALVERINFO), &setting);
+
+	for (lane = 0; lane < num_lanes; lane++) {
+		if (eom_stopped[lane])
+			continue;
+
+		ret = ufs_qcom_host_eom_may_stop(hba, lane, target_test_count,
+						 &err_count[lane]);
+		if (!ret) {
+			eom_stopped[lane] = true;
+		} else if (ret == -EAGAIN) {
+			/* Need more burst to excercise EOM */
+			goto more_burst;
+		} else {
+			dev_err(hba->dev, "Failed to stop Host EOM: %d\n", ret);
+			return ret;
+		}
+
+		dev_dbg(hba->dev, "Host RX Lane %d EOM, v_step %d, t_step %d, error count %u\n",
+			lane, eom_coord->v_step, eom_coord->t_step,
+			err_count[lane]);
+	}
+
+	return 0;
+}
+
+static int ufs_qcom_host_sw_rx_fom(struct ufs_hba *hba, int num_lanes, u32 *fom)
+{
+	const struct ufs_eom_coord *eom_coord = sw_rx_fom_eom_coords_g6;
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct phy *phy = host->generic_phy;
+	u32 eom_err_count[PA_MAXDATALANES] = {
+		[0 ... PA_MAXDATALANES - 1] = 63
+	};
+	u32 curr_ahit, setting, vth;
+	int lane, i, ret;
+
+	if (!fom)
+		return -EINVAL;
+
+	/* Create burst on Host RX Lane before reading VTH status */
+	ufshcd_dme_peer_get(hba, UIC_ARG_MIB(PA_LOCALVERINFO), &setting);
+
+	for (i = 0; i < num_lanes; i++) {
+		host->rx_vth[i].h_vth = ufs_qcom_phy_get_vth_status(phy, i, UFS_EOM_EYE_U);
+		vth = ufs_qcom_phy_get_vth_status(phy, i, UFS_EOM_EYE_L);
+		host->rx_vth[i].l_vth = -(int)vth;
+
+		dev_err(hba->dev, "Host RX Lane %d H_VTH = %d, L_VTH = %d\n", i,
+			host->rx_vth[i].h_vth, host->rx_vth[i].l_vth);
+	}
+
+	/* Stop the auto hibernate idle timer */
+	curr_ahit = ufshcd_readl(hba, REG_AUTO_HIBERNATE_IDLE_TIMER);
+	if (curr_ahit)
+		ufshcd_writel(hba, 0, REG_AUTO_HIBERNATE_IDLE_TIMER);
+
+	ret = ufshcd_dme_set(hba, UIC_ARG_MIB(PA_TXHSADAPTTYPE), PA_NO_ADAPT);
+	if (ret) {
+		dev_err(hba->dev, "Failed to select NO_ADAPT before starting Host EOM: %d\n", ret);
+		goto out;
+	}
+
+	for (i = 0; i < SW_RX_FOM_EOM_COORDS; i++, eom_coord++) {
+		ufs_qcom_host_eom_scan(hba, num_lanes, eom_coord,
+				       UFS_QCOM_EOM_TARGET_TEST_COUNT_G6,
+				       eom_err_count);
+
+		for (lane = 0; lane < num_lanes; lane++) {
+			/* Bad coordinates have no weights */
+			if (eom_err_count[lane])
+				continue;
+			fom[lane] += SW_RX_FOM_EOM_COORDS_WEIGHT;
+		}
+	}
+
+out:
+	/* Restore the auto hibernate idle timer */
+	if (curr_ahit)
+		ufshcd_writel(hba, curr_ahit, REG_AUTO_HIBERNATE_IDLE_TIMER);
+
+	return ret;
+}
+
+static int ufs_qcom_get_rx_fom(struct ufs_hba *hba,
+			       struct ufs_pa_layer_attr *pwr_mode,
+			       struct tx_eqtr_iter *h_iter,
+			       struct tx_eqtr_iter *d_iter)
+{
+	struct ufshcd_tx_eq_params *params __free(kfree) =
+		kzalloc(sizeof(*params), GFP_KERNEL);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct ufs_pa_layer_attr old_pwr_info;
+	u32 fom[PA_MAXDATALANES] = { 0 };
+	u32 gear = pwr_mode->gear_tx;
+	u32 rate = pwr_mode->hs_rate;
+	int lane, ret;
+
+	if (host->hw_ver.major != 0x7 || host->hw_ver.minor > 0x1 ||
+	    gear <= UFS_HS_G5 || !d_iter || !d_iter->is_updated)
+		return 0;
+
+	if (gear < UFS_HS_G1 || gear > UFS_HS_GEAR_MAX)
+		return -ERANGE;
+
+	if (!params)
+		return -ENOMEM;
+
+	memcpy(&old_pwr_info, &hba->pwr_info, sizeof(struct ufs_pa_layer_attr));
+
+	memcpy(params, &hba->tx_eq_params[gear - 1], sizeof(struct ufshcd_tx_eq_params));
+	for (lane = 0; lane < pwr_mode->lane_rx; lane++) {
+		params->device[lane].preshoot = d_iter->preshoot;
+		params->device[lane].deemphasis = d_iter->deemphasis;
+	}
+
+	/* Use TX EQTR settings as Device's TX Equalization settings. */
+	ret = ufshcd_apply_tx_eq_settings(hba, params, gear);
+	if (ret) {
+		dev_err(hba->dev, "%s: Failed to apply TX EQ settings for HS-G%u: %d\n",
+			__func__, gear, ret);
+		return ret;
+	}
+
+	/* Force PMC to target HS Gear to use new TX Equalization settings. */
+	ret = ufshcd_change_power_mode(hba, pwr_mode, UFSHCD_PMC_POLICY_FORCE);
+	if (ret) {
+		dev_err(hba->dev, "%s: Failed to change power mode to HS-G%u, Rate-%s: %d\n",
+			__func__, gear, ufs_hs_rate_to_str(rate), ret);
+		return ret;
+	}
+
+	ret = ufs_qcom_host_sw_rx_fom(hba, pwr_mode->lane_rx, fom);
+	if (ret) {
+		dev_err(hba->dev, "Failed to get SW FOM of TX (PreShoot: %u, DeEmphasis: %u): %d\n",
+			d_iter->preshoot, d_iter->deemphasis, ret);
+		return ret;
+	}
+
+	/* Restore Device's TX Equalization settings. */
+	ret = ufshcd_apply_tx_eq_settings(hba, &hba->tx_eq_params[gear - 1], gear);
+	if (ret) {
+		dev_err(hba->dev, "%s: Failed to apply TX EQ settings for HS-G%u: %d\n",
+			__func__, gear, ret);
+		return ret;
+	}
+
+	/* Restore Power Mode. */
+	ret = ufshcd_change_power_mode(hba, &old_pwr_info, UFSHCD_PMC_POLICY_FORCE);
+	if (ret) {
+		dev_err(hba->dev, "%s: Failed to retore power mode to HS-G%u: %d\n",
+			__func__, old_pwr_info.gear_tx, ret);
+		return ret;
+	}
+
+	for (lane = 0; lane < pwr_mode->lane_rx; lane++)
+		d_iter->fom[lane] = fom[lane];
+
+	return 0;
+}
+
+static int ufs_qcom_apply_tx_eqtr_settings(struct ufs_hba *hba,
+					   struct ufs_pa_layer_attr *pwr_mode,
+					   struct tx_eqtr_iter *h_iter,
+					   struct tx_eqtr_iter *d_iter)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	u32 setting = 0;
+	int lane;
+
+	if (host->hw_ver.major != 0x7 || host->hw_ver.minor > 0x1)
+		return 0;
+
+	for (lane = 0; lane < pwr_mode->lane_tx; lane++) {
+		setting |= TX_HS_PRESHOOT_BITS(lane, h_iter->preshoot);
+		setting |= TX_HS_DEEMPHASIS_BITS(lane, h_iter->deemphasis);
+	}
+
+	return ufshcd_dme_set(hba, UIC_ARG_MIB(PA_TXEQG1SETTING), setting);
+}
+
+static int ufs_qcom_tx_eqtr_notify(struct ufs_hba *hba,
+				   enum ufs_notify_change_status status,
+				   struct ufs_pa_layer_attr *pwr_mode)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct ufs_pa_layer_attr pwr_mode_hs_g1 = {
+		.gear_rx = UFS_HS_G1,
+		.gear_tx = UFS_HS_G1,
+		.lane_rx = pwr_mode->lane_rx,
+		.lane_tx = pwr_mode->lane_tx,
+		.pwr_rx = FAST_MODE,
+		.pwr_tx = FAST_MODE,
+		.hs_rate = pwr_mode->hs_rate,
+	};
+	u32 gear = pwr_mode->gear_tx;
+	u32 rate = pwr_mode->hs_rate;
+	int ret;
+
+	if (host->hw_ver.major != 0x7 || host->hw_ver.minor > 0x1)
+		return 0;
+
+	if (status == PRE_CHANGE) {
+		ret = ufshcd_dme_get(hba, UIC_ARG_MIB(PA_TXEQG1SETTING),
+				     &host->saved_tx_eq_g1_setting);
+		if (ret)
+			return ret;
+
+		/* PMC to target HS Gear. */
+		ret = ufshcd_change_power_mode(hba, pwr_mode,
+					       UFSHCD_PMC_POLICY_DONT_FORCE);
+		if (ret)
+			dev_err(hba->dev, "%s: Failed to PMC to target HS-G%u, Rate-%s: %d\n",
+				__func__, gear, ufs_hs_rate_to_str(rate), ret);
+	} else {
+		ret = ufshcd_dme_set(hba, UIC_ARG_MIB(PA_TXEQG1SETTING),
+				     host->saved_tx_eq_g1_setting);
+		if (ret)
+			return ret;
+
+		/* PMC back to HS-G1. */
+		ret = ufshcd_change_power_mode(hba, &pwr_mode_hs_g1,
+					       UFSHCD_PMC_POLICY_DONT_FORCE);
+		if (ret)
+			dev_err(hba->dev, "%s: Failed to PMC to HS-G1, Rate-%s: %d\n",
+				__func__, ufs_hs_rate_to_str(rate), ret);
+	}
+
+	return ret;
+}
+
 /*
  * struct ufs_hba_qcom_vops - UFS QCOM specific variant operations
  *
@@ -6061,6 +6528,9 @@ static const struct ufs_hba_variant_ops ufs_hba_qcom_vops = {
 	.config_esi		= ufs_qcom_config_esi,
 	.freq_to_gear_speed	= ufs_qcom_freq_to_gear_speed,
 	.config_scsi_dev	= ufs_qcom_config_scsi_dev,
+	.get_rx_fom		= ufs_qcom_get_rx_fom,
+	.apply_tx_eqtr_settings	= ufs_qcom_apply_tx_eqtr_settings,
+	.tx_eqtr_notify		= ufs_qcom_tx_eqtr_notify,
 };
 
 /**
