@@ -1064,8 +1064,10 @@ rt_pulled:
 	if (this_rq->cfs.h_nr_queued && !*pulled_task)
 		*pulled_task = 1;
 
-	/* Is there a task of a high priority class? */
-	if (this_rq->nr_running != this_rq->cfs.h_nr_queued)
+	/* Is there a task of a higher priority class than fair class? */
+	if (sched_stop_runnable(this_rq) ||
+		sched_dl_runnable(this_rq) ||
+		sched_rt_runnable(this_rq))
 		*pulled_task = -1;
 
 	/* reset the idle time stamp if we pulled any task */
