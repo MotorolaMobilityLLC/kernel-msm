@@ -14,6 +14,7 @@ arch/arm64/geniezone/vcpu.c
 arch/arm64/geniezone/vgic.c
 arch/arm64/geniezone/vm.c
 arch/arm64/gunyah/gunyah_hypercall.c
+arch/arm64/gunyah/timer.c
 arch/arm64/include/asm/acpi.h
 arch/arm64/include/asm/alternative-macros.h
 arch/arm64/include/asm/alternative.h
@@ -681,7 +682,6 @@ drivers/android/binder/rust_binder.h
 drivers/android/binder/rust_binder_events.c
 drivers/android/binder/rust_binder_events.h
 drivers/android/binder/rust_binder_hooks.c
-drivers/android/binder/rust_binder_hooks.h
 drivers/android/binder/rust_binder_internal.h
 drivers/android/binder/rust_binder_main.rs
 drivers/android/binder/rust_binderfs.c
@@ -906,6 +906,9 @@ drivers/clocksource/timer-probe.c
 drivers/clocksource/timer-sp.h
 drivers/clocksource/timer-sp804.c
 drivers/clocksource/timer-sun4i.c
+drivers/connector/cn_proc.c
+drivers/connector/cn_queue.c
+drivers/connector/connector.c
 drivers/cpufreq/cpufreq.c
 drivers/cpufreq/cpufreq_conservative.c
 drivers/cpufreq/cpufreq_governor.c
@@ -1146,6 +1149,7 @@ drivers/gpu/drm/ttm/ttm_execbuf_util.c
 drivers/gpu/drm/ttm/ttm_module.c
 drivers/gpu/drm/ttm/ttm_module.h
 drivers/gpu/drm/ttm/ttm_pool.c
+drivers/gpu/drm/ttm/ttm_pool_internal.h
 drivers/gpu/drm/ttm/ttm_range_manager.c
 drivers/gpu/drm/ttm/ttm_resource.c
 drivers/gpu/drm/ttm/ttm_sys_manager.c
@@ -2225,6 +2229,7 @@ drivers/virt/gunyah/gunyah_vcpu.c
 drivers/virt/gunyah/rsc_mgr.c
 drivers/virt/gunyah/rsc_mgr.h
 drivers/virt/gunyah/rsc_mgr_rpc.c
+drivers/virt/gunyah/trace_vcpu.h
 drivers/virt/gunyah/vm_mgr.c
 drivers/virt/gunyah/vm_mgr.h
 drivers/virt/gunyah/vm_mgr_cma_mem.c
@@ -2678,6 +2683,7 @@ fs/verity/pagecache.c
 fs/verity/read_metadata.c
 fs/verity/verify.c
 fs/xattr.c
+gki/aarch64/afdo/kernel.afdo
 include/acpi/acbuffer.h
 include/acpi/acconfig.h
 include/acpi/acexcep.h
@@ -2931,6 +2937,7 @@ include/drm/drm_vblank.h
 include/drm/drm_vblank_work.h
 include/drm/drm_vma_manager.h
 include/drm/drm_writeback.h
+include/drm/ttm/ttm_allocation.h
 include/drm/ttm/ttm_backup.h
 include/drm/ttm/ttm_bo.h
 include/drm/ttm/ttm_caching.h
@@ -3142,6 +3149,7 @@ include/linux/compiler_types.h
 include/linux/completion.h
 include/linux/component.h
 include/linux/configfs.h
+include/linux/connector.h
 include/linux/console.h
 include/linux/console_struct.h
 include/linux/consolemap.h
@@ -3182,6 +3190,7 @@ include/linux/crc8.h
 include/linux/cred.h
 include/linux/crypto.h
 include/linux/ctype.h
+include/linux/damon.h
 include/linux/dax.h
 include/linux/dcache.h
 include/linux/dccp.h
@@ -4737,6 +4746,7 @@ include/trace/events/cma.h
 include/trace/events/compaction.h
 include/trace/events/cpuhp.h
 include/trace/events/csd.h
+include/trace/events/damon.h
 include/trace/events/devfreq.h
 include/trace/events/devlink.h
 include/trace/events/dma.h
@@ -4832,6 +4842,7 @@ include/trace/events/writeback.h
 include/trace/events/xdp.h
 include/trace/hooks/avc.h
 include/trace/hooks/binder.h
+include/trace/hooks/bl_hib.h
 include/trace/hooks/blk.h
 include/trace/hooks/bug.h
 include/trace/hooks/cgroup.h
@@ -4862,6 +4873,7 @@ include/trace/hooks/mm.h
 include/trace/hooks/module.h
 include/trace/hooks/mpam.h
 include/trace/hooks/net.h
+include/trace/hooks/pci.h
 include/trace/hooks/pm_domain.h
 include/trace/hooks/power.h
 include/trace/hooks/preemptirq.h
@@ -4872,6 +4884,7 @@ include/trace/hooks/rcu.h
 include/trace/hooks/reboot.h
 include/trace/hooks/regmap.h
 include/trace/hooks/remoteproc.h
+include/trace/hooks/rust_binder.h
 include/trace/hooks/rwsem.h
 include/trace/hooks/sched.h
 include/trace/hooks/selinux.h
@@ -4975,6 +4988,7 @@ include/uapi/linux/cfm_bridge.h
 include/uapi/linux/cgroupstats.h
 include/uapi/linux/close_range.h
 include/uapi/linux/cn_proc.h
+include/uapi/linux/connector.h
 include/uapi/linux/const.h
 include/uapi/linux/coredump.h
 include/uapi/linux/cramfs_fs.h
@@ -6272,6 +6286,18 @@ mm/cma.h
 mm/cma_debug.c
 mm/cma_sysfs.c
 mm/compaction.c
+mm/damon/core.c
+mm/damon/ops-common.c
+mm/damon/ops-common.h
+mm/damon/paddr.c
+mm/damon/sysfs-common.c
+mm/damon/sysfs-common.h
+mm/damon/sysfs-schemes.c
+mm/damon/sysfs.c
+mm/damon/tests/core-kunit.h
+mm/damon/tests/sysfs-kunit.h
+mm/damon/tests/vaddr-kunit.h
+mm/damon/vaddr.c
 mm/debug.c
 mm/dmapool.c
 mm/early_ioremap.c
