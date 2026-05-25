@@ -2,6 +2,7 @@
 
 load("//build:msm_kernel_extensions.bzl", "define_top_level_rules")
 load("//build/kernel/kleaf:hermetic_tools.bzl", "hermetic_genrule")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("//build/kernel/kleaf:kernel.bzl", "ddk_headers", "ddk_uapi_headers")
 load(":common_sources.bzl", "define_common_upstream_files")
 load(":kleaf-scripts/android_build.bzl", "define_common_android_rules")
