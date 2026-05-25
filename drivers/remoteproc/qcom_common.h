@@ -52,6 +52,7 @@ struct qcom_rproc_ssr {
 	enum qcom_ssr_notify_type notification;
 	struct timer_list timer;
 	struct qcom_ssr_subsystem *info;
+	struct rproc *rproc;
 };
 
 extern bool qcom_device_shutdown_in_progress;
