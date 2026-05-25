@@ -12,6 +12,7 @@ unsigned int trailblazer_floor_freq[MAX_CLUSTERS];
 cpumask_t asym_cap_sibling_cpus;
 cpumask_t pipeline_sync_cpus;
 cpumask_t storage_boost_cpus;
+cpumask_t pipeline_support_cpus = CPU_MASK_NONE;
 int oscillate_period_ns;
 int soc_sched_lib_name_capacity;
 #define PIPELINE_BUSY_THRESH_8MS_WINDOW 7
@@ -141,6 +142,8 @@ void walt_config(void)
 		soc_feat_set(SOC_ENABLE_FT_BOOST_TO_ALL);
 
 		cpumask_copy(&pipeline_sync_cpus, cpu_possible_mask);
+		cpumask_or(&pipeline_support_cpus, &sched_cluster[0]->cpus,
+							&sched_cluster[1]->cpus);
 		cpumask_copy(&storage_boost_cpus, cpu_possible_mask);
 		soc_sched_lib_name_capacity = 2;
 		soc_feat_unset(SOC_ENABLE_PIPELINE_SWAPPING_BIT);

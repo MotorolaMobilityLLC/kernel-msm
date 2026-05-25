@@ -232,8 +232,10 @@ static inline void pipeline_set_unisolation(bool set, int flag)
 	static bool unisolation_state;
 	static unsigned int enable_pipeline_unisolation;
 	static cpumask_t unisolated_cpus = CPU_MASK_NONE;
+	static int last_nr;
 	cpumask_t new_cpus = CPU_MASK_NONE;
 	int cpu, i;
+	bool nr_changed = false;
 
 	if (!set)
 		enable_pipeline_unisolation &= ~(1 << flag);
@@ -245,6 +247,10 @@ static inline void pipeline_set_unisolation(bool set, int flag)
 		for_each_cpu(cpu, &unisolated_cpus)
 			vote(unhalt_votable[cpu], UNHALT_PIPELINE, 1, HALT);
 		cpumask_clear(&unisolated_cpus);
+		for_each_cpu(cpu, &pipeline_support_cpus)
+			vote(unhalt_votable[cpu], UNHALT_PIPELINE_SUPPORT, 1, HALT);
+		last_nr = 0;
+
 		return;
 	}
 
@@ -253,11 +259,21 @@ static inline void pipeline_set_unisolation(bool set, int flag)
 
 	/* Build new set of actual pipeline CPUs being used */
 	if (flag == AUTO_PIPELINE) {
+		if (last_nr != have_heavy_list) {
+			nr_changed = true;
+			last_nr = have_heavy_list;
+		}
+
 		/* heavy_lock is held by caller */
 		if (sysctl_single_thread_pipeline) {
 			if (heavy_wts[0] && heavy_wts[0]->pipeline_cpu >= 0)
 				cpumask_set_cpu(heavy_wts[0]->pipeline_cpu, &new_cpus);
 		} else {
+			if (nr_changed) {
+				for_each_cpu(cpu, &pipeline_support_cpus)
+					vote(unhalt_votable[cpu], UNHALT_PIPELINE_SUPPORT, 1,
+						(last_nr > 2) ? UNHALT : HALT);
+			}
 			for (i = 0; i < MAX_NR_PIPELINE; i++) {
 				if (heavy_wts[i] && heavy_wts[i]->pipeline_cpu >= 0)
 					cpumask_set_cpu(heavy_wts[i]->pipeline_cpu, &new_cpus);
@@ -265,8 +281,17 @@ static inline void pipeline_set_unisolation(bool set, int flag)
 		}
 	} else {
 		unsigned long flags;
+		if (last_nr != pipeline_nr) {
+			nr_changed = true;
+			last_nr = pipeline_nr;
+		}
 
 		raw_spin_lock_irqsave(&pipeline_lock, flags);
+		if (nr_changed) {
+			for_each_cpu(cpu, &pipeline_support_cpus)
+				vote(unhalt_votable[cpu], UNHALT_PIPELINE_SUPPORT, 1,
+								(last_nr > 2) ? UNHALT : HALT);
+		}
 		for (i = 0; i < WALT_NR_CPUS; i++) {
 			if (pipeline_wts[i] && pipeline_wts[i]->pipeline_cpu >= 0)
 				cpumask_set_cpu(pipeline_wts[i]->pipeline_cpu, &new_cpus);
@@ -366,8 +391,6 @@ static int find_heaviest_topapp(u64 window_start)
 	static struct walt_task_struct *top_wts;
 	static int top_wts_count;
 	bool top_wts_miss = false;
-	int nr_pipeline_cnt = 0;
-	int nr_prime_cpu = cpumask_weight(&sched_cluster[pipeline_higher_cluster_id]->cpus);
 
 	if (num_sched_clusters < 2)
 		return FIND_HEAVY_FAIL;
@@ -647,9 +670,10 @@ static int find_heaviest_topapp(u64 window_start)
 	 * the heavy tasks have WALT_LOW_LATENCY_HEAVY_BIT set.
 	 */
 	least_pipeline_demand = INT_MAX;
+	have_heavy_list = 0;
 	for (i = 0; i < MAX_NR_PIPELINE; i++) {
 		if (heavy_wts[i]) {
-			nr_pipeline_cnt++;
+			have_heavy_list++;
 			heavy_wts[i]->low_latency |= WALT_LOW_LATENCY_HEAVY_BIT;
 			/*
 			 * least_pipeline_demand: tracks smallest pipeline task, this is used
@@ -667,8 +691,8 @@ static int find_heaviest_topapp(u64 window_start)
 
 	/* sort heavy list based on demand */
 	sort_start = start ? start : top_wts_bias ? start + 1 : start;
-	if (((nr_pipeline_cnt - sort_start) > 1) && (!sort_start || (nr_prime_cpu > 1)))
-		sort(&heavy_wts[sort_start], sort_start ? nr_pipeline_cnt - 1 : nr_pipeline_cnt,
+	if ((have_heavy_list - sort_start) > 1)
+		sort(&heavy_wts[sort_start], sort_start ? have_heavy_list - 1 : have_heavy_list,
 			sizeof(heavy_wts[0]), load_cmp_func, NULL);
 
 	raw_spin_unlock(&heavy_lock);
@@ -946,10 +970,8 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 		cpumask_and(&available_gold_cpus, &available_gold_cpus, &cpus_for_pipeline);
 		cpumask_and(&available_prime_cpus, &available_prime_cpus, &cpus_for_pipeline);
 
-		have_heavy_list = 0;
 		for (i = 0; i < MAX_NR_PIPELINE; i++) {
 			if (heavy_wts[i]) {
-				have_heavy_list++;
 				if (heavy_wts[i]->pipeline_cpu != -1) {
 					if (cpumask_test_cpu(heavy_wts[i]->pipeline_cpu,
 							     &available_gold_cpus))
