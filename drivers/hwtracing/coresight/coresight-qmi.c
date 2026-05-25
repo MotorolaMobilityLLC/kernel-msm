@@ -3428,6 +3428,9 @@ int coresight_qmi_tpdm_set_reg(u64 tpdm_id, u32 reg_num,
 	struct coresight_qdcp_tp_set_reg_resp_msg_v01 resp = {};
 	int ret;
 
+	if (!value)
+		return 0;
+
 	req.tp_id = tpdm_id;
 	req.reg_num = reg_num;
 	req.reg_type = reg_type;
