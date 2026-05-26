@@ -6,6 +6,7 @@
 
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
+#include <linux/debugfs.h>
 #include <linux/delay.h>
 #include <linux/err.h>
 #include <linux/io.h>
@@ -2066,6 +2067,7 @@ struct qmp_combo {
 
 	const struct qmp_phy_cfg *cfg;
 
+	void __iomem *base;
 	void __iomem *com;
 	void __iomem *aon_toggle;
 
@@ -2117,6 +2119,11 @@ struct qmp_combo {
 #if IS_ENABLED(CONFIG_USB_MSM_EOM)
 	struct eom_phy_device eom_phy;
 #endif
+
+	/* debugfs entries */
+	struct dentry		*debugfs_root;
+	struct qmp_phy_init_tbl	*qmp_phy_tune_seq;
+	int			qmp_phy_tune_seq_cnt;
 };
 
 static void qmp_v3_dp_aux_init(struct qmp_combo *qmp);
@@ -3527,6 +3534,7 @@ static int qmp_combo_usb_power_on(struct phy *phy)
 	void __iomem *status;
 	unsigned int val;
 	int ret;
+	int i;
 
 	qmp_configure(serdes, cfg->serdes_tbl, cfg->serdes_tbl_num);
 
@@ -3548,6 +3556,14 @@ static int qmp_combo_usb_power_on(struct phy *phy)
 
 	if (pcs_usb)
 		qmp_configure(pcs_usb, cfg->pcs_usb_tbl, cfg->pcs_usb_tbl_num);
+
+	for (i = 0; i < qmp->qmp_phy_tune_seq_cnt; i++) {
+		struct qmp_phy_init_tbl *tune_reg = &qmp->qmp_phy_tune_seq[i];
+
+		if (((tune_reg->val >> 16) & 0x0FFF) == 0xDEF)
+			continue;
+		writel(tune_reg->val, qmp->base + tune_reg->offset);
+	}
 
 	if (cfg->has_pwrdn_delay)
 		usleep_range(10, 20);
@@ -4324,6 +4340,7 @@ static int qmp_combo_parse_dt(struct qmp_combo *qmp)
 	if (IS_ERR(base))
 		return PTR_ERR(base);
 
+	qmp->base = base;
 	qmp->com = base + offs->com;
 	qmp->tx = base + offs->txa;
 	qmp->rx = base + offs->rxa;
@@ -4453,6 +4470,97 @@ static inline void qmp_combo_register_eom_phy(struct qmp_combo *qmp) { }
 static inline void qmp_combo_unregister_eom_phy(struct qmp_combo *qmp) { }
 #endif /* CONFIG_USB_MSM_EOM */
 
+static int qmp_combo_tune_reg_show(struct seq_file *s, void *unused)
+{
+	int i;
+	u32 val;
+	struct qmp_combo *qmp = s->private;
+	struct qmp_phy_init_tbl *tune_seq = qmp->qmp_phy_tune_seq;
+
+	for (i = 0; i < qmp->qmp_phy_tune_seq_cnt; i++) {
+		val = readl(qmp->base + tune_seq[i].offset);
+		seq_printf(s, "reg[0x%04x] = 0x%08x(0x%08x)\n",
+			tune_seq[i].offset, val, tune_seq[i].val);
+	}
+
+	return 0;
+}
+
+static int qmp_combo_tune_reg_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, qmp_combo_tune_reg_show, inode->i_private);
+}
+
+static ssize_t qmp_combo_tune_reg_write(struct file *file,
+		const char __user *ubuf, size_t count, loff_t *ppos)
+{
+	int i;
+	int ret;
+	char buf[64] = {0};
+	struct qmp_phy_init_tbl reg;
+	struct seq_file *s = file->private_data;
+	struct qmp_combo *qmp = s->private;
+	struct qmp_phy_init_tbl *tune_seq = qmp->qmp_phy_tune_seq;
+	int seq_cnt = qmp->qmp_phy_tune_seq_cnt;
+
+	if (copy_from_user(&buf, ubuf, min_t(size_t, sizeof(buf) - 1, count)))
+		return -EFAULT;
+
+	ret = sscanf((const char *)buf, "%x, %x", &reg.offset, &reg.val);
+	if (ret != 2) {
+		pr_err("Invalid ssphy tune register seq input\n");
+		return -EINVAL;
+	}
+	reg.lane_mask = 0xff;
+
+	for (i = 0; i < seq_cnt; i++) {
+		if (tune_seq[i].offset == reg.offset) {
+			memcpy(&tune_seq[i], &reg, sizeof(reg));
+			return count;
+		}
+	}
+
+	tune_seq = kzalloc(sizeof(reg) * (seq_cnt + 1), GFP_KERNEL);
+	if (!tune_seq)
+		return -ENOMEM;
+
+	if (qmp->qmp_phy_tune_seq) {
+		memcpy(tune_seq, qmp->qmp_phy_tune_seq, sizeof(reg) * seq_cnt);
+		kfree(qmp->qmp_phy_tune_seq);
+	}
+	tune_seq[seq_cnt] = reg;
+	qmp->qmp_phy_tune_seq = tune_seq;
+	qmp->qmp_phy_tune_seq_cnt = seq_cnt + 1;
+
+	return count;
+}
+
+static const struct file_operations qmp_combo_tune_reg_fops = {
+	.open			= qmp_combo_tune_reg_open,
+	.write			= qmp_combo_tune_reg_write,
+	.read			= seq_read,
+	.llseek			= seq_lseek,
+	.release		= single_release,
+};
+
+static void qmp_combo_debugfs_remove(void *data)
+{
+	struct qmp_combo *qmp = data;
+
+	debugfs_remove_recursive(qmp->debugfs_root);
+	if (qmp->qmp_phy_tune_seq)
+		kfree(qmp->qmp_phy_tune_seq);
+}
+
+static void qmp_combo_create_debugfs(struct qmp_combo *qmp)
+{
+	qmp->debugfs_root = debugfs_create_dir(dev_name(qmp->dev), NULL);
+	debugfs_create_file("phy_tune_reg", 0644, qmp->debugfs_root, qmp,
+				 &qmp_combo_tune_reg_fops);
+
+	devm_add_action_or_reset(qmp->dev, qmp_combo_debugfs_remove, qmp);
+}
+
 static int qmp_combo_probe(struct platform_device *pdev)
 {
 	struct qmp_combo *qmp;
@@ -4553,6 +4661,8 @@ static int qmp_combo_probe(struct platform_device *pdev)
 
 	of_node_put(usb_np);
 	of_node_put(dp_np);
+
+	qmp_combo_create_debugfs(qmp);
 
 	pm_runtime_allow(dev);
 
