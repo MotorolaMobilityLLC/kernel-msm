@@ -19,6 +19,8 @@
 #include <linux/sysfs.h>
 #include <linux/vmalloc.h>
 
+#include <linux/platform_device.h>
+#include <linux/dma-mapping.h>
 #include <linux/soc/qcom/llcc-qcom.h>
 #include <linux/soc/qcom/sc_tcm.h>
 #include "sc_tcm_internal.h"
@@ -54,6 +56,7 @@ struct sc_tcm_device {
 	struct llcc_tcm_data *tcm_data;
 	enum sc_tcm_state state;
 	struct kobject *kobj;
+	struct platform_device *dummy_pdev;
 };
 
 static struct sc_tcm_device *sc_tcm;
@@ -88,6 +91,9 @@ static int sc_tcm_add_mem(struct sc_tcm_device *sc_tcm)
 	 * the kernel maintains the mapping internally.
 	 */
 	kvfree(pages);
+	flush_tlb_kernel_range((unsigned long)phys_to_virt(base),
+			       (unsigned long)phys_to_virt(base) + sc_tcm->size);
+
 
 	return 0;
 }
@@ -96,8 +102,20 @@ static void sc_tcm_remove_mem(struct sc_tcm_device *dev)
 {
 	unsigned long start = (unsigned long)phys_to_virt(dev->base);
 	unsigned long end   = start + dev->size;
+	dma_addr_t dma_addr;
+
+	if (dev->dummy_pdev) {
+		/* map  → dcache_clean_poc: flush CPU writes */
+		dma_addr = dma_map_single(&dev->dummy_pdev->dev, (void *)start,
+					  dev->size, DMA_BIDIRECTIONAL);
+		if (!dma_mapping_error(&dev->dummy_pdev->dev, dma_addr))
+			/* unmap → dcache_inval_poc: drop stale cache lines */
+			dma_unmap_single(&dev->dummy_pdev->dev, dma_addr,
+					 dev->size, DMA_BIDIRECTIONAL);
+	}
 
 	__vunmap_range_noflush(start, end);
+	flush_tlb_kernel_range(start, end);
 }
 
 int sc_tcm_activate(void)
@@ -366,6 +384,7 @@ static int __init sc_tcm_module_init(void)
 		ret = -ENODEV;
 		goto err_free;
 	}
+
 	sc_tcm->kobj = kobject_create_and_add(SC_TCM_SYSFS_KOBJ_NAME,
 					      kernel_kobj);
 	if (!sc_tcm->kobj) {
@@ -378,6 +397,18 @@ static int __init sc_tcm_module_init(void)
 	if (ret) {
 		pr_err("Failed to create sysfs group: %d\n", ret);
 		goto err_kobj_put;
+	}
+
+	sc_tcm->dummy_pdev = platform_device_alloc("sc_tcm_dma", -1);
+	if (sc_tcm->dummy_pdev) {
+		ret = platform_device_add(sc_tcm->dummy_pdev);
+		if (ret) {
+			pr_warn("Failed to add dummy DMA device (%d)\n", ret);
+			platform_device_put(sc_tcm->dummy_pdev);
+			sc_tcm->dummy_pdev = NULL;
+		}
+	} else {
+		pr_warn("Failed to alloc dummy DMA device\n");
 	}
 
 	return 0;
@@ -401,6 +432,11 @@ static void __exit sc_tcm_module_exit(void)
 		sysfs_remove_group(sc_tcm->kobj, &sc_tcm_attr_group);
 		kobject_put(sc_tcm->kobj);
 		sc_tcm->kobj = NULL;
+	}
+
+	if (sc_tcm->dummy_pdev) {
+		platform_device_unregister(sc_tcm->dummy_pdev);
+		sc_tcm->dummy_pdev = NULL;
 	}
 
 	sc_tcm_deactivate();
