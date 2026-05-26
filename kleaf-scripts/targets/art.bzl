@@ -43,6 +43,12 @@ def define_art_tuivm():
         config = art_tuivm_config,
         debug_config = art_tuivm_debug_config,
         dtb_target = "art-tuivm",
+        config_kwargs = {
+            "config_path": "configs/art_tuivm.bzl",
+        },
+        debug_kwargs = {
+            "config_path": "configs/art_tuivm_debug.bzl",
+        },
     )
 
 def define_art_oemvm():
