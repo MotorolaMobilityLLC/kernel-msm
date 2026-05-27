@@ -91,6 +91,14 @@ config MOT_DRV_OIS_DW9784_DRIVER
         controller IC. This should be enabled for products that utilize this
         specific hardware component for camera stabilization.
 
+config MOT_DRV_OIS_DW9785_DRIVER
+    default n
+    bool "enable OIS dw9785 driver"
+    help
+        Enables the driver for the DW9785 OIS (Optical Image Stabilization)
+        controller IC. This should be enabled for products that utilize this
+        specific hardware component for camera stabilization.
+
 config MOT_DRV_OIS_AF_DRIFT
     default n
     bool "Enable OIS AF drift compensation feature"
