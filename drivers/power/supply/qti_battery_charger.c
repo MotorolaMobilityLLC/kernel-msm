@@ -280,6 +280,32 @@ struct psy_state {
 struct battery_charger_config {
 	u32			opcode;
 };
+enum bc_notify_panel_type {
+	BC_NOTIFY_PANEL_MAIN,
+	BC_NOTIFY_PANEL_FOLD,
+	BC_NOTIFY_PANEL_MAX,
+};
+
+struct bc_notify_panel_cfg {
+	char const *panel_name;
+	enum panel_event_notifier_tag tag;
+	enum panel_event_notifier_client client;
+	enum bc_notify_panel_type type;
+};
+
+static const struct bc_notify_panel_cfg notify_panel_cfg[] = {
+        { .panel_name = "qcom,display-panels",
+	  .tag = PANEL_EVENT_NOTIFICATION_PRIMARY,
+          .client = PANEL_EVENT_NOTIFIER_CLIENT_BATTERY_CHARGER,
+	  .type = BC_NOTIFY_PANEL_MAIN
+        },
+        { .panel_name = "qcom,display-panels-fold",
+	  .tag = PANEL_EVENT_NOTIFICATION_SECONDARY,
+          .client = PANEL_EVENT_NOTIFIER_CLIENT_BC_FOLD,
+	  .type = BC_NOTIFY_PANEL_FOLD
+        },
+        {},
+};
 
 struct battery_chg_dev {
 	struct device			*dev;
@@ -293,9 +319,12 @@ struct battery_chg_dev {
 	struct completion		fw_update_ack;
 	struct psy_state		psy_list[PSY_TYPE_MAX];
 	struct dentry			*debugfs_dir;
-	void				*notifier_cookie;
 	/* extcon for VBUS/ID notification for USB for micro USB */
 	struct extcon_dev		*extcon;
+	void				*notifier_cookie[BC_NOTIFY_PANEL_MAX];
+	bool				notify_vote[BC_NOTIFY_PANEL_MAX];
+	struct delayed_work		panel_register_work;
+	int				panel_register_retry_cnt;
 	u32				*thermal_levels;
 	const char			*wls_fw_name;
 	int				curr_thermal_level;
@@ -2730,6 +2759,10 @@ static void panel_event_notifier_callback(enum panel_event_notifier_tag tag,
 			struct panel_event_notification *notification, void *data)
 {
 	struct battery_chg_dev *bcdev = data;
+	int i;
+	bool notify_vote_prev = false;
+	bool notify_vote_cur = false;
+	const struct bc_notify_panel_cfg *cfg = NULL;
 
 	if (!notification) {
 		pr_debug("Invalid panel notification\n");
@@ -2737,20 +2770,53 @@ static void panel_event_notifier_callback(enum panel_event_notifier_tag tag,
 	}
 
 	pr_debug("panel event received, type: %d\n", notification->notif_type);
-	switch (notification->notif_type) {
-	case DRM_PANEL_EVENT_BLANK:
-		battery_chg_notify_disable(bcdev);
-		break;
-	case DRM_PANEL_EVENT_UNBLANK:
-		battery_chg_notify_enable(bcdev);
-		break;
-	default:
-		pr_debug("Ignore panel event: %d\n", notification->notif_type);
-		break;
+
+	for (i = 0; i < BC_NOTIFY_PANEL_MAX && i < ARRAY_SIZE(notify_panel_cfg); i++) {
+		cfg = &notify_panel_cfg[i];
+		if (cfg->tag == tag && bcdev->notifier_cookie[cfg->type])
+			break;
+		else
+			cfg = NULL;
+	}
+	if (!cfg) {
+		pr_err("No matched panel cfg\n");
+		return;
+	}
+
+	for (i = 0; i < BC_NOTIFY_PANEL_MAX; i++) {
+		if (bcdev->notifier_cookie[i] && bcdev->notify_vote[i]) {
+			notify_vote_prev = true;
+		}
+
+		if (i == cfg->type) {
+			switch (notification->notif_type) {
+			case DRM_PANEL_EVENT_BLANK:
+				bcdev->notify_vote[cfg->type] = false;
+				break;
+			case DRM_PANEL_EVENT_UNBLANK:
+				bcdev->notify_vote[cfg->type] = true;
+				break;
+			default:
+				pr_debug("Ignore panel event: %d\n", notification->notif_type);
+				break;
+			}
+		}
+
+		if (bcdev->notifier_cookie[i] && bcdev->notify_vote[i]) {
+			notify_vote_cur = true;
+		}
+	}
+
+	if (notify_vote_prev != notify_vote_cur) {
+		if (notify_vote_cur)
+			battery_chg_notify_enable(bcdev);
+		else
+			battery_chg_notify_disable(bcdev);
 	}
 }
 
-static int battery_chg_register_panel_notifier(struct battery_chg_dev *bcdev)
+static int battery_chg_register_panel_notifier(struct battery_chg_dev *bcdev,
+		const struct bc_notify_panel_cfg *cfg)
 {
 	struct device_node *np = bcdev->dev->of_node;
 	struct device_node *pnode;
@@ -2758,12 +2824,12 @@ static int battery_chg_register_panel_notifier(struct battery_chg_dev *bcdev)
 	void *cookie = NULL;
 	int i, count, rc;
 
-	count = of_count_phandle_with_args(np, "qcom,display-panels", NULL);
+	count = of_count_phandle_with_args(np, cfg->panel_name, NULL);
 	if (count <= 0)
 		return 0;
 
 	for (i = 0; i < count; i++) {
-		pnode = of_parse_phandle(np, "qcom,display-panels", i);
+		pnode = of_parse_phandle(np, cfg->panel_name, i);
 		if (!pnode)
 			return -ENODEV;
 
@@ -2778,24 +2844,26 @@ static int battery_chg_register_panel_notifier(struct battery_chg_dev *bcdev)
 	if (!active_panel) {
 		rc = PTR_ERR(panel);
 		if (rc != -EPROBE_DEFER)
-			dev_err(bcdev->dev, "Failed to find active panel, rc=%d\n", rc);
+			dev_err(bcdev->dev, "Failed to find active panel: %s, rc=%d\n",
+				cfg->panel_name, rc);
 		return rc;
 	}
 
 	cookie = panel_event_notifier_register(
-			PANEL_EVENT_NOTIFICATION_PRIMARY,
-			PANEL_EVENT_NOTIFIER_CLIENT_BATTERY_CHARGER,
+			cfg->tag,
+			cfg->client,
 			active_panel,
 			panel_event_notifier_callback,
 			(void *)bcdev);
 	if (IS_ERR(cookie)) {
 		rc = PTR_ERR(cookie);
-		dev_err(bcdev->dev, "Failed to register panel event notifier, rc=%d\n", rc);
+		dev_err(bcdev->dev, "Failed to register %s panel event notifier, rc=%d\n",
+			cfg->panel_name, rc);
 		return rc;
 	}
 
-	pr_debug("register panel notifier successful\n");
-	bcdev->notifier_cookie = cookie;
+	pr_debug("register %s panel notifier successful\n", cfg->panel_name);
+	bcdev->notifier_cookie[cfg->type] = cookie;
 	return 0;
 }
 
@@ -2922,6 +2990,32 @@ static int register_extcon_conn_type(struct battery_chg_dev *bcdev)
 	return rc;
 }
 
+#define BC_PANEL_REGISTER_DELAY_MS 500
+#define BC_PANEL_REGISTER_RETRY_CNT 20
+static void battery_chg_panel_register_work(struct work_struct *work)
+{
+	struct battery_chg_dev *bcdev = container_of(work,
+					struct battery_chg_dev,
+					panel_register_work.work);
+	int rc;
+	int i;
+
+	for (i = 0; i < BC_NOTIFY_PANEL_MAX && i < ARRAY_SIZE(notify_panel_cfg); i++) {
+		if (bcdev->notifier_cookie[i])
+			continue;
+		rc = battery_chg_register_panel_notifier(bcdev, &notify_panel_cfg[i]);
+		if (rc == -EPROBE_DEFER &&
+		    bcdev->panel_register_retry_cnt < BC_PANEL_REGISTER_RETRY_CNT) {
+			schedule_delayed_work(&bcdev->panel_register_work,
+					msecs_to_jiffies(BC_PANEL_REGISTER_DELAY_MS));
+			bcdev->panel_register_retry_cnt++;
+		} else if (rc < 0) {
+			dev_err(bcdev->dev, "Error in registering panel %s, rc=%d\n",
+				notify_panel_cfg[i].panel_name, rc);
+		}
+	}
+}
+
 static int battery_chg_probe(struct platform_device *pdev)
 {
 	struct battery_chg_dev *bcdev;
@@ -2974,11 +3068,8 @@ static int battery_chg_probe(struct platform_device *pdev)
 	INIT_WORK(&bcdev->subsys_up_work, battery_chg_subsys_up_work);
 	INIT_WORK(&bcdev->usb_type_work, battery_chg_update_usb_type_work);
 	INIT_WORK(&bcdev->battery_check_work, battery_chg_check_status_work);
+	INIT_DELAYED_WORK(&bcdev->panel_register_work, battery_chg_panel_register_work);
 	bcdev->dev = dev;
-
-	rc = battery_chg_register_panel_notifier(bcdev);
-	if (rc < 0)
-		return rc;
 
 	client_data.id = MSG_OWNER_BC;
 	client_data.name = "battery_charger";
@@ -2992,7 +3083,7 @@ static int battery_chg_probe(struct platform_device *pdev)
 		if (rc != -EPROBE_DEFER)
 			dev_err(dev, "Error in registering with pmic_glink %d\n",
 				rc);
-		goto reg_error;
+		return rc;
 	}
 
 	down_write(&bcdev->state_sem);
@@ -3084,6 +3175,7 @@ static int battery_chg_probe(struct platform_device *pdev)
 	}
 
 	schedule_work(&bcdev->usb_type_work);
+	schedule_delayed_work(&bcdev->panel_register_work, msecs_to_jiffies(0));
 
 	rc = get_charge_control_en(bcdev);
 	if (rc < 0)
@@ -3102,23 +3194,26 @@ error:
 	complete(&bcdev->ack);
 	unregister_reboot_notifier(&bcdev->reboot_notifier);
 	pmic_glink_unregister_client(bcdev->client);
-reg_error:
-	if (bcdev->notifier_cookie)
-		panel_event_notifier_unregister(bcdev->notifier_cookie);
 	return rc;
 }
 
 static void battery_chg_remove(struct platform_device *pdev)
 {
 	struct battery_chg_dev *bcdev = platform_get_drvdata(pdev);
+	int i;
 
 	down_write(&bcdev->state_sem);
 	atomic_set(&bcdev->state, PMIC_GLINK_STATE_DOWN);
 	bcdev->initialized = false;
 	up_write(&bcdev->state_sem);
 
-	if (bcdev->notifier_cookie)
-		panel_event_notifier_unregister(bcdev->notifier_cookie);
+	cancel_delayed_work(&bcdev->panel_register_work);
+	for (i = 0; i < BC_NOTIFY_PANEL_MAX; i++) {
+		if (!bcdev->notifier_cookie[i])
+			continue;
+		panel_event_notifier_unregister(bcdev->notifier_cookie[i]);
+	}
+	bcdev->panel_register_retry_cnt = 0;
 
 	device_init_wakeup(bcdev->dev, false);
 	debugfs_remove_recursive(bcdev->debugfs_dir);
