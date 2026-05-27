@@ -64,8 +64,7 @@ $(location //prebuilts/kernel-build-tools:avbtool) add_hash_footer \\
                        ":{}_vm_dist_files".format(name),
                    ] + vm_dtbs +
                    [":{}_{}_m_files".format(psuedo_target, variant)] +
-                   ["{}_dist_extra_files".format(base_kernel)] +
-                   ["{}_{}_vm_images_files".format(psuedo_target, variant)],
+                   ["{}_dist_extra_files".format(base_kernel)],
             destdir = "out/msm-kernel-{}/dist".format(name),
         )
         pkg_install(
