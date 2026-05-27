@@ -901,6 +901,16 @@ static inline bool walt_should_skip_newidle_pre(struct rq *this_rq, int this_cpu
 	if (sched_cpu_high_irqload(this_cpu))
 		return true;
 
+	/*
+	 * If a pipeline workload is active and this CPU is assigned as a
+	 * pipeline CPU, do not pull non-pipeline tasks via newidle balance.
+	 * Pulling foreign tasks would pollute the cache and could starve the
+	 * pipeline task that is about to be scheduled here.
+	 */
+	if (pipeline_in_progress() &&
+	    cpumask_test_cpu(this_cpu, &cpus_for_pipeline))
+		return true;
+
 	/* Decide if there is any system condition that warrants balancing */
 	if (!is_min_possible_cluster_cpu(this_cpu)) {
 		for_each_possible_cpu(cpu) {
