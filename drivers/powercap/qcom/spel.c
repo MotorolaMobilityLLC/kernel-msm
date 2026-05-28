@@ -219,11 +219,10 @@ static int hw_set_enable(struct spel *spel, bool enable)
 	void __iomem *address = (void __iomem *)base_address.constraints;
 	u32 val = spel_readl(MMIO_OFFSET(address, ENABLE_SPEL_OFFSET));
 
-	/* Negative logic */
 	if (enable)
-		val &= ~ENABLE_SPEL_BIT_MASK;
-	else
 		val |= ENABLE_SPEL_BIT_MASK;
+	else
+		val &= ~ENABLE_SPEL_BIT_MASK;
 
 	spel_writel(val,
 		MMIO_OFFSET(base_address.constraints, ENABLE_SPEL_OFFSET));
@@ -238,8 +237,7 @@ static int hw_get_enable(struct spel *spel, bool *enable)
 
 	val = spel_readl(MMIO_OFFSET(address, ENABLE_SPEL_OFFSET));
 
-	/* Negative logic */
-	*enable = (bool)((val & ENABLE_SPEL_BIT_MASK) == 0);
+	*enable = (bool)((val & ENABLE_SPEL_BIT_MASK) != 0);
 
 	return 0;
 }
