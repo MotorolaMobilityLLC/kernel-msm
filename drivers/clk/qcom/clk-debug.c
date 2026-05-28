@@ -13,6 +13,7 @@
 #include <linux/bitops.h>
 #include <linux/clk/qcom.h>
 #include <linux/mfd/syscon.h>
+#include <linux/firmware/qcom/qcom_scm.h>
 #include <soc/qcom/minidump.h>
 #include <trace/events/power.h>
 
@@ -55,6 +56,25 @@ static LIST_HEAD(clk_hw_debug_mux_list);
 #define CBCR_ENA		BIT(0)
 
 #define CLK_CORE_SIZE		264
+
+static int debug_mux_update_bits(struct clk_debug_mux *mux, unsigned int reg,
+				 unsigned int mask, unsigned int val)
+{
+	unsigned int reg_val;
+	int ret;
+
+	if (mux->secure_io) {
+		ret = qcom_scm_io_readl(reg, &reg_val);
+		if (ret)
+			return ret;
+
+		reg_val &= ~mask;
+		reg_val |= val;
+		return qcom_scm_io_writel(reg, reg_val);
+	}
+
+	return regmap_update_bits(mux->regmap, reg, mask, val);
+}
 
 static int _clk_runtime_get_debug_mux(struct clk_debug_mux *mux, bool get)
 {
@@ -272,9 +292,9 @@ static u8 clk_debug_mux_get_parent(struct clk_hw *hw)
 
 static int clk_debug_mux_set_mux_sel(struct clk_debug_mux *mux, u32 val)
 {
-	return regmap_update_bits(mux->regmap, mux->debug_offset,
-				  mux->src_sel_mask,
-				  val << mux->src_sel_shift);
+	return debug_mux_update_bits(mux, mux->debug_offset,
+				     mux->src_sel_mask,
+				     val << mux->src_sel_shift);
 }
 
 static int clk_debug_mux_set_parent(struct clk_hw *hw, u8 index)
@@ -295,9 +315,9 @@ static int clk_debug_mux_set_parent(struct clk_hw *hw, u8 index)
 
 	if (mux->post_div_offset != U32_MAX)
 		/* Set the mux's post divider bits */
-		ret = regmap_update_bits(mux->regmap, mux->post_div_offset,
-					 mux->post_div_mask,
-					 (mux->post_div_val - 1) << mux->post_div_shift);
+		ret = debug_mux_update_bits(mux, mux->post_div_offset,
+					    mux->post_div_mask,
+					    (mux->post_div_val - 1) << mux->post_div_shift);
 
 err:
 	clk_runtime_put_debug_mux(mux);
@@ -356,8 +376,8 @@ static int enable_debug_clks(struct clk_hw *mux)
 
 	/* Not all muxes have a DEBUG clock. */
 	if (meas->cbcr_offset != U32_MAX)
-		regmap_update_bits(meas->regmap, meas->cbcr_offset,
-				   meas->en_mask, meas->en_mask);
+		debug_mux_update_bits(meas, meas->cbcr_offset,
+				      meas->en_mask, meas->en_mask);
 
 err:
 	clk_runtime_put_debug_mux(meas);
@@ -378,8 +398,8 @@ static void disable_debug_clks(struct clk_hw *mux)
 	meas->en_mask = meas->en_mask ? meas->en_mask : CBCR_ENA;
 
 	if (meas->cbcr_offset != U32_MAX)
-		regmap_update_bits(meas->regmap, meas->cbcr_offset,
-					meas->en_mask, 0);
+		debug_mux_update_bits(meas, meas->cbcr_offset,
+				      meas->en_mask, 0);
 
 	clk_runtime_put_debug_mux(meas);
 
@@ -559,6 +579,9 @@ int map_debug_bases(struct platform_device *pdev, const char *base,
 {
 	struct device_node *syscon_np;
 	int ret = 0;
+
+	if (mux->secure_io)
+		return 0;
 
 	if (!of_get_property(pdev->dev.of_node, base, NULL))
 		return -EBADR;

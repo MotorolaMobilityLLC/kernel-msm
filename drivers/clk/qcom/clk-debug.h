@@ -63,6 +63,7 @@ struct measure_clk_data {
 			selection in primary mux.
  * @period_offset:	offset of the period register used to read to determine
 			the mc clock period
+ * @secure_io:		indicates if secure-io is necessary for register access
  * @hw:			handle between common and hardware-specific interfaces.
  */
 struct clk_debug_mux {
@@ -82,6 +83,7 @@ struct clk_debug_mux {
 	u32 post_div_shift;
 	u32 post_div_val;
 	u32 period_offset;
+	bool secure_io;
 	struct clk_hw hw;
 	struct list_head list;
 };
