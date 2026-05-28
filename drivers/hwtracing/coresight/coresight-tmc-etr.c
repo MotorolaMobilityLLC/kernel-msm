@@ -1911,6 +1911,11 @@ static int tmc_enable_etr_sink_perf(struct coresight_device *csdev, void *data)
 		goto unlock_out;
 	}
 
+	if (drvdata->tmc_id) {
+		rc = -EINVAL;
+		goto unlock_out;
+	}
+
 	if (WARN_ON(!etr_perf || !etr_perf->etr_buf)) {
 		rc = -EINVAL;
 		goto unlock_out;
