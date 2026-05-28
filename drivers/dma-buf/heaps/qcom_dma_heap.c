@@ -18,6 +18,7 @@
 #include "qcom_secure_system_heap.h"
 #include "qcom_dma_heap_priv.h"
 #include "qcom_system_movable_heap.h"
+#include "qcom_bitstream_contig_heap.h"
 
 /*
  * We cache the file ops used by DMA-BUFs so that a user with a struct file
@@ -79,6 +80,7 @@ static int qcom_dma_heap_probe(struct platform_device *pdev)
 				heap_data->name);
 	}
 
+	qcom_add_bitstream_contig_heap("system-secure");
 	free_pdata(heaps);
 
 	dma_buf_cached_fops = FOPS_INIT_VAL;
@@ -165,5 +167,6 @@ static int __init init_heap_driver(void)
 }
 module_init(init_heap_driver);
 
+MODULE_IMPORT_NS("DMA_BUF");
 MODULE_IMPORT_NS("DMA_BUF_HEAP");
 MODULE_LICENSE("GPL");

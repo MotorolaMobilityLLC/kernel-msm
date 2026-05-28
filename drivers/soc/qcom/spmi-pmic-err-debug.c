@@ -28,48 +28,27 @@
 /* SPMI GENI register offsets: */
 #define SPMI_GENI_TEST_BUS_CTRL		0x30
 
-/* PMIC ARB core retry register offsets: */
-#define PMIC_ARB_SPMI_RETRY_CTL_OFFSET	0x0
-#define CMD_NACK_IRQ_EN_BIT		BIT(8)
-
-#define PMIC_ARB_SPMI_RETRY_STATUS_OFFSET	0x10
-
+#define PROTOCOL_IRQ_DEFAULT_REASONS	0x7BEF
 #define PRINT_BUFFER_SIZE		400
-
-/**
- * irq_en_bits:	SPMI controller protocol IRQ enabling bits
- * pmic_arb_irq:	Indicator if PMIC ARB HW triggers protocol IRQ
- */
-struct spmi_err_debug_hw_data {
-	u32 irq_en_bits;
-	bool pmic_arb_irq;
-};
-
-static const struct spmi_err_debug_hw_data hw_data = {0x7BEF, false};
-static const struct spmi_err_debug_hw_data art_hw_data = {0x1FBEF, true};
 
 /**
  * spmi_pmic_err_debug - SPMI PMIC error debug object
  * @dev:		SPMI PMIC error device pointer
  * @cnfg:		address of PMIC Arbiter configuration registers
  * @geni:		address of PMIC Arbiter geni configuration registers
- * @retry_ctl:		address of PMIC Arbiter core retry CTL/STATUS registers
  * @cnfg_base_addr:	base physical address of PMIC Arbiter configuration registers
  * @geni_base_addr:	base physical address of PMIC Arbiter geni configuration registers
- * @irq_bits_enabled:	IRQ enabling value with each bit mapping to a SPMI protocal IRQ
  * @buf_cnfg:		buffer holding SPMI CNFG register data
  * @buf_geni:		buffer holding SPMI GENI register data
  * @buf_cnfg_test:	buffer holding SPMI CNFG test bus register data
  * @buf_geni_test:	buffer holding SPMI GENI test bus register data
  * @irq:		protocol IRQ interrupt
  * @tz_dbg_en:		boolean flag to indicate if TZ invasive debug is enabled
- * @pmic_arb_irq_en:	indicate that PMIC arbiter porotocol IRQ is enabled
  */
 struct spmi_pmic_err_debug {
 	struct device	*dev;
 	void __iomem	*cnfg;
 	void __iomem	*geni;
-	void __iomem	*retry_ctl;
 	phys_addr_t	cnfg_base_addr;
 	phys_addr_t	geni_base_addr;
 	char buf_cnfg[PRINT_BUFFER_SIZE];
@@ -77,9 +56,7 @@ struct spmi_pmic_err_debug {
 	char buf_cnfg_test[PRINT_BUFFER_SIZE];
 	char buf_geni_test[PRINT_BUFFER_SIZE];
 	int		irq;
-	u32		irq_bits_enabled;
 	bool		tz_dbg_en;
-	bool		pmic_arb_irq_en;
 };
 
 static const u32 reg_array_cnfg[] = {
@@ -222,7 +199,6 @@ static void pmic_arb_read_regs(void __iomem *base, phys_addr_t reg, const u32 *r
 static irqreturn_t spmi_protocol_irq_handler(int irq, void *dev_id)
 {
 	struct spmi_pmic_err_debug *pe = dev_id;
-	u32 retry_sts;
 
 	pmic_arb_read_regs(pe->cnfg, pe->cnfg_base_addr, reg_array_cnfg,
 			   ARRAY_SIZE(reg_array_cnfg), pe->buf_cnfg);
@@ -231,14 +207,7 @@ static irqreturn_t spmi_protocol_irq_handler(int irq, void *dev_id)
 
 	spmi_test_bus_dump_regs(pe, pe->buf_cnfg_test, pe->buf_geni_test);
 
-	if (pe->pmic_arb_irq_en) {
-		retry_sts = readl_relaxed(pe->retry_ctl +
-			PMIC_ARB_SPMI_RETRY_STATUS_OFFSET);
-		if (retry_sts != 0)
-			dev_err(pe->dev, "PMIC ARB IRQ is detected, retry=%d\n", retry_sts);
-	}
-
-	writel_relaxed(pe->irq_bits_enabled, pe->cnfg + SPMI_PROTOCOL_IRQ_CLEAR);
+	writel_relaxed(PROTOCOL_IRQ_DEFAULT_REASONS, pe->cnfg + SPMI_PROTOCOL_IRQ_CLEAR);
 
 	dev_err(pe->dev, "Dumping SPMI status registers:\n");
 	dev_err(pe->dev, "SPMI CNFG registers:\n%s\n", pe->buf_cnfg);
@@ -280,8 +249,6 @@ static int spmi_pmic_err_debug_probe(struct platform_device *pdev)
 	struct spmi_pmic_err_debug *pe;
 	struct device *dev = &pdev->dev;
 	struct resource *res;
-	const struct spmi_err_debug_hw_data *hw_data;
-	u32 retry_ctl, retry_sts;
 	void __iomem *base;
 	int rc;
 
@@ -317,6 +284,12 @@ static int spmi_pmic_err_debug_probe(struct platform_device *pdev)
 	if (pe->irq < 0)
 		return pe->irq;
 
+	rc = devm_request_threaded_irq(dev, pe->irq, NULL,
+			spmi_protocol_irq_handler, IRQF_ONESHOT,
+			"protocol_irq", pe);
+	if (rc < 0)
+		return dev_err_probe(dev, rc, "Failed to request protocol irq\n");
+
 	/* Check if TZ invasive debug is enabled or disabled by a fuse. */
 	if (device_property_present(dev, "nvmem-cells")) {
 		rc = check_tz_debug_enabled(pe);
@@ -324,50 +297,14 @@ static int spmi_pmic_err_debug_probe(struct platform_device *pdev)
 			return dev_err_probe(dev, rc, "error reading nvmem cell\n");
 	}
 
-	hw_data = device_get_match_data(&pdev->dev);
-	if (!hw_data)
-		return dev_err_probe(dev, -EINVAL, "get match data failed\n");
-
-	pe->irq_bits_enabled = hw_data->irq_en_bits;
-	if (hw_data->pmic_arb_irq) {
-		res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "retry-ctl");
-		if (!res)
-			return -EINVAL;
-
-		base = devm_ioremap(dev, res->start, resource_size(res));
-		if (!base)
-			return -ENXIO;
-
-		pe->retry_ctl = base;
-		retry_ctl = readl_relaxed(base + PMIC_ARB_SPMI_RETRY_CTL_OFFSET);
-		if (retry_ctl & CMD_NACK_IRQ_EN_BIT)
-			pe->pmic_arb_irq_en = true;
-
-		/* Clear any pending interrupt by reading RETRY_STATUS */
-		if (pe->pmic_arb_irq_en) {
-			retry_sts = readl_relaxed(base + PMIC_ARB_SPMI_RETRY_STATUS_OFFSET);
-			if (retry_sts != 0)
-				dev_warn(dev, "A pending PMIC ARB interrupt, retry=%d\n",
-						retry_sts);
-		}
-	}
-
-	writel_relaxed(pe->irq_bits_enabled, pe->cnfg + SPMI_PROTOCOL_IRQ_CLEAR);
-
-	rc = devm_request_threaded_irq(dev, pe->irq, NULL,
-			spmi_protocol_irq_handler, IRQF_ONESHOT,
-			"protocol_irq", pe);
-	if (rc < 0)
-		return dev_err_probe(dev, rc, "Failed to request protocol irq\n");
-
-	writel_relaxed(pe->irq_bits_enabled, pe->cnfg + SPMI_PROTOCOL_IRQ_EN_SET);
+	writel_relaxed(PROTOCOL_IRQ_DEFAULT_REASONS, pe->cnfg + SPMI_PROTOCOL_IRQ_CLEAR);
+	writel_relaxed(PROTOCOL_IRQ_DEFAULT_REASONS, pe->cnfg + SPMI_PROTOCOL_IRQ_EN_SET);
 
 	return 0;
 }
 
 static const struct of_device_id spmi_pmic_err_debug_match_table[] = {
-	{ .compatible = "qcom,spmi-pmic-err-debug", .data = &hw_data },
-	{ .compatible = "qcom,art-spmi-pmic-err-debug", .data = &art_hw_data },
+	{ .compatible = "qcom,spmi-pmic-err-debug", },
 	{},
 };
 MODULE_DEVICE_TABLE(of, spmi_pmic_err_debug_match_table);
