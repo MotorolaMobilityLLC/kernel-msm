@@ -245,7 +245,7 @@ static int qti_virtio_mem_ioc_hint_create(struct qti_virtio_mem_ioc_hint_create_
 	 * migrate any movable pages from Normal to Movable zone.
 	 * Keep target as 1/4th of the virtio_mem block size.
 	 */
-	atomic_add(virtio_mem_dev->device_block_size / 4, &target_migrate_pages);
+	atomic_add((virtio_mem_dev->device_block_size / PAGE_SIZE), &target_migrate_pages);
 	if (zone_balance_enabled && !work_pending(&fill_movable_zone_work))
 		queue_work(migrate_wq, &fill_movable_zone_work);
 
@@ -313,7 +313,7 @@ static bool folio_isolate_lru(struct folio *folio)
 	return ret;
 }
 
-int isolate_anon_lru_page(struct page *page)
+int isolate_movable_lru_page(struct page *page)
 {
 	int ret;
 
@@ -323,7 +323,15 @@ int isolate_anon_lru_page(struct page *page)
 	if (!get_page_unless_zero(page))
 		return -EINVAL;
 
-	ret = folio_isolate_lru(page_folio(page));
+	if (page_has_movable_ops(page))
+		ret = isolate_movable_ops_page(page, ISOLATE_ASYNC_MIGRATE);
+	else {
+		ret = folio_isolate_lru(page_folio(page));
+		if (!ret)
+			inc_node_page_state(page, NR_ISOLATED_ANON +
+					page_is_file_lru(page));
+	}
+
 	put_page(page);
 
 	return ret;
@@ -362,12 +370,10 @@ static unsigned long get_movable_pages(
 			continue;
 		}
 
-		if (isolate_anon_lru_page(page) <= 0)
+		if (isolate_movable_lru_page(page) <= 0)
 			continue;
 
 		list_add_tail(&page->lru, list);
-		inc_node_page_state(page, NR_ISOLATED_ANON +
-				page_is_file_lru(page));
 		found++;
 		++fc->nr_migrate_pages;
 	}
