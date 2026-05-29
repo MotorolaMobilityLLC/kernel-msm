@@ -533,9 +533,9 @@ int init_qfast_dev(struct kobject *parent)
 	 * - gfr_boost_mhz_2:  Frequency boost for level 2 (default: 0 MHz)
 	 * - gfr_boost_mhz_3:  Frequency boost for level 3 (default: 0 MHz)
 	 */
-	qd->enabled = 0;
+	qd->enabled = 1;
 	qd->debug = 0;
-	qd->cluster_api = 0;
+	qd->cluster_api = 1;
 	qd->gfr_boost_mhz_1 = 0;
 	qd->gfr_boost_mhz_2 = 0;
 	qd->gfr_boost_mhz_3 = 0;
