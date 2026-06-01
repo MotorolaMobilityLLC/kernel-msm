@@ -34,6 +34,9 @@
 #include <linux/mutex.h>
 #include <linux/string.h>
 #include <linux/slab.h>
+#include <linux/platform_device.h>
+#include <linux/of.h>
+#include <linux/of_device.h>
 
 #define FRAME_PERIOD_UTIL_MIN    50
 #define FRAME_PERIOD_UTIL_MAX    90
@@ -171,9 +174,14 @@ static const struct kobj_type aiff_param_ktype = {
 	.sysfs_ops    = &kobj_sysfs_ops,
 };
 
-static int __init aiff_perf_init(void)
+static int aiff_perf_sysfs_create(void)
 {
 	int ret;
+
+	if (aiff_perf_kset) {
+		pr_warn("aiff_perf: sysfs already created\n");
+		return -EBUSY;
+	}
 
 	aiff_perf_kset = kset_create_and_add("aiff_perf", NULL, kernel_kobj);
 	if (!aiff_perf_kset) {
@@ -215,7 +223,7 @@ err_kset:
 	return ret;
 }
 
-static void __exit aiff_perf_exit(void)
+static void aiff_perf_sysfs_remove(void)
 {
 	if (param_kobj) {
 		sysfs_remove_group(param_kobj, &param_attr_group);
@@ -232,8 +240,39 @@ static void __exit aiff_perf_exit(void)
 	pr_info("aiff_perf: removed\n");
 }
 
-module_init(aiff_perf_init);
-module_exit(aiff_perf_exit);
+static int aiff_perf_probe(struct platform_device *pdev)
+{
+	int ret;
+
+	ret = aiff_perf_sysfs_create();
+	if (ret)
+		return ret;
+	dev_info(&pdev->dev, "initialized\n");
+	return 0;
+}
+
+static void aiff_perf_remove(struct platform_device *pdev)
+{
+	aiff_perf_sysfs_remove();
+	dev_info(&pdev->dev, "removed\n");
+}
+
+static const struct of_device_id aiff_perf_of_match[] = {
+	{ .compatible = "qcom,aiff-perf" },
+	{}
+};
+MODULE_DEVICE_TABLE(of, aiff_perf_of_match);
+
+static struct platform_driver aiff_perf_driver = {
+	.probe  = aiff_perf_probe,
+	.remove = aiff_perf_remove,
+	.driver = {
+		.name           = "aiff_perf",
+		.of_match_table = aiff_perf_of_match,
+	},
+};
+
+module_platform_driver(aiff_perf_driver);
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("AIFF Performance sysfs driver");
