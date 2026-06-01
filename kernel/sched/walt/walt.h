@@ -120,6 +120,7 @@ enum freq_caps {
 #define SOC_ENABLE_SINGLE_THREAD_PIPELINE_PINNING	BIT(11)
 #define SOC_ENABLE_LIMIT_PRIME_USAGE			BIT(12)
 #define SOC_ENABLE_SPREADING_BIT			BIT(13)
+#define SOC_ENABLE_RTG_MVP_BOOST_BIT			BIT(14)
 
 extern int soc_sched_lib_name_capacity;
 
@@ -1337,6 +1338,8 @@ static inline unsigned int task_load(struct task_struct *p)
 
 static inline bool task_rtg_high_prio(struct task_struct *p)
 {
+	if (!soc_feat(SOC_ENABLE_RTG_MVP_BOOST_BIT))
+		return false;
 	return task_in_related_thread_group(p) &&
 		(p->prio <= sysctl_walt_rtg_cfs_boost_prio);
 }
