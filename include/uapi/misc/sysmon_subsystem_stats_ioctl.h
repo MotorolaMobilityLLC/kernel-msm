@@ -241,6 +241,7 @@ struct sysmon_smem_q6_event_stats_ioctl_ext {
  *
  * @current_clk:
  *      Current DSP core clock frequency in KHz.
+ *      This field is valid only when version >= 2.
  */
 struct sysmon_smem_power_stats_ioctl {
 	__u32 version;
