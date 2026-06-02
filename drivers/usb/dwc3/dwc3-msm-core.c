@@ -7125,7 +7125,7 @@ static int usb_audio_post_reset(struct usb_interface *intf)
 
 static void dwc3_msm_override_audio_drv_ops(struct device *dev)
 {
-	struct usb_driver *usb_drv;
+	struct usb_driver *usb_drv = NULL;
 
 	if (!dev->driver) {
 		dev_err(dev, "can't override USB audio OPs\n");
