@@ -79,6 +79,13 @@ struct zram_table_entry {
 		} attr;
 	};
 	struct lockdep_map dep_map;
+#ifdef CONFIG_QPACE_INTEGRITY_DEBUG
+	/*
+	 * crc for page level verification
+	 * only for compressed page(read_compressed_page)
+	 */
+	u32 crc;
+#endif
 };
 
 struct zram_stats {
@@ -101,12 +108,14 @@ struct zram_stats {
 
 #ifdef CONFIG_ZRAM_MULTI_COMP
 #define ZRAM_PRIMARY_COMP	0U
-#define ZRAM_SECONDARY_COMP	1U
+#define ZRAM_FALLBACK_COMP	1U
+#define ZRAM_SECONDARY_COMP	2U
 #define ZRAM_MAX_COMPS	4U
 #else
 #define ZRAM_PRIMARY_COMP	0U
-#define ZRAM_SECONDARY_COMP	0U
-#define ZRAM_MAX_COMPS	1U
+#define ZRAM_FALLBACK_COMP      1U
+#define ZRAM_SECONDARY_COMP	1U
+#define ZRAM_MAX_COMPS	2U
 #endif
 
 struct zram {
@@ -134,6 +143,7 @@ struct zram {
 	 * zram is claimed so open request will be failed
 	 */
 	bool claim; /* Protected by disk->open_mutex */
+	bool qpace; /* Indicate if zram device is using qpace HW engine */
 #ifdef CONFIG_ZRAM_WRITEBACK
 	struct file *backing_dev;
 	bool wb_limit_enable;

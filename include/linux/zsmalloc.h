@@ -45,6 +45,8 @@ void zs_obj_read_end(struct zs_pool *pool, unsigned long handle,
 		     void *handle_mem);
 void zs_obj_write(struct zs_pool *pool, unsigned long handle,
 		  void *handle_mem, size_t mem_len);
+void *zs_obj_straddle_read_begin(struct zs_pool *pool, unsigned long handle,
+				size_t mem_len, bool *straddle);
 
 extern const struct movable_operations zsmalloc_mops;
 

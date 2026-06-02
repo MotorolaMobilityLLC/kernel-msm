@@ -1945,6 +1945,13 @@ static int __comp_algorithm_store(struct zram *zram, u32 prio, const char *buf)
 		return -EINVAL;
 	}
 
+	if ((strncmp("qpace-", compressor, 6) == 0) &&
+		(prio != ZRAM_PRIMARY_COMP)) {
+			pr_err("Cannot set Qpace algorithm for ZRAM device.\n");
+			kfree(compressor);
+			return -EINVAL;
+	}
+
 	guard(rwsem_write)(&zram->init_lock);
 	if (init_done(zram)) {
 		kfree(compressor);
@@ -2351,6 +2358,12 @@ static int read_incompressible_page(struct zram *zram, struct page *page,
 	return 0;
 }
 
+static int write_incompressible_page(struct zram *zram, struct page *page, u32 index);
+static int write_same_filled_page(struct zram *zram, unsigned long fill, u32 index);
+static int zram_write_page(struct zram *zram, struct page *page, u32 index);
+static int zram_read_page(struct zram *zram, struct page *page, u32 index, struct bio *parent);
+#include "qpace_zram_src.h"
+
 static int read_compressed_page(struct zram *zram, struct page *page, u32 index)
 {
 	struct zcomp_strm *zstrm;
@@ -2358,6 +2371,13 @@ static int read_compressed_page(struct zram *zram, struct page *page, u32 index)
 	unsigned int size;
 	void *src, *dst;
 	int ret, prio;
+
+	if (zram->qpace) {
+		ret = qpace_zram_urgent_decompress_wrapper(zram, page, index);
+		if (ret != -EAGAIN)
+			return ret;
+		/* Do sw decompression if -EAGAIN */
+	}
 
 	handle = get_slot_handle(zram, index);
 	size = get_slot_size(zram, index);
@@ -2531,11 +2551,14 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
 {
 	int ret = 0;
 	unsigned long handle;
-	unsigned int comp_len;
+	unsigned int comp_len, comp_idx;
 	void *mem;
 	struct zcomp_strm *zstrm;
 	unsigned long element;
 	bool same_filled;
+
+	/* Choose fallback setting if this is qpace zram device. */
+	comp_idx = zram->qpace ? ZRAM_FALLBACK_COMP : ZRAM_PRIMARY_COMP;
 
 	mem = kmap_local_page(page);
 	same_filled = page_same_filled(mem, &element);
@@ -2543,9 +2566,9 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
 	if (same_filled)
 		return write_same_filled_page(zram, element, index);
 
-	zstrm = zcomp_stream_get(zram->comps[ZRAM_PRIMARY_COMP]);
+	zstrm = zcomp_stream_get(zram->comps[comp_idx]);
 	mem = kmap_local_page(page);
-	ret = zcomp_compress(zram->comps[ZRAM_PRIMARY_COMP], zstrm,
+	ret = zcomp_compress(zram->comps[comp_idx], zstrm,
 			     mem, &comp_len);
 	kunmap_local(mem);
 
@@ -2581,6 +2604,7 @@ static int zram_write_page(struct zram *zram, struct page *page, u32 index)
 	slot_free(zram, index);
 	set_slot_handle(zram, index, handle);
 	set_slot_size(zram, index, comp_len);
+	set_slot_comp_priority(zram, index, comp_idx);
 	slot_unlock(zram, index);
 
 	/* Update stats */
@@ -3090,7 +3114,10 @@ static void zram_submit_bio(struct bio *bio)
 		zram_bio_read(zram, bio);
 		break;
 	case REQ_OP_WRITE:
-		zram_bio_write(zram, bio);
+		if (zram->qpace)
+			qpace_zram_submit_bio(zram, bio);
+		else
+			zram_bio_write(zram, bio);
 		break;
 	case REQ_OP_DISCARD:
 	case REQ_OP_WRITE_ZEROES:
@@ -3139,6 +3166,9 @@ static void zram_destroy_comps(struct zram *zram)
 		zram->comps[prio] = NULL;
 		if (!comp)
 			continue;
+
+		if (zram->qpace)
+			qpace_zram_destroy(zram);
 		zcomp_destroy(comp);
 		zram->num_active_comps--;
 	}
@@ -3209,6 +3239,16 @@ static ssize_t disksize_store(struct device *dev, struct device_attribute *attr,
 			       zram->comp_algs[prio]);
 			err = PTR_ERR(comp);
 			goto out_free_comps;
+		}
+
+		if (is_valid_qpace_algorithm(comp->ops->name)) {
+			err = qpace_zram_init(zram);
+			if (err) {
+				pr_err("Failed to initialize Qpace for ZRAM%d. Resetting the device.\n", zram->disk->first_minor);
+				up_write(&zram->init_lock);
+				zram_reset_device(zram);
+				return err;
+			}
 		}
 
 		zram->comps[prio] = comp;
@@ -3320,6 +3360,7 @@ static struct attribute *zram_disk_attrs[] = {
 	&dev_attr_mem_used_max.attr,
 	&dev_attr_idle.attr,
 	&dev_attr_comp_algorithm.attr,
+	&dev_attr_sw_fallback.attr,
 #ifdef CONFIG_ZRAM_WRITEBACK
 	&dev_attr_bd_stat.attr,
 	&dev_attr_backing_dev.attr,

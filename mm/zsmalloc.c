@@ -968,6 +968,11 @@ static struct zspage *alloc_zspage(struct zs_pool *pool,
 	struct zpdesc *zpdescs[ZS_MAX_PAGES_PER_ZSPAGE];
 	struct zspage *zspage = cache_alloc_zspage(pool, gfp);
 
+#if IS_ENABLED(CONFIG_ZSMALLOC_NO_ZONE_NORMAL)
+	static bool zone_normal_early_alloc;
+	static bool no_zone_normal;
+#endif
+
 	if (!zspage)
 		return NULL;
 
@@ -983,7 +988,15 @@ static struct zspage *alloc_zspage(struct zs_pool *pool,
 		struct zpdesc *zpdesc;
 
 		zpdesc = alloc_zpdesc(gfp, nid);
+
+#if IS_ENABLED(CONFIG_ZSMALLOC_NO_ZONE_NORMAL)
+		if (!zpdesc || (page_zonenum(zpdesc_page(zpdesc)) == ZONE_NORMAL && no_zone_normal)) {
+			if (zpdesc)
+				free_zpdesc(zpdesc);
+#else
 		if (!zpdesc) {
+#endif
+
 			while (--i >= 0) {
 				zpdesc_dec_zone_page_state(zpdescs[i]);
 				free_zpdesc(zpdescs[i]);
@@ -995,8 +1008,16 @@ static struct zspage *alloc_zspage(struct zs_pool *pool,
 
 		zpdesc_inc_zone_page_state(zpdesc);
 		zpdescs[i] = zpdesc;
+#if IS_ENABLED(CONFIG_ZSMALLOC_NO_ZONE_NORMAL)
+		if (page_zonenum(zpdesc_page(zpdesc)) == ZONE_NORMAL)
+			zone_normal_early_alloc = true;
+#endif
 	}
 
+#if IS_ENABLED(CONFIG_ZSMALLOC_NO_ZONE_NORMAL)
+	if (zone_normal_early_alloc)
+		no_zone_normal = true;
+#endif
 	create_page_chain(class, zspage, zpdescs);
 	init_zspage(class, zspage);
 
@@ -1064,6 +1085,46 @@ unsigned long zs_get_total_pages(struct zs_pool *pool)
 	return atomic_long_read(&pool->pages_allocated);
 }
 EXPORT_SYMBOL_GPL(zs_get_total_pages);
+
+/**
+ * Return with zspage_read_lock acquired, since we don't want page migration or zspage free
+ * to happen.
+ * Return the addr(w/ offset ZS_HANDLE_SIZE) if non-straddle, or NULL if straddle.
+ */
+void *zs_obj_straddle_read_begin(struct zs_pool *pool, unsigned long handle, size_t mem_len, bool *straddle)
+{
+	struct zspage *zspage;
+	struct zpdesc *zpdesc;
+	unsigned long obj, off;
+	unsigned int obj_idx;
+	struct size_class *class;
+	void *addr;
+
+	/* Guarantee we can get zspage from handle safely */
+	read_lock(&pool->lock);
+	obj = handle_to_obj(handle);
+	obj_to_location(obj, &zpdesc, &obj_idx);
+	zspage = get_zspage(zpdesc);
+	zspage_read_lock(zspage);
+
+	read_unlock(&pool->lock);
+
+	class = zspage_class(pool, zspage);
+	off = offset_in_page(class->size * obj_idx);
+	if (!ZsHugePage(zspage))
+		off += ZS_HANDLE_SIZE;
+	*straddle = (off + mem_len > PAGE_SIZE);
+
+	if (*straddle)
+		addr = NULL;
+	else {
+		addr = kmap_local_zpdesc(zpdesc);
+		addr += off;
+	}
+
+	return addr;
+}
+EXPORT_SYMBOL_GPL(zs_obj_straddle_read_begin);
 
 void *zs_obj_read_begin(struct zs_pool *pool, unsigned long handle,
 			void *local_copy)
