@@ -87,7 +87,9 @@ stp_policy_node_masters_show(struct config_item *item, char *page)
 	struct stp_policy_node *policy_node = to_stp_policy_node(item);
 	ssize_t count;
 
-	count = sprintf(page, "%u %u\n", policy_node->first_master,
+	if (!policy_node)
+		return -EINVAL;
+	count = scnprintf(page, PAGE_SIZE, "%u %u\n", policy_node->first_master,
 			policy_node->last_master);
 
 	return count;
@@ -103,6 +105,8 @@ stp_policy_node_masters_store(struct config_item *item, const char *page,
 	char *p = (char *)page;
 	ssize_t ret = -ENODEV;
 
+	if (!policy_node)
+		return -EINVAL;
 	if (sscanf(p, "%u %u", &first, &last) != 2)
 		return -EINVAL;
 
@@ -134,7 +138,9 @@ stp_policy_node_channels_show(struct config_item *item, char *page)
 	struct stp_policy_node *policy_node = to_stp_policy_node(item);
 	ssize_t count;
 
-	count = sprintf(page, "%u %u\n", policy_node->first_channel,
+	if (!policy_node)
+		return -EINVAL;
+	count = scnprintf(page, PAGE_SIZE, "%u %u\n", policy_node->first_channel,
 			policy_node->last_channel);
 
 	return count;
@@ -150,6 +156,8 @@ stp_policy_node_channels_store(struct config_item *item, const char *page,
 	char *p = (char *)page;
 	ssize_t ret = -ENODEV;
 
+	if (!policy_node)
+		return -EINVAL;
 	if (sscanf(p, "%u %u", &first, &last) != 2)
 		return -EINVAL;
 
@@ -202,17 +210,36 @@ get_policy_node_type(struct configfs_attribute **attrs)
 {
 	struct config_item_type *type;
 	struct configfs_attribute **merged;
+	size_t n_base, n_extra, i;
+
+	if (!attrs)
+		return NULL;
 
 	type = kmemdup(&stp_policy_node_type, sizeof(stp_policy_node_type),
 		       GFP_KERNEL);
 	if (!type)
 		return NULL;
 
-	merged = memcat_p(stp_policy_node_attrs, attrs);
+	/* Count base attrs (NULL-terminated) */
+	for (n_base = 0; n_base < ARRAY_SIZE(stp_policy_node_attrs) - 1 &&
+	     stp_policy_node_attrs[n_base]; n_base++)
+		;
+
+	/* Count extra attrs (NULL-terminated) */
+	for (n_extra = 0; attrs[n_extra]; n_extra++)
+		;
+
+	merged = kcalloc(n_base + n_extra + 1, sizeof(*merged), GFP_KERNEL);
 	if (!merged) {
 		kfree(type);
 		return NULL;
 	}
+
+	for (i = 0; i < n_base; i++)
+		merged[i] = stp_policy_node_attrs[i];
+	for (i = 0; i < n_extra; i++)
+		merged[n_base + i] = attrs[i];
+	merged[n_base + n_extra] = NULL;
 
 	type->ct_attrs = merged;
 
@@ -291,7 +318,7 @@ static ssize_t stp_policy_device_show(struct config_item *item,
 	struct stp_policy *policy = to_stp_policy(item);
 	ssize_t count;
 
-	count = sprintf(page, "%s\n",
+	count = scnprintf(page, PAGE_SIZE, "%s\n",
 			(policy && policy->stm) ?
 			policy->stm->data->name :
 			"<none>");
@@ -307,7 +334,7 @@ static ssize_t stp_policy_protocol_show(struct config_item *item,
 	struct stp_policy *policy = to_stp_policy(item);
 	ssize_t count;
 
-	count = sprintf(page, "%s\n",
+	count = scnprintf(page, PAGE_SIZE, "%s\n",
 			(policy && policy->stm) ?
 			policy->stm->pdrv->name :
 			"<none>");
@@ -510,6 +537,8 @@ next:
 		list_for_each_entry(item, head, ci_entry) {
 			policy_node = to_stp_policy_node(item);
 
+			if (!policy_node)
+				continue;
 			if (!strcmp(start,
 				    policy_node->group.cg_item.ci_name)) {
 				ret = policy_node;

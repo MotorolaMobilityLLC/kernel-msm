@@ -74,8 +74,10 @@ static ssize_t ost_t_policy_entity_show(struct config_item *item,
 {
 	struct ost_t_policy_node *pn = to_pdrv_policy_node(item);
 
-		return scnprintf(page, PAGE_SIZE, "%s\n",
-			str_ost_entity_type[pn->entity_type]);
+	if (!pn)
+		return -EINVAL;
+	return scnprintf(page, PAGE_SIZE, "%s\n",
+		str_ost_entity_type[pn->entity_type]);
 }
 
 static ssize_t
@@ -85,6 +87,9 @@ ost_t_policy_entity_store(struct config_item *item, const char *page,
 	struct mutex *mutexp = &item->ci_group->cg_subsys->su_mutex;
 	struct ost_t_policy_node *pn = to_pdrv_policy_node(item);
 	char str[10] = "";
+
+	if (!pn)
+		return -EINVAL;
 
 	mutex_lock(mutexp);
 	if (sscanf(page, "%s", str) != 1) {

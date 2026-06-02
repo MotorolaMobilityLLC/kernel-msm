@@ -85,7 +85,7 @@ static ssize_t format_attr_contextid_show(struct device *dev,
 #if IS_ENABLED(CONFIG_CORESIGHT_SOURCE_ETM4X)
 	pid_fmt = is_kernel_in_hyp_mode() ? ETM_OPT_CTXTID2 : ETM_OPT_CTXTID;
 #endif
-	return sprintf(page, "config:%d\n", pid_fmt);
+	return scnprintf(page, PAGE_SIZE, "config:%d\n", pid_fmt);
 }
 
 static struct device_attribute format_attr_contextid =
@@ -206,7 +206,8 @@ static void free_sink_buffer(struct etm_event_data *event_data)
 
 	cpu = cpumask_first(mask);
 	sink = coresight_get_sink(etm_event_cpu_path(event_data, cpu));
-	sink_ops(sink)->free_buffer(event_data->snk_config);
+	if (sink)
+		sink_ops(sink)->free_buffer(event_data->snk_config);
 }
 
 static void free_event_data(struct work_struct *work)
@@ -755,7 +756,7 @@ int etm_perf_symlink(struct coresight_device *csdev, bool link)
 	struct device *pmu_dev = etm_pmu.dev;
 	struct device *cs_dev = &csdev->dev;
 
-	sprintf(entry, "cpu%d", cpu);
+	scnprintf(entry, sizeof(entry), "cpu%d", cpu);
 
 	if (!etm_perf_up)
 		return -EPROBE_DEFER;
