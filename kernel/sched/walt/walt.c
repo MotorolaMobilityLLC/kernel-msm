@@ -3419,6 +3419,7 @@ static void init_new_task_load(struct task_struct *p)
 	walt_flag_set(p, WALT_INIT_BIT, 1);
 	walt_flag_set(p, WALT_TRAILBLAZER_BIT, 0);
 	walt_flag_set(p, WALT_GIANT_BIT, 0);
+	walt_flag_set(p, WALT_SME_BOOST_BIT, 0);
 }
 
 static void walt_task_dead(struct task_struct *p)
@@ -6395,6 +6396,7 @@ static int walt_module_init(void)
 
 	walt_cpufreq_cycle_cntr_driver_register();
 	walt_gclk_cycle_counter_driver_register();
+	sme_boost_init();
 
 	return 0;
 }

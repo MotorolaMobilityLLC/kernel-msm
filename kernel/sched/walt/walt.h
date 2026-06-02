@@ -139,6 +139,25 @@ extern unsigned int trailblazer_floor_freq[MAX_CLUSTERS];
 #define WALT_IDLE_TASK_BIT		BIT(2)
 #define WALT_LRB_PIPELINE_BIT		BIT(3)
 #define WALT_GIANT_BIT			BIT(4)
+#define WALT_SME_BOOST_BIT		BIT(5)
+
+static inline bool walt_flag_test(struct task_struct *p, unsigned int feature)
+{
+	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
+
+	return wts->flags & feature;
+}
+
+#ifdef CONFIG_QCOM_SME_BOOST
+void sme_boost_init(void);
+static inline bool walt_sme_task_boost(struct task_struct *p)
+{
+	return walt_flag_test(p, WALT_SME_BOOST_BIT);
+}
+#else
+static inline void sme_boost_init(void) { }
+static inline bool walt_sme_task_boost(struct task_struct *p) { return false; }
+#endif
 
 #define WALT_LOW_LATENCY_PROCFS_BIT	BIT(0)
 #define WALT_LOW_LATENCY_BINDER_BIT	BIT(1)
@@ -1289,7 +1308,7 @@ static inline bool task_fits_max(struct task_struct *p, int dst_cpu)
 				walt_should_kick_upmigrate(p, dst_cpu))
 			return false;
 	} else { /* mid cap cpu */
-		if (task_boost > TASK_BOOST_ON_MID)
+		if (task_boost > TASK_BOOST_ON_MID || walt_sme_task_boost(p))
 			return false;
 	}
 
@@ -1430,13 +1449,6 @@ static inline void walt_flag_set(struct task_struct *p, unsigned int feature, bo
 		wts->flags |= feature;
 	else
 		wts->flags &= ~feature;
-}
-
-static inline bool walt_flag_test(struct task_struct *p, unsigned int feature)
-{
-	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
-
-	return wts->flags & feature;
 }
 
 #define WALT_MVP_SLICE		3000000U

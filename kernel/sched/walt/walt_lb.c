@@ -273,6 +273,8 @@ static inline bool _walt_can_migrate_task(struct task_struct *p, int dst_cpu,
 			return false;
 		if (!force && !task_fits_max(p, dst_cpu))
 			return false;
+		if (walt_sme_task_boost(p))
+			return false;
 	} else if (!to_higher) {
 		if (!task_fits_max(p, dst_cpu) &&
 			wrq->walt_stats.nr_big_tasks < 2)
