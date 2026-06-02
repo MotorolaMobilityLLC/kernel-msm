@@ -45,6 +45,8 @@
 #define SLOW 1
 #define FAST 2
 
+#define TFS_TRAILING_UNITS_32	0x20
+
 enum ufs_trace_str_t {
 	UFS_CMD_SEND,
 	UFS_CMD_COMP,
@@ -270,6 +272,7 @@ enum ufs_qcom_phy_init_type {
 
 #define ADAPT_L0L1L2L3_LENGTH_MAX		0x8C
 
+#define PA_TxTFSTrailingUnits			0x1566
 #define PA_PEERRXHSG6ADAPTREFRESHL0L1L2L3	0x15DE
 #define PA_PEERRXHSG6ADAPTINITIALL0L1L2L3	0x15E0
 #define PA_TXEQG6SETTING			0x15E6
