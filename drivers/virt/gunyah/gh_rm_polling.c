@@ -282,8 +282,10 @@ static int gunyah_rm_send_request(struct gunyah_rm *rm, u32 message_id,
 
 		/* Copy payload */
 		payload_size = min(buf_size_remaining, GUNYAH_RM_PAYLOAD_SIZE);
-		memcpy(payload, req_buf_curr, payload_size);
-		req_buf_curr += payload_size;
+		if (req_buf_curr && payload_size) {
+			memcpy(payload, req_buf_curr, payload_size);
+			req_buf_curr += payload_size;
+		}
 		buf_size_remaining -= payload_size;
 
 		/* Only the last message should have push flag set */

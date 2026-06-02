@@ -263,7 +263,7 @@ static inline int gh_dbgfs_unregister(void) { return 0; }
 static int __init gh_ctrl_init(void)
 {
 	int ret;
-	struct arm_smccc_res res;
+	struct arm_smccc_res res = {};
 
 	(void)gh_hcall_hyp_identify(&gunyah_api);
 
