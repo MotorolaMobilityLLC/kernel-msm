@@ -36,8 +36,14 @@ struct slc_mpam_item {
 	bool total_be_mon_enabled;
 };
 
+struct slc_client_gear_info {
+	uint32_t val;
+	uint32_t flag;
+};
+
 static uint32_t slc_firmware_ver;
 static struct config_group *root_group;
+static struct slc_client_gear_info **client_gear_info;
 
 static inline struct slc_mpam_item *get_pm_item(
 					   struct config_item *item)
@@ -88,6 +94,34 @@ static ssize_t slc_mpam_schemata_show(struct config_item *item,
 		gear_config.gear_val);
 }
 
+static int slc_mpam_check_gear_available(int gear, struct config_item *item)
+{
+	int i, ret, gear_num;
+	struct msc_query query;
+	union slc_partid_capability_def partid_cap = { 0 };
+
+	set_msc_query(&query, get_pm_item(item));
+
+	ret = msc_system_get_device_capability(SLC, &query, &partid_cap);
+	if (ret) {
+		pr_err("failed to get available gear %d\n", ret);
+		return ret;
+	}
+
+	if (slc_firmware_ver == SLC_MPAM_VERSION_0) {
+		for (i = 0; i < partid_cap.v0_cap.num_gears; i++) {
+			gear_num = partid_cap.v0_cap.part_id_gears[i];
+			if (gear == gear_num)
+				return 0;
+		}
+	} else {
+		if (gear < partid_cap.v1_cap.num_gears)
+			return 0;
+	}
+
+	return -EINVAL;
+}
+
 static ssize_t slc_mpam_schemata_store(struct config_item *item,
 		const char *page, size_t count)
 {
@@ -96,6 +130,9 @@ static ssize_t slc_mpam_schemata_store(struct config_item *item,
 	struct msc_query query;
 	struct qcom_slc_gear_val gear_config;
 	bool param_set = false;
+	struct qcom_slc_gear_val gear_query;
+	struct slc_notifier_priv pre_data, post_data;
+	uint32_t client_id, part_id;
 
 	set_msc_query(&query, get_pm_item(item));
 
@@ -117,17 +154,57 @@ static ssize_t slc_mpam_schemata_store(struct config_item *item,
 	if (!param_set)
 		return -EINVAL;
 
-	ret = qcom_mpam_notifier_call_chain(query.client_id, MPAM_PRE_NOTIFIER, NULL);
+	pre_data.client_id = client_id = query.client_id;
+	pre_data.part_id = part_id = query.part_id;
+
+	ret = slc_mpam_check_gear_available(input, item);
+	if (ret) {
+		pr_err("Input gear[%d] is invalid.\n", gear_config.gear_val);
+		return ret;
+	}
+
+	if (client_gear_info[client_id][part_id].flag == 0) {
+		ret = msc_system_get_partition(SLC, &query, &gear_query);
+		if (!ret) {
+			client_gear_info[client_id][part_id].val =
+				gear_query.gear_val;
+			client_gear_info[client_id][part_id].flag = 1;
+		} else {
+			pr_err("failed to get available gear.\n");
+			return ret;
+		}
+	}
+
+	pre_data.curr_gear = client_gear_info[client_id][part_id].val;
+	pre_data.target_gear = input;
+	pre_data.tcm_alloc_notifier = false;
+
+	ret = qcom_mpam_notifier_call_chain(query.client_id, MPAM_PRE_NOTIFIER,
+					    &pre_data);
 	if (ret)
 		pr_err("Failed to call pre-notifier ret %d\n", ret);
+
+	post_data.client_id = pre_data.client_id;
+	post_data.part_id = pre_data.part_id;
+	post_data.tcm_alloc_notifier = false;
 
 	ret = msc_system_set_partition(SLC, &query, &gear_config);
 	if (ret) {
 		pr_err("set slc cache partition failed, ret=%d\n", ret);
+		post_data.curr_gear = pre_data.curr_gear;
+		post_data.target_gear = pre_data.target_gear;
+		/* If it fails, the client needs to be notified to rollback. */
+		qcom_mpam_notifier_call_chain(query.client_id,
+					      MPAM_POST_NOTIFIER, &post_data);
 		return -EBUSY;
+	} else {
+		post_data.curr_gear = pre_data.target_gear;
+		post_data.target_gear = pre_data.target_gear;
+		client_gear_info[client_id][part_id].val = pre_data.target_gear;
 	}
 
-	ret = qcom_mpam_notifier_call_chain(query.client_id, MPAM_POST_NOTIFIER, NULL);
+	ret = qcom_mpam_notifier_call_chain(query.client_id, MPAM_POST_NOTIFIER,
+					    &post_data);
 	if (ret)
 		pr_err("Failed to call post-notifier ret %d\n", ret);
 
@@ -530,10 +607,12 @@ static int slc_mpam_probe(struct platform_device *pdev)
 	struct config_group *p_group;
 	struct qcom_slc_capability *slc_capability;
 	struct slc_client_capability *slc_client_cap;
+	struct slc_client_info *client_info;
 	struct device_node *np = pdev->dev.of_node;
 	struct device_node *node;
 	int clientid, ret = -EINVAL;
 	const char *msc_name_dt;
+	int partid_max = 0;
 
 	p_group = platform_mpam_get_root_group();
 	if (!p_group)
@@ -546,6 +625,35 @@ static int slc_mpam_probe(struct platform_device *pdev)
 		return -EPROBE_DEFER;
 
 	slc_capability = (struct qcom_slc_capability *)qcom_msc->msc_capability;
+
+	for (int i = 0; i < slc_capability->num_clients; i++) {
+		slc_client_cap = &(slc_capability->slc_client_cap[i]);
+		client_info = &slc_client_cap->client_info;
+		partid_max = MAX(partid_max, client_info->num_part_id);
+	}
+
+	if (partid_max == 0) {
+		dev_err(&pdev->dev, "No valid partitions found\n");
+		return -EINVAL;
+	}
+
+	client_gear_info = devm_kcalloc(&pdev->dev, slc_capability->num_clients,
+					sizeof(struct slc_client_gear_info *),
+					GFP_KERNEL);
+	if (!client_gear_info)
+		return -ENOMEM;
+
+	for (int i = 0; i < slc_capability->num_clients; i++) {
+		client_gear_info[i] = devm_kcalloc(
+			&pdev->dev, partid_max,
+			sizeof(struct slc_client_gear_info), GFP_KERNEL);
+
+		if (!client_gear_info[i]) {
+			client_gear_info = NULL;
+			return -ENOMEM;
+		}
+}
+
 	msc_system_get_mpam_version(SLC, &slc_firmware_ver);
 	if (slc_firmware_ver != SLC_MPAM_VERSION_0) {
 		ret = slc_mpam_cdev_init(pdev);
@@ -593,6 +701,7 @@ static void slc_mpam_remove(struct platform_device *pdev)
 	slc_mpam_cdev_remove(pdev);
 	configfs_unregister_group(root_group);
 	kfree(root_group);
+	client_gear_info = NULL;
 }
 
 static const struct of_device_id slc_mpam_table[] = {
