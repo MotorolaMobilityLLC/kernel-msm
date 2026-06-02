@@ -99,7 +99,8 @@
 
 #define DATA_BYTES_PER_LINE	(32)
 #define SPI_DATA_DUMP_SIZE	(16)
-#define SPI_XFER_TIMEOUT_MS	(250)
+#define SPI_XFER_TIMEOUT_OFFSET			(250)
+#define SPI_SLAVE_SYNC_XFER_TIMEOUT_OFFSET	(50)
 
 #define SPI_SUPPORTED_MODES	(SPI_CPOL | SPI_CPHA | SPI_LOOP | SPI_CS_HIGH)
 #define QSPI_SUPPORTED_MODES	(SPI_CPOL | SPI_CPHA | SPI_CS_HIGH | \
@@ -1510,7 +1511,7 @@ static int spi_geni_transfer_one_message(struct spi_controller *spi, struct spi_
 {
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
 	struct spi_transfer *xfer, *next_xfer, *tx_rx_xfer = NULL;
-	unsigned long time_left;
+	unsigned long time_left, xfer_timeout;
 	int ret = 0;
 
 	list_for_each_entry(xfer, &msg->transfers, transfer_list) {
@@ -1576,8 +1577,16 @@ static int spi_geni_transfer_one_message(struct spi_controller *spi, struct spi_
 			continue;
 		}
 
+		xfer_timeout = div_u64(1000ULL * xfer->len * BITS_PER_BYTE, xfer->speed_hz);
+		if (spi->target)
+			xfer_timeout += SPI_SLAVE_SYNC_XFER_TIMEOUT_OFFSET;
+		else
+			xfer_timeout += SPI_XFER_TIMEOUT_OFFSET;
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "SPI len:%d, speed:%dhz timeout:%lumsecs\n",
+			    xfer->len, xfer->speed_hz, xfer_timeout);
+
 		time_left = wait_for_completion_timeout(&mas->xfer_done,
-							msecs_to_jiffies(SPI_XFER_TIMEOUT_MS));
+							msecs_to_jiffies(xfer_timeout));
 		if (!time_left) {
 			SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Transfer timed out\n");
 			ret = -ETIMEDOUT;
