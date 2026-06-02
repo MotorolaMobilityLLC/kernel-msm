@@ -34,7 +34,7 @@ static const struct slim_device_id *slim_match(const struct slim_device_id *id,
 static int slim_device_match(struct device *dev, const struct device_driver *drv)
 {
 	struct slim_device *sbdev;
-	const struct slim_driver *sbdrv;
+	const struct slim_driver *sbdrv = NULL;
 
 	if (!dev || !drv)
 		return 0;
@@ -42,7 +42,10 @@ static int slim_device_match(struct device *dev, const struct device_driver *drv
 	sbdev = to_slim_device(dev);
 	sbdrv = to_slim_driver(drv);
 
-	if (!sbdrv || !sbdrv->id_table)
+	if (!sbdrv)
+		return 0;
+
+	if (!sbdrv->id_table)
 		return 0;
 
 	/* Attempt an OF style match first */
@@ -55,7 +58,7 @@ static int slim_device_match(struct device *dev, const struct device_driver *drv
 static void slim_device_update_status(struct slim_device *sbdev,
 				      enum slim_device_status status)
 {
-	struct slim_driver *sbdrv;
+	struct slim_driver *sbdrv = NULL;
 
 	if (sbdev->status == status)
 		return;
@@ -65,6 +68,9 @@ static void slim_device_update_status(struct slim_device *sbdev,
 		return;
 
 	sbdrv = to_slim_driver(sbdev->dev.driver);
+	if (!sbdrv)
+		return;
+
 	if (sbdrv->device_status)
 		sbdrv->device_status(sbdev, sbdev->status);
 }
@@ -72,8 +78,15 @@ static void slim_device_update_status(struct slim_device *sbdev,
 static int slim_device_probe(struct device *dev)
 {
 	struct slim_device	*sbdev = to_slim_device(dev);
-	struct slim_driver	*sbdrv = to_slim_driver(dev->driver);
+	struct slim_driver	*sbdrv = NULL;
 	int ret;
+
+	if (!dev->driver)
+		return -EINVAL;
+
+	sbdrv = to_slim_driver(dev->driver);
+	if (!sbdrv)
+		return -EINVAL;
 
 	ret = sbdrv->probe(sbdev);
 	if (ret)

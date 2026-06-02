@@ -1118,7 +1118,7 @@ static int geni_i3c_gpi_exec_xfer(struct geni_i3c_dev *gi3c, struct geni_i3c_xfe
 	struct geni_i3c_gpi_multi_desc_xfer *gi3c_gpi_xfer = NULL;
 	struct gpi_i3c_config *peripheral;
 	void *dma_buf;
-	dma_addr_t addr;
+	dma_addr_t addr = 0;
 	enum dma_data_direction map_dirn;
 	enum dma_transfer_direction dma_dirn;
 	struct dma_async_tx_descriptor *desc;
@@ -1133,6 +1133,8 @@ static int geni_i3c_gpi_exec_xfer(struct geni_i3c_dev *gi3c, struct geni_i3c_xfe
 	case I3C_XFER: {
 		struct i3c_priv_xfer *pxfer = xfer;
 
+		if (!pxfer)
+			return -EINVAL;
 		len = pxfer->len;
 		dma_buf = (op == I3C_PRIVATE_WRITE) ? (u8 *)pxfer->data.out : (u8 *)pxfer->data.in;
 		map_dirn = (op == I3C_PRIVATE_WRITE) ? DMA_TO_DEVICE : DMA_FROM_DEVICE;
@@ -1142,6 +1144,8 @@ static int geni_i3c_gpi_exec_xfer(struct geni_i3c_dev *gi3c, struct geni_i3c_xfe
 	case I2C_XFER: {
 		struct i2c_msg *msg = xfer;
 
+		if (!msg)
+			return -EINVAL;
 		len = msg->len;
 		dma_buf = msg->buf;
 		map_dirn = (op == I3C_I2C_WRITE) ? DMA_TO_DEVICE : DMA_FROM_DEVICE;
@@ -1418,7 +1422,7 @@ static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 	void *tx_buf = NULL, *rx_buf = NULL;
 	bool is_write = false;
 	unsigned long time_left;
-	unsigned int op;
+	unsigned int op = 0;
 	int i, ret = 0;
 	void *buf;
 	u32 len = 0;
@@ -2113,7 +2117,7 @@ static int geni_i3c_gpi_exec_cmd(struct geni_i3c_dev *gi3c, struct geni_i3c_xfer
 	struct i3c_ccc_cmd *cmd;
 	u8 *dma_buf = NULL;
 	dma_cookie_t cookie;
-	dma_addr_t addr;
+	dma_addr_t addr = 0;
 	u16 len = 0;
 	int ret;
 
@@ -2207,7 +2211,7 @@ static int geni_i3c_gpi_send_prep_cmd(struct geni_i3c_dev *gi3c,
 	dma_addr_t tx_addr = 0, rx_addr = 0;
 	void *tx_buf = NULL, *rx_buf = NULL;
 	struct i3c_ccc_cmd *cmd;
-	unsigned int op;
+	unsigned int op = 0;
 	int i, ret = 0;
 	bool is_write;
 	int stall;
@@ -2537,7 +2541,7 @@ static void geni_i3c_master_detach_i3c_dev(struct i3c_dev_desc *dev)
 static int geni_i3c_master_do_daa(struct i3c_master_controller *m)
 {
 	struct geni_i3c_dev *gi3c = to_geni_i3c_master(m);
-	u8 addr;
+	u8 addr = 0;
 	int ret;
 
 	ret = i3c_master_entdaa_locked(m);

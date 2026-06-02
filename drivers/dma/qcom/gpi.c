@@ -600,7 +600,7 @@ struct gpii {
 	bool unlock_tre_set;
 };
 
-#define MAX_TRE 5
+#define MAX_TRE 6
 
 struct gpi_desc {
 	struct virt_dma_desc vd;

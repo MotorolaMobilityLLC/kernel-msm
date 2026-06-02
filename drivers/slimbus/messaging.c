@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2011-2017, The Linux Foundation
- * Copyright (c) 2022, 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/slab.h>
@@ -111,10 +111,15 @@ EXPORT_SYMBOL_GPL(slim_free_txn_tid);
  */
 int slim_do_transfer(struct slim_controller *ctrl, struct slim_msg_txn *txn)
 {
-	DECLARE_COMPLETION_ONSTACK(done);
+	struct completion *done;
 	bool need_tid = false, clk_pause_msg = false;
 	int ret, timeout;
-	struct completion *comp;
+	struct completion *comp = NULL;
+
+	done = kzalloc(sizeof(*done), GFP_KERNEL);
+	if (!done)
+		return -ENOMEM;
+	init_completion(done);
 
 	/*
 	 * do not vote for runtime-PM if the transactions are part of clock
@@ -137,7 +142,7 @@ int slim_do_transfer(struct slim_controller *ctrl, struct slim_msg_txn *txn)
 
 		if (!txn->msg->comp) {
 			comp = txn->comp;
-			txn->comp = &done;
+			txn->comp = done;
 		}
 	}
 
@@ -152,6 +157,7 @@ int slim_do_transfer(struct slim_controller *ctrl, struct slim_msg_txn *txn)
 			pm_runtime_set_suspended(ctrl->dev);
 			if (need_tid && !txn->msg->comp)
 				txn->comp = comp;
+			kfree(done);
 			return ret;
 		}
 
@@ -194,6 +200,8 @@ slim_xfer_err:
 		pm_runtime_mark_last_busy(ctrl->dev);
 		pm_runtime_put_autosuspend(ctrl->dev);
 	}
+	kfree(done);
+
 	return ret;
 }
 EXPORT_SYMBOL_GPL(slim_do_transfer);
