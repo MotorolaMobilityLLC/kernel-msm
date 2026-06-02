@@ -110,6 +110,7 @@ cqhci.ko
 sdhci-msm.ko
 bcl_pmic5.ko
 arm_smmu_pmu.ko
+arm_spe_pmu.ko
 deferred-free-helper.ko
 wcd_usbss_i2c.ko
 arm_ffa.ko
