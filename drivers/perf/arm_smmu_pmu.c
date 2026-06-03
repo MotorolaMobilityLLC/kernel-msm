@@ -345,9 +345,10 @@ static irqreturn_t smmu_pmu_handle_irq(int irq_num, void *data)
 		struct hw_perf_event *hwc;
 		u32 evtyper;
 
-		evtyper = get_event(event);
 		if (!event)
 			continue;
+
+		evtyper = get_event(event);
 
 		smmu_pmu_event_update(event);
 		hwc = &event->hw;
