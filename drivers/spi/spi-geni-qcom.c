@@ -1816,8 +1816,8 @@ static int spi_geni_probe(struct platform_device *pdev)
 		spi->target = true;
 
 	/* Set the bus quota to a reasonable value for register access */
-	mas->se.icc_paths[GENI_TO_CORE].avg_bw = 200000;
-	mas->se.icc_paths[CPU_TO_GENI].avg_bw = 140000;
+	mas->se.icc_paths[GENI_TO_CORE].avg_bw = SPI_CORE2X_VOTE;
+	mas->se.icc_paths[CPU_TO_GENI].avg_bw = APPS_PROC_TO_QUP_VOTE;
 
 	ret = geni_icc_set_bw(&mas->se);
 	if (ret)
