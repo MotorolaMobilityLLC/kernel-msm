@@ -243,7 +243,7 @@ static const struct freq_tbl ftbl_video_cc_mvs0_clk_src[] = {
 	F(560000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	F(630000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	F(800000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
-	F(970000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
+	F(1000000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	{ }
 };
 
@@ -274,7 +274,7 @@ static struct clk_rcg2 video_cc_mvs0_clk_src = {
 			[VDD_NOMINAL] = 560000000,
 			[VDD_HIGH] = 630000000,
 			[VDD_HIGH_L1] = 800000000,
-			[VDD_HIGH_L3] = 970000000},
+			[VDD_HIGH_L3] = 1000000000},
 	},
 };
 
