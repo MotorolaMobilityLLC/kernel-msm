@@ -662,7 +662,7 @@ static ssize_t show_subsampling_enabled(struct kobject *kobj,
 }
 
 static ssize_t memlat_show_freq_stats(char *buf, size_t size,
-					struct memlat_group *grp)
+				struct memlat_group *grp)
 {
 	const struct qcom_scmi_vendor_ops *ops = memlat_data->ops;
 	ssize_t len = 0;
@@ -670,7 +670,7 @@ static ssize_t memlat_show_freq_stats(char *buf, size_t size,
 	u32 i, c, target_freq;
 	uint8_t scmibuf[256] = { 0 };
 	struct freq_bucket bucket;
-	struct scalar_param_msg msg;
+	struct scalar_param_msg msg = { 0 };
 
 	if (!ops)
 		return scnprintf(buf, size, "SCMI ops is not available\n");
@@ -899,7 +899,7 @@ static ssize_t show_reset_all_freq_stats(struct kobject *kobj,
 static ssize_t show_cur_freq(struct kobject *kobj,
 			     struct attribute *attr, char *buf)
 {
-	struct scalar_param_msg msg;
+	struct scalar_param_msg msg = {};
 	const struct qcom_scmi_vendor_ops *ops =  memlat_data->ops;
 	struct memlat_mon *mon = to_memlat_mon(kobj);
 	struct memlat_group *grp = mon->memlat_grp;

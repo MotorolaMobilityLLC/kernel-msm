@@ -392,6 +392,9 @@ static bool qcom_adreno_smmu_is_gpu_device(struct device *dev)
 	struct iommu_fwspec *fwspec = dev_iommu_fwspec_get(dev);
 	int i;
 
+	if (!fwspec)
+		return false;
+
 	/*
 	 * The GPU will always use SID 0 so that is a handy way to uniquely
 	 * identify it and configure it for per-instance pagetables
