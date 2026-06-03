@@ -5035,6 +5035,11 @@ static int pcie_phy_init(struct msm_pcie_dev_t *dev)
 				 dev->rc_idx);
 		}
 
+		if (!phy_seq) {
+			dev_err(&dev->pdev->dev, "no PHY sequence\n");
+			return -EINVAL;
+		}
+
 		msm_pcie_phy_init_sequence(dev->phy_portb, phy_seq, i);
 
 		PCIE_DBG(dev, "PCIe: RC%d: Port B PHY initialized\n",
