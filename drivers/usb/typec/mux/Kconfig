@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0
+
+config TYPEC_MUX_GPIO_SBU
+	tristate "Generic GPIO based SBU mux for USB Type-C applications"
+	help
+	  Say Y or M if your system uses a GPIO based mux for managing the
+	  connected state and the swapping of the SBU lines in a Type-C port.
+	  This GPIO SBU driver will have control of two different functions,
+	  the Output Enable (OE) and the select (SEL) pins.
