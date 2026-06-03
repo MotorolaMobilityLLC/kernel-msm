@@ -3008,7 +3008,7 @@ limit_HS_G5:
 static int ufs_qcom_apply_dev_quirks(struct ufs_hba *hba)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
-	unsigned long flags;
+	unsigned long flags = 0;
 	int err = 0;
 
 	spin_lock_irqsave(hba->host->host_lock, flags);
@@ -5333,7 +5333,7 @@ int ufs_qcom_testbus_config(struct ufs_qcom_host *host)
 	int reg;
 	int offset;
 	u32 mask = TEST_BUS_SUB_SEL_MASK;
-	unsigned long flags;
+	unsigned long flags = 0;
 	struct ufs_hba *hba;
 
 	if (!host)
