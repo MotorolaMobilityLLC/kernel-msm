@@ -70,7 +70,7 @@ struct hwmon_thermal_data {
 static ssize_t
 name_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
-	return sprintf(buf, "%s\n", to_hwmon_device(dev)->name);
+	return scnprintf(buf, PAGE_SIZE, "%s\n", to_hwmon_device(dev)->name);
 }
 static DEVICE_ATTR_RO(name);
 
@@ -90,8 +90,15 @@ static struct attribute *hwmon_dev_attrs[] = {
 static umode_t hwmon_dev_attr_is_visible(struct kobject *kobj,
 					 struct attribute *attr, int n)
 {
-	struct device *dev = kobj_to_dev(kobj);
-	struct hwmon_device *hdev = to_hwmon_device(dev);
+	struct device *dev = NULL;
+	struct hwmon_device *hdev;
+
+	dev = kobj_to_dev(kobj);
+
+	if (!dev)
+		return 0;
+
+	hdev = to_hwmon_device(dev);
 
 	if (attr == &dev_attr_name.attr && hdev->name == NULL)
 		return 0;
@@ -434,7 +441,7 @@ static ssize_t hwmon_attr_show(struct device *dev,
 	trace_hwmon_attr_show(hattr->index + hwmon_attr_base(hattr->type),
 			      hattr->name, val);
 
-	return sprintf(buf, "%ld\n", val);
+	return scnprintf(buf, PAGE_SIZE, "%ld\n", val);
 }
 
 static ssize_t hwmon_attr_show_string(struct device *dev,
@@ -454,7 +461,7 @@ static ssize_t hwmon_attr_show_string(struct device *dev,
 	trace_hwmon_attr_show_string(hattr->index + hwmon_attr_base(type),
 				     hattr->name, s);
 
-	return sprintf(buf, "%s\n", s);
+	return scnprintf(buf, PAGE_SIZE, "%s\n", s);
 }
 
 static ssize_t hwmon_attr_store(struct device *dev,
@@ -1293,4 +1300,3 @@ module_exit(hwmon_exit);
 MODULE_AUTHOR("Mark M. Hoffman <mhoffman@lightlink.com>");
 MODULE_DESCRIPTION("hardware monitoring sysfs/class support");
 MODULE_LICENSE("GPL");
-
