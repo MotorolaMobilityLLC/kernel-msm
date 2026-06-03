@@ -90,7 +90,7 @@ static int param_get_cpumask(char *buffer, const struct kernel_param *kp)
 {
 	cpumask_var_t *cm_bind = kp->arg;
 
-	return sprintf(buffer, "%*pbl", cpumask_pr_args(*cm_bind));
+	return scnprintf(buffer, PAGE_SIZE, "%*pbl", cpumask_pr_args(*cm_bind));
 }
 
 static bool cpumask_nonempty(cpumask_var_t mask)
@@ -950,10 +950,17 @@ static void __torture_print_stats(char *page,
 	long cur;
 	bool fail = false;
 	int i, n_stress;
-	long max = 0, min = statp ? data_race(statp[0].n_lock_acquired) : 0;
+	long max = 0, min = 0;
 	long long sum = 0;
 
 	n_stress = write ? cxt.nrealwriters_stress : cxt.nrealreaders_stress;
+	if (!statp || n_stress <= 0) {
+		scnprintf(page, 64, "%s:  Total: 0  Max/Min: 0/0   Fail: 0 \n",
+			  write ? "Writes" : "Reads ");
+		return;
+	}
+
+	min = data_race(statp[0].n_lock_acquired);
 	for (i = 0; i < n_stress; i++) {
 		if (data_race(statp[i].n_lock_fail))
 			fail = true;
@@ -964,12 +971,12 @@ static void __torture_print_stats(char *page,
 		if (min > cur)
 			min = cur;
 	}
-	page += sprintf(page,
-			"%s:  Total: %lld  Max/Min: %ld/%ld %s  Fail: %d %s\n",
-			write ? "Writes" : "Reads ",
-			sum, max, min,
-			!onoff_interval && max / 2 > min ? "???" : "",
-			fail, fail ? "!!!" : "");
+	page += scnprintf(page, 96,
+			  "%s:  Total: %lld  Max/Min: %ld/%ld %s  Fail: %d %s\n",
+			  write ? "Writes" : "Reads ",
+			  sum, max, min,
+			  !onoff_interval && max / 2 > min ? "???" : "",
+			  fail, fail ? "!!!" : "");
 	if (fail)
 		atomic_inc(&cxt.n_lock_torture_errors);
 }

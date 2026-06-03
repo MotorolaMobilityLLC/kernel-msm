@@ -664,8 +664,7 @@ static ssize_t qbg_blob_write(struct file *filp, struct kobject *kobj,
 				    char *buf, loff_t pos, size_t count)
 {
 	int rc;
-	struct device *dev = kobj_to_dev(kobj);
-	struct battery_dbg_dev *bd = dev_get_drvdata(dev);
+	struct battery_dbg_dev *bd = dev_get_drvdata(kobj_to_dev(kobj));
 
 	rc = get_qbg_context_write(bd, 0); /* second arg is ignored */
 	if (rc < 0)
@@ -675,11 +674,10 @@ static ssize_t qbg_blob_write(struct file *filp, struct kobject *kobj,
 }
 
 static ssize_t qbg_blob_read(struct file *filp, struct kobject *kobj,
-				      const struct bin_attribute *attr,
-				      char *buf, loff_t pos, size_t count)
+					      const struct bin_attribute *attr,
+					      char *buf, loff_t pos, size_t count)
 {
-	struct device *dev = kobj_to_dev(kobj);
-	struct battery_dbg_dev *bd = dev_get_drvdata(dev);
+	struct battery_dbg_dev *bd = dev_get_drvdata(kobj_to_dev(kobj));
 
 	return memory_read_from_buffer(buf, count, &pos, bd->qbg_blob.data,
 				       bd->qbg_blob.size);

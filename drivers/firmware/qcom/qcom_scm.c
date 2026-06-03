@@ -181,6 +181,14 @@ static struct qcom_scm *__scm;
 
 #define SCM_NOT_INITIALIZED()  (unlikely(!__scm) ? pr_err("SCM not initialized\n") : 0)
 
+static struct device *qcom_scm_get_dev(void)
+{
+	if (SCM_NOT_INITIALIZED())
+		return NULL;
+
+	return __scm->dev;
+}
+
 static int qcom_scm_clk_enable(void)
 {
 	int ret;
@@ -516,6 +524,7 @@ EXPORT_SYMBOL_GPL(qcom_scm_set_cold_boot_addr);
  */
 void qcom_scm_cpu_power_down(u32 flags)
 {
+	struct device *dev = qcom_scm_get_dev();
 	struct qcom_scm_desc desc = {
 		.svc = QCOM_SCM_SVC_BOOT,
 		.cmd = QCOM_SCM_BOOT_TERMINATE_PC,
@@ -524,7 +533,10 @@ void qcom_scm_cpu_power_down(u32 flags)
 		.owner = ARM_SMCCC_OWNER_SIP,
 	};
 
-	qcom_scm_call_atomic(__scm ? __scm->dev : NULL, &desc, NULL);
+	if (!dev)
+		return;
+
+	qcom_scm_call_atomic(dev, &desc, NULL);
 }
 EXPORT_SYMBOL_GPL(qcom_scm_cpu_power_down);
 
@@ -635,13 +647,16 @@ static int __qcom_scm_set_dload_mode(struct device *dev, enum qcom_download_mode
 
 	desc.args[1] = 0;
 
-	return qcom_scm_call_atomic(__scm->dev, &desc, NULL);
+	return qcom_scm_call_atomic(dev, &desc, NULL);
 }
 
 void qcom_scm_set_download_mode(enum qcom_download_mode mode)
 {
 	int ret = 0;
-	struct device *dev = __scm ? __scm->dev : NULL;
+	struct device *dev = qcom_scm_get_dev();
+
+	if (!dev)
+		return;
 
 	if (__scm && __scm->dload_mode_addr) {
 		ret = qcom_scm_io_writel(__scm->dload_mode_addr, mode);
@@ -662,7 +677,10 @@ EXPORT_SYMBOL_GPL(qcom_scm_set_download_mode);
 int qcom_scm_get_download_mode(unsigned int *mode)
 {
 	int ret = -EINVAL;
-	struct device *dev = __scm ? __scm->dev : NULL;
+	struct device *dev = qcom_scm_get_dev();
+
+	if (!dev)
+		return -ENODEV;
 
 	if (__scm && __scm->dload_mode_addr) {
 		ret = qcom_scm_io_readl(__scm->dload_mode_addr, mode);
@@ -1042,6 +1060,7 @@ static const struct reset_control_ops qcom_scm_pas_reset_ops = {
 int qcom_scm_get_sec_dump_state(u32 *dump_state)
 {
 	int ret;
+	struct device *dev = qcom_scm_get_dev();
 	struct qcom_scm_desc desc = {
 		.svc = QCOM_SCM_SVC_UTIL,
 		.cmd = QCOM_SCM_UTIL_GET_SEC_DUMP_STATE,
@@ -1049,9 +1068,12 @@ int qcom_scm_get_sec_dump_state(u32 *dump_state)
 	};
 	struct qcom_scm_res res;
 
-	ret = qcom_scm_call(__scm ? __scm->dev : NULL, &desc, &res);
+	if (!dev)
+		return -ENODEV;
 
-	if (dump_state)
+	ret = qcom_scm_call(dev, &desc, &res);
+
+	if (!ret && dump_state)
 		*dump_state = res.result[0];
 
 	return ret;
@@ -1115,6 +1137,7 @@ EXPORT_SYMBOL_GPL(qcom_scm_io_writel);
  */
 int qcom_scm_io_reset(void)
 {
+	struct device *dev = qcom_scm_get_dev();
 	struct qcom_scm_desc desc = {
 		.svc = QCOM_SCM_SVC_IO,
 		.cmd = QCOM_SCM_IO_RESET,
@@ -1122,7 +1145,10 @@ int qcom_scm_io_reset(void)
 		.arginfo = QCOM_SCM_ARGS(2),
 	};
 
-	return qcom_scm_call_atomic(__scm ? __scm->dev : NULL, &desc, NULL);
+	if (!dev)
+		return -ENODEV;
+
+	return qcom_scm_call_atomic(dev, &desc, NULL);
 }
 EXPORT_SYMBOL(qcom_scm_io_reset);
 
@@ -1504,7 +1530,12 @@ int qcom_scm_assign_mem_regions(struct qcom_scm_mem_map_info *mem_regions,
 				struct qcom_scm_current_perm_info *newvms,
 				size_t newvms_sz)
 {
-	return __qcom_scm_assign_mem(__scm ? __scm->dev : NULL,
+	struct device *dev = qcom_scm_get_dev();
+
+	if (!dev)
+		return -ENODEV;
+
+	return __qcom_scm_assign_mem(dev,
 				     virt_to_phys(mem_regions), mem_regions_sz,
 				     virt_to_phys(srcvms), src_sz,
 				     virt_to_phys(newvms), newvms_sz);
@@ -1843,6 +1874,7 @@ EXPORT_SYMBOL(qcom_scm_enable_shm_bridge);
 
 int qcom_scm_delete_shm_bridge(u64 handle)
 {
+	struct device *dev = qcom_scm_get_dev();
 	struct qcom_scm_desc desc = {
 		.svc = QCOM_SCM_SVC_MP,
 		.cmd = QCOM_SCM_MP_SHM_BRIDGE_DELETE,
@@ -1851,7 +1883,10 @@ int qcom_scm_delete_shm_bridge(u64 handle)
 		.arginfo = QCOM_SCM_ARGS(1, QCOM_SCM_VAL),
 	};
 
-	return qcom_scm_call(__scm ? __scm->dev : NULL, &desc, NULL);
+	if (!dev)
+		return -ENODEV;
+
+	return qcom_scm_call(dev, &desc, NULL);
 }
 EXPORT_SYMBOL(qcom_scm_delete_shm_bridge);
 
@@ -1887,7 +1922,10 @@ EXPORT_SYMBOL(qcom_scm_create_shm_bridge);
  */
 bool qcom_scm_dcvs_core_available(void)
 {
-	struct device *dev = __scm ? __scm->dev : NULL;
+	struct device *dev = qcom_scm_get_dev();
+
+	if (!dev)
+		return false;
 
 	return __qcom_scm_is_call_available(dev, QCOM_SCM_SVC_DCVS,
 					    QCOM_SCM_DCVS_INIT) &&
@@ -1904,7 +1942,10 @@ EXPORT_SYMBOL(qcom_scm_dcvs_core_available);
  */
 bool qcom_scm_dcvs_ca_available(void)
 {
-	struct device *dev = __scm ? __scm->dev : NULL;
+	struct device *dev = qcom_scm_get_dev();
+
+	if (!dev)
+		return false;
 
 	return __qcom_scm_is_call_available(dev, QCOM_SCM_SVC_DCVS,
 					    QCOM_SCM_DCVS_INIT_CA_V2) &&
@@ -1918,13 +1959,17 @@ EXPORT_SYMBOL(qcom_scm_dcvs_ca_available);
  */
 int qcom_scm_dcvs_reset(void)
 {
+	struct device *dev = qcom_scm_get_dev();
 	struct qcom_scm_desc desc = {
 		.svc = QCOM_SCM_SVC_DCVS,
 		.cmd = QCOM_SCM_DCVS_RESET,
 		.owner = ARM_SMCCC_OWNER_SIP
 	};
 
-	return qcom_scm_call(__scm ? __scm->dev : NULL, &desc, NULL);
+	if (!dev)
+		return -ENODEV;
+
+	return qcom_scm_call(dev, &desc, NULL);
 }
 EXPORT_SYMBOL(qcom_scm_dcvs_reset);
 
@@ -3142,7 +3187,7 @@ EXPORT_SYMBOL_GPL(qcom_scm_invoke_ack_doorbell);
 int qcom_scm_qseecom_call(u32 cmd_id, struct qseecom_scm_desc *desc, bool retry)
 {
 	int ret;
-	struct device *dev = __scm ? __scm->dev : NULL;
+	struct device *dev = qcom_scm_get_dev();
 	struct qcom_scm_desc _desc = {
 		.svc = (cmd_id & 0xff00) >> 8,
 		.cmd = (cmd_id & 0xff),
@@ -3161,16 +3206,21 @@ int qcom_scm_qseecom_call(u32 cmd_id, struct qseecom_scm_desc *desc, bool retry)
 	};
 	struct qcom_scm_res res;
 
+	if (!dev)
+		return -ENODEV;
+
 	if (retry)
 		ret = qcom_scm_call(dev, &_desc, &res);
 	else
 		ret = qcom_scm_call_noretry(dev, &_desc, &res);
+	if (ret)
+		return ret;
 
 	desc->ret[0] = res.result[0];
 	desc->ret[1] = res.result[1];
 	desc->ret[2] = res.result[2];
 
-	return ret;
+	return 0;
 }
 EXPORT_SYMBOL_GPL(qcom_scm_qseecom_call);
 

@@ -5,7 +5,7 @@
  * Copyright (C) 2016 Linaro Ltd
  * Copyright (C) 2015 Sony Mobile Communications Inc
  * Copyright (c) 2012-2013, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/cleanup.h>
@@ -48,7 +48,7 @@ static ssize_t mdt_load_split_segment(void *ptr, const struct elf32_phdr *phdrs,
 	if (!seg_name)
 		return -ENOMEM;
 
-	sprintf(seg_name + strlen(fw_name) - 3, "b%02d", segment);
+	snprintf(seg_name + strlen(fw_name) - 3, 4, "b%02d", segment);
 	ret = request_firmware_into_buf(&seg_fw, seg_name, dev,
 					ptr, phdr->p_filesz);
 	if (ret) {
