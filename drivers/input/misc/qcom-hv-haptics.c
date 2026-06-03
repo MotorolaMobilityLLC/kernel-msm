@@ -2156,6 +2156,8 @@ static int haptics_init_visense_adc(struct haptics_chip *chip)
 		return rc;
 
 	mask = VISENSE_DECIM_CTL_MASK;
+	if (chip->config.adc_clk_rate >= ARRAY_SIZE(adc_clk_to_decim_ctl))
+		return -EINVAL;
 	val = FIELD_PREP(VISENSE_DECIM_CTL_MASK, adc_clk_to_decim_ctl[chip->config.adc_clk_rate]);
 	return haptics_masked_write(chip, chip->ptn_addr_base,
 					HAP_PTN_CL_VDRIVE_CTL_REG, mask, val);
