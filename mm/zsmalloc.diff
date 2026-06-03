@@ -1,5 +1,5 @@
 diff --git a/mm/zsmalloc.c b/mm/zsmalloc.c
-index 5bf832f9c05c..95d2099d6da3 100644
+index 4db41636844f..b6104452ec8b 100644
 --- a/mm/zsmalloc.c
 +++ b/mm/zsmalloc.c
 @@ -35,7 +35,7 @@
@@ -10,8 +10,8 @@ index 5bf832f9c05c..95d2099d6da3 100644
 +#include <linux/zsmalloc_qti.h>
  #include <linux/fs.h>
  #include <linux/workqueue.h>
- #include "zpdesc.h"
-@@ -967,6 +967,11 @@ static struct zspage *alloc_zspage(struct zs_pool *pool,
+ #include <trace/hooks/mm.h>
+@@ -968,6 +968,11 @@ static struct zspage *alloc_zspage(struct zs_pool *pool,
  	struct zpdesc *zpdescs[ZS_MAX_PAGES_PER_ZSPAGE];
  	struct zspage *zspage = cache_alloc_zspage(pool, gfp);
 
@@ -23,7 +23,7 @@ index 5bf832f9c05c..95d2099d6da3 100644
  	if (!zspage)
  		return NULL;
 
-@@ -982,7 +987,15 @@ static struct zspage *alloc_zspage(struct zs_pool *pool,
+@@ -983,7 +988,15 @@ static struct zspage *alloc_zspage(struct zs_pool *pool,
  		struct zpdesc *zpdesc;
 
  		zpdesc = alloc_zpdesc(gfp, nid);
@@ -39,7 +39,7 @@ index 5bf832f9c05c..95d2099d6da3 100644
  			while (--i >= 0) {
  				zpdesc_dec_zone_page_state(zpdescs[i]);
  				free_zpdesc(zpdescs[i]);
-@@ -994,8 +1007,16 @@ static struct zspage *alloc_zspage(struct zs_pool *pool,
+@@ -995,8 +1008,16 @@ static struct zspage *alloc_zspage(struct zs_pool *pool,
 
  		zpdesc_inc_zone_page_state(zpdesc);
  		zpdescs[i] = zpdesc;
@@ -56,44 +56,49 @@ index 5bf832f9c05c..95d2099d6da3 100644
  	create_page_chain(class, zspage, zpdescs);
  	init_zspage(class, zspage);
 
-@@ -1064,6 +1085,41 @@ unsigned long zs_get_total_pages(struct zs_pool *pool)
+@@ -1065,6 +1086,46 @@ unsigned long zs_get_total_pages(struct zs_pool *pool)
  }
  EXPORT_SYMBOL_GPL(zs_get_total_pages);
 
 +/**
-+ * No need to acquire zspage_read_lock, since page migration does not
-+ * affect whether the object is straddled.
++ * Return with zspage_read_lock acquired, since we don't want page migration or zspage free
++ * to happen.
++ * Return the addr(w/ offset ZS_HANDLE_SIZE) if non-straddle, or NULL if straddle.
 + */
-+bool zs_obj_straddle(struct zs_pool *pool, unsigned long handle)
++void *zs_obj_straddle_read_begin(struct zs_pool *pool, unsigned long handle, size_t mem_len, bool *straddle)
 +{
-+        struct zspage *zspage;
-+        struct zpdesc *zpdesc;
-+        unsigned long obj, off;
-+        unsigned int obj_idx;
-+        struct size_class *class;
++	struct zspage *zspage;
++	struct zpdesc *zpdesc;
++	unsigned long obj, off;
++	unsigned int obj_idx;
++	struct size_class *class;
++	void *addr;
 +
-+        /* Guarantee we can get zspage from handle safely */
-+        read_lock(&pool->lock);
-+        obj = handle_to_obj(handle);
-+        obj_to_location(obj, &zpdesc, &obj_idx);
-+        zspage = get_zspage(zpdesc);
++	/* Guarantee we can get zspage from handle safely */
++	read_lock(&pool->lock);
++	obj = handle_to_obj(handle);
++	obj_to_location(obj, &zpdesc, &obj_idx);
++	zspage = get_zspage(zpdesc);
++	zspage_read_lock(zspage);
 +
-+        read_unlock(&pool->lock);
++	read_unlock(&pool->lock);
 +
-+	/*
-+	 * zspage, class, obj_idx will not change if not with zspage_read_lock
-+	 */
-+        class = zspage_class(pool, zspage);
-+        off = offset_in_page(class->size * obj_idx);
++	class = zspage_class(pool, zspage);
++	off = offset_in_page(class->size * obj_idx);
++	if (!ZsHugePage(zspage))
++		off += ZS_HANDLE_SIZE;
++	*straddle = (off + mem_len > PAGE_SIZE);
 +
-+        if (off + class->size <= PAGE_SIZE) {
-+                /* this object is contained entirely within a page */
-+		return false;
-+	} else {
-+		return true;
++	if (*straddle)
++		addr = NULL;
++	else {
++		addr = kmap_local_zpdesc(zpdesc);
++		addr += off;
 +	}
++
++	return addr;
 +}
-+EXPORT_SYMBOL_GPL(zs_obj_straddle);
++EXPORT_SYMBOL_GPL(zs_obj_straddle_read_begin);
 +
  void *zs_obj_read_begin(struct zs_pool *pool, unsigned long handle,
  			void *local_copy)

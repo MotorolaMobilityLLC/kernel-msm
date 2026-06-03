@@ -495,11 +495,15 @@ static void zram_compress_and_copy_handler(struct qpace_event_descriptor *ed, in
 	zmeta->handle = handle;
 	/*
 	 * zs_map_object_straddle_info API was deprecated.
-	 * Just judge if the zs object is within one page w/o holding the lock
+	 * Judge if the zs object is within one page and return mapped addr:
+	 * If page straddles, zs_obj_straddle_read_begin() does not map and
+	 * returns NULL.
+	 * Acquired zspage lock so *handle will not be changed by migration.
 	 */
-	page_straddle = zs_obj_straddle(zmeta->zram->mem_pool, zmeta->handle);
+	zmeta->addr = zs_obj_straddle_read_begin(zmeta->zram->mem_pool,
+					zmeta->handle, size, &page_straddle);
 	if (page_straddle) {
-		/*
+		/**
 		 * cpu copy.
 		 * The object in the zspage straddles two physical pages. This means
 		 * that memcpy() will do the final copy for us.
@@ -510,15 +514,16 @@ static void zram_compress_and_copy_handler(struct qpace_event_descriptor *ed, in
 		 * twice with two event descriptors. Using existing API
 		 * zs_obj_write to handle straddle case now.
 		 */
-		zs_obj_write(zmeta->zram->mem_pool, zmeta->handle, phys_to_virt(comp_buf), size);
+		zs_obj_write(zmeta->zram->mem_pool, zmeta->handle,
+			phys_to_virt(comp_buf), size);
+		/* passing NULL is safe for straddle case */
+		zs_obj_read_end(zmeta->zram->mem_pool, zmeta->handle, zmeta->addr);
 		/* completed, write_finish and free zmeta */
 		zram_write_finish(zmeta, size);
 		put_qpace_request_meta(zmeta);
 		return;
 	}
 
-	/* Acquire the zspage_read_lock */
-	zmeta->addr = zs_obj_read_begin(zmeta->zram->mem_pool, zmeta->handle, NULL);
 	/* leave write_finish and free zmeta to copy handler */
 	zram_copy_req_queue(zmeta, comp_buf, virt_to_phys(zmeta->addr), size);
 
