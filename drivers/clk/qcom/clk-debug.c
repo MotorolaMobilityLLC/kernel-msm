@@ -235,6 +235,8 @@ static int clk_find_and_set_parent(struct clk_hw *mux, struct clk_hw *clk)
 			continue;
 
 		parent = clk_hw_get_parent_by_index(mux, i);
+		if (!parent)
+			continue;
 
 		if (!clk_find_and_set_parent(parent, clk))
 			return clk_set_parent(mux->clk, parent->clk);

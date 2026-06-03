@@ -95,7 +95,12 @@ static int mux_div_determine_rate(struct clk_hw *hw,
 
 	for (i = 0; i < clk_hw_get_num_parents(hw); i++) {
 		struct clk_hw *parent = clk_hw_get_parent_by_index(hw, i);
-		unsigned long parent_rate = clk_hw_get_rate(parent);
+		unsigned long parent_rate;
+
+		if (!parent)
+			continue;
+
+		parent_rate = clk_hw_get_rate(parent);
 
 		max_div = BIT(md->hid_width) - 1;
 		for (div = 1; div < max_div; div++) {
@@ -132,7 +137,12 @@ static int __mux_div_set_rate_and_parent(struct clk_hw *hw, unsigned long rate,
 
 	for (i = 0; i < clk_hw_get_num_parents(hw); i++) {
 		struct clk_hw *parent = clk_hw_get_parent_by_index(hw, i);
-		unsigned long parent_rate = clk_hw_get_rate(parent);
+		unsigned long parent_rate;
+
+		if (!parent)
+			continue;
+
+		parent_rate = clk_hw_get_rate(parent);
 
 		max_div = BIT(md->hid_width) - 1;
 		for (div = 1; div < max_div; div++) {
@@ -211,12 +221,15 @@ static unsigned long mux_div_recalc_rate(struct clk_hw *hw, unsigned long prate)
 	for (i = 0; i < num_parents; i++)
 		if (src == md->parent_map[i]) {
 			struct clk_hw *p = clk_hw_get_parent_by_index(hw, i);
-			unsigned long parent_rate = clk_hw_get_rate(p);
 
-			return mult_frac(parent_rate, 2, div + 1);
+			if (!p)
+				break;
+
+			return mult_frac(clk_hw_get_rate(p), 2, div + 1);
 		}
 
-	pr_err("%s: Can't find parent %d\n", name, src);
+	pr_err("%s: Can't find or get parent for src %d at index %d\n",
+	       name, src, i);
 	return 0;
 }
 
