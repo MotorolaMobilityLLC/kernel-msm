@@ -825,12 +825,13 @@ static int etm4_enable_perf(struct coresight_device *csdev,
 	}
 	drvdata->trcid = (u8)trace_id;
 
-	coresight_csr_set_etr_atid(csdev, drvdata->trcid, true, etm_event_get_path(event));
+	if (!drvdata->source_id)
+		coresight_csr_set_etr_atid(csdev, drvdata->trcid, true, etm_event_get_path(event));
 
 	/* And enable it */
 	ret = etm4_enable_hw(drvdata);
 
-	if (ret)
+	if (ret && !drvdata->source_id)
 		coresight_csr_set_etr_atid(csdev, drvdata->trcid, false, etm_event_get_path(event));
 
 out:
@@ -852,13 +853,6 @@ static int etm4_enable_sysfs(struct coresight_device *csdev)
 			return ret;
 	}
 
-	if (fwnode_property_present(dev_fwnode(csdev->dev.parent), "qcom,qdcp-support")) {
-		ret = coresight_qmi_trace_path_set(CORESIGHT_QDCP_TRACE_SOURCE_ETM_V01,
-					1, CORESIGHT_QDCP_STATE_ENABLED_V01);
-		if (ret)
-			return ret;
-	}
-
 	spin_lock(&drvdata->spinlock);
 
 	/* sysfs needs to read and allocate a trace ID */
@@ -866,7 +860,23 @@ static int etm4_enable_sysfs(struct coresight_device *csdev)
 	if (ret < 0)
 		goto unlock_sysfs_enable;
 
-	coresight_csr_set_etr_atid(csdev, drvdata->trcid, true, NULL);
+	spin_unlock(&drvdata->spinlock);
+
+	if (drvdata->source_id) {
+		ret = coresight_qmi_qdcp_set_atid(CORESIGHT_QDCP_TRACE_SOURCE_ETM_V01,
+			drvdata->source_id, &drvdata->trcid, 1);
+		if (ret)
+			goto err_release_id;
+
+		ret = coresight_qmi_trace_path_set(CORESIGHT_QDCP_TRACE_SOURCE_ETM_V01,
+					drvdata->source_id, CORESIGHT_QDCP_STATE_ENABLED_V01);
+		if (ret)
+			goto err_release_id;
+	}
+
+	spin_lock(&drvdata->spinlock);
+	if (!drvdata->source_id)
+		coresight_csr_set_etr_atid(csdev, drvdata->trcid, true, NULL);
 
 	/*
 	 * Executing etm4_enable_hw on the cpu whose ETM is being enabled
@@ -881,7 +891,8 @@ static int etm4_enable_sysfs(struct coresight_device *csdev)
 		drvdata->sticky_enable = true;
 
 	if (ret) {
-		coresight_csr_set_etr_atid(csdev, drvdata->trcid, false, NULL);
+		if (!drvdata->source_id)
+			coresight_csr_set_etr_atid(csdev, drvdata->trcid, false, NULL);
 		etm4_release_trace_id(drvdata);
 	}
 
@@ -890,6 +901,10 @@ unlock_sysfs_enable:
 
 	if (!ret)
 		dev_dbg(&csdev->dev, "ETM tracing enabled\n");
+	return ret;
+
+err_release_id:
+	etm4_release_trace_id(drvdata);
 	return ret;
 }
 
@@ -1020,8 +1035,8 @@ static int etm4_disable_perf(struct coresight_device *csdev,
 	 * perf will release trace ids when _free_aux() is
 	 * called at the end of the session.
 	 */
-
-	coresight_csr_set_etr_atid(csdev, drvdata->trcid, false, etm_event_get_path(event));
+	if (!drvdata->source_id)
+		coresight_csr_set_etr_atid(csdev, drvdata->trcid, false, etm_event_get_path(event));
 	return 0;
 }
 
@@ -1044,14 +1059,15 @@ static void etm4_disable_sysfs(struct coresight_device *csdev)
 	 */
 	smp_call_function_single(drvdata->cpu, etm4_disable_hw, drvdata, 1);
 
-	coresight_csr_set_etr_atid(csdev, drvdata->trcid, false, NULL);
+	if (!drvdata->source_id)
+		coresight_csr_set_etr_atid(csdev, drvdata->trcid, false, NULL);
 
 	spin_unlock(&drvdata->spinlock);
 	cpus_read_unlock();
 
-	if (fwnode_property_present(dev_fwnode(csdev->dev.parent), "qcom,qdcp-support")) {
+	if (drvdata->source_id) {
 		coresight_qmi_trace_path_set(CORESIGHT_QDCP_TRACE_SOURCE_ETM_V01,
-				1, CORESIGHT_QDCP_STATE_DISABLED_V01);
+				drvdata->source_id, CORESIGHT_QDCP_STATE_DISABLED_V01);
 	}
 	/*
 	 * we only release trace IDs when resetting sysfs.
@@ -2129,6 +2145,8 @@ static int etm4_add_coresight_dev(struct etm4_init_arg *init_arg)
 				   "%s%d", type_name, drvdata->cpu);
 	if (!desc.name)
 		return -ENOMEM;
+
+	of_property_read_u32(dev->of_node, "qcom,trace-source-id", &drvdata->source_id);
 
 	etm4_set_default(&drvdata->config);
 
