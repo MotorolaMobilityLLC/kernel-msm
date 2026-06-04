@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0
 
+load("@rules_devicetree//devicetree:devicetree_library.bzl", "devicetree_library")
 load("//build:msm_kernel_extensions.bzl", "define_top_level_rules")
 load("//build/kernel/kleaf:hermetic_tools.bzl", "hermetic_genrule")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("//build/kernel/kleaf:kernel.bzl", "ddk_headers", "ddk_uapi_headers")
 load(":common_sources.bzl", "define_common_upstream_files")
 load(":kleaf-scripts/android_build.bzl", "define_common_android_rules")
 load(":kleaf-scripts/ddk_uapi_headers_cc_library.bzl", "ddk_uapi_headers_cc_library")
-load(":kleaf-scripts/dtbs.bzl", "define_qcom_dtb_setup")
 load(":kleaf-scripts/generic_qtvm.bzl", "define_qtvm")
 load(
     ":kleaf-scripts/targets/art.bzl",
@@ -45,8 +46,6 @@ define_top_level_rules()
 define_common_android_rules()
 
 define_common_upstream_files()
-
-define_qcom_dtb_setup()
 
 define_qtvm()
 
@@ -290,6 +289,32 @@ label_flag(
     visibility = [
         "//private/devices/google/aarch64/qcom:__subpackages__",
         "//private/google-modules/qcom:__subpackages__",
+    ],
+)
+
+filegroup(
+    name = "sr_dt-bindings",
+    srcs = glob([
+        "include/dt-bindings/**",
+    ]),
+)
+
+devicetree_library(
+    name = "dt_includes_overrides",
+    hdrs = [":sr_dt-bindings"],
+    includes = ["include"],
+    visibility = [
+        "//qcom/opensource/devicetree:__pkg__",
+    ],
+)
+
+devicetree_library(
+    name = "dt_includes",
+    visibility = ["//soc-repo:__pkg__"],
+    deps = [
+        # do not sort
+        ":dt_includes_overrides",
+        "//common:dtc_includes_aarch64",
     ],
 )
 

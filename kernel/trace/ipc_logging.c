@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2012-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <asm/arch_timer.h>
@@ -21,6 +21,7 @@
 #include <linux/completion.h>
 #include <linux/sched/clock.h>
 #include <linux/ipc_logging.h>
+#include <linux/mm.h>
 #include <soc/qcom/minidump.h>
 
 #include "ipc_logging_private.h"
@@ -32,6 +33,7 @@
 #define FEATURE_MASK 0x10000
 
 static int minidump_buf_cnt;
+static DEFINE_SPINLOCK(minidump_buf_cnt_lock);
 static LIST_HEAD(ipc_log_context_list);
 static DEFINE_RWLOCK(context_list_lock_lha1);
 static void *get_deserialization_func(struct ipc_log_context *ilctxt,
@@ -131,31 +133,40 @@ static struct ipc_log_page *get_next_page(struct ipc_log_context *ilctxt,
 	return pg;
 }
 
-static void register_minidump(u64 vaddr, u64 size,
-			      const char *buf_name, int index)
+static void ipc_log_register_minidump(u64 vaddr, u64 paddr, u64 size,
+				      const char *buf_name)
 {
 	struct md_region md_entry;
+	unsigned long flags;
+	int index;
 	int ret;
 
-	if (msm_minidump_enabled()
-	    && (minidump_buf_cnt < MAX_MINIDUMP_BUFFERS)) {
-		scnprintf(md_entry.name, sizeof(md_entry.name), "%s_%d",
-			  buf_name, index);
-		md_entry.virt_addr = vaddr;
-		md_entry.phys_addr = virt_to_phys((void *)vaddr);
-		md_entry.size = size;
+	if (!msm_minidump_enabled())
+		return;
 
-		ret = msm_minidump_add_region(&md_entry);
-		if (ret < 0) {
-			pr_err(
-		 "Failed to register log buffer %s_%d in Minidump ret %d\n",
-		  buf_name, index, ret);
-
-			return;
-		}
-		minidump_buf_cnt++;
+	spin_lock_irqsave(&minidump_buf_cnt_lock, flags);
+	if (minidump_buf_cnt >= MAX_MINIDUMP_BUFFERS) {
+		spin_unlock_irqrestore(&minidump_buf_cnt_lock, flags);
+		return;
 	}
+	index = minidump_buf_cnt;
+	scnprintf(md_entry.name, sizeof(md_entry.name), "%s_%d",
+		  buf_name, index);
+	md_entry.virt_addr = vaddr;
+	md_entry.phys_addr = paddr ? paddr : virt_to_phys((void *)vaddr);
+	md_entry.size = size;
+
+	ret = msm_minidump_add_region(&md_entry);
+	if (ret < 0) {
+		spin_unlock_irqrestore(&minidump_buf_cnt_lock, flags);
+		pr_err("Failed to register log buffer %s_%d in Minidump ret %d\n",
+		       buf_name, index, ret);
+		return;
+	}
+	minidump_buf_cnt++;
+	spin_unlock_irqrestore(&minidump_buf_cnt_lock, flags);
 }
+
 /**
  * ipc_log_read - do non-destructive read of the log
  *
@@ -811,6 +822,74 @@ static void *get_deserialization_func(struct ipc_log_context *ilctxt,
 	return NULL;
 }
 
+static struct ipc_log_context *ipc_log_pool_init(const char *mod_name, int max_num_pages)
+{
+	struct ipc_log_context *ctxt;
+	struct ipc_log_page *pages, *pg;
+	struct page *page;
+	size_t ctxt_size, pool_bytes;
+	int page_order, page_cnt;
+	void *pool_base;
+
+	/*
+	 * Pool layout (single contiguous allocation):
+	 *   [ ipc_log_context, padded to ipc_log_page alignment ]
+	 *   [ ipc_log_page 0 ][ ipc_log_page 1 ] ... [ ipc_log_page N-1 ]
+	 *
+	 * get_order() picks the right page order for both 4K and 16K kernels.
+	 */
+	ctxt_size  = ALIGN(sizeof(struct ipc_log_context), sizeof(struct ipc_log_page));
+	pool_bytes = ctxt_size + max_num_pages * sizeof(struct ipc_log_page);
+	page_order = get_order(pool_bytes);
+	page = alloc_pages(GFP_KERNEL, page_order);
+	if (!page) {
+		pr_err("ipc_log: %s alloc pages failed, order: %d\n", mod_name, page_order);
+		return NULL;
+	}
+
+	pool_base = page_address(page);
+	memset(pool_base, 0, pool_bytes);
+
+	ctxt = (struct ipc_log_context *)pool_base;
+	ctxt->pool_pages = page;
+	ctxt->pool_order = page_order;
+	ctxt->pool_bytes = pool_bytes;
+	INIT_LIST_HEAD(&ctxt->page_list);
+
+	/* Log pages start right after the padded context header. */
+	pages = (struct ipc_log_page *)((void *)pool_base + ctxt_size);
+	for (page_cnt = 0; page_cnt < max_num_pages; page_cnt++) {
+		pg = &pages[page_cnt];
+		pg->hdr.log_id = (uint64_t)(uintptr_t)ctxt;
+		pg->hdr.page_num = LOG_PAGE_FLAG | page_cnt;
+		pg->hdr.ctx_offset = (int64_t)((uint64_t)(uintptr_t)ctxt -
+					       (uint64_t)(uintptr_t)&pg->hdr);
+		/* set magic last to signal that page init is complete */
+		pg->hdr.magic = IPC_LOGGING_MAGIC_NUM;
+		pg->hdr.nmagic = ~(IPC_LOGGING_MAGIC_NUM);
+		list_add_tail(&pg->hdr.list, &ctxt->page_list);
+	}
+
+	return ctxt;
+}
+
+static void ipc_log_context_release(struct ipc_log_context *ctxt)
+{
+	struct ipc_log_page *pg;
+
+	if (!ctxt->pool_pages) {
+		while (!list_empty(&ctxt->page_list)) {
+			pg = get_first_page(ctxt);
+			list_del(&pg->hdr.list);
+			kfree(pg);
+		}
+		kfree(ctxt);
+	} else {
+		/* All pages are part of the pool; just free the pool */
+		__free_pages(ctxt->pool_pages, ctxt->pool_order);
+	}
+}
+
 /**
  * ipc_log_context_create: Create a debug log context if context does not exist.
  *                         Should not be called from atomic context
@@ -830,6 +909,12 @@ void *ipc_log_context_create(int max_num_pages,
 	int page_cnt;
 	unsigned long flags;
 	int enable_minidump;
+	u64 register_paddr, register_size;
+
+	if (!mod_name || max_num_pages <= 0) {
+		pr_err("ipc_log: invalid max_num_pages %d or mod name.\n", max_num_pages);
+		return NULL;
+	}
 
 	/* check if ipc ctxt already exists */
 	read_lock_irq(&context_list_lock_lha1);
@@ -843,45 +928,50 @@ void *ipc_log_context_create(int max_num_pages,
 	if (ctxt)
 		return ctxt;
 
-	ctxt = kzalloc(sizeof(struct ipc_log_context), GFP_KERNEL);
-	if (!ctxt)
-		return 0;
+	enable_minidump = feature_version & FEATURE_MASK;
+	if (enable_minidump)
+		ctxt = ipc_log_pool_init(mod_name, max_num_pages);
+
+	if (!ctxt) {
+		/* Fall back to regular kzalloc if minidump is disabled or pool init failed */
+		ctxt = kzalloc(sizeof(struct ipc_log_context), GFP_KERNEL);
+		if (!ctxt)
+			return NULL;
+	}
+
+	if (enable_minidump) {
+		register_paddr = ctxt->pool_pages ? page_to_phys(ctxt->pool_pages) : 0;
+		register_size  = ctxt->pool_pages ? ctxt->pool_bytes
+						  : sizeof(struct ipc_log_context);
+		ipc_log_register_minidump((u64)ctxt, register_paddr, register_size, "ipc_ctxt");
+	}
 
 	init_completion(&ctxt->read_avail);
-	INIT_LIST_HEAD(&ctxt->page_list);
 	INIT_LIST_HEAD(&ctxt->dfunc_info_list);
 	spin_lock_init(&ctxt->context_lock_lhb1);
 
-	enable_minidump = feature_version & FEATURE_MASK;
+	if (!ctxt->pool_pages) {
+		INIT_LIST_HEAD(&ctxt->page_list);
+		for (page_cnt = 0; page_cnt < max_num_pages; page_cnt++) {
+			pg = kzalloc(sizeof(struct ipc_log_page), GFP_KERNEL);
+			if (!pg) {
+				ipc_log_context_release(ctxt);
+				return NULL;
+			}
+			pg->hdr.log_id = (uint64_t)(uintptr_t)ctxt;
+			pg->hdr.page_num = LOG_PAGE_FLAG | page_cnt;
+			pg->hdr.ctx_offset = (int64_t)((uint64_t)(uintptr_t)ctxt -
+				(uint64_t)(uintptr_t)&pg->hdr);
 
-	spin_lock_irqsave(&ctxt->context_lock_lhb1, flags);
-	if (enable_minidump) {
-		register_minidump((u64)ctxt, sizeof(struct ipc_log_context),
-				  "ipc_ctxt", minidump_buf_cnt);
-	}
-	spin_unlock_irqrestore(&ctxt->context_lock_lhb1, flags);
-
-	for (page_cnt = 0; page_cnt < max_num_pages; page_cnt++) {
-		pg = kzalloc(sizeof(struct ipc_log_page), GFP_KERNEL);
-		if (!pg)
-			goto release_ipc_log_context;
-		pg->hdr.log_id = (uint64_t)(uintptr_t)ctxt;
-		pg->hdr.page_num = LOG_PAGE_FLAG | page_cnt;
-		pg->hdr.ctx_offset = (int64_t)((uint64_t)(uintptr_t)ctxt -
-			(uint64_t)(uintptr_t)&pg->hdr);
-
-		/* set magic last to signal that page init is complete */
-		pg->hdr.magic = IPC_LOGGING_MAGIC_NUM;
-		pg->hdr.nmagic = ~(IPC_LOGGING_MAGIC_NUM);
-
-		spin_lock_irqsave(&ctxt->context_lock_lhb1, flags);
-		list_add_tail(&pg->hdr.list, &ctxt->page_list);
-
-		if (enable_minidump) {
-			register_minidump((u64)pg, sizeof(struct ipc_log_page),
-					  mod_name, minidump_buf_cnt);
+			/* set magic last to signal that page init is complete */
+			pg->hdr.magic = IPC_LOGGING_MAGIC_NUM;
+			pg->hdr.nmagic = ~(IPC_LOGGING_MAGIC_NUM);
+			list_add_tail(&pg->hdr.list, &ctxt->page_list);
+			if (enable_minidump) {
+				ipc_log_register_minidump((u64)pg, 0, sizeof(struct ipc_log_page),
+							  mod_name);
+			}
 		}
-		spin_unlock_irqrestore(&ctxt->context_lock_lhb1, flags);
 	}
 
 	ctxt->log_id = (uint64_t)(uintptr_t)ctxt;
@@ -889,7 +979,9 @@ void *ipc_log_context_create(int max_num_pages,
 	strscpy(ctxt->name, mod_name, IPC_LOG_MAX_CONTEXT_NAME_LEN);
 	ctxt->user_version = feature_version & 0xffff;
 	ctxt->first_page = get_first_page(ctxt);
-	ctxt->last_page = pg;
+	ctxt->last_page = container_of(list_last_entry(&ctxt->page_list,
+				       struct ipc_log_page_header, list),
+				       struct ipc_log_page, hdr);
 	ctxt->write_page = ctxt->first_page;
 	ctxt->read_page = ctxt->first_page;
 	ctxt->nd_read_page = ctxt->first_page;
@@ -904,22 +996,15 @@ void *ipc_log_context_create(int max_num_pages,
 	ctxt->nmagic = ~(IPC_LOG_CONTEXT_MAGIC_NUM);
 
 	write_lock_irqsave(&context_list_lock_lha1, flags);
-	if (enable_minidump  && (minidump_buf_cnt < MAX_MINIDUMP_BUFFERS))
+	spin_lock(&minidump_buf_cnt_lock);
+	if (enable_minidump && (minidump_buf_cnt < MAX_MINIDUMP_BUFFERS))
 		list_add(&ctxt->list, &ipc_log_context_list);
 	else
 		list_add_tail(&ctxt->list, &ipc_log_context_list);
+	spin_unlock(&minidump_buf_cnt_lock);
 	write_unlock_irqrestore(&context_list_lock_lha1, flags);
 
 	return (void *)ctxt;
-
-release_ipc_log_context:
-	while (page_cnt-- > 0) {
-		pg = get_first_page(ctxt);
-		list_del(&pg->hdr.list);
-		kfree(pg);
-	}
-	kfree(ctxt);
-	return 0;
 }
 EXPORT_SYMBOL(ipc_log_context_create);
 
@@ -927,15 +1012,7 @@ void ipc_log_context_free(struct kref *kref)
 {
 	struct ipc_log_context *ilctxt = container_of(kref,
 				struct ipc_log_context, refcount);
-	struct ipc_log_page *pg = NULL;
-
-	while (!list_empty(&ilctxt->page_list)) {
-		pg = get_first_page(ilctxt);
-		list_del(&pg->hdr.list);
-		kfree(pg);
-	}
-
-	kfree(ilctxt);
+	ipc_log_context_release(ilctxt);
 }
 
 /*
@@ -977,8 +1054,8 @@ static int __init ipc_logging_init(void)
 {
 	check_and_create_debugfs();
 	ipc_log_cdev_init();
-	register_minidump((u64)&ipc_log_context_list, sizeof(struct list_head),
-			  "ipc_log_ctxt_list", minidump_buf_cnt);
+	ipc_log_register_minidump((u64)&ipc_log_context_list, 0, sizeof(struct list_head),
+			  "ipc_log_ctxt_list");
 
 	return 0;
 }

@@ -1,3 +1,4 @@
+load("@@//common:bazel/modules.bzl", "get_gki_modules_list", "get_kunit_modules_list")
 load("@rules_pkg//pkg:install.bzl", "pkg_install")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
 load("//build/kernel/kleaf:constants.bzl", "aarch64_outs")
@@ -6,11 +7,10 @@ load(
     "gki_artifacts",
     "kernel_build",
     "kernel_compile_commands",
-    "kernel_images",
     "kernel_modules_install",
     "kernel_unstripped_modules_archive",
+    "system_dlkm_image",
 )
-load("//common:modules.bzl", "get_gki_modules_list", "get_kunit_modules_list")
 
 def define_consolidated_kernel(name, page_size):
     # mostly copied from build/kleaf/common_kernels.bzl:_define_common_kernel().
@@ -29,12 +29,14 @@ def define_consolidated_kernel(name, page_size):
             "Image.zst",
             "modules",
         ],
+        keep_dot_config = True,
         implicit_outs = [
             "scripts/sign-file",
             "certs/signing_key.pem",
             "certs/signing_key.x509",
+            ".config",
         ],
-        build_config = ":build.config.qcom.dtb",
+        makefile = "//common:Makefile",
         defconfig = "//common:arch/arm64/configs/gki_defconfig",
         pre_defconfig_fragments = [":arch/arm64/configs/consolidate.fragment"],
         # TODO: make this True to align with gki kernel
@@ -43,7 +45,6 @@ def define_consolidated_kernel(name, page_size):
         module_implicit_outs = get_gki_modules_list("arm64") + get_kunit_modules_list("arm64"),
         collect_unstripped_modules = True,
         keep_module_symvers = True,
-        pack_module_env = True,
         trim_nonlisted_kmi = False,
         kmi_symbol_list_strict_mode = False,
         kmi_symbol_list = "//common:gki/aarch64/symbols/qcom",
@@ -65,18 +66,6 @@ def define_consolidated_kernel(name, page_size):
     kernel_unstripped_modules_archive(
         name = name + "_unstripped_modules_archive",
         kernel_build = name,
-    )
-
-    kernel_images(
-        name = name + "_images",
-        kernel_build = name,
-        kernel_modules_install = name + "_modules_install",
-        # Sync with CI_TARGET_MAPPING.*.download_configs.images
-        build_system_dlkm = True,
-        build_system_dlkm_flatten = True,
-        system_dlkm_fs_types = ["erofs", "ext4"],
-        # Keep in sync with build.config.gki* MODULES_LIST
-        modules_list = "//common:gki_system_dlkm_modules_arm64",
     )
 
     gki_artifacts(
@@ -102,7 +91,7 @@ def define_consolidated_kernel(name, page_size):
 
     # All GKI modules
     def gki_module_map(mod):
-      return "{}/{}".format(name, mod)
+        return "{}/{}".format(name, mod)
 
     native.filegroup(
         name = name + "_modules",
@@ -120,7 +109,6 @@ def define_consolidated_kernel(name, page_size):
         srcs = [
             # Sync with additional_artifacts_items
             name + "_headers",
-            name + "_images",
             name + "_kmi_symbol_list",
             name + "_raw_kmi_symbol_list",
         ],

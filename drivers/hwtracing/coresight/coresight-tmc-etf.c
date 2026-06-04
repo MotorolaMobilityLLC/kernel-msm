@@ -80,6 +80,24 @@ static int __tmc_etb_qmi_enable_hw(struct tmc_drvdata *drvdata)
 	if (rc)
 		return rc;
 
+	if (drvdata->stop_on_flush) {
+		rc = coresight_qmi_tmc_set_param(drvdata->tmc_id,
+				CORESIGHT_QDCP_TMC_FFCR_V01,
+				TMC_FFCR_EN_FMT | TMC_FFCR_EN_TI |
+			       TMC_FFCR_FON_FLIN | TMC_FFCR_FON_TRIG_EVT |
+			       TMC_FFCR_TRIGON_TRIGIN | TMC_FFCR_STOP_ON_FLUSH);
+		if (rc)
+			return rc;
+	} else {
+		coresight_qmi_tmc_set_param(drvdata->tmc_id,
+				CORESIGHT_QDCP_TMC_FFCR_V01,
+				TMC_FFCR_EN_FMT | TMC_FFCR_EN_TI |
+			       TMC_FFCR_FON_FLIN | TMC_FFCR_FON_TRIG_EVT |
+			       TMC_FFCR_TRIGON_TRIGIN);
+		if (rc)
+			return rc;
+	}
+
 	rc = coresight_qmi_tmc_enable(drvdata->tmc_id);
 
 	return rc;

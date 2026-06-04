@@ -309,6 +309,7 @@ struct walt_rq {
 	unsigned long		uclamp_limit[UCLAMP_CNT];
 	u64			lrb_pipeline_start_time; /* lrb = long_running_boost */
 	unsigned long		util_at_lrpb_onset;
+	unsigned long		lrpb_boosted_util; /* last boosted util computed during LRPB */
 };
 
 #define MAX_ZONES 10
@@ -404,6 +405,7 @@ extern unsigned int sched_capacity_margin_down[ANDROID_CGROUPS][MAX_CLUSTERS];
 extern unsigned int use_cgroup_margin;
 extern cpumask_t asym_cap_sibling_cpus;
 extern cpumask_t pipeline_sync_cpus;
+extern cpumask_t pipeline_support_cpus;
 extern cpumask_t storage_boost_cpus;
 extern cpumask_t __read_mostly **cpu_array;
 extern int cpu_l2_sibling[WALT_NR_CPUS];
@@ -602,7 +604,6 @@ extern char sched_lib_task[LIB_PATH_LENGTH];
 extern unsigned int sched_lib_mask_force;
 extern u8 lib_update_cnt;
 
-extern cpumask_t cpus_for_sbt_pause;
 extern unsigned int sysctl_sched_sbt_enable;
 extern unsigned int sysctl_sched_sbt_delay_windows;
 
@@ -1971,6 +1972,14 @@ static inline void get_entry_instr(enum trace_type type) {}
 static inline void update_instruction_data(enum trace_type type) {}
 #endif
 
+#define NEW_TASK_ACTIVE_TIME 100000000
+static inline bool is_new_task(struct task_struct *p)
+{
+	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
+
+	return wts->active_time < NEW_TASK_ACTIVE_TIME;
+}
+
 /* voter interface */
 /* halt */
 enum halt_type {
@@ -1987,6 +1996,7 @@ enum corectl_client {
 	UNHALT_BOOST_STORAGE,
 	UNHALT_BOOST_BALANCE,
 	UNHALT_PIPELINE,
+	UNHALT_PIPELINE_SUPPORT,
 	UNHALT_OBET,
 
 	MAX_CORECTL_CLIENT,
@@ -1996,4 +2006,5 @@ extern int walt_init_unhalt_voter(void);
 extern struct votable *halt_votable[WALT_NR_CPUS];
 extern struct votable *unhalt_votable[WALT_NR_CPUS];
 extern unsigned int last_nr_big;
+extern int sbt_active_win;
 #endif /* _WALT_H */

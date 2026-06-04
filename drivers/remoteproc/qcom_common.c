@@ -763,6 +763,7 @@ static void ssr_notify_stop(struct rproc_subdev *subdev, bool crashed)
 	struct qcom_ssr_notify_data data = {
 		.name = ssr->info->name,
 		.crashed = crashed,
+		.rproc = ssr->rproc,
 	};
 
 	trace_rproc_qcom_event(ssr->info->name, SSR_SUBDEV_NAME, crashed ? "crash stop" : "stop");
@@ -809,6 +810,7 @@ void qcom_add_ssr_subdev(struct rproc *rproc, struct qcom_rproc_ssr *ssr,
 	timer_setup(&ssr->timer, ssr_notif_timeout_handler, 0);
 
 	ssr->info = info;
+	ssr->rproc = rproc;
 	ssr->subdev.prepare = ssr_notify_prepare;
 	ssr->subdev.start = ssr_notify_start;
 	ssr->subdev.stop = ssr_notify_stop;

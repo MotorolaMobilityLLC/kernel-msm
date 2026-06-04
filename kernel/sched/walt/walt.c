@@ -50,8 +50,6 @@ const char *migrate_type_names[] = {
 #define EARLY_DETECTION_DURATION 9500000
 #define MAX_NUM_CGROUP_COLOC_ID 20
 
-#define NEW_TASK_ACTIVE_TIME 100000000
-
 cpumask_t walt_cpus_taken_mask = { CPU_BITS_NONE };
 DEFINE_SPINLOCK(cpus_taken_lock);
 DEFINE_PER_CPU(int, cpus_taken_refcount);
@@ -730,10 +728,12 @@ static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason,
 
 	if (wrq->lrb_pipeline_start_time) {
 		unsigned long boost_limit = arch_scale_cpu_capacity(cpu_of(rq)) >> 1;
+		unsigned long base_util = wrq->lrpb_boosted_util ? wrq->lrpb_boosted_util : util;
 
-		util = mult_frac(util, 100 + sysctl_pipeline_busy_boost_pct, 100);
+		util = mult_frac(base_util, 100 + sysctl_pipeline_busy_boost_pct, 100);
 		*reason |= CPUFREQ_REASON_PIPELINE_BUSY_BIT;
 		util = min(util, wrq->util_at_lrpb_onset + boost_limit);
+		wrq->lrpb_boosted_util = util;
 	}
 
 out_max:
@@ -1476,12 +1476,6 @@ static void migrate_top_tasks_addition(struct task_struct *p, struct rq *rq)
 	}
 }
 
-static inline bool is_new_task(struct task_struct *p)
-{
-	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
-
-	return wts->active_time < NEW_TASK_ACTIVE_TIME;
-}
 static inline int run_walt_irq_work_rollover(u64 old_window_start, struct rq *rq);
 
 static void migrate_busy_time_subtraction(struct task_struct *p, int new_cpu)
@@ -3205,8 +3199,10 @@ out_trace:
 	trace_sched_update_busy_bitmap(p, rq, wts, wrq, event,
 			wallclock, no_boost_reason, lrpb_criteria);
 out:
-	if (!wrq->lrb_pipeline_start_time)
+	if (!wrq->lrb_pipeline_start_time) {
 		wrq->util_at_lrpb_onset = 0;
+		wrq->lrpb_boosted_util = 0;
+	}
 }
 
 /* Reflect task activity on its demand and cpu's busy time statistics */
@@ -3215,7 +3211,6 @@ static void walt_update_task_ravg(struct task_struct *p, struct rq *rq, int even
 {
 	u64 old_window_start;
 	int this_cpu_runs_window_rollover;
-	bool old_lrb_pipeline_task_state;
 	bool old_lrb_pipeline_cpu_state;
 	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
@@ -3243,7 +3238,6 @@ static void walt_update_task_ravg(struct task_struct *p, struct rq *rq, int even
 	walt_lockdep_assert_rq(rq, p);
 
 	old_window_start = update_window_start(rq, wallclock, event);
-	old_lrb_pipeline_task_state = walt_flag_test(p, WALT_LRB_PIPELINE_BIT);
 	old_lrb_pipeline_cpu_state = wrq->lrb_pipeline_start_time;
 	if (!wts->window_start)
 		wts->window_start = wrq->window_start;
@@ -3275,14 +3269,9 @@ done:
 			wts->mark_start, wts->window_start, rq->cpu, event);
 
 	this_cpu_runs_window_rollover = run_walt_irq_work_rollover(old_window_start, rq);
-	if (likely(!this_cpu_runs_window_rollover)) {
-		if ((unlikely(wts->pipeline_cpu != -1) &&
-				task_cpu(p) == cpu_of(rq) &&
-				!old_lrb_pipeline_task_state &&
-				walt_flag_test(p, WALT_LRB_PIPELINE_BIT)) ||
-				(old_lrb_pipeline_cpu_state && !wrq->lrb_pipeline_start_time))
-			waltgov_run_callback(rq, WALT_CPUFREQ_PIPELINE_BUSY_BIT, NULL);
-	}
+	if (likely(!this_cpu_runs_window_rollover) &&
+			(!!old_lrb_pipeline_cpu_state ^ !!wrq->lrb_pipeline_start_time))
+		waltgov_run_callback(rq, WALT_CPUFREQ_PIPELINE_BUSY_BIT, NULL);
 
 #ifdef TRACEHOOK_INST_CNT
 	per_cpu(utra_inst, track_cpu) += read_instruction_cnt() - per_cpu(utra_entry, track_cpu);
@@ -4537,6 +4526,8 @@ static inline void update_freq_policy_load(struct rq *rq)
 	if (sysctl_walt_feat(WALT_FEAT_TOPAPP_BASED_HISPEED))
 		wrq->recent_non_boosted_util = scale_time_to_util(wrq->grp_time.prev_runnable_sum);
 	wrq->recent_util_reason = reason;
+	/* reset so next LRPB call uses the new recent_util as base */
+	wrq->lrpb_boosted_util = 0;
 }
 
 u64 walt_rotation_stop_hyst_start_ts;
@@ -4830,7 +4821,7 @@ static void check_obet(void)
 	if (is_obet_temp == -1 || is_obet_temp == 0)
 		is_obet = false;
 	else
-		is_obet = true;
+		is_obet = !pipeline_in_progress();
 
 	//reset per CPU big_task_pid for the upcoming window
 	for_each_cpu(cpu, &cpu_array[0][num_sched_clusters - 1]) {
@@ -5045,12 +5036,12 @@ static void walt_irq_work(struct irq_work *irq_work)
 	if (!is_migration) {
 		wrq = &per_cpu(walt_rq, cpu_of(this_rq()));
 		need_assign_heavy = pipeline_check(wrq);
+		check_obet_set_boost();
 		core_ctl_check(wrq->window_start, wakeup_ctr_sum);
 		pipeline_rearrange(wrq, need_assign_heavy);
 		for_each_sched_cluster(cluster) {
 			update_smart_freq_legacy_reason_hyst_time(cluster);
 		}
-		check_obet_set_boost();
 		if (trailblazer_boost_state_ns + TRAILBLAZER_BOOST_THRESH_NS < wrq->window_start)
 			trailblazer_boost_state_ns = 0;
 
@@ -5239,6 +5230,7 @@ static void walt_sched_init_rq(struct rq *rq)
 	wrq->cpu_capacity_orig = arch_scale_cpu_capacity(cpu_of(rq));
 	wrq->lrb_pipeline_start_time = 0;
 	wrq->util_at_lrpb_onset = 0;
+	wrq->lrpb_boosted_util = 0;
 
 	wrq->curr_runnable_sum = wrq->prev_runnable_sum = 0;
 	wrq->nt_curr_runnable_sum = wrq->nt_prev_runnable_sum = 0;
@@ -5736,10 +5728,13 @@ static void android_rvh_tick_entry(void *unused, struct rq *rq)
 		struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
 		u64 delta = wallclock - wrq->window_start;
 
-		if (delta >= sched_ravg_window)
+		if (delta >= sched_ravg_window) {
 			walt_update_task_ravg(rq->curr, rq, TASK_UPDATE, wallclock, 0);
-		else
+		} else {
 			update_busy_bitmap(rq->curr, rq, TASK_UPDATE, wallclock);
+			if (wrq->lrb_pipeline_start_time)
+				waltgov_run_callback(rq, WALT_CPUFREQ_PIPELINE_BUSY_BIT, NULL);
+		}
 	}
 
 	if (is_ed_task_present(rq, wallclock, NULL))

@@ -830,6 +830,7 @@ def register_modules(registry):
             # do not sort
             "drivers/soc/qcom/mpam/mpam",
             "drivers/soc/qcom/mpam/mpam_msc",
+            "drivers/soc/qcom/mpam/cpu_mpam",
         ],
     )
 

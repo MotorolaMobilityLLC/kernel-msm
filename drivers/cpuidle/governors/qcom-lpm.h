@@ -36,6 +36,7 @@ extern bool cluster_bias_disabled;
 extern bool premature_ext_disabled;
 extern bool sleep_disabled;
 extern bool prediction_disabled;
+extern bool cluster_prediction_disabled;
 
 struct qcom_cluster_node {
 	struct lpm_cluster *cluster;
@@ -103,7 +104,8 @@ struct lpm_cluster {
 	int entry_idx;
 	int restrict_idx;
 	int nsamp;
-	u32 samples_invalid_time;
+	int timer_cpu;
+	u64 samples_invalid_time;
 	u32 pred_premature_cnt;
 	struct cluster_history history[MAXSAMPLES];
 	struct generic_pm_domain *genpd;
@@ -127,6 +129,7 @@ struct lpm_cluster {
 	bool is_timer_queued;
 	bool need_timer_requeue;
 	bool use_bias_timer;
+	bool pre_timer;
 };
 
 struct cluster_governor {

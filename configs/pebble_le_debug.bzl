@@ -11,6 +11,8 @@ pebble_le_debug_config = {
     "CONFIG_LOCK_TORTURE_TEST": "m",
     "CONFIG_MHI_BUS_DEBUG": "y",
     "CONFIG_PAGE_OWNER": "y",
+    "CONFIG_QCOM_DYNAMIC_MEMORY_DUMP": "y",
+    "CONFIG_QCOM_VM_CRASH_DMESG_DUMP": "y",
     "CONFIG_QTI_PMIC_GLINK_CLIENT_DEBUG": "y",
     "CONFIG_REGMAP_QTI_DEBUGFS_ALLOW_WRITE": "y",
     "CONFIG_RUNTIME_TESTING_MENU": "y",
@@ -20,4 +22,5 @@ pebble_le_debug_config = {
     "CONFIG_UFS_DBG": "y",
     "CONFIG_USB_EHSET_TEST_FIXTURE": "m",
     "CONFIG_USB_LINK_LAYER_TEST": "m",
+    "CONFIG_USB_MSM_EOM": "m",
 }

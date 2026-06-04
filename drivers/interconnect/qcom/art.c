@@ -1212,6 +1212,7 @@ static struct qcom_icc_node qnm_cnoc_data = {
 
 static struct qcom_icc_node qnm_mnoc_hf_cam_ife_0 = {
 	.name = "qnm_mnoc_hf_cam_ife_0",
+	.cmd_db_name = "qnm_mnoc_hf",
 	.id = MASTER_MNOC_HF_MEM_NOC_CAM_IFE_0,
 	.channels = 2,
 	.buswidth = 32,
@@ -1222,6 +1223,7 @@ static struct qcom_icc_node qnm_mnoc_hf_cam_ife_0 = {
 
 static struct qcom_icc_node qnm_mnoc_sf_cam_ife_0 = {
 	.name = "qnm_mnoc_sf_cam_ife_0",
+	.cmd_db_name = "qnm_mnoc_sf",
 	.id = MASTER_MNOC_SF_MEM_NOC_CAM_IFE_0,
 	.channels = 2,
 	.buswidth = 32,
@@ -1232,6 +1234,7 @@ static struct qcom_icc_node qnm_mnoc_sf_cam_ife_0 = {
 
 static struct qcom_icc_node qnm_pcie_cam_ife_0 = {
 	.name = "qnm_pcie_cam_ife_0",
+	.cmd_db_name = "qnm_pcie",
 	.id = MASTER_ANOC_PCIE_GEM_NOC_CAM_IFE_0,
 	.channels = 1,
 	.buswidth = 8,
@@ -1242,6 +1245,7 @@ static struct qcom_icc_node qnm_pcie_cam_ife_0 = {
 
 static struct qcom_icc_node llcc_mc_cam_ife_0 = {
 	.name = "llcc_mc_cam_ife_0",
+	.cmd_db_name = "llcc_mc",
 	.id = MASTER_LLCC_CAM_IFE_0,
 	.channels = 4,
 	.buswidth = 4,
@@ -1252,6 +1256,7 @@ static struct qcom_icc_node llcc_mc_cam_ife_0 = {
 
 static struct qcom_icc_node ddr_rt_mc_cam_ife_0 = {
 	.name = "ddr_rt_mc_cam_ife_0",
+	.cmd_db_name = "ddr_rt_mc",
 	.id = MASTER_DDR_RT_CAM_IFE_0,
 	.channels = 4,
 	.buswidth = 4,
@@ -1262,6 +1267,7 @@ static struct qcom_icc_node ddr_rt_mc_cam_ife_0 = {
 
 static struct qcom_icc_node qnm_camnoc_hf_cam_ife_0 = {
 	.name = "qnm_camnoc_hf_cam_ife_0",
+	.cmd_db_name = "qnm_camnoc_hf",
 	.id = MASTER_CAMNOC_HF_CAM_IFE_0,
 	.channels = 2,
 	.buswidth = 32,
@@ -1272,6 +1278,7 @@ static struct qcom_icc_node qnm_camnoc_hf_cam_ife_0 = {
 
 static struct qcom_icc_node qnm_camnoc_nrt_icp_sf_cam_ife_0 = {
 	.name = "qnm_camnoc_nrt_icp_sf_cam_ife_0",
+	.cmd_db_name = "qnm_camnoc_nrt_icp_sf",
 	.id = MASTER_CAMNOC_NRT_ICP_SF_CAM_IFE_0,
 	.channels = 1,
 	.buswidth = 8,
@@ -1282,6 +1289,7 @@ static struct qcom_icc_node qnm_camnoc_nrt_icp_sf_cam_ife_0 = {
 
 static struct qcom_icc_node qnm_camnoc_rt_cdm_sf_cam_ife_0 = {
 	.name = "qnm_camnoc_rt_cdm_sf_cam_ife_0",
+	.cmd_db_name = "qnm_camnoc_rt_cdm_sf",
 	.id = MASTER_CAMNOC_RT_CDM_SF_CAM_IFE_0,
 	.channels = 1,
 	.buswidth = 8,
@@ -1292,6 +1300,7 @@ static struct qcom_icc_node qnm_camnoc_rt_cdm_sf_cam_ife_0 = {
 
 static struct qcom_icc_node qnm_camnoc_sf_cam_ife_0 = {
 	.name = "qnm_camnoc_sf_cam_ife_0",
+	.cmd_db_name = "qnm_camnoc_sf",
 	.id = MASTER_CAMNOC_SF_CAM_IFE_0,
 	.channels = 2,
 	.buswidth = 32,
@@ -1302,6 +1311,7 @@ static struct qcom_icc_node qnm_camnoc_sf_cam_ife_0 = {
 
 static struct qcom_icc_node qnm_mnoc_hf_cam_ife_1 = {
 	.name = "qnm_mnoc_hf_cam_ife_1",
+	.cmd_db_name = "qnm_mnoc_hf",
 	.id = MASTER_MNOC_HF_MEM_NOC_CAM_IFE_1,
 	.channels = 2,
 	.buswidth = 32,
@@ -1312,6 +1322,7 @@ static struct qcom_icc_node qnm_mnoc_hf_cam_ife_1 = {
 
 static struct qcom_icc_node qnm_mnoc_sf_cam_ife_1 = {
 	.name = "qnm_mnoc_sf_cam_ife_1",
+	.cmd_db_name = "qnm_mnoc_sf",
 	.id = MASTER_MNOC_SF_MEM_NOC_CAM_IFE_1,
 	.channels = 2,
 	.buswidth = 32,
@@ -1322,6 +1333,7 @@ static struct qcom_icc_node qnm_mnoc_sf_cam_ife_1 = {
 
 static struct qcom_icc_node qnm_pcie_cam_ife_1 = {
 	.name = "qnm_pcie_cam_ife_1",
+	.cmd_db_name = "qnm_pcie",
 	.id = MASTER_ANOC_PCIE_GEM_NOC_CAM_IFE_1,
 	.channels = 1,
 	.buswidth = 8,
@@ -1332,6 +1344,7 @@ static struct qcom_icc_node qnm_pcie_cam_ife_1 = {
 
 static struct qcom_icc_node llcc_mc_cam_ife_1 = {
 	.name = "llcc_mc_cam_ife_1",
+	.cmd_db_name = "llcc_mc",
 	.id = MASTER_LLCC_CAM_IFE_1,
 	.channels = 4,
 	.buswidth = 4,
@@ -1342,6 +1355,7 @@ static struct qcom_icc_node llcc_mc_cam_ife_1 = {
 
 static struct qcom_icc_node ddr_rt_mc_cam_ife_1 = {
 	.name = "ddr_rt_mc_cam_ife_1",
+	.cmd_db_name = "ddr_rt_mc",
 	.id = MASTER_DDR_RT_CAM_IFE_1,
 	.channels = 4,
 	.buswidth = 4,
@@ -1352,6 +1366,7 @@ static struct qcom_icc_node ddr_rt_mc_cam_ife_1 = {
 
 static struct qcom_icc_node qnm_camnoc_hf_cam_ife_1 = {
 	.name = "qnm_camnoc_hf_cam_ife_1",
+	.cmd_db_name = "qnm_camnoc_hf",
 	.id = MASTER_CAMNOC_HF_CAM_IFE_1,
 	.channels = 2,
 	.buswidth = 32,
@@ -1362,6 +1377,7 @@ static struct qcom_icc_node qnm_camnoc_hf_cam_ife_1 = {
 
 static struct qcom_icc_node qnm_camnoc_nrt_icp_sf_cam_ife_1 = {
 	.name = "qnm_camnoc_nrt_icp_sf_cam_ife_1",
+	.cmd_db_name = "qnm_camnoc_nrt_icp_sf",
 	.id = MASTER_CAMNOC_NRT_ICP_SF_CAM_IFE_1,
 	.channels = 1,
 	.buswidth = 8,
@@ -1372,6 +1388,7 @@ static struct qcom_icc_node qnm_camnoc_nrt_icp_sf_cam_ife_1 = {
 
 static struct qcom_icc_node qnm_camnoc_rt_cdm_sf_cam_ife_1 = {
 	.name = "qnm_camnoc_rt_cdm_sf_cam_ife_1",
+	.cmd_db_name = "qnm_camnoc_rt_cdm_sf",
 	.id = MASTER_CAMNOC_RT_CDM_SF_CAM_IFE_1,
 	.channels = 1,
 	.buswidth = 8,
@@ -1382,6 +1399,7 @@ static struct qcom_icc_node qnm_camnoc_rt_cdm_sf_cam_ife_1 = {
 
 static struct qcom_icc_node qnm_camnoc_sf_cam_ife_1 = {
 	.name = "qnm_camnoc_sf_cam_ife_1",
+	.cmd_db_name = "qnm_camnoc_sf",
 	.id = MASTER_CAMNOC_SF_CAM_IFE_1,
 	.channels = 2,
 	.buswidth = 32,
@@ -1392,6 +1410,7 @@ static struct qcom_icc_node qnm_camnoc_sf_cam_ife_1 = {
 
 static struct qcom_icc_node qnm_mnoc_hf_cam_ife_2 = {
 	.name = "qnm_mnoc_hf_cam_ife_2",
+	.cmd_db_name = "qnm_mnoc_hf",
 	.id = MASTER_MNOC_HF_MEM_NOC_CAM_IFE_2,
 	.channels = 2,
 	.buswidth = 32,
@@ -1402,6 +1421,7 @@ static struct qcom_icc_node qnm_mnoc_hf_cam_ife_2 = {
 
 static struct qcom_icc_node qnm_mnoc_sf_cam_ife_2 = {
 	.name = "qnm_mnoc_sf_cam_ife_2",
+	.cmd_db_name = "qnm_mnoc_sf",
 	.id = MASTER_MNOC_SF_MEM_NOC_CAM_IFE_2,
 	.channels = 2,
 	.buswidth = 32,
@@ -1412,6 +1432,7 @@ static struct qcom_icc_node qnm_mnoc_sf_cam_ife_2 = {
 
 static struct qcom_icc_node qnm_pcie_cam_ife_2 = {
 	.name = "qnm_pcie_cam_ife_2",
+	.cmd_db_name = "qnm_pcie",
 	.id = MASTER_ANOC_PCIE_GEM_NOC_CAM_IFE_2,
 	.channels = 1,
 	.buswidth = 8,
@@ -1422,6 +1443,7 @@ static struct qcom_icc_node qnm_pcie_cam_ife_2 = {
 
 static struct qcom_icc_node llcc_mc_cam_ife_2 = {
 	.name = "llcc_mc_cam_ife_2",
+	.cmd_db_name = "llcc_mc",
 	.id = MASTER_LLCC_CAM_IFE_2,
 	.channels = 4,
 	.buswidth = 4,
@@ -1432,6 +1454,7 @@ static struct qcom_icc_node llcc_mc_cam_ife_2 = {
 
 static struct qcom_icc_node ddr_rt_mc_cam_ife_2 = {
 	.name = "ddr_rt_mc_cam_ife_2",
+	.cmd_db_name = "ddr_rt_mc",
 	.id = MASTER_DDR_RT_CAM_IFE_2,
 	.channels = 4,
 	.buswidth = 4,
@@ -1442,6 +1465,7 @@ static struct qcom_icc_node ddr_rt_mc_cam_ife_2 = {
 
 static struct qcom_icc_node qnm_camnoc_hf_cam_ife_2 = {
 	.name = "qnm_camnoc_hf_cam_ife_2",
+	.cmd_db_name = "qnm_camnoc_hf",
 	.id = MASTER_CAMNOC_HF_CAM_IFE_2,
 	.channels = 2,
 	.buswidth = 32,
@@ -1452,6 +1476,7 @@ static struct qcom_icc_node qnm_camnoc_hf_cam_ife_2 = {
 
 static struct qcom_icc_node qnm_camnoc_nrt_icp_sf_cam_ife_2 = {
 	.name = "qnm_camnoc_nrt_icp_sf_cam_ife_2",
+	.cmd_db_name = "qnm_camnoc_nrt_icp_sf",
 	.id = MASTER_CAMNOC_NRT_ICP_SF_CAM_IFE_2,
 	.channels = 1,
 	.buswidth = 8,
@@ -1462,6 +1487,7 @@ static struct qcom_icc_node qnm_camnoc_nrt_icp_sf_cam_ife_2 = {
 
 static struct qcom_icc_node qnm_camnoc_rt_cdm_sf_cam_ife_2 = {
 	.name = "qnm_camnoc_rt_cdm_sf_cam_ife_2",
+	.cmd_db_name = "qnm_camnoc_rt_cdm_sf",
 	.id = MASTER_CAMNOC_RT_CDM_SF_CAM_IFE_2,
 	.channels = 1,
 	.buswidth = 8,
@@ -1472,6 +1498,7 @@ static struct qcom_icc_node qnm_camnoc_rt_cdm_sf_cam_ife_2 = {
 
 static struct qcom_icc_node qnm_camnoc_sf_cam_ife_2 = {
 	.name = "qnm_camnoc_sf_cam_ife_2",
+	.cmd_db_name = "qnm_camnoc_sf",
 	.id = MASTER_CAMNOC_SF_CAM_IFE_2,
 	.channels = 2,
 	.buswidth = 32,
@@ -1482,6 +1509,7 @@ static struct qcom_icc_node qnm_camnoc_sf_cam_ife_2 = {
 
 static struct qcom_icc_node ipa_core_master_pcie_crm_hw_0 = {
 	.name = "ipa_core_master_pcie_crm_hw_0",
+	.cmd_db_name = "ipa_core_master",
 	.id = MASTER_IPA_CORE_PCIE_CRM_HW_0,
 	.channels = 1,
 	.buswidth = 8,
@@ -1492,6 +1520,7 @@ static struct qcom_icc_node ipa_core_master_pcie_crm_hw_0 = {
 
 static struct qcom_icc_node qnm_pcie_pcie_crm_hw_0 = {
 	.name = "qnm_pcie_pcie_crm_hw_0",
+	.cmd_db_name = "qnm_pcie",
 	.id = MASTER_ANOC_PCIE_GEM_NOC_PCIE_CRM_HW_0,
 	.channels = 1,
 	.buswidth = 8,
@@ -1502,6 +1531,7 @@ static struct qcom_icc_node qnm_pcie_pcie_crm_hw_0 = {
 
 static struct qcom_icc_node llcc_mc_pcie_crm_hw_0 = {
 	.name = "llcc_mc_pcie_crm_hw_0",
+	.cmd_db_name = "llcc_mc",
 	.id = MASTER_LLCC_PCIE_CRM_HW_0,
 	.channels = 4,
 	.buswidth = 4,
@@ -1512,6 +1542,7 @@ static struct qcom_icc_node llcc_mc_pcie_crm_hw_0 = {
 
 static struct qcom_icc_node xm_pcie_pcie_crm_hw_0 = {
 	.name = "xm_pcie_pcie_crm_hw_0",
+	.cmd_db_name = "xm_pcie",
 	.id = MASTER_PCIE_0_PCIE_CRM_HW_0,
 	.channels = 1,
 	.buswidth = 8,
@@ -1522,6 +1553,7 @@ static struct qcom_icc_node xm_pcie_pcie_crm_hw_0 = {
 
 static struct qcom_icc_node xm_pcie_g4x1_pcie_crm_hw_0 = {
 	.name = "xm_pcie_g4x1_pcie_crm_hw_0",
+	.cmd_db_name = "xm_pcie_g4x1",
 	.id = MASTER_PCIE_1_PCIE_CRM_HW_0,
 	.channels = 1,
 	.buswidth = 8,
@@ -1532,6 +1564,7 @@ static struct qcom_icc_node xm_pcie_g4x1_pcie_crm_hw_0 = {
 
 static struct qcom_icc_node ipa_core_master_pcie_crm_hw_1 = {
 	.name = "ipa_core_master_pcie_crm_hw_1",
+	.cmd_db_name = "ipa_core_master",
 	.id = MASTER_IPA_CORE_PCIE_CRM_HW_1,
 	.channels = 1,
 	.buswidth = 8,
@@ -1542,6 +1575,7 @@ static struct qcom_icc_node ipa_core_master_pcie_crm_hw_1 = {
 
 static struct qcom_icc_node qnm_pcie_pcie_crm_hw_1 = {
 	.name = "qnm_pcie_pcie_crm_hw_1",
+	.cmd_db_name = "qnm_pcie",
 	.id = MASTER_ANOC_PCIE_GEM_NOC_PCIE_CRM_HW_1,
 	.channels = 1,
 	.buswidth = 8,
@@ -1552,6 +1586,7 @@ static struct qcom_icc_node qnm_pcie_pcie_crm_hw_1 = {
 
 static struct qcom_icc_node llcc_mc_pcie_crm_hw_1 = {
 	.name = "llcc_mc_pcie_crm_hw_1",
+	.cmd_db_name = "llcc_mc",
 	.id = MASTER_LLCC_PCIE_CRM_HW_1,
 	.channels = 4,
 	.buswidth = 4,
@@ -1562,6 +1597,7 @@ static struct qcom_icc_node llcc_mc_pcie_crm_hw_1 = {
 
 static struct qcom_icc_node xm_pcie_pcie_crm_hw_1 = {
 	.name = "xm_pcie_pcie_crm_hw_1",
+	.cmd_db_name = "xm_pcie",
 	.id = MASTER_PCIE_0_PCIE_CRM_HW_1,
 	.channels = 1,
 	.buswidth = 8,
@@ -1572,6 +1608,7 @@ static struct qcom_icc_node xm_pcie_pcie_crm_hw_1 = {
 
 static struct qcom_icc_node xm_pcie_g4x1_pcie_crm_hw_1 = {
 	.name = "xm_pcie_g4x1_pcie_crm_hw_1",
+	.cmd_db_name = "xm_pcie_g4x1",
 	.id = MASTER_PCIE_1_PCIE_CRM_HW_1,
 	.channels = 1,
 	.buswidth = 8,
@@ -2274,6 +2311,7 @@ static struct qcom_icc_node qns_gemnoc_sf = {
 
 static struct qcom_icc_node qns_llcc_cam_ife_0 = {
 	.name = "qns_llcc_cam_ife_0",
+	.cmd_db_name = "qns_llcc",
 	.id = SLAVE_LLCC_CAM_IFE_0,
 	.channels = 4,
 	.buswidth = 32,
@@ -2284,6 +2322,7 @@ static struct qcom_icc_node qns_llcc_cam_ife_0 = {
 
 static struct qcom_icc_node ebi_cam_ife_0 = {
 	.name = "ebi_cam_ife_0",
+	.cmd_db_name = "ebi",
 	.id = SLAVE_EBI1_CAM_IFE_0,
 	.channels = 4,
 	.buswidth = 4,
@@ -2293,6 +2332,7 @@ static struct qcom_icc_node ebi_cam_ife_0 = {
 
 static struct qcom_icc_node ddr_rt_slave_cam_ife_0 = {
 	.name = "ddr_rt_slave_cam_ife_0",
+	.cmd_db_name = "ddr_rt_slave",
 	.id = SLAVE_DDR_RT_CAM_IFE_0,
 	.channels = 4,
 	.buswidth = 4,
@@ -2302,6 +2342,7 @@ static struct qcom_icc_node ddr_rt_slave_cam_ife_0 = {
 
 static struct qcom_icc_node qns_mem_noc_hf_cam_ife_0 = {
 	.name = "qns_mem_noc_hf_cam_ife_0",
+	.cmd_db_name = "qns_mem_noc_hf",
 	.id = SLAVE_MNOC_HF_MEM_NOC_CAM_IFE_0,
 	.channels = 2,
 	.buswidth = 32,
@@ -2312,6 +2353,7 @@ static struct qcom_icc_node qns_mem_noc_hf_cam_ife_0 = {
 
 static struct qcom_icc_node qns_mem_noc_sf_cam_ife_0 = {
 	.name = "qns_mem_noc_sf_cam_ife_0",
+	.cmd_db_name = "qns_mem_noc_sf",
 	.id = SLAVE_MNOC_SF_MEM_NOC_CAM_IFE_0,
 	.channels = 2,
 	.buswidth = 32,
@@ -2322,6 +2364,7 @@ static struct qcom_icc_node qns_mem_noc_sf_cam_ife_0 = {
 
 static struct qcom_icc_node qns_llcc_cam_ife_1 = {
 	.name = "qns_llcc_cam_ife_1",
+	.cmd_db_name = "qns_llcc",
 	.id = SLAVE_LLCC_CAM_IFE_1,
 	.channels = 4,
 	.buswidth = 32,
@@ -2332,6 +2375,7 @@ static struct qcom_icc_node qns_llcc_cam_ife_1 = {
 
 static struct qcom_icc_node ebi_cam_ife_1 = {
 	.name = "ebi_cam_ife_1",
+	.cmd_db_name = "ebi",
 	.id = SLAVE_EBI1_CAM_IFE_1,
 	.channels = 4,
 	.buswidth = 4,
@@ -2341,6 +2385,7 @@ static struct qcom_icc_node ebi_cam_ife_1 = {
 
 static struct qcom_icc_node ddr_rt_slave_cam_ife_1 = {
 	.name = "ddr_rt_slave_cam_ife_1",
+	.cmd_db_name = "ddr_rt_slave",
 	.id = SLAVE_DDR_RT_CAM_IFE_1,
 	.channels = 4,
 	.buswidth = 4,
@@ -2350,6 +2395,7 @@ static struct qcom_icc_node ddr_rt_slave_cam_ife_1 = {
 
 static struct qcom_icc_node qns_mem_noc_hf_cam_ife_1 = {
 	.name = "qns_mem_noc_hf_cam_ife_1",
+	.cmd_db_name = "qns_mem_noc_hf",
 	.id = SLAVE_MNOC_HF_MEM_NOC_CAM_IFE_1,
 	.channels = 2,
 	.buswidth = 32,
@@ -2360,6 +2406,7 @@ static struct qcom_icc_node qns_mem_noc_hf_cam_ife_1 = {
 
 static struct qcom_icc_node qns_mem_noc_sf_cam_ife_1 = {
 	.name = "qns_mem_noc_sf_cam_ife_1",
+	.cmd_db_name = "qns_mem_noc_sf",
 	.id = SLAVE_MNOC_SF_MEM_NOC_CAM_IFE_1,
 	.channels = 2,
 	.buswidth = 32,
@@ -2370,6 +2417,7 @@ static struct qcom_icc_node qns_mem_noc_sf_cam_ife_1 = {
 
 static struct qcom_icc_node qns_llcc_cam_ife_2 = {
 	.name = "qns_llcc_cam_ife_2",
+	.cmd_db_name = "qns_llcc",
 	.id = SLAVE_LLCC_CAM_IFE_2,
 	.channels = 4,
 	.buswidth = 32,
@@ -2380,6 +2428,7 @@ static struct qcom_icc_node qns_llcc_cam_ife_2 = {
 
 static struct qcom_icc_node ebi_cam_ife_2 = {
 	.name = "ebi_cam_ife_2",
+	.cmd_db_name = "ebi",
 	.id = SLAVE_EBI1_CAM_IFE_2,
 	.channels = 4,
 	.buswidth = 4,
@@ -2389,6 +2438,7 @@ static struct qcom_icc_node ebi_cam_ife_2 = {
 
 static struct qcom_icc_node ddr_rt_slave_cam_ife_2 = {
 	.name = "ddr_rt_slave_cam_ife_2",
+	.cmd_db_name = "ddr_rt_slave",
 	.id = SLAVE_DDR_RT_CAM_IFE_2,
 	.channels = 4,
 	.buswidth = 4,
@@ -2398,6 +2448,7 @@ static struct qcom_icc_node ddr_rt_slave_cam_ife_2 = {
 
 static struct qcom_icc_node qns_mem_noc_hf_cam_ife_2 = {
 	.name = "qns_mem_noc_hf_cam_ife_2",
+	.cmd_db_name = "qns_mem_noc_hf",
 	.id = SLAVE_MNOC_HF_MEM_NOC_CAM_IFE_2,
 	.channels = 2,
 	.buswidth = 32,
@@ -2408,6 +2459,7 @@ static struct qcom_icc_node qns_mem_noc_hf_cam_ife_2 = {
 
 static struct qcom_icc_node qns_mem_noc_sf_cam_ife_2 = {
 	.name = "qns_mem_noc_sf_cam_ife_2",
+	.cmd_db_name = "qns_mem_noc_sf",
 	.id = SLAVE_MNOC_SF_MEM_NOC_CAM_IFE_2,
 	.channels = 2,
 	.buswidth = 32,
@@ -2418,6 +2470,7 @@ static struct qcom_icc_node qns_mem_noc_sf_cam_ife_2 = {
 
 static struct qcom_icc_node ipa_core_slave_pcie_crm_hw_0 = {
 	.name = "ipa_core_slave_pcie_crm_hw_0",
+	.cmd_db_name = "ipa_core_slave",
 	.id = SLAVE_IPA_CORE_PCIE_CRM_HW_0,
 	.channels = 1,
 	.buswidth = 8,
@@ -2427,6 +2480,7 @@ static struct qcom_icc_node ipa_core_slave_pcie_crm_hw_0 = {
 
 static struct qcom_icc_node qns_llcc_pcie_crm_hw_0 = {
 	.name = "qns_llcc_pcie_crm_hw_0",
+	.cmd_db_name = "qns_llcc",
 	.id = SLAVE_LLCC_PCIE_CRM_HW_0,
 	.channels = 4,
 	.buswidth = 32,
@@ -2437,6 +2491,7 @@ static struct qcom_icc_node qns_llcc_pcie_crm_hw_0 = {
 
 static struct qcom_icc_node ebi_pcie_crm_hw_0 = {
 	.name = "ebi_pcie_crm_hw_0",
+	.cmd_db_name = "ebi",
 	.id = SLAVE_EBI1_PCIE_CRM_HW_0,
 	.channels = 4,
 	.buswidth = 4,
@@ -2446,6 +2501,7 @@ static struct qcom_icc_node ebi_pcie_crm_hw_0 = {
 
 static struct qcom_icc_node qns_pcie_gemnoc_pcie_crm_hw_0 = {
 	.name = "qns_pcie_gemnoc_pcie_crm_hw_0",
+	.cmd_db_name = "qns_pcie_gemnoc",
 	.id = SLAVE_ANOC_PCIE_GEM_NOC_PCIE_CRM_HW_0,
 	.channels = 1,
 	.buswidth = 8,
@@ -2456,6 +2512,7 @@ static struct qcom_icc_node qns_pcie_gemnoc_pcie_crm_hw_0 = {
 
 static struct qcom_icc_node ipa_core_slave_pcie_crm_hw_1 = {
 	.name = "ipa_core_slave_pcie_crm_hw_1",
+	.cmd_db_name = "ipa_core_slave",
 	.id = SLAVE_IPA_CORE_PCIE_CRM_HW_1,
 	.channels = 1,
 	.buswidth = 8,
@@ -2465,6 +2522,7 @@ static struct qcom_icc_node ipa_core_slave_pcie_crm_hw_1 = {
 
 static struct qcom_icc_node qns_llcc_pcie_crm_hw_1 = {
 	.name = "qns_llcc_pcie_crm_hw_1",
+	.cmd_db_name = "qns_llcc",
 	.id = SLAVE_LLCC_PCIE_CRM_HW_1,
 	.channels = 4,
 	.buswidth = 32,
@@ -2475,6 +2533,7 @@ static struct qcom_icc_node qns_llcc_pcie_crm_hw_1 = {
 
 static struct qcom_icc_node ebi_pcie_crm_hw_1 = {
 	.name = "ebi_pcie_crm_hw_1",
+	.cmd_db_name = "ebi",
 	.id = SLAVE_EBI1_PCIE_CRM_HW_1,
 	.channels = 4,
 	.buswidth = 4,
@@ -2484,6 +2543,7 @@ static struct qcom_icc_node ebi_pcie_crm_hw_1 = {
 
 static struct qcom_icc_node qns_pcie_gemnoc_pcie_crm_hw_1 = {
 	.name = "qns_pcie_gemnoc_pcie_crm_hw_1",
+	.cmd_db_name = "qns_pcie_gemnoc",
 	.id = SLAVE_ANOC_PCIE_GEM_NOC_PCIE_CRM_HW_1,
 	.channels = 1,
 	.buswidth = 8,
@@ -3534,20 +3594,6 @@ static int qnoc_probe(struct platform_device *pdev)
 	ret = qcom_icc_rpmh_probe(pdev);
 	if (ret)
 		return dev_err_probe(&pdev->dev, ret, "failed to register ICC provider\n");
-
-	/*
-	 * The llcc_mc node width is 4 bytes for LP5 and 6 bytes for LP6.
-	 * The nodes default to 4, so we need to override them when LP6 is detected.
-	 * We can detect LP6 based on the overall MC0 BCM width (4 channels * 6 bytes = 24).
-	 */
-	if (bcm_mc0.aux_data.width == 24) {
-		llcc_mc.buswidth = 6;
-		llcc_mc_cam_ife_0.buswidth = 6;
-		llcc_mc_cam_ife_1.buswidth = 6;
-		llcc_mc_cam_ife_2.buswidth = 6;
-		llcc_mc_pcie_crm_hw_0.buswidth = 6;
-		llcc_mc_pcie_crm_hw_1.buswidth = 6;
-	}
 
 	dev_info(&pdev->dev, "Registered ICC provider\n");
 

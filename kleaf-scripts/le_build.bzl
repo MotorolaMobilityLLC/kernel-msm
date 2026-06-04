@@ -212,7 +212,7 @@ def define_single_le_build(
 
     define_dtc_dist(stem, name, variant)
 
-    define_extras(stem, kbuild_config = base_kernel)
+    #define_extras(stem, kbuild_config = base_kernel)
 
 def define_le_build(
         name,

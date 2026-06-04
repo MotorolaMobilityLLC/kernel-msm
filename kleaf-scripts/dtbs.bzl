@@ -1,93 +1,43 @@
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
-load("//build:msm_kernel_extensions.bzl", "get_dtb_list", "get_dtbo_list", "get_dtstree")
-load("//build/kernel/kleaf:kernel.bzl", "kernel_build", "kernel_build_config")
-
-def define_qcom_dtb_setup():
-    write_file(
-        name = "dtb_build_config",
-        out = "build.config.qcom.dtbs",
-        content = [
-            "KERNEL_DIR=common",
-            "SOC_DIR=soc-repo",
-            "export DTC_INCLUDE=${ROOT_DIR}/${SOC_DIR}/include",
-            "BOOT_IMAGE_HEADER_VERSION=4",
-            "BUILD_INIT_BOOT_IMG=1",
-            "LZ4_RAMDISK=1",
-            "PAGE_SIZE=4096",
-            "BASE_ADDRESS=0x80000000",
-            "VENDOR_BOOTCONFIG+='androidboot.first_stage_console=1 androidboot.hardware=qcom_kp'",
-            'DTC_FLAGS="-@"',
-            "KERNEL_BINARY=Image",
-            "TRIM_UNUSED_MODULES=1",
-            "",
-        ],
-    )
-
-    kernel_build_config(
-        name = "build.config.qcom.dtb",
-        srcs = [
-            ":dtb_build_config",
-            "//common:build.config.common",
-        ],
-    )
+load("//build/kernel/kleaf:kernel.bzl", "dtb_image", "dtbo_image")
+load("//soc-repo/arch/arm64/boot/dts/vendor:qcom/platform_map.bzl", "get_dtbo_ids", "get_dtbo_list")
+load(":kleaf-scripts/techpack_dtbs.bzl", "define_techpack_dtbs")
 
 def define_qcom_dtbs(
         stem,
-        target,
-        page_size,
-        defconfig,
-        cmdline = [""]):
-    """Build a the dtbs for a target/variant.
+        target):
+    """Build the dtbs/dtbos for a target/variant.
 
     Args:
         stem: The name of the rule
-        target: Configuration to use to build the DTBs
-        defconfig: defconfig for the kernel_build.
-
-    Returns:
-        A tuple:
-        - the first item is the list of DTBs to be built
-        - the second item is the list of DTBOs to be built
+        target: The name of the dtb/dtbo rule from devicetree
     """
+    dtbo_list = get_dtbo_list(target)
+    dtbo_ids = get_dtbo_ids(target)
+
+    config_content = []
+    config_content.append("  page_size=4096")
+    for dtbo_name, dtbo_id in zip(dtbo_list, dtbo_ids):
+        renamed_name = "{}_{}".format(target, dtbo_name.replace("/", "_"))
+        config_content.append(renamed_name)
+        config_content.append("  id={}".format(dtbo_id))
 
     write_file(
-        name = "{}_cmdline_extras".format(stem),
-        out = "{}.cmdline.extras".format(stem),
-        content = ["KERNEL_VENDOR_CMDLINE='{}'".format(" ".join(cmdline)), ""],
+        name = "{}_dtbo_config".format(stem),
+        out = "{}_dtbo.cfg".format(stem),
+        content = config_content,
     )
 
-    kernel_build_config(
-        name = "{}.build.config.qcom.dtb".format(stem),
-        srcs = [
-            ":{}_cmdline_extras".format(stem),
-            ":build.config.qcom.dtb",
-        ],
+    dtbo_image(
+        name = "{}_dtbo_image".format(stem),
+        srcs = ["//qcom/opensource/devicetree:{}_dtbos".format(target)],
+        config_file = ":{}_dtbo_config".format(stem),
     )
 
-    dtb_list = get_dtb_list(target)
-    dtbo_list = get_dtbo_list(target)
-
-    kernel_build(
-        name = "{}_dtb_build".format(stem),
-        srcs = [
-            # keep sorted
-            ":additional_msm_headers_aarch64_globs",
-            "//common:kernel_aarch64_sources",
-        ],
-        build_config = ":{}.build.config.qcom.dtb".format(stem),
-        dtstree = get_dtstree(target),
-        outs = dtb_list + dtbo_list + ["vmlinux", "Module.symvers", "Image", "System.map", ".config"],
-        base_kernel = ":{}_base_kernel".format(stem),
-        kconfig_ext = ":kconfig.msm.generated",
-        makefile = "//common:Makefile",
-        defconfig = defconfig,
-        page_size = page_size,
-        post_defconfig_fragments = [
-            ":{}_merged_defconfig".format(stem),
-        ],
-        make_goals = [
-            "dtbs",
-        ],
-        visibility = ["//visibility:public"],
+    dtb_image(
+        name = "{}_dtb_image".format(stem),
+        srcs = ["//qcom/opensource/devicetree:{}_dtb_bins".format(target)],
+        out = "{}/dtb.img".format(stem),
     )
-    return [dtb_list, dtbo_list]
+
+    define_techpack_dtbs(stem, target)

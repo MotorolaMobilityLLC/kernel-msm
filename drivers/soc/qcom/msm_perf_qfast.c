@@ -36,6 +36,7 @@
 #include <linux/sched/signal.h>
 #include <linux/timekeeping.h>
 #include <linux/string.h>
+#include <linux/sched/walt.h>
 
 #include <soc/qcom/msm_performance.h>
 #include <soc/qcom/msm_perf_qfast.h>
@@ -64,6 +65,7 @@ struct qfast_dev {
 	int gfr_boost_mhz_1;
 	int gfr_boost_mhz_2;
 	int gfr_boost_mhz_3;
+	int gfr_boost_clusters;
 
 	/* Timeout monitoring thread */
 	struct task_struct *timeout_thread;
@@ -104,6 +106,8 @@ static void qfast_cluster_boost_wrapper(struct qfast_dev *qd, int boost_freq)
 {
 	if (!qd->cluster_api)
 		return;
+
+	cpufreq_walt_gfr_boost(boost_freq, qd->gfr_boost_clusters);
 
 	qfast_pr_debug("cluster boost applied: freq=%d\n", boost_freq);
 }
@@ -374,6 +378,80 @@ static ssize_t enable_store(struct kobject *kobj, struct kobj_attribute *attr,
 }
 static struct kobj_attribute qfast_enable_attr = __ATTR(enable, 0644, enable_show, enable_store);
 
+static void qfast_update_binary_config(const char *name, const char *val_str,
+				       int *target)
+{
+	int val;
+
+	if (kstrtoint(val_str, 10, &val))
+		return;
+
+	if (val == 0 || val == 1)
+		*target = val;
+	else
+		pr_err("%s must be 0 or 1, got %d\n", name, val);
+}
+
+static void qfast_update_map_config(struct qfast_dev *qd, char *val_str)
+{
+	char *p = val_str;
+	char *tok;
+	int tmp[3];
+	int i = 0;
+
+	while (i < ARRAY_SIZE(tmp) && (tok = strsep(&p, " \t")) != NULL) {
+		if (!*tok)
+			continue;
+
+		if (kstrtoint(tok, 10, &tmp[i]))
+			break;
+
+		i++;
+	}
+
+	if (i != ARRAY_SIZE(tmp)) {
+		pr_err("map requires 3 values, got %d\n", i);
+		return;
+	}
+
+	if (tmp[0] < 0 || tmp[0] > QFAST_MAX_EXTRA_FREQ ||
+	    tmp[1] < 0 || tmp[1] > QFAST_MAX_EXTRA_FREQ ||
+	    tmp[2] < 0 || tmp[2] > QFAST_MAX_EXTRA_FREQ) {
+		pr_err("map values must be in range [0, %d], got %d %d %d\n",
+		       QFAST_MAX_EXTRA_FREQ, tmp[0], tmp[1], tmp[2]);
+		return;
+	}
+
+	qd->gfr_boost_mhz_1 = tmp[0];
+	qd->gfr_boost_mhz_2 = tmp[1];
+	qd->gfr_boost_mhz_3 = tmp[2];
+}
+
+static void qfast_handle_config_line(struct qfast_dev *qd, char *line)
+{
+	char *name;
+	char *val_str;
+
+	name = strsep(&line, ":");
+	val_str = line;
+
+	if (!name || !val_str || !*val_str)
+		return;
+
+	if (strcmp(name, "cluster") == 0) {
+		qfast_update_binary_config(name, val_str, &qd->cluster_api);
+		return;
+	}
+
+	if (strcmp(name, "debug") == 0) {
+		qfast_update_binary_config(name, val_str, &qd->debug);
+		return;
+	}
+
+	if (strcmp(name, "map") == 0)
+		qfast_update_map_config(qd, val_str);
+}
+
 /* config attribute */
 static ssize_t config_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
 {
@@ -399,7 +477,7 @@ static ssize_t config_store(struct kobject *kobj, struct kobj_attribute *attr,
 			    const char *buf, size_t count)
 {
 	struct qfast_dev *qd = qfast_device_data;
-	char *kbuf, *line, *cur, *name, *val_str;
+	char *kbuf, *line, *cur;
 
 	if (!qd)
 		return -ENODEV;
@@ -417,62 +495,10 @@ static ssize_t config_store(struct kobject *kobj, struct kobj_attribute *attr,
 
 	cur = kbuf;
 	while ((line = strsep(&cur, "\n")) != NULL) {
-		int val;
-
 		if (!*line)
 			continue;
 
-		name = strsep(&line, ":");
-		val_str = line;
-
-		if (!name || !val_str)
-			continue;
-
-		if (strcmp(name, "cluster") == 0) {
-			if (!kstrtoint(val_str, 10, &val)) {
-				if (val == 0 || val == 1)
-					qd->cluster_api = val;
-				else
-					pr_err("cluster must be 0 or 1, got %d\n", val);
-			}
-		} else if (strcmp(name, "debug") == 0) {
-			if (!kstrtoint(val_str, 10, &val)) {
-				if (val == 0 || val == 1)
-					qd->debug = val;
-				else
-					pr_err("debug must be 0 or 1, got %d\n", val);
-			}
-		} else if (strcmp(name, "map") == 0) {
-			char *p = val_str;
-			char *tok;
-			int tmp[3], i = 0;
-
-			while (i < 3 && (tok = strsep(&p, " \t")) != NULL) {
-				if (!*tok)
-					continue;
-
-				if (kstrtoint(tok, 10, &tmp[i]))
-					break;
-
-				i++;
-			}
-
-			if (i == 3) {
-				/* Validate all boost values are in range [0, 3000] */
-				if (tmp[0] >= 0 && tmp[0] <= 3000 &&
-				    tmp[1] >= 0 && tmp[1] <= 3000 &&
-				    tmp[2] >= 0 && tmp[2] <= 3000) {
-					qd->gfr_boost_mhz_1 = tmp[0];
-					qd->gfr_boost_mhz_2 = tmp[1];
-					qd->gfr_boost_mhz_3 = tmp[2];
-				} else {
-					pr_err("map values must be in range [0, 3000], got %d %d %d\n",
-						tmp[0], tmp[1], tmp[2]);
-				}
-			} else {
-				pr_err("map requires 3 values, got %d\n", i);
-			}
-		}
+		qfast_handle_config_line(qd, line);
 	}
 
 	kfree(kbuf);
@@ -513,6 +539,7 @@ int init_qfast_dev(struct kobject *parent)
 	qd->gfr_boost_mhz_1 = 0;
 	qd->gfr_boost_mhz_2 = 0;
 	qd->gfr_boost_mhz_3 = 0;
+	qd->gfr_boost_clusters = 0;
 
 	qd->current_boost_level = 0;
 	qd->current_boost_freq = 0;

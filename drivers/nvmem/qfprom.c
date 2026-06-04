@@ -302,6 +302,36 @@ static const struct qfprom_soc_compatible_data pebble_qfprom = {
 	.nkeepout = ARRAY_SIZE(pebble_qfprom_keepout)
 };
 
+static const struct nvmem_keepout coast_qfprom_keepout[] = {
+	{.start = 0x20, .end = 0x24},
+	{.start = 0x28, .end = 0x30},
+	{.start = 0x34, .end = 0x40},
+	{.start = 0x58, .end = 0x60},
+	{.start = 0x68, .end = 0x70},
+	{.start = 0x90, .end = 0x100},
+	{.start = 0x150, .end = 0x200},
+	{.start = 0x230, .end = 0x300},
+	{.start = 0x330, .end = 0x400},
+	{.start = 0x480, .end = 0x500},
+	{.start = 0x550, .end = 0x600},
+	{.start = 0x608, .end = 0x610},
+	{.start = 0x618, .end = 0x630},
+	{.start = 0x638, .end = 0x700},
+	{.start = 0x738, .end = 0x73c},
+	{.start = 0x74c, .end = 0x770},
+	{.start = 0x7e0, .end = 0x820},
+	{.start = 0x900, .end = 0x948},
+	{.start = 0x94c, .end = 0x958},
+	{.start = 0xab0, .end = 0xcf0},
+	{.start = 0xd00, .end = 0xe90},
+	{.start = 0xea8, .end = 0x1000},
+};
+
+static const struct qfprom_soc_compatible_data coast_qfprom = {
+	.keepout = coast_qfprom_keepout,
+	.nkeepout = ARRAY_SIZE(coast_qfprom_keepout)
+};
+
 /**
  * qfprom_disable_fuse_blowing() - Undo enabling of fuse blowing.
  * @priv: Our driver data.
@@ -644,6 +674,7 @@ static const struct of_device_id qfprom_of_match[] = {
 	{ .compatible = "qcom,parrot-qfprom", .data = &parrot_qfprom},
 	{ .compatible = "qcom,art-qfprom",    .data = &art_qfprom},
 	{ .compatible = "qcom,pebble-qfprom",    .data = &pebble_qfprom},
+	{ .compatible = "qcom,coast-qfprom",    .data = &coast_qfprom},
 	{/* sentinel */},
 };
 MODULE_DEVICE_TABLE(of, qfprom_of_match);

@@ -46,9 +46,9 @@ static void bitmap_find_best_next_zero_area_off(void *data,
 						unsigned long mask,
 						unsigned long offset,
 						unsigned long *bitmap_no,
-						bool best_fit)
+						unsigned long status)
 {
-	if (!best_fit || !IS_ENABLED(CONFIG_CMA_BEST_FIT))
+	if (!status || !IS_ENABLED(CONFIG_CMA_BEST_FIT))
 		return;
 
 	unsigned long start_bit;

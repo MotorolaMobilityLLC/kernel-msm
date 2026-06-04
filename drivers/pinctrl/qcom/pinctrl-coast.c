@@ -117,10 +117,10 @@
 		.offset = REG_BASE + qup_offset,			\
 	}
 
-#define QUP_1_I3C_0_MODE_OFFSET	0xD0000
-#define QUP_1_I3C_1_MODE_OFFSET	0xD1000
-#define QUP_2_I3C_0_MODE_OFFSET	0xD2000
-#define QUP_2_I3C_1_MODE_OFFSET	0xD3000
+#define QUP1_SE0_I3C_MODE_OFFSET	0xD0000
+#define QUP1_SE1_I3C_MODE_OFFSET	0xD1000
+#define QUP2_SE0_I3C_MODE_OFFSET	0xD2000
+#define QUP2_SE1_I3C_MODE_OFFSET	0xD3000
 
 static const struct pinctrl_pin_desc coast_pins[] = {
 	PINCTRL_PIN(0, "GPIO_0"),
@@ -696,10 +696,14 @@ enum coast_functions {
 	msm_mux_tsense_pwm1,
 	msm_mux_tsense_pwm2,
 	msm_mux_tsense_pwm3,
-	msm_mux_uim0_clk,
-	msm_mux_uim0_data,
-	msm_mux_uim0_present,
-	msm_mux_uim0_reset,
+	msm_mux_uim0_clk_mira,
+	msm_mux_uim0_clk_mirb,
+	msm_mux_uim0_data_mira,
+	msm_mux_uim0_data_mirb,
+	msm_mux_uim0_present_mira,
+	msm_mux_uim0_present_mirb,
+	msm_mux_uim0_reset_mira,
+	msm_mux_uim0_reset_mirb,
 	msm_mux_uim1_clk_mira,
 	msm_mux_uim1_clk_mirb,
 	msm_mux_uim1_data_mira,
@@ -1586,20 +1590,36 @@ static const char *const tsense_pwm3_groups[] = {
 	"gpio64",
 };
 
-static const char *const uim0_clk_groups[] = {
+static const char *const uim0_clk_mira_groups[] = {
 	"gpio71",
 };
 
-static const char *const uim0_data_groups[] = {
+static const char *const uim0_clk_mirb_groups[] = {
+	"gpio75",
+};
+
+static const char *const uim0_data_mira_groups[] = {
 	"gpio70",
 };
 
-static const char *const uim0_present_groups[] = {
+static const char *const uim0_data_mirb_groups[] = {
+	"gpio74",
+};
+
+static const char *const uim0_present_mira_groups[] = {
 	"gpio73",
 };
 
-static const char *const uim0_reset_groups[] = {
+static const char *const uim0_present_mirb_groups[] = {
+	"gpio77",
+};
+
+static const char *const uim0_reset_mira_groups[] = {
 	"gpio72",
+};
+
+static const char *const uim0_reset_mirb_groups[] = {
+	"gpio76",
 };
 
 static const char *const uim1_clk_mira_groups[] = {
@@ -1879,10 +1899,14 @@ static const struct pinfunction coast_functions[] = {
 	MSM_PIN_FUNCTION(tsense_pwm1),
 	MSM_PIN_FUNCTION(tsense_pwm2),
 	MSM_PIN_FUNCTION(tsense_pwm3),
-	MSM_PIN_FUNCTION(uim0_clk),
-	MSM_PIN_FUNCTION(uim0_data),
-	MSM_PIN_FUNCTION(uim0_present),
-	MSM_PIN_FUNCTION(uim0_reset),
+	MSM_PIN_FUNCTION(uim0_clk_mira),
+	MSM_PIN_FUNCTION(uim0_clk_mirb),
+	MSM_PIN_FUNCTION(uim0_data_mira),
+	MSM_PIN_FUNCTION(uim0_data_mirb),
+	MSM_PIN_FUNCTION(uim0_present_mira),
+	MSM_PIN_FUNCTION(uim0_present_mirb),
+	MSM_PIN_FUNCTION(uim0_reset_mira),
+	MSM_PIN_FUNCTION(uim0_reset_mirb),
 	MSM_PIN_FUNCTION(uim1_clk_mira),
 	MSM_PIN_FUNCTION(uim1_clk_mirb),
 	MSM_PIN_FUNCTION(uim1_data_mira),
@@ -2053,22 +2077,22 @@ static const struct msm_pingroup coast_groups[] = {
 			NA, 0, -1),
 	[69] = PINGROUP(69, cci_i2c_scl3, NA, NA, NA, NA, NA, NA, NA, NA, NA,
 			NA, 0, -1),
-	[70] = PINGROUP(70, uim0_data, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA,
-			0, -1),
-	[71] = PINGROUP(71, uim0_clk, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, 0,
-			-1),
-	[72] = PINGROUP(72, uim0_reset, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA,
-			0, -1),
-	[73] = PINGROUP(73, uim0_present, NA, NA, NA, NA, NA, NA, NA, NA, NA,
+	[70] = PINGROUP(70, uim0_data_mira, NA, NA, NA, NA, NA, NA, NA, NA, NA,
 			NA, 0, -1),
-	[74] = PINGROUP(74, uim1_data_mirb, NA, NA, NA, NA, NA, NA, NA, NA, NA,
+	[71] = PINGROUP(71, uim0_clk_mira, NA, NA, NA, NA, NA, NA, NA, NA, NA,
 			NA, 0, -1),
-	[75] = PINGROUP(75, uim1_clk_mirb, NA, NA, NA, NA, NA, NA, NA, NA, NA,
+	[72] = PINGROUP(72, uim0_reset_mira, NA, NA, NA, NA, NA, NA, NA, NA, NA,
 			NA, 0, -1),
-	[76] = PINGROUP(76, uim1_reset_mirb, NA, NA, NA, NA, NA, NA, NA, NA, NA,
-			NA, 0, -1),
-	[77] = PINGROUP(77, uim1_present_mirb, NA, NA, NA, NA, NA, NA, NA, NA,
+	[73] = PINGROUP(73, uim0_present_mira, NA, NA, NA, NA, NA, NA, NA, NA,
 			NA, NA, 0, -1),
+	[74] = PINGROUP(74, uim1_data_mirb, NA, uim0_data_mirb, NA, NA, NA, NA,
+			NA, NA, NA, NA, 0, -1),
+	[75] = PINGROUP(75, uim1_clk_mirb, NA, uim0_clk_mirb, NA, NA, NA, NA,
+			NA, NA, NA, NA, 0, -1),
+	[76] = PINGROUP(76, uim1_reset_mirb, NA, uim0_reset_mirb, NA, NA, NA,
+			NA, NA, NA, NA, NA, 0, -1),
+	[77] = PINGROUP(77, uim1_present_mirb, NA, uim0_present_mirb, NA, NA,
+			NA, NA, NA, NA, NA, NA, 0, -1),
 	[78] = PINGROUP(78, uim1_data_mira, NA, phase_flag24, NA, NA, NA, NA,
 			NA, NA, NA, NA, 0, -1),
 	[79] = PINGROUP(79, uim1_clk_mira, NA, phase_flag25, NA, NA, NA, NA, NA,
@@ -2273,10 +2297,10 @@ static const struct msm_pingroup coast_groups[] = {
 };
 
 static struct pinctrl_qup coast_qup_regs[] = {
-	QUP_I3C(1, QUP_1_I3C_0_MODE_OFFSET),
-	QUP_I3C(2, QUP_1_I3C_1_MODE_OFFSET),
-	QUP_I3C(3, QUP_2_I3C_0_MODE_OFFSET),
-	QUP_I3C(4, QUP_2_I3C_1_MODE_OFFSET),
+	QUP_I3C(1, QUP1_SE0_I3C_MODE_OFFSET),
+	QUP_I3C(2, QUP1_SE1_I3C_MODE_OFFSET),
+	QUP_I3C(3, QUP2_SE0_I3C_MODE_OFFSET),
+	QUP_I3C(4, QUP2_SE1_I3C_MODE_OFFSET),
 };
 
 static const struct msm_gpio_wakeirq_map coast_pdc_map[] = {

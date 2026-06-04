@@ -21,6 +21,15 @@
 /* Initial version structure size of BW stats feature */
 #define BWMON_STATS_INITIAL_FEATURE_SIZE	40
 
+/* Initial version structure size of SLEEP stats feature */
+#define SLEEP_STATS_INITIAL_FEATURE_SIZE	40
+
+/* Initial version structure size of Q6 VOTES stats feature */
+#define Q6_EVENT_STATS_INITIAL_FEATURE_SIZE	40
+
+/* Initial version structure size of POWER stats feature */
+#define POWER_STATS_INITIAL_FEATURE_SIZE	408
+
 /*
  * @struct sysmon_smem_power_stats
  * @brief Structure type to hold DSP power statistics
@@ -198,6 +207,9 @@ enum ioctl_command {
 	CDSP_UTILIZATION,
 	HLX_UTILIZATION,
 	CDSP_BW_MON_STATS,
+	CDSP_SLEEP_STATS,
+	CDSP_Q6_VOTES,
+	CDSP_POWER_RESIDENCY,
 	IOCTL_COMMANDS_MAX,
 };
 

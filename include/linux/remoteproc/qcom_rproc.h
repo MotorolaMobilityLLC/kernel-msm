@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef __QCOM_RPROC_H__
 #define __QCOM_RPROC_H__
 
@@ -23,6 +24,7 @@ enum qcom_ssr_notify_type {
 struct qcom_ssr_notify_data {
 	const char *name;
 	bool crashed;
+	struct rproc *rproc;
 };
 
 #if IS_ENABLED(CONFIG_QCOM_Q6V5_PAS_SOCCP_V1)

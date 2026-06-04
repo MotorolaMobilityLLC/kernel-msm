@@ -15,6 +15,7 @@ load(
 )
 load(":kleaf-scripts/dtbs.bzl", "define_qcom_dtbs")
 load(":kleaf-scripts/image_opts.bzl", "vm_image_opts")
+load(":kleaf-scripts/msm_common.bzl", "define_combined_config")
 load(":qcom_modules.bzl", "registry")
 
 def _extract_tar_impl(ctx):
@@ -38,37 +39,11 @@ extract_tar = rule(
     },
 )
 
-def define_make_vm_dtb_img(target, dtb_list, page_size):
-    compiled_dtbs = ["//soc-repo:{}_dtb_build/{}".format(target, t) for t in dtb_list]
-    dtb_cmd = "compiled_dtb_list=\"{}\"\n".format(" ".join(["$(location {})".format(d) for d in compiled_dtbs]))
-    dtb_cmd += """
-      set +x
-      $(location //prebuilts/kernel-build-tools:mkdtboimg) \\
-        create "$@" --page_size={page_size} $${{compiled_dtb_list}}
-      set -x
-    """.format(page_size = page_size)
-
-    hermetic_genrule(
-        name = "{}_vm_dtb_img".format(target),
-        srcs = compiled_dtbs,
-        outs = ["{}-dtb.img".format(target)],
-        tools = ["//prebuilts/kernel-build-tools:mkdtboimg"],
-        cmd = dtb_cmd,
-    )
-
-    pkg_files(
-        name = target + "_vm_dtb_files",
-        srcs = [
-            "{}-dtb.img".format(target),
-        ] + compiled_dtbs,
-        strip_prefix = strip_prefix.from_pkg(),
-        visibility = ["//visibility:private"],
-    )
-
 def define_single_vm_build(
         name,
         config_fragment,
         base_kernel,
+        base_defconfig,
         dtb_target = None,
         ddk_config_deps = None,
         implicit_config_fragment = None,
@@ -82,13 +57,16 @@ def define_single_vm_build(
         config_path = config_path,
     )
 
+    dist_data = []
+    dtb_bins = []
+
     if dtb_target:
         define_qcom_dtbs(
             stem = name,
             target = dtb_target,
-            page_size = "4k",
-            defconfig = "//soc-repo:arch/arm64/configs/generic_vm_defconfig",
         )
+        dist_data = [":{}_dtb_image".format(name), ":{}_dtbo_image".format(name)]
+        dtb_bins = ["//qcom/opensource/devicetree:{}_dt_files".format(dtb_target)]
 
     hermetic_genrule(
         name = name + "_modules_metadata_files_group",
@@ -106,6 +84,8 @@ def define_single_vm_build(
             name = name,
         ),
     )
+
+    define_combined_config(stem = name, base_kernel = base_kernel)
 
     pkg_files(
         name = name + "_m_files",
@@ -176,13 +156,11 @@ def define_single_vm_build(
     pkg_files(
         name = name + "_vm_dist_files",
         srcs = [
-            ":{}_m_files".format(name),
-            ":{}_dtb_build/.config".format(name),
-            ":{}_vm_dtb_files".format(name),
             ":{}_merge_msm_uapi_headers".format(name),
             ":signing_key",
             ":verity_key",
-        ],
+            "{}_combined_config".format(name),
+        ] + dist_data,
         strip_prefix = strip_prefix.files_only(),
         visibility = ["//visibility:private"],
     )
@@ -194,7 +172,7 @@ def define_single_vm_build(
             ":{}_vm_dist_files".format(name),
             "{}_files".format(base_kernel),
             "{}_dist_extra_files".format(base_kernel),
-        ],
+        ] + dtb_bins,
         destdir = "out/msm-kernel-{}/dist".format(name),
     )
     pkg_files(
@@ -209,38 +187,27 @@ def define_single_vm_build(
 def define_vm_build(
         name,
         configs,
+        base_kernel,
+        base_defconfig,
         **kwargs):
     for (variant, options) in configs.items():
         define_single_vm_build(
             name = "{}_{}".format(name, variant),
             **(options | kwargs)
         )
-        dtb_list = get_dtb_list(name.replace("_", "-"))
-        dtbo_list = get_dtbo_list(name.replace("_", "-"))
-        vm_opts = vm_image_opts()
-
-        #use only dtbs related to the variant for dtb image creation
-        if "canoe" in name or "art" in name:
-            dtb_list = dtbo_list
-
-        if "tuivm" in name:
-            seg_dtb_list = [dtb for dtb in dtb_list if "-vm-" in dtb]
-        elif "oemvm" in name:
-            seg_dtb_list = [dtb for dtb in dtb_list if "-oemvm-" in dtb]
-        define_make_vm_dtb_img(name + "_" + variant, seg_dtb_list, vm_opts.dummy_img_size)
-        k_config = "kernel_aarch64_qtvm"
-        if "debug" in variant:
-            k_config = "kernel_aarch64_qtvm_debug"
-
-        define_extras(name + "_" + variant, kbuild_config = k_config, flavor = "vm")
+        define_extras(name + "_" + variant, flavor = "vm")
 
         # Automatically install vm-images directory for single VM target (extract <target_variant>_vm_images.tar.gz into dist)
-        define_vm_images_extraction(target_variant = name + "_" + variant, install = True)
+        define_vm_images_extraction(target_variant = name + "-" + variant, install = True)
 
 def define_typical_vm_build(
         name,
         config,
         debug_config,
+        base_kernel = None,
+        base_debug_kernel = None,
+        base_kernel_defconfig = None,
+        base_debug_kernel_defconfig = None,
         config_kwargs = None,
         debug_kwargs = None,
         **kwargs):
@@ -248,6 +215,15 @@ def define_typical_vm_build(
         config_kwargs = dict()
     if debug_kwargs == None:
         debug_kwargs = dict()
+
+    if base_kernel == None:
+        base_kernel = "//soc-repo:kernel_aarch64_qtvm"
+    if base_debug_kernel == None:
+        base_debug_kernel = "//soc-repo:kernel_aarch64_qtvm_debug"
+    if base_kernel_defconfig == None:
+        base_kernel_defconfig = "//soc-repo:arch/arm64/configs/generic_vm_defconfig"
+    if base_debug_kernel_defconfig == None:
+        base_debug_kernel_defconfig = "//soc-repo:arch/arm64/configs/generic_vm_debug.fragment"
 
     # See b/370450569#comment34
     common_info = "{}_common_info".format(name)
@@ -262,16 +238,20 @@ def define_typical_vm_build(
         configs = {
             "debug-defconfig": {
                 "config_fragment": debug_config,
-                "base_kernel": "//soc-repo:kernel_aarch64_qtvm_debug",
+                "base_kernel": base_debug_kernel,
+                "base_defconfig": base_debug_kernel_defconfig,
                 "ddk_config_deps": [common_info],
                 "implicit_config_fragment": config,
             } | debug_kwargs,
             "defconfig": {
                 "config_fragment": config,
-                "base_kernel": "//soc-repo:kernel_aarch64_qtvm",
+                "base_kernel": base_kernel,
+                "base_defconfig": base_kernel_defconfig,
                 "ddk_config_deps": [common_info],
             } | config_kwargs,
         },
+        base_kernel = base_kernel,
+        base_defconfig = base_kernel_defconfig,
         **kwargs
     )
 
@@ -330,4 +310,4 @@ def define_vm_images_extraction(target_name = None, variant = None, target_varia
         )
         return ":{}_{}_vm_images_files".format(target_name, variant)
 
-    fail("define_vm_images_extraction requires either (target_name, variant) or target_variant")
+    #fail("define_vm_images_extraction requires either (target_name, variant) or target_variant")

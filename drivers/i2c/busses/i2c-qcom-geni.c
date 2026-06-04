@@ -95,12 +95,15 @@ enum geni_i2c_err_code {
 #define PACKING_BYTES_PW	4
 
 #define ABORT_TIMEOUT		HZ
-#define XFER_TIMEOUT		HZ
 #define RST_TIMEOUT		HZ
+
+#define I2C_TIMEOUT_MIN_USEC	500000
+#define I2C_TIMEOUT_SAFETY_COEFFICIENT	10
 
 #define QCOM_I2C_GPI_MAX_NUM_MSGS		16
 #define QCOM_I2C_GPI_NUM_MSGS_PER_IRQ		8
 #define QCOM_I2C_MIN_NUM_OF_MSGS_MULTI_DESC	2
+#define I2C_BITS_PER_BYTE_WITH_ACK	9
 
 #define I2C_LOG(log_fn, level, dev, fmt, ...) \
 	do { \
@@ -178,6 +181,7 @@ struct geni_i2c_dev {
 	u32 tx_wm;
 	int irq;
 	int err;
+	u32 xfer_timeout;
 	struct i2c_adapter adap;
 	struct completion done;
 	struct i2c_msg *cur;
@@ -412,6 +416,18 @@ static void geni_i2c_err(struct geni_i2c_dev *gi2c, int err)
 		geni_i2c_dump_dbg_regs(&gi2c->se, gi2c->se.base, gi2c->se.dev);
 		break;
 	}
+}
+
+static void geni_i2c_calc_timeout(struct geni_i2c_dev *gi2c)
+{
+	size_t bit_cnt = gi2c->cur->len * I2C_BITS_PER_BYTE_WITH_ACK;
+	size_t bit_usec, xfer_max_usec;
+
+	bit_usec = (bit_cnt * USEC_PER_SEC) / gi2c->clk_freq_out;
+	xfer_max_usec = (bit_usec * I2C_TIMEOUT_SAFETY_COEFFICIENT) + I2C_TIMEOUT_MIN_USEC;
+	gi2c->xfer_timeout = usecs_to_jiffies(xfer_max_usec);
+	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev,
+		    "calc timeout us:%lu jiffies:%d\n", xfer_max_usec, gi2c->xfer_timeout);
 }
 
 static irqreturn_t geni_i2c_irq(int irq, void *dev)
@@ -663,7 +679,7 @@ static int geni_i2c_rx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 	}
 
 	cur = gi2c->cur;
-	time_left = wait_for_completion_timeout(&gi2c->done, XFER_TIMEOUT);
+	time_left = wait_for_completion_timeout(&gi2c->done, gi2c->xfer_timeout);
 	if (!time_left) {
 		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev, "RX transfer timeout\n");
 		geni_i2c_abort_xfer(gi2c);
@@ -722,7 +738,7 @@ static int geni_i2c_tx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 	}
 
 	cur = gi2c->cur;
-	time_left = wait_for_completion_timeout(&gi2c->done, XFER_TIMEOUT);
+	time_left = wait_for_completion_timeout(&gi2c->done, gi2c->xfer_timeout);
 	if (!time_left) {
 		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev, "TX transfer timeout\n");
 		geni_i2c_abort_xfer(gi2c);
@@ -1032,7 +1048,8 @@ skip_dma:
 			ret = geni_i2c_gpi_multi_xfer_timeout_handler(gi2c, gi2c->se.dev,
 								       gi2c_gpi_xfer,
 								       gi2c->num_msgs,
-								       XFER_TIMEOUT, &gi2c->done);
+								       gi2c->xfer_timeout,
+								       &gi2c->done);
 			if (ret) {
 				I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev,
 					    "I2C multi write msg transfer timeout: %d\n",
@@ -1140,6 +1157,7 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 	for (i = 0; i < num; i++) {
 		gi2c->cur = &msgs[i];
 		gi2c->err = 0;
+		geni_i2c_calc_timeout(gi2c);
 		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev,
 			    "Processing msg[%d] - len:%d addr:0x%x flags:0x%x\n",
 			    i, gi2c->cur->len, gi2c->cur->addr, gi2c->cur->flags);
@@ -1197,7 +1215,7 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 
 		if (!gi2c->is_tx_multi_desc_xfer) {
 			dma_async_issue_pending(gi2c->tx_c);
-			time_left = wait_for_completion_timeout(&gi2c->done, XFER_TIMEOUT);
+			time_left = wait_for_completion_timeout(&gi2c->done, gi2c->xfer_timeout);
 			if (!time_left) {
 				I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev, "%s: timeout\n", __func__);
 				gi2c->err = -ETIMEDOUT;
@@ -1252,7 +1270,10 @@ static int geni_i2c_fifo_xfer(struct geni_i2c_dev *gi2c,
 			    "FIFO msg[%d] - len:%d addr:0x%x flags:0x%x param:0x%x\n",
 			    i, msgs[i].len, msgs[i].addr, msgs[i].flags, m_param);
 
+		gi2c->dma_buf = NULL;
+		gi2c->dma_addr = 0;
 		gi2c->cur = &msgs[i];
+		geni_i2c_calc_timeout(gi2c);
 		if (msgs[i].flags & I2C_M_RD)
 			ret = geni_i2c_rx_one_msg(gi2c, &msgs[i], m_param);
 		else

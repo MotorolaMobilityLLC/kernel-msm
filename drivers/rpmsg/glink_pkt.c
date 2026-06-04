@@ -329,12 +329,12 @@ static void glink_pkt_rpdev_remove(struct rpmsg_device *rpdev)
 	mutex_lock(&gpdev->lock);
 	glink_pkt_clear_queues(gpdev);
 	gpdev->rpdev = NULL;
+	reinit_completion(&gpdev->ch_open);
 	mutex_unlock(&gpdev->lock);
 
 	dev_set_drvdata(&rpdev->dev, NULL);
 
 	/* wake up any blocked readers */
-	reinit_completion(&gpdev->ch_open);
 	wake_up_interruptible(&gpdev->readq);
 }
 
@@ -997,7 +997,7 @@ static long glink_pkt_ioctl(struct file *file, unsigned int cmd,
 	if (mutex_lock_interruptible(&gpdev->lock))
 		return -ERESTARTSYS;
 
-	if (!completion_done(&gpdev->ch_open)) {
+	if (!completion_done(&gpdev->ch_open) || !gpdev->rpdev) {
 		GLINK_PKT_ERR("%s channel in reset\n", gpdev->ch_name);
 		mutex_unlock(&gpdev->lock);
 		return -ENETRESET;

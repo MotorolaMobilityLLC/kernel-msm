@@ -1,5 +1,5 @@
 diff --git a/drivers/block/zram/zram_drv.h b/drivers/block/zram/zram_drv.h
-index ca3ddb38d834..b5904c9c927a 100644
+index ca3ddb38d834..8d2ea5933c22 100644
 --- a/drivers/block/zram/zram_drv.h
 +++ b/drivers/block/zram/zram_drv.h
 @@ -16,7 +16,7 @@
@@ -11,7 +11,21 @@ index ca3ddb38d834..b5904c9c927a 100644
 
  #include "zcomp.h"
 
-@@ -92,12 +92,14 @@ struct zram_stats {
+@@ -70,6 +70,13 @@ struct zram_table_entry {
+ 	ktime_t ac_time;
+ #endif
+ 	struct lockdep_map dep_map;
++#ifdef CONFIG_QPACE_INTEGRITY_DEBUG
++	/*
++	 * crc for page level verification
++	 * only for compressed page(read_compressed_page)
++	 */
++	u32 crc;
++#endif
+ };
+
+ struct zram_stats {
+@@ -92,12 +99,14 @@ struct zram_stats {
 
  #ifdef CONFIG_ZRAM_MULTI_COMP
  #define ZRAM_PRIMARY_COMP	0U
@@ -29,7 +43,7 @@ index ca3ddb38d834..b5904c9c927a 100644
  #endif
 
  struct zram {
-@@ -125,6 +127,7 @@ struct zram {
+@@ -125,6 +134,7 @@ struct zram {
  	 * zram is claimed so open request will be failed
  	 */
  	bool claim; /* Protected by disk->open_mutex */

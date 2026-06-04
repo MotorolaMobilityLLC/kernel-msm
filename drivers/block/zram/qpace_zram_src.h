@@ -13,6 +13,9 @@
 #include <linux/kthread.h>
 #include <linux/highmem.h>
 
+#ifdef CONFIG_QPACE_INTEGRITY_DEBUG
+#include <linux/crc32.h>
+#endif
 #include "../../soc/qcom/qpace/qpace.h"
 
 #if IS_ENABLED(CONFIG_QTI_PAGE_COMPRESSION_ENGINE)
@@ -49,6 +52,7 @@ struct qpace_request_meta {
 	 */
 	int comp_pos;
 	int copy_pos;
+	bool free_page_on_completion; /* Set to true if page was allocated for partial write */
 };
 
 struct qpace_request {
@@ -140,6 +144,18 @@ static ssize_t sw_fallback_store(struct device *dev,
 }
 static DEVICE_ATTR_RW(sw_fallback);
 
+#ifdef CONFIG_QPACE_INTEGRITY_DEBUG
+static inline void zram_set_crc(struct zram *zram, u32 index, u32 crc)
+{
+	zram->table[index].crc = crc;
+}
+
+static inline u32 zram_get_crc(struct zram *zram, u32 index)
+{
+	return zram->table[index].crc;
+}
+#endif
+
 static long qpace_congestion_wait(unsigned long timeout)
 {
 	long ret;
@@ -183,6 +199,10 @@ static void zram_qpace_req_err_handler(struct qpace_request_meta *zmeta)
 {
 	zmeta->bio->bi_status = BLK_STS_IOERR;
 	do_end_bio(zmeta);
+
+	/* Free the page if it was allocated for partial write */
+	if (zmeta->free_page_on_completion)
+		__free_page(zmeta->page);
 }
 
 static inline void zram_ring_increment(struct qpace_request_queue *queue)
@@ -359,6 +379,18 @@ static inline void zram_copy_req_queue(struct qpace_request_meta *zmeta,
 	copy_out_queue[pos] = zmeta;
 }
 
+#ifdef CONFIG_QPACE_INTEGRITY_DEBUG
+static void zram_compute_crc(struct zram *zram, struct page *page, u32 index)
+{
+	u32 crc;
+
+	crc = crc32_le(0, page_to_virt(page), PAGE_SIZE);
+	zram_set_crc(zram, index, crc);
+}
+#else
+static void zram_compute_crc(struct zram *zram, struct page *page, u32 index) {}
+#endif
+
 static int zram_write_finish(struct qpace_request_meta *zmeta,
 			     unsigned int comp_len)
 {
@@ -384,6 +416,7 @@ static int zram_write_finish(struct qpace_request_meta *zmeta,
 	set_slot_handle(zram, index, handle);
 	set_slot_size(zram, index, comp_len);
 
+	zram_compute_crc(zram, zmeta->page, index);
 	mark_slot_accessed(zram, index);
 	slot_unlock(zram, index);
 
@@ -392,6 +425,10 @@ static int zram_write_finish(struct qpace_request_meta *zmeta,
 	atomic64_add(comp_len, &zmeta->zram->stats.compr_data_size);
 
 	do_end_bio(zmeta);
+
+	/* Free the page if it was allocated for partial write case. */
+	if (zmeta->free_page_on_completion)
+		__free_page(zmeta->page);
 
 	return 0;
 }
@@ -495,6 +532,9 @@ done:
 	} else {
 		/* don't need to go through copy, just end bio */
 		do_end_bio(zmeta);
+		/* Free the page if it was allocated for partial write */
+		if (zmeta->free_page_on_completion)
+			__free_page(zmeta->page);
 		put_qpace_request_meta(zmeta);
 	}
 
@@ -537,6 +577,18 @@ static int zram_qpace_swfb(struct zram *zram, struct page *page,
 		bio->bi_status = BLK_STS_IOERR;
 		goto done;
 	}
+
+#ifdef CONFIG_QPACE_INTEGRITY_DEBUG
+	/*
+	 * Set crc iff lz4 used, since the data might be decompressed succssfully
+	 * by QPACE further at later stage, do the check there.
+	 *
+	 * zram->comp_algs[ZRAM_FALLBACK_COMP] should not be NULL in
+	 * zram_qpace_swfb, skip the checking here.
+	 */
+	if (strcmp(zram->comp_algs[ZRAM_FALLBACK_COMP], "lz4") == 0)
+		zram_compute_crc(zram, page, index);
+#endif
 
 	slot_lock(zram, index);
 	mark_slot_accessed(zram, index);
@@ -627,6 +679,37 @@ free_comp_ring:
 	return 0;
 }
 
+static struct page *copy_bvec_partial_page(struct zram *zram, struct bio_vec *bvec,
+					   u32 index, int offset, struct bio *bio)
+{
+	struct page *page;
+	int ret;
+
+	/* Allocate a temporary page for the full page data */
+	page = alloc_page(GFP_NOIO);
+	if (!page) {
+		pr_err("%s: Failed to allocate temporary page\n", __func__);
+		return ERR_PTR(-ENOMEM);
+	}
+
+	/* Read the existing page content into temporary page */
+	ret = zram_read_page(zram, page, index, NULL);
+	if (ret) {
+		pr_err("%s: Failed to read existing page, index=%u\n",
+		       __func__, index);
+		goto out_free_page;
+	}
+
+	/* Copy the partial data from bio_vec into the full page at the correct offset */
+	memcpy_from_bvec(page_address(page) + offset, bvec);
+
+	return page;
+
+out_free_page:
+	__free_page(page);
+	return ERR_PTR(ret);
+}
+
 static int qpace_zram_submit_bio(struct zram *zram, struct bio *bio)
 {
 	unsigned long start_time = bio_start_io_acct(bio);
@@ -645,6 +728,7 @@ static int qpace_zram_submit_bio(struct zram *zram, struct bio *bio)
 	}
 
 	do {
+		struct page *partial_page = NULL;
 		u32 index = iter.bi_sector >> SECTORS_PER_PAGE_SHIFT;
 		u32 offset = (iter.bi_sector & (SECTORS_PER_PAGE - 1)) <<
 				SECTOR_SHIFT;
@@ -653,11 +737,15 @@ static int qpace_zram_submit_bio(struct zram *zram, struct bio *bio)
 
 		bv.bv_len = min_t(u32, bv.bv_len, PAGE_SIZE - offset);
 		if (bv.bv_len != PAGE_SIZE) {
-			pr_err("%s: Offset leads to non-page-sized request\n", __func__);
-			bio->bi_status = BLK_STS_IOERR;
-			bio_end_io_acct(bio, start_time);
-			ret = -EINVAL;
-			break;
+			pr_debug("%s: Handling partial page write, len=%u, offset=%u\n",
+				 __func__, bv.bv_len, offset);
+			partial_page = copy_bvec_partial_page(zram, &bv, index, offset, bio);
+			if (IS_ERR_OR_NULL(partial_page)) {
+				bio->bi_status = BLK_STS_IOERR;
+				bio_end_io_acct(bio, start_time);
+				ret = PTR_ERR(partial_page);
+				break;
+			}
 		}
 
 		/*
@@ -684,7 +772,8 @@ static int qpace_zram_submit_bio(struct zram *zram, struct bio *bio)
 		zmeta->bio = bio;
 		zmeta->bio_acct_start_time = start_time;
 		zmeta->handle = -ENOMEM;
-		zmeta->page = bv.bv_page;
+		zmeta->page = partial_page ? partial_page : bv.bv_page;
+		zmeta->free_page_on_completion = partial_page ? true : false;
 		zmeta->bdev_page_index = index;
 
 		ret = comp_request_submit(zmeta);
@@ -702,7 +791,12 @@ static int qpace_zram_submit_bio(struct zram *zram, struct bio *bio)
 		}
 sw_fallback:
 		pr_debug("%s: Falling back to SW compession.\n", __func__);
-		ret = zram_qpace_swfb(zram, bv.bv_page, index, bio, start_time);
+		ret = zram_qpace_swfb(zram,
+				      partial_page ? partial_page : bv.bv_page,
+				      index, bio, start_time);
+		if (partial_page)
+			__free_page(partial_page);
+
 		if (ret)
 			break;
 next:
@@ -727,6 +821,10 @@ static int qpace_zram_urgent_decompress_wrapper(struct zram *zram, struct page *
 	int ret, prio;
 	struct zcomp_params *param;
 	struct algorithm *algo;
+#ifdef CONFIG_QPACE_INTEGRITY_DEBUG
+	u32 crc;
+	unsigned long pfn;
+#endif
 
 	handle = get_slot_handle(zram, index);
 	size = get_slot_size(zram, index);
@@ -765,6 +863,16 @@ static int qpace_zram_urgent_decompress_wrapper(struct zram *zram, struct page *
 	pr_debug("%d: About to urgent-decomp: src: %p, dest: %p, size: %x!\n",
 		current->pid, src, dst, size);
 	ret = qpace_urgent_decompress(virt_to_phys(src), virt_to_phys(dst), size, algo);
+#ifdef CONFIG_QPACE_INTEGRITY_DEBUG
+	if (ret > 0) {
+		/* successfully decompressed by QPACE, do CRC check*/
+		crc = crc32_le(0, dst, PAGE_SIZE);
+		if (zram_get_crc(zram, index) != crc) {
+			pfn = page_to_pfn(page);
+			panic("zram_read_from_zspool: CRC check failed, dst pfn 0x%lx!\n", pfn);
+		}
+	}
+#endif
 	kunmap_local(dst);
 	zs_obj_read_end(zram->mem_pool, handle, src);
 	zcomp_stream_put(zstrm);
@@ -829,11 +937,6 @@ static int qpace_zram_init(struct zram *zram)
 	if (!use_qpace) {
 		pr_err("Qpace already being used by a ZRAM device or is not available.\n");
 		return -EINVAL;
-	}
-
-	if (PAGE_SIZE == SZ_16K) {
-		pr_err("16k not yet supported for Qpace. Continue with SW compression only.\n");
-		return 0;
 	}
 
 	if (sw_fallback_enabled) {

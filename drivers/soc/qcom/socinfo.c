@@ -130,6 +130,14 @@ static const char * const hw_platform_feature_code[] = {
 	[SOCINFO_FC_AF] = "AF",
 	[SOCINFO_FC_AG] = "AG",
 	[SOCINFO_FC_AH] = "AH",
+	[SOCINFO_FC_BA] = "BA",
+	[SOCINFO_FC_BB] = "BB",
+	[SOCINFO_FC_BC] = "BC",
+	[SOCINFO_FC_BD] = "BD",
+	[SOCINFO_FC_BE] = "BE",
+	[SOCINFO_FC_BF] = "BF",
+	[SOCINFO_FC_BG] = "BG",
+	[SOCINFO_FC_BH] = "BH",
 };
 
 static const char * const hw_platform_lfeature_code[] = {

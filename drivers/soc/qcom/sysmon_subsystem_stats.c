@@ -422,6 +422,16 @@ struct sysmon_smem_hlx_stats {
 	u32 Last_update_time_load_msb;
 };
 
+/**
+ * Structure to hold DSP-specific sleep stats pointers and initialization function
+ */
+struct dsp_sleep_config {
+	bool *smem_init_flag;
+	void (*init_func)(void);
+	struct sleep_stats *lpm_stats;
+	struct sleep_stats_island *lpi_stats;
+};
+
 enum sub_id {
 	HMX_CDSP,
 	DDR_CDSP
@@ -722,7 +732,7 @@ static void handle_ddr_stats_feature(
 	}
 }
 
-/* BandWidtch Stats helper function */
+/* BandWidth Stats helper function */
 static void handle_bw_stats_feature(
 	void *smem_pointer, enum dsp_id_t dsp_id,
 	size_t *size
@@ -1228,7 +1238,7 @@ static u32 sysmon_read_hvx_util(void)
 }
 
 /**
- * sysmon_read_bw_stats() - API to read CDSP BandWidtch statistics.
+ * sysmon_read_bw_stats() - API to read CDSP BandWidth statistics.
  * It will return current BandWidth and accumulated BandWidth along
  * with timestamp when the stats were updated in smem.
  * It will update current BandWidth as 0 if there is no active
@@ -1298,8 +1308,8 @@ EXPORT_SYMBOL_GPL(sysmon_stats_query_hvx_utlization);
 
 /**
  * sysmon_stats_query_bw_stats() - * API to get BandWidth stats
- * CDSP subsystem BandWidtch statistics.On success, returns
- * BandWidtch stats in the bw_stats parameter.
+ * CDSP subsystem BandWidth statistics.On success, returns
+ * BandWidth stats in the bw_stats parameter.
  * @arg1: smem_bw_stats_ioctl pointer to BandWidth statistics.
  * @return: SUCCESS (0) if API is successful
  *          FAILURE (Non-zero) if API failed, refer error codes.
@@ -1835,7 +1845,85 @@ int sysmon_stats_query_q6_load(enum dsp_id_t dsp_id, u32 *q6load_avg)
 
 }
 EXPORT_SYMBOL_GPL(sysmon_stats_query_q6_load);
+
 /*
+ * Helper function to adjust accumulated sleep time if subsystem is currently in sleep
+ */
+static u64 adjust_sleep_accumulated_time(u64 *accumulated, u64 last_entered_at, u64 last_exited_at)
+{
+	u64 accumulated_local = *accumulated;
+
+	if (last_entered_at > last_exited_at) {
+		accumulated_local = *accumulated;
+		accumulated_local += arch_timer_read_counter() - last_entered_at;
+	}
+
+	return accumulated_local;
+}
+
+/*
+ * Helper function to copy LPM sleep stats with accumulated time adjustment
+ */
+static int copy_lpm_sleep_stats(struct sleep_stats *src, struct sleep_stats *dest)
+{
+	u64 accumulated = 0;
+
+	if (IS_ERR_OR_NULL(src))
+		return -ENOKEY;
+
+	memcpy(dest, src, sizeof(struct sleep_stats));
+	accumulated = adjust_sleep_accumulated_time(&src->accumulated,
+					src->last_entered_at,
+					src->last_exited_at);
+	dest->accumulated = accumulated;
+	return 0;
+}
+
+/*
+ * Helper function to copy LPI sleep stats with accumulated time adjustment
+ */
+static int copy_lpi_sleep_stats(struct sleep_stats_island *src, struct sleep_stats_island *dest)
+{
+	u64 accumulated = 0;
+
+	if (IS_ERR_OR_NULL(src))
+		return -ENOKEY;
+
+	memcpy(dest, src, sizeof(struct sleep_stats_island));
+	accumulated = adjust_sleep_accumulated_time(&src->accumulated,
+					src->last_entered_at,
+					src->last_exited_at);
+	dest->accumulated = accumulated;
+	return 0;
+}
+
+/**
+ * Generic function to process sleep stats for any DSP
+ */
+static int process_dsp_sleep_stats(const struct dsp_sleep_config *config,
+				    struct sleep_stats *sleep_stats_lpm,
+				    struct sleep_stats_island *sleep_stats_lpi)
+{
+	int ret = 0;
+
+	if (!config) {
+		pr_err("%s: Null pointer received\n", __func__);
+		return -EINVAL;
+	}
+
+	if (!(*config->smem_init_flag))
+		config->init_func();
+
+	if (sleep_stats_lpm)
+		ret = copy_lpm_sleep_stats(config->lpm_stats, sleep_stats_lpm);
+
+	if (sleep_stats_lpi && ret == 0)
+		ret = copy_lpi_sleep_stats(config->lpi_stats, sleep_stats_lpi);
+
+	return ret;
+}
+
+/**
  * API to query requested DSP subsystem sleep stats for
  * LPM and LPI.On success, returns sleep
  * statistics in the given sleep_stats structure for LPM and
@@ -1845,106 +1933,50 @@ int sysmon_stats_query_sleep(enum dsp_id_t dsp_id,
 					struct sleep_stats *sleep_stats_lpm,
 					struct sleep_stats_island *sleep_stats_lpi)
 {
-	int ret = 0;
+	struct dsp_sleep_config config;
 
-	if (!sleep_stats_lpm && !sleep_stats_lpi) {
-		pr_err("%s: Null pointer received\n", __func__);
+	/* Validate input parameters based on DSP type */
+	if (dsp_id == ADSP || dsp_id == SLPI) {
+		if (!sleep_stats_lpm && !sleep_stats_lpi) {
+			pr_err("%s: Null pointer received\n", __func__);
+			return -EINVAL;
+		}
+	} else if (dsp_id == CDSP) {
+		if (!sleep_stats_lpm) {
+			pr_err("%s: Null pointer received\n", __func__);
+			return -EINVAL;
+		}
+	} else {
+		pr_err("%s:Provided subsystem %d is not supported\n", __func__, dsp_id);
 		return -EINVAL;
 	}
+
+	/* Configure DSP-specific parameters */
 	switch (dsp_id) {
 	case ADSP:
-		if (!g_sysmon_stats.smem_init_adsp)
-			sysmon_smem_init_adsp();
-		/*
-		 * If a subsystem is in sleep when reading the sleep stats adjust
-		 * the accumulated sleep duration to show actual sleep time.
-		 */
-		if (sleep_stats_lpm) {
-			if (!IS_ERR_OR_NULL(g_sysmon_stats.sleep_stats_adsp)) {
-				if (g_sysmon_stats.sleep_stats_adsp->last_entered_at >
-					g_sysmon_stats.sleep_stats_adsp->last_exited_at)
-					g_sysmon_stats.sleep_stats_adsp->accumulated
-						+= arch_timer_read_counter() -
-						g_sysmon_stats.sleep_stats_adsp->last_entered_at;
-
-				memcpy(sleep_stats_lpm, g_sysmon_stats.sleep_stats_adsp,
-							sizeof(struct sleep_stats));
-			} else
-				ret = -ENOKEY;
-		}
-
-		if (sleep_stats_lpi) {
-			if (!IS_ERR_OR_NULL(g_sysmon_stats.sleep_lpi_adsp)) {
-				if (g_sysmon_stats.sleep_lpi_adsp->last_entered_at >
-					g_sysmon_stats.sleep_lpi_adsp->last_exited_at)
-					g_sysmon_stats.sleep_lpi_adsp->accumulated
-						+= arch_timer_read_counter() -
-						g_sysmon_stats.sleep_lpi_adsp->last_entered_at;
-
-				memcpy(sleep_stats_lpi, g_sysmon_stats.sleep_lpi_adsp,
-							sizeof(struct sleep_stats_island));
-			} else
-				ret = -ENOKEY;
-		}
-	break;
+		config.smem_init_flag = &g_sysmon_stats.smem_init_adsp;
+		config.init_func = sysmon_smem_init_adsp;
+		config.lpm_stats = g_sysmon_stats.sleep_stats_adsp;
+		config.lpi_stats = g_sysmon_stats.sleep_lpi_adsp;
+		break;
 	case CDSP:
-		if (!g_sysmon_stats.smem_init_cdsp)
-			sysmon_smem_init_cdsp();
-
-		if (sleep_stats_lpm) {
-			if (!IS_ERR_OR_NULL(g_sysmon_stats.sleep_stats_cdsp)) {
-				if (g_sysmon_stats.sleep_stats_cdsp->last_entered_at >
-					g_sysmon_stats.sleep_stats_cdsp->last_exited_at)
-					g_sysmon_stats.sleep_stats_cdsp->accumulated
-						+= arch_timer_read_counter() -
-						g_sysmon_stats.sleep_stats_cdsp->last_entered_at;
-
-				memcpy(sleep_stats_lpm, g_sysmon_stats.sleep_stats_cdsp,
-						sizeof(struct sleep_stats));
-			} else
-				ret = -ENOKEY;
-		}
-	break;
+		config.smem_init_flag = &g_sysmon_stats.smem_init_cdsp;
+		config.init_func = sysmon_smem_init_cdsp;
+		config.lpm_stats = g_sysmon_stats.sleep_stats_cdsp;
+		config.lpi_stats = NULL;
+		break;
 	case SLPI:
-		if (!g_sysmon_stats.smem_init_slpi)
-			sysmon_smem_init_slpi();
-
-		if (sleep_stats_lpm) {
-			if (!IS_ERR_OR_NULL(g_sysmon_stats.sleep_stats_slpi)) {
-				if (g_sysmon_stats.sleep_stats_slpi->last_entered_at >
-					g_sysmon_stats.sleep_stats_slpi->last_exited_at)
-					g_sysmon_stats.sleep_stats_slpi->accumulated
-						+= arch_timer_read_counter() -
-						g_sysmon_stats.sleep_stats_slpi->last_entered_at;
-
-				memcpy(sleep_stats_lpm, g_sysmon_stats.sleep_stats_slpi,
-							sizeof(struct sleep_stats));
-			} else
-				ret = -ENOKEY;
-		}
-
-		if (sleep_stats_lpi) {
-			if (!IS_ERR_OR_NULL(g_sysmon_stats.sleep_lpi_slpi)) {
-				if (g_sysmon_stats.sleep_lpi_slpi->last_entered_at >
-					g_sysmon_stats.sleep_lpi_slpi->last_exited_at)
-					g_sysmon_stats.sleep_lpi_slpi->accumulated
-						+= arch_timer_read_counter() -
-						g_sysmon_stats.sleep_lpi_slpi->last_entered_at;
-
-				memcpy(sleep_stats_lpi, g_sysmon_stats.sleep_lpi_slpi,
-							sizeof(struct sleep_stats_island));
-			} else
-				ret = -ENOKEY;
-		}
-
-	break;
+		config.smem_init_flag = &g_sysmon_stats.smem_init_slpi;
+		config.init_func = sysmon_smem_init_slpi;
+		config.lpm_stats = g_sysmon_stats.sleep_stats_slpi;
+		config.lpi_stats = g_sysmon_stats.sleep_lpi_slpi;
+		break;
 	default:
-		pr_err("%s:Provided subsystem %d is not supported\n", __func__, dsp_id);
-		ret = -EINVAL;
-	break;
+		return -EINVAL;
 	}
 
-	return ret;
+	/* Process sleep stats using the generic function */
+	return process_dsp_sleep_stats(&config, sleep_stats_lpm, sleep_stats_lpi);
 }
 EXPORT_SYMBOL_GPL(sysmon_stats_query_sleep);
 
@@ -2268,137 +2300,324 @@ static int master_cdsp_stats_show(struct seq_file *s, void *d)
 
 DEFINE_SHOW_ATTRIBUTE(master_cdsp_stats);
 
+/**
+ * Helper function to handle simple u32 utilization queries
+ */
+static int handle_utilization_query(unsigned long ioctl_params,
+				     int (*query_func)(u32 *),
+				     const char *func_name,
+				     const char *util_type)
+{
+	u32 util;
+	int ret;
+
+	ret = query_func(&util);
+	if (ret) {
+		pr_err("%s failed with return value: %d\n", func_name, ret);
+		return ret;
+	}
+
+	if (!access_ok((u32 __user *)ioctl_params, sizeof(u32))) {
+		pr_err("User-space pointer is not accessible\n");
+		return -EFAULT;
+	}
+
+	if (copy_to_user((u32 __user *)ioctl_params, &util, sizeof(u32))) {
+		pr_err("copy_to_user failed in %s data read\n", util_type);
+		return -EFAULT;
+	}
+
+	return 0;
+}
+
+/**
+ * Helper function to validate user-space buffer and copy size
+ */
+static int validate_and_get_buffer_size(unsigned long ioctl_params,
+					u32 *buffer_size,
+					const char *feature_name)
+{
+	if (!access_ok((u32 __user *)ioctl_params, sizeof(u32))) {
+		pr_err("User-space pointer for %s is not accessible\n", feature_name);
+		return -EFAULT;
+	}
+
+	if (copy_from_user(buffer_size, (u32 __user *)ioctl_params, sizeof(u32))) {
+		pr_err("copy_from_user failed for %s buffer size\n", feature_name);
+		return -EFAULT;
+	}
+
+	if (!access_ok((u32 __user *)ioctl_params, *buffer_size)) {
+		pr_err("User-space buffer for %s is not accessible\n", feature_name);
+		return -EFAULT;
+	}
+
+	return 0;
+}
+
+/**
+ * Helper function to validate buffer size against minimum requirement
+ */
+static int validate_buffer_size(u32 buffer_size, u32 min_size, const char *feature_name)
+{
+	if (buffer_size < min_size) {
+		pr_err("User-space buffer size (%u) for %s is smaller than required (%u)\n",
+			buffer_size, feature_name, min_size);
+		return -EINVAL;
+	}
+	return 0;
+}
+
+/**
+ * Helper function to copy data to user space
+ */
+static int copy_stats_to_user(unsigned long ioctl_params,
+			      void *kernel_data,
+			      size_t copy_size,
+			      const char *feature_name)
+{
+	if (copy_to_user((void __user *)ioctl_params, kernel_data, copy_size)) {
+		pr_err("copy_to_user failed for %s\n", feature_name);
+		return -EFAULT;
+	}
+	return 0;
+}
+
+/**
+ * Helper function to handle BW stats IOCTL
+ */
+static int handle_bw_stats_ioctl(unsigned long ioctl_params)
+{
+	struct smem_bw_stats_ioctl sysmon_bw_stats;
+	u32 bw_stats_size;
+	int ret;
+
+	ret = sysmon_stats_query_bw_stats(&sysmon_bw_stats);
+	if (ret) {
+		pr_err("sysmon_stats_query_bw_stats failed with return value: %d\n", ret);
+		return ret;
+	}
+
+	ret = validate_and_get_buffer_size(ioctl_params, &bw_stats_size, "BW stats");
+	if (ret)
+		return ret;
+
+	ret = validate_buffer_size(bw_stats_size, BWMON_STATS_INITIAL_FEATURE_SIZE, "BW stats");
+	if (ret)
+		return ret;
+
+	if (bw_stats_size > sizeof(struct smem_bw_stats_ioctl))
+		bw_stats_size = sizeof(struct smem_bw_stats_ioctl);
+
+	sysmon_bw_stats.struct_size = bw_stats_size;
+
+	return copy_stats_to_user(ioctl_params, &sysmon_bw_stats, bw_stats_size, "BW stats");
+}
+
+/**
+ * Helper function to handle sleep stats IOCTL
+ */
+static int handle_sleep_stats_ioctl(unsigned long ioctl_params)
+{
+	struct sleep_stats_ioctl_ext sleep_stats_lpm = {};
+	struct sleep_stats sleep_stats_local = {};
+	u32 sleep_stats_size;
+	int ret;
+
+	ret = sysmon_stats_query_sleep(CDSP, &sleep_stats_local, NULL);
+	if (ret) {
+		pr_err("sysmon_stats_query_sleep failed with return value: %d\n", ret);
+		return ret;
+	}
+
+	ret = validate_and_get_buffer_size(ioctl_params, &sleep_stats_size, "CDSP sleep stats");
+	if (ret)
+		return ret;
+
+	ret = validate_buffer_size(sleep_stats_size, SLEEP_STATS_INITIAL_FEATURE_SIZE,
+				   "CDSP sleep stats");
+	if (ret)
+		return ret;
+
+	sleep_stats_lpm.sleep_stats_driver_capability_mask = SLEEP_STATS_DEFAULT_FEATURE_MASK;
+	sleep_stats_lpm.sleep_stats.stat_type = sleep_stats_local.stat_type;
+	sleep_stats_lpm.sleep_stats.count = sleep_stats_local.count;
+	sleep_stats_lpm.sleep_stats.last_entered_at = sleep_stats_local.last_entered_at;
+	sleep_stats_lpm.sleep_stats.last_exited_at = sleep_stats_local.last_exited_at;
+	sleep_stats_lpm.sleep_stats.accumulated = sleep_stats_local.accumulated;
+
+	if (sleep_stats_size > sizeof(sleep_stats_lpm))
+		sleep_stats_size = sizeof(sleep_stats_lpm);
+
+	sleep_stats_lpm.struct_size = sleep_stats_size;
+
+	return copy_stats_to_user(ioctl_params, &sleep_stats_lpm, sleep_stats_size,
+				  "CDSP sleep stats");
+}
+
+/**
+ * Helper function to handle Q6 votes IOCTL
+ */
+static int handle_q6_votes_ioctl(unsigned long ioctl_params)
+{
+	struct sysmon_smem_q6_event_stats_ioctl_ext q6_event_stats_cdsp = {};
+	struct sysmon_smem_q6_event_stats  q6_event_stats_cdsp_local = {};
+	u32 q6_votes_size;
+	int ret;
+
+	ret = sysmon_stats_query_q6_votes(CDSP, &q6_event_stats_cdsp_local);
+	if (ret) {
+		pr_err("sysmon_stats_query_q6_votes failed with return value: %d\n", ret);
+		return ret;
+	}
+
+	ret = validate_and_get_buffer_size(ioctl_params, &q6_votes_size, "CDSP Q6 votes");
+	if (ret)
+		return ret;
+
+	ret = validate_buffer_size(q6_votes_size, Q6_EVENT_STATS_INITIAL_FEATURE_SIZE,
+				   "CDSP Q6 votes");
+	if (ret)
+		return ret;
+
+	q6_event_stats_cdsp.q6_event_stats_driver_capability_mask =
+			Q6_EVENT_STATS_DEFAULT_FEATURE_MASK;
+	q6_event_stats_cdsp.q6_event_stats.QDSP6_clk =
+			q6_event_stats_cdsp_local.QDSP6_clk;
+	q6_event_stats_cdsp.q6_event_stats.Ab_vote_lsb =
+			q6_event_stats_cdsp_local.Ab_vote_lsb;
+	q6_event_stats_cdsp.q6_event_stats.Ab_vote_msb =
+			q6_event_stats_cdsp_local.Ab_vote_msb;
+	q6_event_stats_cdsp.q6_event_stats.Ib_vote_lsb =
+			q6_event_stats_cdsp_local.Ib_vote_lsb;
+	q6_event_stats_cdsp.q6_event_stats.Ib_vote_msb =
+			q6_event_stats_cdsp_local.Ib_vote_msb;
+	q6_event_stats_cdsp.q6_event_stats.Sleep_latency =
+			q6_event_stats_cdsp_local.Sleep_latency;
+	q6_event_stats_cdsp.q6_event_stats.HMX_Power_state =
+			q6_event_stats_cdsp_local.HMX_Power_state;
+	q6_event_stats_cdsp.q6_event_stats.HMX_clk =
+			q6_event_stats_cdsp_local.HMX_clk;
+
+	if (q6_votes_size > sizeof(q6_event_stats_cdsp))
+		q6_votes_size = sizeof(q6_event_stats_cdsp);
+
+	q6_event_stats_cdsp.struct_size = q6_votes_size;
+
+	return copy_stats_to_user(ioctl_params, &q6_event_stats_cdsp, q6_votes_size,
+				  "CDSP Q6 votes");
+}
+
+/**
+ * Helper function to handle power residency IOCTL
+ */
+static int handle_power_residency_ioctl(unsigned long ioctl_params)
+{
+	struct sysmon_smem_power_stats_ioctl_ext power_stats_cdsp = {};
+	struct sysmon_smem_power_stats power_stats_cdsp_local = {};
+	u32 power_residency_size;
+	int ret, i = 0;
+
+	ret = sysmon_stats_query_power_residency(CDSP, &power_stats_cdsp_local);
+	if (ret) {
+		pr_err("sysmon_stats_query_power_residency failed with return value: %d\n", ret);
+		return ret;
+	}
+
+	ret = validate_and_get_buffer_size(ioctl_params, &power_residency_size,
+					   "CDSP power residency");
+	if (ret)
+		return ret;
+
+	ret = validate_buffer_size(power_residency_size, POWER_STATS_INITIAL_FEATURE_SIZE,
+				   "CDSP power residency");
+	if (ret)
+		return ret;
+
+	power_stats_cdsp.power_stats_driver_capability_mask = POWER_STATS_DEFAULT_FEATURE_MASK;
+	power_stats_cdsp.power_stats.version = power_stats_cdsp_local.version;
+
+	for (i = 0; i < SYSMON_POWER_STATS_MAX_CLK_LEVELS; i++) {
+		power_stats_cdsp.power_stats.clk_arr[i] =
+			power_stats_cdsp_local.clk_arr[i];
+		power_stats_cdsp.power_stats.active_time[i] =
+			power_stats_cdsp_local.active_time[i];
+	}
+
+	power_stats_cdsp.power_stats.pc_time = power_stats_cdsp_local.pc_time;
+	power_stats_cdsp.power_stats.lpi_time = power_stats_cdsp_local.lpi_time;
+	power_stats_cdsp.power_stats.current_clk = power_stats_cdsp_local.current_clk;
+
+	if (power_residency_size > sizeof(power_stats_cdsp))
+		power_residency_size = sizeof(power_stats_cdsp);
+
+	power_stats_cdsp.struct_size = power_residency_size;
+
+	return copy_stats_to_user(ioctl_params, &power_stats_cdsp, power_residency_size,
+				  "CDSP power residency");
+}
+
+/**
+ * Helper function to handle CDSP utilization IOCTL
+ */
+static int handle_cdsp_utilization_ioctl(unsigned long ioctl_params)
+{
+	u32 q6_avg_load;
+	int ret;
+
+	ret = sysmon_stats_query_q6_load(CDSP, &q6_avg_load);
+	if (ret) {
+		pr_err("sysmon_stats_query_q6_load failed with return value: %d\n", ret);
+		return ret;
+	}
+
+	if (!access_ok((u32 __user *)ioctl_params, sizeof(u32))) {
+		pr_err("User-space pointer is not accessible\n");
+		return -EFAULT;
+	}
+
+	if (copy_to_user((u32 __user *)ioctl_params, &q6_avg_load, sizeof(u32))) {
+		pr_err("copy_to_user failed in Q6 load data read\n");
+		return -EFAULT;
+	}
+
+	return 0;
+}
+
 static long dsp_utilization_stats_ioctl(struct file *file, unsigned int ioctl_num,
 			unsigned long ioctl_params)
 {
-	u32 util;
-	u32 q6_avg_load;
-	u32 retVal;
-	u32 bw_stats_size;
-	struct smem_bw_stats_ioctl sysmon_bw_stats;
 	u32 cmd = _IOC_NR(ioctl_num);
 
 	switch (cmd) {
 	case HVX_UTILIZATION:
-		retVal = sysmon_stats_query_hvx_utlization(&util);
-		if (retVal) {
-			pr_err("sysmon_stats_query_hvx_utlization failed with return value: %d\n",
-				retVal);
-			return retVal;
-		}
-
-		if (!access_ok((u32 __user *)ioctl_params, sizeof(u32))) {
-			pr_err("User-space pointer is not accessible\n");
-			return -EFAULT;
-		}
-
-		if (copy_to_user((u32 __user *)ioctl_params, &util, sizeof(u32))) {
-			pr_err("copy_to_user failed in HVX Utilization data read\n");
-			return -EFAULT;
-		}
-
-		break;
+		return handle_utilization_query(ioctl_params,
+						sysmon_stats_query_hvx_utlization,
+						"sysmon_stats_query_hvx_utlization",
+						"HVX Utilization");
 	case HMX_UTILIZATION:
-		retVal = sysmon_stats_query_hmx_utlization(&util);
-		if (retVal) {
-			pr_err("sysmon_stats_query_hmx_utlization failed with return value: %d\n",
-					retVal);
-			return retVal;
-		}
-
-		if (!access_ok((u32 __user *)ioctl_params, sizeof(u32))) {
-			pr_err("User-space pointer is not accessible\n");
-			return -EFAULT;
-		}
-
-		if (copy_to_user((u32 __user *)ioctl_params, &util, sizeof(u32))) {
-			pr_err("copy_to_user failed in HMX Utilization data read\n");
-			return -EFAULT;
-		}
-
-		break;
+		return handle_utilization_query(ioctl_params,
+						sysmon_stats_query_hmx_utlization,
+						"sysmon_stats_query_hmx_utlization",
+						"HMX Utilization");
 	case HLX_UTILIZATION:
-		retVal = sysmon_stats_query_hlx_utilization(&util);
-		if (retVal) {
-			pr_err("sysmon_stats_query_hlx_utilization failed with return value: %d\n",
-					retVal);
-			return retVal;
-		}
-
-		if (!access_ok((u32 __user *)ioctl_params, sizeof(u32))) {
-			pr_err("User-space pointer is not accessible\n");
-			return -EFAULT;
-		}
-
-		if (copy_to_user((u32 __user *)ioctl_params, &util, sizeof(u32))) {
-			pr_err("copy_to_user failed in HLX Utilization data read\n");
-			return -EFAULT;
-		}
-
-		break;
+		return handle_utilization_query(ioctl_params,
+						sysmon_stats_query_hlx_utilization,
+						"sysmon_stats_query_hlx_utilization",
+						"HLX Utilization");
 	case CDSP_UTILIZATION:
-		retVal = sysmon_stats_query_q6_load(CDSP, &q6_avg_load);
-		if (retVal) {
-			pr_err("sysmon_stats_query_q6_load failed with return value: %d\n",
-				retVal);
-			return retVal;
-		}
-
-		if (!access_ok((u32 __user *)ioctl_params, sizeof(u32))) {
-			pr_err("User-space pointer is not accessible\n");
-			return -EFAULT;
-		}
-
-		if (copy_to_user((u32 __user *)ioctl_params, &q6_avg_load, sizeof(u32))) {
-			pr_err("copy_to_user failed in Q6 load data read\n");
-			return -EFAULT;
-		}
-
-		break;
+		return handle_cdsp_utilization_ioctl(ioctl_params);
 	case CDSP_BW_MON_STATS:
-		retVal = sysmon_stats_query_bw_stats(&sysmon_bw_stats);
-		if (retVal) {
-			pr_err("sysmon_stats_query_bw_stats failed with return value: %d\n",
-				retVal);
-			return retVal;
-		}
-
-		if (!access_ok((u32 __user *)ioctl_params, sizeof(u32))) {
-			pr_err("User-space pointer is not accessible\n");
-			return -EFAULT;
-		}
-
-		if (copy_from_user(&bw_stats_size, (u32 __user *)ioctl_params, sizeof(u32))) {
-			pr_err("copy_from_user failed in BW stats data read\n");
-			return -EFAULT;
-		}
-
-		if (!access_ok((u32 __user *)ioctl_params, bw_stats_size)) {
-			pr_err("User-space pointer is not accessible\n");
-			return -EFAULT;
-		}
-
-		sysmon_bw_stats.struct_size = bw_stats_size;
-
-		if (bw_stats_size < BWMON_STATS_INITIAL_FEATURE_SIZE) {
-			pr_err("User-space buffer size provided (%d) is smaller than the minimum size (%d)\n",
-			bw_stats_size, BWMON_STATS_INITIAL_FEATURE_SIZE);
-			return -EFAULT;
-		}
-
-		if (bw_stats_size > sizeof(struct smem_bw_stats_ioctl))
-			bw_stats_size = sizeof(struct smem_bw_stats_ioctl);
-
-		if (copy_to_user((u32 __user *)ioctl_params, &sysmon_bw_stats, bw_stats_size)) {
-			pr_err("copy_to_user failed in BW stats data read\n");
-			return -EFAULT;
-		}
-
-		break;
+		return handle_bw_stats_ioctl(ioctl_params);
+	case CDSP_SLEEP_STATS:
+		return handle_sleep_stats_ioctl(ioctl_params);
+	case CDSP_Q6_VOTES:
+		return handle_q6_votes_ioctl(ioctl_params);
+	case CDSP_POWER_RESIDENCY:
+		return handle_power_residency_ioctl(ioctl_params);
 	default:
 		return -ENOTTY;
 	}
-	return 0;
 }
 
 static const struct file_operations sysmon_fops = {

@@ -98,6 +98,6 @@ enum eom_dev_sequence_index {
 	EOM_MAX_DEVICES
 };
 
-int __weak phy_pcie_eom_sequence(struct eom_lane *lane);
+int phy_pcie_eom_sequence(struct eom_lane *lane);
 
 #endif /* EOM_DRIVER_H */

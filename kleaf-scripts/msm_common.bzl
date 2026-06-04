@@ -1,4 +1,5 @@
 load("//build/kernel/kleaf:hermetic_tools.bzl", "hermetic_genrule")
+load("//build/kernel/kleaf:kernel.bzl", "kernel_build_config", "kernel_build_output")
 
 def define_top_level_config(target):
     """Define common top-level variables in build.config"""
@@ -62,5 +63,37 @@ def define_signing_keys():
           $(location //prebuilts/build-tools:openssl) req -new -nodes -utf8 -newkey rsa:1024 -days 36500 \
             -batch -x509 -config $(location //msm-kernel:certs/qcom_x509.genkey) \
             -outform PEM -out $(location verity_cert.pem) -keyout $(location verity_key.pem)
+        """,
+    )
+
+def get_actual_kernel(alias_kernel):
+    alias_rule = native.existing_rule(alias_kernel)
+    if alias_rule:
+        actual = alias_rule.get("actual")
+        if actual:
+            return actual.lstrip(":")
+    return None
+
+def define_combined_config(stem, base_kernel):
+    native.genrule(
+        name = "{}_combined_config".format(stem),
+        srcs = [
+            "{}_config".format(base_kernel),
+            ":{}_merged_defconfig".format(stem),
+        ],
+        outs = ["{}/.config".format(stem)],
+        cmd = """
+            mkdir -p $$(dirname $@)
+            parent_config=$$(find $(SRCS) -name .config 2>/dev/null | head -1)
+            if [ -z "$$parent_config" ]; then
+                echo "ERROR: Could not find .config in inputs" >&2
+                exit 1
+            fi
+            cp $$parent_config $@
+            for f in $(SRCS); do
+                if [ -f "$$f" ] && [ "$$f" != "$$parent_config" ]; then
+                    cat "$$f" >> $@
+                fi
+            done
         """,
     )

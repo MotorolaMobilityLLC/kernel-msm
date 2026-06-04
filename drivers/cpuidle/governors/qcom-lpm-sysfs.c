@@ -476,6 +476,31 @@ static ssize_t prediction_disabled_store(struct kobject *kobj,
 	return count;
 }
 
+static ssize_t cluster_prediction_disabled_show(struct kobject *kobj,
+				struct kobj_attribute *attr,
+				char *buf)
+{
+	return scnprintf(buf, BUF_SIZE, "%u\n", cluster_prediction_disabled);
+}
+
+static ssize_t cluster_prediction_disabled_store(struct kobject *kobj,
+				 struct kobj_attribute *attr,
+				 const char *buf, size_t count)
+{
+	bool val;
+	int ret;
+
+	ret = kstrtobool(buf, &val);
+	if (ret) {
+		pr_err("Invalid argument passed\n");
+		return ret;
+	}
+
+	cluster_prediction_disabled = val;
+
+	return count;
+}
+
 static struct kobj_attribute attr_optimized_resi = __ATTR_RW(optimized_resi);
 static struct kobj_attribute attr_premature_resi_div_cpu = __ATTR_RW(premature_resi_div_cpu);
 static struct kobj_attribute attr_resi_fact = __ATTR_RW(resi_fact);
@@ -489,6 +514,8 @@ static struct kobj_attribute attr_cluster_bias_disabled = __ATTR_RW(cluster_bias
 static struct kobj_attribute attr_bias_disabled = __ATTR_RW(bias_disabled);
 static struct kobj_attribute attr_sleep_disabled = __ATTR_RW(sleep_disabled);
 static struct kobj_attribute attr_prediction_disabled = __ATTR_RW(prediction_disabled);
+static struct kobj_attribute attr_cluster_prediction_disabled =
+		__ATTR_RW(cluster_prediction_disabled);
 
 static struct attribute *lpm_gov_attrs[] = {
 	&attr_optimized_resi.attr,
@@ -504,6 +531,7 @@ static struct attribute *lpm_gov_attrs[] = {
 	&attr_bias_disabled.attr,
 	&attr_sleep_disabled.attr,
 	&attr_prediction_disabled.attr,
+	&attr_cluster_prediction_disabled.attr,
 	NULL
 };
 
