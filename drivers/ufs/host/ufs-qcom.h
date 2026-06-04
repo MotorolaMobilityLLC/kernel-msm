@@ -40,6 +40,8 @@
 #define UFS_QCOM_EOM_EYE_SEL_MASK	GENMASK(2, 0)
 #define UFS_QCOM_EOM_VSTEP_MASK		GENMASK(6, 0)
 
+#define UFS_QCOM_QUNIPRO_PA_TX_PHY_IF_MASK	GENMASK(31, 30)
+
 #define UFS_VENDOR_MICRON	0x12C
 
 #define SLOW 1
@@ -280,6 +282,7 @@ enum ufs_qcom_phy_init_type {
 
 /* QUniPro Vendor specific attributes */
 #define PA_VS_CONFIG_REG1	0x9000
+#define PA_VS_CONFIG_REG9	0x9017
 #define BIT_TX_EOB_COND         BIT(23)
 #define PA_VS_CONFIG_REG2       0x9005
 #define H8_ENTER_COND_OFFSET 0x6
