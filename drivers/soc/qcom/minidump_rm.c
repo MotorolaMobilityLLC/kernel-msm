@@ -11,9 +11,6 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of.h>
-#include <linux/of_address.h>
-#include <linux/io.h>
-#include <linux/of_reserved_mem.h>
 #include <linux/platform_device.h>
 #include <linux/err.h>
 #include <linux/elf.h>
@@ -25,8 +22,6 @@
 #include "debug_symbol.h"
 #include "minidump_private.h"
 #include "elf.h"
-
-static void *shm_base;
 
 /* Protect elfheader and smem table from deferred calls contention */
 static DEFINE_RWLOCK(mdt_remove_lock);
@@ -63,8 +58,6 @@ static void md_rm_update_elf_header(int entryno, const struct md_region *entry)
 
 static void md_rm_update_work(struct md_region *entry)
 {
-	struct md_region *shm_entry;
-	struct md_region *region;
 	int slot_num, entryno, ret;
 	unsigned long flags;
 
@@ -102,24 +95,11 @@ static void md_rm_update_work(struct md_region *entry)
 			entry->name);
 		md_rm_update_elf_header(entryno, entry);
 	}
-
-	if (shm_base && entryno >= 0) {
-		shm_entry = shm_base;
-		region = &shm_entry[slot_num];
-		strscpy(region->name, entry->name, sizeof(region->name));
-		region->virt_addr = entry->virt_addr;
-		region->phys_addr = entry->phys_addr;
-		region->size = entry->size;
-		region->id = entry->id;
-	}
-
 	spin_unlock_irqrestore(&mdt_lock, flags);
 }
 
 static void md_rm_add_work(struct md_region *entry)
 {
-	struct md_region *shm_entry;
-	struct md_region *region;
 	int slot_num;
 	unsigned long flags;
 
@@ -134,23 +114,11 @@ static void md_rm_add_work(struct md_region *entry)
 		msm_minidump_clear_headers(entry);
 	}
 
-	if (shm_base && slot_num >= 0) {
-		shm_entry = shm_base;
-		region = &shm_entry[slot_num];
-		strscpy(region->name, entry->name, sizeof(region->name));
-		region->virt_addr = entry->virt_addr;
-		region->phys_addr = entry->phys_addr;
-		region->size = entry->size;
-		region->id = entry->id;
-	}
-
 	spin_unlock_irqrestore(&mdt_lock, flags);
 }
 
 static void md_rm_remove_work(struct md_region *entry)
 {
-	struct md_region *shm_entry;
-	struct md_region *region;
 	int ret, slot_num;
 
 	slot_num = gh_rm_minidump_get_slot_from_name(0, entry->name,
@@ -165,12 +133,6 @@ static void md_rm_remove_work(struct md_region *entry)
 	if (ret < 0)
 		pr_err("Failed to deregister minidump entry:%s ret:%d\n",
 		       entry->name, ret);
-
-	if (shm_base && ret >= 0) {
-		shm_entry = shm_base;
-		region = &shm_entry[slot_num];
-		memset(region, 0, sizeof(*region));
-	}
 }
 
 static void minidump_rm_work(struct work_struct *work)
@@ -320,8 +282,6 @@ static int md_rm_add_pending_entry(struct list_head *pending_list)
 
 static void md_rm_add_header(struct elf_shdr *shdr, struct elfhdr *ehdr, unsigned int elfh_size)
 {
-	struct md_region *shm_entry;
-	struct md_region *region;
 	int slot_num;
 
 	slot_num = gh_rm_minidump_register_range(
@@ -329,15 +289,6 @@ static void md_rm_add_header(struct elf_shdr *shdr, struct elfhdr *ehdr, unsigne
 		"KELF_HDR", strlen("KELF_HDR"));
 	if (slot_num < 0)
 		pr_err("Failed to register elf_header minidump entry\n");
-
-	if (shm_base && slot_num >= 0) {
-		shm_entry = shm_base;
-		region = &shm_entry[slot_num];
-		strscpy(region->name, "KELF_HDR", strlen("KELF_HDR") + 1);
-		region->virt_addr = (u64)minidump_elfheader.ehdr;
-		region->phys_addr = virt_to_phys(minidump_elfheader.ehdr);
-		region->size = elfh_size;
-	}
 
 	/* Update headers count*/
 	ehdr->e_shnum = 3;
@@ -471,71 +422,9 @@ static struct md_init_data md_rm_init_data = {
 	.ops = &md_rm_ops,
 };
 
-static int msm_minidump_svm_mem_map(struct platform_device *pdev)
-{
-	const char *compat = "qcom,minidump-shm-gen";
-	struct device_node *np = NULL;
-	struct reserved_mem *rmem;
-	phys_addr_t shm_start;
-	phys_addr_t shm_size;
-
-	np = of_find_compatible_node(NULL, NULL, compat);
-	if (!np) {
-		dev_err(&pdev->dev, "Unable to find %s node\n", compat);
-		return -EINVAL;
-	}
-
-	rmem = of_reserved_mem_lookup(np);
-	of_node_put(np);
-	if (!rmem) {
-		dev_err(&pdev->dev, "Failed to lookup reserved mem for %s\n",
-			compat);
-		return -EINVAL;
-	}
-
-	shm_start = rmem->base;
-	shm_size  = rmem->size;
-
-	if (!shm_start || !shm_size) {
-		dev_err(&pdev->dev,
-			"Invalid shm region: start=0x%llx size=0x%llx\n",
-			(u64)shm_start, (u64)shm_size);
-		return -EINVAL;
-	}
-
-	if (!pfn_valid(__phys_to_pfn(shm_start)) ||
-	    !pfn_valid(__phys_to_pfn(shm_start + shm_size - 1))) {
-		dev_err(&pdev->dev,
-			"shm region 0x%llx+0x%llx not in valid RAM, skip memremap\n",
-			(u64)shm_start, (u64)shm_size);
-		return -ENXIO;
-	}
-
-	shm_base = memremap(shm_start, shm_size, MEMREMAP_WB);
-	if (!shm_base) {
-		dev_err(&pdev->dev, "memremap fail\n");
-		return -ENOMEM;
-	}
-
-	memset(shm_base, 0, shm_size);
-	return 0;
-}
-
 static int minidump_rm_driver_probe(struct platform_device *pdev)
 {
-	int ret;
-
-	ret = msm_minidump_svm_mem_map(pdev);
-	if (ret)
-		dev_err(&pdev->dev, "Failed to init minidump shm\n");
-
-	ret = msm_minidump_driver_probe(&md_rm_init_data);
-	if (ret) {
-		dev_err(&pdev->dev, "Failed to msm_minidump_driver_probe ret=%d\n", ret);
-		return ret;
-	}
-
-	return ret;
+	return msm_minidump_driver_probe(&md_rm_init_data);
 }
 
 static const struct of_device_id msm_minidump_rm_of_match[] = {
