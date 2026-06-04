@@ -799,6 +799,31 @@ static inline void waltgov_remove_callback(int cpu)
 
 extern void waltgov_run_callback(struct rq *rq, unsigned int flags, struct cpumask *cpus);
 
+struct walt_trailblazer_change_cb {
+	void (*func)(struct walt_trailblazer_change_cb *cb, bool boosted);
+};
+
+extern struct walt_trailblazer_change_cb __rcu *walt_trailblazer_change_cb_data;
+
+static inline void walt_trailblazer_change_register_cb(
+		struct walt_trailblazer_change_cb *cb,
+		void (*func)(struct walt_trailblazer_change_cb *cb, bool boosted))
+{
+	if (WARN_ON(!cb || !func))
+		return;
+
+	if (WARN_ON(rcu_access_pointer(walt_trailblazer_change_cb_data)))
+		return;
+
+	cb->func = func;
+	rcu_assign_pointer(walt_trailblazer_change_cb_data, cb);
+}
+
+static inline void walt_trailblazer_change_unregister_cb(void)
+{
+	rcu_assign_pointer(walt_trailblazer_change_cb_data, NULL);
+}
+
 extern unsigned long cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load,
 		unsigned int *reason);
 int waltgov_register(void);
@@ -2018,6 +2043,7 @@ extern unsigned long walt_map_util_freq(unsigned long util,
 extern void early_walt_config(void);
 extern unsigned int sysctl_topapp_weight_pct;
 extern u64 trailblazer_boost_state_ns;
+extern void walt_set_trailblazer_boost_state(u64 ns);
 extern unsigned int trailblazer_boost_thresh_ipc;
 extern u64 oscillate_ts_ns;
 extern u8 trailblazer_sync_cluster_a;
