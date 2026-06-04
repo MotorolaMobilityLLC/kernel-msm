@@ -99,8 +99,6 @@ static struct kobject pmu_kobj;
 static bool pmu_counters_enabled = true;
 static unsigned int pmu_enable_trace;
 static bool llcc_ignore_setup;
-static bool bypass_idle_notif;
-static bool bypass_pm_notif;
 
 /*
  * is_amu_valid: Check if AMUs are supported and if the id corresponds to the
@@ -791,12 +789,9 @@ static void delete_events(void)
 
 	if (cpuhp_state > 0)
 		cpuhp_remove_state_nocalls(cpuhp_state);
-	if (!bypass_idle_notif) {
-		unregister_trace_android_vh_cpu_idle_enter(qcom_pmu_idle_enter_notif, NULL);
-		unregister_trace_android_vh_cpu_idle_exit(qcom_pmu_idle_exit_notif, NULL);
-	}
-	if (!bypass_pm_notif)
-		cpu_pm_unregister_notifier(&memlat_event_pm_nb);
+	unregister_trace_android_vh_cpu_idle_enter(qcom_pmu_idle_enter_notif, NULL);
+	unregister_trace_android_vh_cpu_idle_exit(qcom_pmu_idle_exit_notif, NULL);
+	cpu_pm_unregister_notifier(&memlat_event_pm_nb);
 	for_each_possible_cpu(cpu) {
 		cpu_data = per_cpu(cpu_ev_data, cpu);
 		spin_lock_irqsave(&cpu_data->read_lock, flags);
@@ -890,12 +885,9 @@ cleanup_events:
 out:
 	cpus_read_unlock();
 	if (ret != -EPROBE_DEFER && ret != cpuhp_state) {
-		if (!bypass_idle_notif) {
-			register_trace_android_vh_cpu_idle_enter(qcom_pmu_idle_enter_notif, NULL);
-			register_trace_android_vh_cpu_idle_exit(qcom_pmu_idle_exit_notif, NULL);
-		}
-		if (!bypass_pm_notif)
-			cpu_pm_register_notifier(&memlat_event_pm_nb);
+		register_trace_android_vh_cpu_idle_enter(qcom_pmu_idle_enter_notif, NULL);
+		register_trace_android_vh_cpu_idle_exit(qcom_pmu_idle_exit_notif, NULL);
+		cpu_pm_register_notifier(&memlat_event_pm_nb);
 	}
 	kfree(attr);
 	return ret;
@@ -1202,16 +1194,6 @@ skip_pmu:
 	if (of_find_property(dev->of_node, "qcom,ignore-llcc-setup", &len)) {
 		dev_dbg(dev, "Ignoring llcc setup\n");
 		llcc_ignore_setup = true;
-	}
-
-	if (of_find_property(dev->of_node, "qcom,bypass-idle-notif", &len)) {
-		dev_dbg(dev, "Bypassing idle notif registration\n");
-		bypass_idle_notif = true;
-	}
-
-	if (of_find_property(dev->of_node, "qcom,bypass-pm-notif", &len)) {
-		dev_dbg(dev, "Bypassing cpu pm notif registration\n");
-		bypass_pm_notif = true;
 	}
 
 	for_each_possible_cpu(cpu) {
