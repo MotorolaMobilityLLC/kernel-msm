@@ -110,7 +110,6 @@ do {									\
 #define CSR_MAX_ATID	128
 #define CSR_ATID_REG_SIZE	0xc
 
-#define SWAO_CSR_NAME_PROP 	"coresight-swao-csr"
 #define CSR_NAME_PROP		"coresight-csr"
 #define DEV_NAME_PROP		"device-name"
 
@@ -466,70 +465,6 @@ int coresight_csr_set_etr_atid(struct coresight_device *csdev, int atid, bool en
 }
 EXPORT_SYMBOL(coresight_csr_set_etr_atid);
 
-void coresight_csr_set_hbeat(struct coresight_csr *csr)
-{
-	struct csr_drvdata *drvdata;
-	u32 val_lo, val_hi;
-
-	if (csr == NULL)
-		return;
-
-	drvdata = to_csr_drvdata(csr);
-	if (IS_ERR_OR_NULL(drvdata))
-		return;
-
-	mutex_lock(&drvdata->mutex);
-
-	val_lo = drvdata->hbeat_val0 & 0xFFFFFFFF;
-	val_hi = drvdata->hbeat_val0 >> 32;
-	csr_writel(drvdata, val_lo, CSR_TS_HBEAT_VAL0_LO);
-	csr_writel(drvdata, val_hi, CSR_TS_HBEAT_VAL0_HI);
-
-	val_lo = drvdata->hbeat_val1 & 0xFFFFFFFF;
-	val_hi = drvdata->hbeat_val1 >> 32;
-	csr_writel(drvdata, val_lo, CSR_TS_HBEAT_VAL1_LO);
-	csr_writel(drvdata, val_hi, CSR_TS_HBEAT_VAL1_HI);
-
-	val_lo = drvdata->hbeat_mask0 & 0xFFFFFFFF;
-	val_hi = drvdata->hbeat_mask0 >> 32;
-	csr_writel(drvdata, val_lo, CSR_TS_HBEAT_MASK0_LO);
-	csr_writel(drvdata, val_hi, CSR_TS_HBEAT_MASK0_HI);
-
-	val_lo = drvdata->hbeat_mask1 & 0xFFFFFFFF;
-	val_hi = drvdata->hbeat_mask1 >> 32;
-	csr_writel(drvdata, val_lo, CSR_TS_HBEAT_MASK1_LO);
-	csr_writel(drvdata, val_hi, CSR_TS_HBEAT_MASK1_HI);
-
-	mutex_unlock(&drvdata->mutex);
-}
-EXPORT_SYMBOL(coresight_csr_set_hbeat);
-
-void coresight_csr_disable_hbeat(struct coresight_csr *csr)
-{
-	struct csr_drvdata *drvdata;
-
-	if (csr == NULL)
-		return;
-
-	drvdata = to_csr_drvdata(csr);
-	if (IS_ERR_OR_NULL(drvdata))
-		return;
-
-	mutex_lock(&drvdata->mutex);
-
-	csr_writel(drvdata, 0, CSR_TS_HBEAT_VAL0_LO);
-	csr_writel(drvdata, 0, CSR_TS_HBEAT_VAL0_HI);
-	csr_writel(drvdata, 0, CSR_TS_HBEAT_VAL1_LO);
-	csr_writel(drvdata, 0, CSR_TS_HBEAT_VAL1_HI);
-	csr_writel(drvdata, 0, CSR_TS_HBEAT_MASK0_LO);
-	csr_writel(drvdata, 0, CSR_TS_HBEAT_MASK0_HI);
-	csr_writel(drvdata, 0, CSR_TS_HBEAT_MASK1_LO);
-	csr_writel(drvdata, 0, CSR_TS_HBEAT_MASK1_HI);
-
-	mutex_unlock(&drvdata->mutex);
-}
-EXPORT_SYMBOL(coresight_csr_disable_hbeat);
-
 struct coresight_csr *coresight_csr_get(const char *name)
 {
 	struct coresight_csr *csr;
@@ -562,21 +497,6 @@ int of_get_coresight_csr_name(struct device_node *node, const char **csr_name)
 	return ret;
 }
 EXPORT_SYMBOL(of_get_coresight_csr_name);
-
-int of_get_coresight_swao_csr_name(struct device_node *node, const char **csr_name)
-{
-	int ret;
-	struct device_node *csr_node;
-
-	csr_node = of_parse_phandle(node, SWAO_CSR_NAME_PROP, 0);
-	if (!csr_node)
-		return -EINVAL;
-
-	ret = of_property_read_string(csr_node, DEV_NAME_PROP, csr_name);
-	of_node_put(csr_node);
-	return ret;
-}
-EXPORT_SYMBOL(of_get_coresight_swao_csr_name);
 
 static ssize_t timestamp_show(struct device *dev,
 				struct device_attribute *attr,
