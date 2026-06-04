@@ -11,7 +11,7 @@
 #include <linux/of_platform.h>
 #include <linux/qtee_shmbridge.h>
 #include <linux/firmware/qcom/si_core_xts.h>
-#include <linux/firmware/qcom/qcom_scm.h>
+
 #include "si_core.h"
 #include "mem-object.h"
 
@@ -29,20 +29,6 @@
 static struct platform_device *mem_object_pdev;
 
 static struct si_object primordial_object;
-
-/* mo_handle_type is relvenat only under ffa config
- * to distinguish  SHARE -- ffa_share or LEND -- shmbrigde
- *Based on that right deregister function is called
- */
-
-#if IS_ENABLED(CONFIG_QCOM_SI_CORE_MEM_FFA)
-enum mo_handle_type {
-	MO_HANDLE_NONE = 0,
-	MO_HANDLE_FFA,
-	MO_HANDLE_SHMBRIDGE,
-};
-#endif
-
 
 /* **/
 /* Memory object reference counting details:
@@ -81,11 +67,6 @@ struct mem_object {
 		struct mutex lock;
 		int early_mapped;
 	} map;
-
-#if IS_ENABLED(CONFIG_QCOM_SI_CORE_MEM_FFA)
-		/* Explicit handle type */
-		enum mo_handle_type handle_type;
-#endif
 
 	/* Either use an SHMBridge or FFA handle. */
 	u64 handle;
@@ -174,10 +155,10 @@ static int op_supported(unsigned long op)
 /*
  * Translate FFA_MEM_* permission bits to the QCOM_SCM_PERM_* encoding.
  *
- * FFA encoding:			  QCOM SCM encoding:
- *	 FFA_MEM_RO	  BIT(0)  ->  QCOM_SCM_PERM_READ  (0x4)
- *	 FFA_MEM_RW	  BIT(1)  ->  QCOM_SCM_PERM_RW	  (0x6)
- *	 FFA_MEM_EXEC BIT(3)  ->  QCOM_SCM_PERM_EXEC  (0x1)
+ * FFA encoding:              QCOM SCM encoding:
+ *   FFA_MEM_RO   BIT(0)  ->  QCOM_SCM_PERM_READ  (0x4)
+ *   FFA_MEM_RW   BIT(1)  ->  QCOM_SCM_PERM_RW    (0x6)
+ *   FFA_MEM_EXEC BIT(3)  ->  QCOM_SCM_PERM_EXEC  (0x1)
  *
  */
 static uint32_t ffa_perm_to_qcom_scm_perm(u8 ffa_perm)
@@ -195,123 +176,6 @@ static uint32_t ffa_perm_to_qcom_scm_perm(u8 ffa_perm)
 	return scm_perm;
 }
 
-static int mo_get_vmperm_from_dmabuf(struct mem_object *mo,
-					u32 **vmid_list,
-					u32 **perms_list,
-					u32 *nelems)
-{
-	int ret = 0;
-
-	ret = mem_buf_dma_buf_copy_vmperm(mo->dma_buf,
-					  (int **)vmid_list,
-					  (int **)perms_list,
-					  (int *)nelems);
-	if (ret)
-		return ret;
-
-	/*
-	 * If the dma-buf has an exclusive owner, upgrade permission
-	 * (same behavior as existing SHMBridge path).
-	 */
-	if (mem_buf_dma_buf_exclusive_owner(mo->dma_buf))
-		(*perms_list)[0] = QCOM_SCM_PERM_RW;
-
-	return ret;
-}
-
-#define QCOM_SHM_BRIDGE_NUM_VM_SHIFT	  9
-#define QCOM_SHM_BRIDGE_SELF_OWNER_BIT	  1
-
-#define QCOM_SHM_BRIDGE_PERM_BITS 3
-#define QCOM_SHM_BRIDGE_VM_BITS 16
-#define QCOM_SHM_BRIDGE_VM_MASK 0xFFFF
-#define QCOM_SHM_BRIDGE_PERM_MASK 0x7
-
-/* ns_vmids */
-#define UPDATE_NS_VMIDS(ns_vmids, id)	\
-			(((u64)(ns_vmids) << QCOM_SHM_BRIDGE_VM_BITS) \
-			| ((u64)(id) & QCOM_SHM_BRIDGE_VM_MASK))
-
-/* ns_perms */
-#define UPDATE_NS_PERMS(ns_perms, perm)	\
-			(((u64)(ns_perms) << QCOM_SHM_BRIDGE_PERM_BITS) \
-			| ((u64)(perm) & QCOM_SHM_BRIDGE_PERM_MASK))
-
-/* pfn_and_ns_perm_flags = paddr | ns_perms */
-#define UPDATE_PFN_AND_NS_PERM_FLAGS(paddr, ns_perms)	\
-			((u64)(paddr) | (ns_perms))
-
-
-/* ipfn_and_s_perm_flags = ipaddr | tz_perm */
-#define UPDATE_IPFN_AND_S_PERM_FLAGS(ipaddr, tz_perm)	\
-			((u64)(ipaddr) | (u64)(tz_perm))
-
-/* size_and_flags when dest_vm is not HYP */
-#define UPDATE_SIZE_AND_FLAGS(size, destnum)	\
-			((size) | (destnum) << QCOM_SHM_BRIDGE_NUM_VM_SHIFT)
-
-static int mo_register_shmbridge_from_sgt(struct mem_object *mo,
-					  struct sg_table *sgt,
-					  u32 *vmid_list,
-					  u32 *perm_list,
-					  u32 ns_vmid_num)
-{
-	struct scatterlist *sg;
-	phys_addr_t paddr;
-	size_t size;
-	u64 ns_vmids = 0, ns_perms = 0;
-	u64 pfn_and_ns_perm, ipfn_and_s_perm, size_and_flags;
-	u64 handle;
-	u32 tz_perm = QCOM_SCM_PERM_RW;
-	int i, ret;
-
-	/* SHM bridge requires physically contiguous memory */
-	if (sgt->nents != 1)
-		return -EINVAL;
-
-	sg = sgt->sgl;
-	paddr = page_to_phys(sg_page(sg)) + sg->offset;
-	size  = PAGE_ALIGN(sg->length);
-
-	if (ns_vmid_num && (!vmid_list || !perm_list))
-		return -EINVAL;
-
-	for (i = 0; i < ns_vmid_num; i++) {
-		ns_perms = UPDATE_NS_PERMS(ns_perms, perm_list[i]);
-		ns_vmids = UPDATE_NS_VMIDS(ns_vmids, vmid_list[i]);
-	}
-
-	pfn_and_ns_perm = UPDATE_PFN_AND_NS_PERM_FLAGS(paddr, ns_perms);
-	ipfn_and_s_perm = UPDATE_IPFN_AND_S_PERM_FLAGS(paddr, tz_perm);
-	size_and_flags	= UPDATE_SIZE_AND_FLAGS(size, ns_vmid_num);
-
-	if (!ns_vmid_num)
-		size_and_flags |= (QCOM_SHM_BRIDGE_SELF_OWNER_BIT << 1) |
-				  (QCOM_SCM_PERM_RW << 2);
-
-	ret = qcom_scm_shm_bridge_create(pfn_and_ns_perm, ipfn_and_s_perm,
-					 size_and_flags, ns_vmids, &handle);
-	if (ret)
-		return ret;
-
-	mo->handle = handle;
-	return 0;
-}
-
-/**return true if vmid is present else false**/
-static bool vmid_list_contains(const u32 *vmid_list,
-				   u32 nelems, u32 vmid)
-{
-	u32 i;
-
-	for (i = 0; i < nelems; i++) {
-		if (vmid_list[i] == vmid)
-			return true;
-	}
-
-	return false;
-}
-
 /** Support for FFA based memory sharing, which supports scattered memory **/
 static int map_via_ffa_abi(struct mem_object *mo)
 {
@@ -323,8 +187,6 @@ static int map_via_ffa_abi(struct mem_object *mo)
 	unsigned int nents = sg_nents(sgl);
 	struct scatterlist *sg;
 	u8 ffa_perm;
-	u32 *vmid_list = NULL, *perms_list = NULL, nelems = 0;
-	bool hlos_present = true;
 
 	/*
 	 * Extract FFA permission bits from flags (bits 8-11).
@@ -334,6 +196,16 @@ static int map_via_ffa_abi(struct mem_object *mo)
 		   SI_CORE_MEM_OBJ_FFA_PERM_SHIFT;
 	if (!ffa_perm)
 		ffa_perm = FFA_MEM_RW;
+
+	if (mo->flags & SI_CORE_MEM_OBJ_LEND)
+		ret = qtee_ffa_mem_lend(sgt, mo->tag, ffa_perm, &mo->handle);
+	else /* By default, we always share */
+		ret = qtee_ffa_mem_share(sgt, mo->tag, ffa_perm, &mo->handle);
+
+	if (ret) {
+		mo->handle = 0;
+		goto out;
+	}
 
 	/* A DMA API such as dma_alloc_coherent() was used to allocate
 	 * this memory
@@ -353,48 +225,6 @@ static int map_via_ffa_abi(struct mem_object *mo)
 	mo->ffa_mapping_info.size = total_len;
 	mo->ffa_mapping_info.mem_attr = ffa_perm_to_qcom_scm_perm(ffa_perm);
 
-	/*
-	 * For dma-buf backed memory objects:
-	 * - If HLOS VMID is NOT present in vmid_list => hyp-assigned / LEND
-	 *	 => do NOT use FF-A; register SHMBridge and return that handle.
-	 * - If HLOS VMID is present => normal shared memory => keep FF-A SHARE.
-	 */
-	if (mo->dma_buf) {
-		ret = mo_get_vmperm_from_dmabuf(mo, &vmid_list, &perms_list,
-						&nelems);
-		if (ret)
-			return ret;
-
-		hlos_present = vmid_list_contains(vmid_list, nelems,
-						  QCOM_SCM_VMID_HLOS);
-
-		if (!hlos_present) {
-			ret = mo_register_shmbridge_from_sgt(mo, sgt, vmid_list,
-								 perms_list, nelems);
-			if (!ret)
-				mo->handle_type = MO_HANDLE_SHMBRIDGE;
-		} else {
-			ret = qtee_ffa_mem_share(sgt, mo->tag, ffa_perm, &mo->handle);
-			if (!ret)
-				mo->handle_type = MO_HANDLE_FFA;
-		}
-		kfree(perms_list);
-		kfree(vmid_list);
-	} else {
-		/*
-		 * Non-dmabuf path: preserve existing behavior.
-		 */
-		if (mo->flags & SI_CORE_MEM_OBJ_LEND)
-			ret = qtee_ffa_mem_lend(sgt, mo->tag, ffa_perm, &mo->handle);
-		else
-			ret = qtee_ffa_mem_share(sgt, mo->tag, ffa_perm, &mo->handle);
-		mo->handle_type = MO_HANDLE_FFA;
-	}
-	if (ret) {
-		mo->handle = 0;
-		goto out;
-	}
-
 	pr_debug("tag: %llx, total_len: %#zx, ffa_perm: %x, mem_attr: %x\n",
 		 mo->tag, total_len, ffa_perm, mo->ffa_mapping_info.mem_attr);
 out:
@@ -408,23 +238,10 @@ static int register_tz_shm(struct mem_object *mo)
 
 static void deregister_tz_shm(struct mem_object *mo)
 {
-	if (!mo->handle)
-		return;
-
-	switch (mo->handle_type) {
-	case MO_HANDLE_SHMBRIDGE:
-		qcom_scm_shm_bridge_delete(mo->handle);
-		break;
-	case MO_HANDLE_FFA:
+	if (mo->handle)
 		qtee_ffa_mem_reclaim(mo->handle);
-		break;
-	default:
-		/* nothing */
-		break;
-	}
 
 	mo->handle = 0;
-	mo->handle_type = MO_HANDLE_NONE;
 }
 
 #else /* CONFIG_QCOM_SI_CORE_MEM_FFA */
@@ -487,7 +304,7 @@ static int map_via_shm_bridge(struct mem_object *mo)
 		if (sg_dma_address(sgl)) {
 			mo->shm_mapping_info.p_addr = sg_dma_address(sgl);
 			mo->shm_mapping_info.p_addr_len = sg_dma_len(sgl);
-		} else {
+		} else  {
 			mo->shm_mapping_info.p_addr = page_to_phys(sg_page(sgl));
 			mo->shm_mapping_info.p_addr_len = sgl->length;
 		}
@@ -496,10 +313,10 @@ static int map_via_shm_bridge(struct mem_object *mo)
 	mo->shm_mapping_info.perms = QCOM_SCM_PERM_RW;
 
 	ret = qtee_shmbridge_register(mo->shm_mapping_info.p_addr,
-					  mo->shm_mapping_info.p_addr_len,
-					  vmid_list, perms_list, nelems,
-					  mo->shm_mapping_info.perms,
-					  &mo->handle);
+				      mo->shm_mapping_info.p_addr_len,
+				      vmid_list, perms_list, nelems,
+				      mo->shm_mapping_info.perms,
+				      &mo->handle);
 
 	if (mo->dma_buf) {
 		kfree(perms_list);
@@ -779,9 +596,9 @@ static int map_memory_obj_ffa(struct si_arg args[])
 	/* Format of response as expected by TZ. */
 
 	if (size_of_arg(args) != 3 ||
-		args[0].type != SI_AT_OB  ||
-		args[1].type != SI_AT_IO  ||
-		args[2].type != SI_AT_OO) {
+	    args[0].type != SI_AT_OB  ||
+	    args[1].type != SI_AT_IO  ||
+	    args[2].type != SI_AT_OO) {
 
 		pr_err("mapping of a memory object with invalid message format.\n");
 
@@ -852,9 +669,9 @@ static int map_memory_obj_shm(struct si_arg args[])
 	struct mem_object *mo;
 
 	if (size_of_arg(args) != 3 ||
-		args[0].type != SI_AT_OB  ||
-		args[1].type != SI_AT_IO  ||
-		args[2].type != SI_AT_OO) {
+	    args[0].type != SI_AT_OB  ||
+	    args[1].type != SI_AT_IO  ||
+	    args[2].type != SI_AT_OO) {
 
 		pr_err("mapping of a memory object with invalid message format.\n");
 
