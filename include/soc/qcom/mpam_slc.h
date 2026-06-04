@@ -30,11 +30,14 @@ static char gear_index[][25] = {
 #define CLIENT_NAME_LEN         16
 
 #define QCOM_SLC_MPAM_SCMI_STR	0x534c434d50414d /* SLCMPAM */
-#define SLC_INVALID_PARTID      ((1 << 16) - 1)
+#define SLC_INVALID_PARTID		0xFFFF
+#define SLC_CLIENT_PARTID		0xFE
+#define SLC_CLIENT_TOTAL_MON_CLIENT	0xFE
 
-#define SLC_MPAM_VERSION_0	0x00000000	/* Base firmware */
+#define SLC_MPAM_VERSION_0	    0x00000000	/* Base firmware */
 #define SLC_MPAM_VERSION_0_3	0x00000003	/* mpam 0.3 firmware */
 #define SLC_MPAM_VERSION_1_0	0x00010000	/* mpam 1.0 firmware */
+#define SLC_MPAM_VERSION_1_1	0x00010001	/* mpam 1.1 firmware */
 
 enum mpam_slc_get_param_ids {
 	PARAM_GET_CLIENT_INFO_MSC = 1,
@@ -264,7 +267,16 @@ struct qcom_slc_mon_mem_v2 {
 	uint16_t msc_id;
 	uint16_t num_active_mon;
 	uint64_t last_capture_time;
-	uint64_t slc_mpam_monitor_size;
+	union {
+		struct {
+			uint64_t slc_mpam_monitor_size;
+		} v0;
+		struct {
+			uint32_t slc_mpam_monitor_size;
+			uint8_t slc_reserved_bwmon;
+			uint8_t reserved[3];
+		} v1;
+	};
 	struct qcom_slc_mon_data_v2 data[];
 } __packed;
 
@@ -299,6 +311,7 @@ struct slc_mon_configured {
 struct slc_client_capability {
 	struct slc_client_info client_info;
 	union slc_partid_capability_def *slc_partid_cap;
+	uint8_t mon_supported;
 	uint8_t enabled;
 	char *client_name;
 } __packed;
@@ -362,5 +375,7 @@ union mon_values {
 } __packed;
 
 struct resource *get_msc_slc_res(void);
+int mon_idx_lookup(void __iomem *mem, int client_id, int part_id,
+		struct qcom_slc_capability *slc_capability);
 
 #endif /* _QCOM_MPAM_SLC_H */
