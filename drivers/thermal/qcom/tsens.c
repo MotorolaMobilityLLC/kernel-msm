@@ -681,6 +681,8 @@ static irqreturn_t tsens_irq_thread(int irq, void *data)
 {
 	struct tsens_priv *priv = data;
 	struct tsens_irq_data d;
+	bool disable = false;
+	unsigned long flags;
 	int i;
 
 	TSENS_DBG_1(priv, "irq count:%d", ++priv->ul_irq_cnt);
@@ -693,6 +695,18 @@ static irqreturn_t tsens_irq_thread(int irq, void *data)
 			continue;
 		if (!tsens_threshold_violated(priv, hw_id, &d))
 			continue;
+
+		spin_lock_irqsave(&priv->ul_lock, flags);
+
+		tsens_read_irq_state(priv, hw_id, s, &d);
+		if (d.up_viol &&
+		    !masked_irq(hw_id, d.up_irq_mask, tsens_version(priv)))
+			tsens_set_interrupt(priv, hw_id, UPPER, disable);
+		else if (d.low_viol &&
+			   !masked_irq(hw_id, d.low_irq_mask, tsens_version(priv)))
+			tsens_set_interrupt(priv, hw_id, LOWER, disable);
+
+		spin_unlock_irqrestore(&priv->ul_lock, flags);
 
 		thermal_zone_device_update(s->tzd, THERMAL_EVENT_UNSPECIFIED);
 
