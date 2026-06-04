@@ -727,13 +727,14 @@ static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason,
 	}
 
 	if (wrq->lrb_pipeline_start_time) {
-		unsigned long boost_limit = arch_scale_cpu_capacity(cpu_of(rq)) >> 1;
-		unsigned long base_util = wrq->lrpb_boosted_util ? wrq->lrpb_boosted_util : util;
-
-		util = mult_frac(base_util, 100 + sysctl_pipeline_busy_boost_pct, 100);
+		/*
+		 * lrpb_boosted_util is computed and compounded in
+		 * update_busy_bitmap() at genuine-need intervals. Use it here
+		 * as a floor to prevent the frequency from dropping below the
+		 * level established by the last boost increment.
+		 */
+		util = max(util, wrq->lrpb_boosted_util);
 		*reason |= CPUFREQ_REASON_PIPELINE_BUSY_BIT;
-		util = min(util, wrq->util_at_lrpb_onset + boost_limit);
-		wrq->lrpb_boosted_util = util;
 	}
 
 out_max:
@@ -3131,6 +3132,9 @@ static void check_busy_bitmap(struct task_struct *p, int *no_boost_reason)
 	}
 }
 
+/* Minimum interval between successive lrpb_boosted_util increments */
+#define LRPB_BOOST_INTERVAL_NS		3500000ULL
+
 static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 		u64 wallclock)
 {
@@ -3175,16 +3179,35 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 
 hysteresis:
 	if (genuine_need) {
-		/*
-		 * Genuine need confirmed: advance start_time to wallclock so
-		 * the hysteresis window is always anchored to the last confirmed
-		 * genuine need. util_at_lrpb_onset is only captured on the
-		 * 0->active transition.
-		 */
+		unsigned long boost_limit = arch_scale_cpu_capacity(cpu_of(rq)) >> 1;
+
 		walt_flag_set(p, WALT_LRB_PIPELINE_BIT, 1);
-		if (!wrq->lrb_pipeline_start_time)
+
+		if (!wrq->lrb_pipeline_start_time) {
+			/*
+			 * Onset: seed lrpb_boosted_util with one immediate step
+			 * from recent_util and record the onset util.
+			 */
 			wrq->util_at_lrpb_onset = wrq->recent_util;
-		wrq->lrb_pipeline_start_time = wallclock;
+			wrq->lrpb_boosted_util = min(
+				mult_frac(wrq->recent_util,
+					  100 + sysctl_pipeline_busy_boost_pct, 100),
+				wrq->util_at_lrpb_onset + boost_limit);
+			wrq->lrb_pipeline_start_time = wallclock;
+		} else if (wallclock > wrq->lrb_pipeline_start_time + LRPB_BOOST_INTERVAL_NS) {
+			/*
+			 * At least LRPB_BOOST_INTERVAL_NS has elapsed since the
+			 * last increment. Compound lrpb_boosted_util by one step
+			 * and advance start_time to wallclock so hysteresis is
+			 * always measured from the last genuine-need event.
+			 */
+			wrq->lrpb_boosted_util = min(
+				mult_frac(wrq->lrpb_boosted_util,
+					  100 + sysctl_pipeline_busy_boost_pct, 100),
+				wrq->util_at_lrpb_onset + boost_limit);
+			wrq->lrb_pipeline_start_time = wallclock;
+		}
+		/* else: within interval, no increment, start_time unchanged */
 	} else if (wrq->lrb_pipeline_start_time) {
 		u64 lrb_threshold_ns;
 
