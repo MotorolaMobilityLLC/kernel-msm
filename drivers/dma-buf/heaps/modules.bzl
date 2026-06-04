@@ -69,13 +69,6 @@ def register_modules(registry):
                     "drivers/dma-buf/heaps/qcom_system_movable_heap.c",
                 ],
             },
-            "CONFIG_QCOM_DMABUF_HEAPS_BITSTREAM_CONTIG": {
-                True: [
-                    # do not sort
-                    "drivers/dma-buf/heaps/qcom_bitstream_contig_heap.c",
-                    "drivers/dma-buf/heaps/qcom_bitstream_contig_heap.h",
-                ],
-            },
         },
         deps = [
             # do not sort
