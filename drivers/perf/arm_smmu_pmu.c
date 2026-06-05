@@ -707,11 +707,23 @@ static struct attribute_group smmu_pmu_events_group = {
 	.is_visible = smmu_pmu_event_is_visible,
 };
 
+#define SMMU_PMU_FORMAT_ATTR(_name, _format)				\
+static ssize_t								\
+_name##_show(struct device *dev,					\
+		   struct device_attribute *attr,			\
+		   char *page)						\
+{									\
+	BUILD_BUG_ON(sizeof(_format) >= PAGE_SIZE);			\
+	return snprintf(page, PAGE_SIZE, _format "\n");			\
+}									\
+									\
+static struct device_attribute format_attr_##_name = __ATTR_RO(_name)
+
 /* Formats */
-PMU_FORMAT_ATTR(event,		   "config:0-15");
-PMU_FORMAT_ATTR(filter_stream_id,  "config1:0-31");
-PMU_FORMAT_ATTR(tbu,  "config1:35-37");
-PMU_FORMAT_ATTR(filter_enable,	   "config1:34");
+SMMU_PMU_FORMAT_ATTR(event,		   "config:0-15");
+SMMU_PMU_FORMAT_ATTR(filter_stream_id,  "config1:0-31");
+SMMU_PMU_FORMAT_ATTR(tbu,  "config1:35-37");
+SMMU_PMU_FORMAT_ATTR(filter_enable,	   "config1:34");
 
 static struct attribute *smmu_pmu_formats[] = {
 	&format_attr_event.attr,
