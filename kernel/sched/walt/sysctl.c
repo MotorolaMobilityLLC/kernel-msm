@@ -1306,11 +1306,10 @@ static int walt_frame_rate_handler(const struct ctl_table *table, int write,
 	ret = proc_dointvec_minmax(table, write, buffer, lenp, ppos);
 	if (!ret && write) {
 		if (sysctl_frame_rate > 0) {
-			unsigned int frame_size_ms;
 			frame_size_ns = NSEC_PER_SEC / sysctl_frame_rate;
-			frame_size_ms = frame_size_ns / NSEC_PER_MSEC;
-			/* The LRPB active threshold is 90% of the frame size */
-			frame_lrpb_active_threshold_ms = mult_frac(frame_size_ms, 90, 100);
+			frame_lrpb_active_threshold_ms =
+				DIV_ROUND_CLOSEST(mult_frac(frame_size_ns, 90, 100),
+						  NSEC_PER_MSEC);
 		} else {
 			frame_size_ns = 0;
 			frame_lrpb_active_threshold_ms = 0;
