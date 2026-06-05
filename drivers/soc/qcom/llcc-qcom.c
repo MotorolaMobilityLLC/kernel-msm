@@ -276,17 +276,30 @@ struct slc_tcm_mem {
 	struct slc_tcm_region tcm_regions[];
 };
 
+#define SD_SLICE_SIZE_BIT_SZ	20
+#define SD_RESERVED_BIT_SZ	4
+#define SD_FLAGS_BIT_SZ		3
+#define SD_HWMUTEX_BIT_SZ	5
+#define SD_HWMUTEX_MAX		(1 << SD_HWMUTEX_BIT_SZ)
+#define SD_HWMUTEX_TIMEOUT	1000
+
 /**
  * slc_sct_slice_desc - Slice descriptor definition used in shmem
- * @slice_id:  SCID of the slice
+ * @slice_id:   SCID of the slice
  * @usecase_id: Usecase ID of the slice
  * @slice_size: Slice size
+ * @reserved:   Reserved
+ * @flags:      SCID flags
+ * @hwmutex:    TCSR HW mutex index (0 = not supported).
  */
 struct slc_sct_slice_desc {
 	uint16_t slice_id;
 	uint16_t usecase_id;
-	uint32_t slice_size;
-};
+	uint32_t slice_size : SD_SLICE_SIZE_BIT_SZ;
+	uint32_t reserved   : SD_RESERVED_BIT_SZ;
+	uint32_t flags      : SD_FLAGS_BIT_SZ;
+	uint32_t hwmutex    : SD_HWMUTEX_BIT_SZ;
+} __packed;
 
 /**
  * slc_sct_mem - Shared memory structure
@@ -1909,7 +1922,8 @@ void llcc_slice_putd(struct llcc_slice_desc *desc)
 EXPORT_SYMBOL_GPL(llcc_slice_putd);
 
 static int llcc_update_act_ctrl(u32 sid,
-				u32 act_ctrl_reg_val, u32 status)
+				u32 act_ctrl_reg_val, u32 status,
+				struct hwspinlock *hwlock)
 {
 	struct regmap *regmap;
 	u32 act_ctrl_reg;
@@ -1921,6 +1935,12 @@ static int llcc_update_act_ctrl(u32 sid,
 	if (IS_ERR(drv_data))
 		return PTR_ERR(drv_data);
 
+	if (hwlock) {
+		ret = hwspin_lock_timeout(hwlock, SD_HWMUTEX_TIMEOUT);
+		if (ret)
+			return ret;
+	}
+
 	act_ctrl_reg = LLCC_TRP_ACT_CTRLn(sid);
 	act_clear_reg = LLCC_TRP_ACT_CLEARn(sid);
 	status_reg = LLCC_TRP_STATUSn(sid);
@@ -1930,14 +1950,14 @@ static int llcc_update_act_ctrl(u32 sid,
 	ret = regmap_write(drv_data->bcast_regmap, act_ctrl_reg,
 				act_ctrl_reg_val);
 	if (ret)
-		return ret;
+		goto out;
 
 	/* Clear the ACTIVE trigger */
 	act_ctrl_reg_val &= ~ACT_CTRL_ACT_TRIG;
 	ret = regmap_write(drv_data->bcast_regmap, act_ctrl_reg,
 				act_ctrl_reg_val);
 	if (ret)
-		return ret;
+		goto out;
 
 	if (drv_data->version >= LLCC_VERSION_4_1_0_0) {
 		regmap = drv_data->bcast_and_regmap ?: drv_data->bcast_regmap;
@@ -1945,18 +1965,22 @@ static int llcc_update_act_ctrl(u32 sid,
 				      slice_status, (slice_status & ACT_COMPLETE),
 				      0, LLCC_STATUS_READ_DELAY);
 		if (ret)
-			return ret;
+			goto out;
 	}
 
 	ret = regmap_read_poll_timeout(drv_data->bcast_regmap, status_reg,
 				      slice_status, !(slice_status & status),
 				      0, LLCC_STATUS_READ_DELAY);
 	if (ret)
-		return ret;
+		goto out;
 
 	if (drv_data->version >= LLCC_VERSION_4_1_0_0)
 		ret = regmap_write(drv_data->bcast_regmap, act_clear_reg,
 					ACT_CLEAR);
+
+out:
+	if (hwlock)
+		hwspin_unlock(hwlock);
 
 	return ret;
 }
@@ -1994,7 +2018,7 @@ int llcc_slice_activate(struct llcc_slice_desc *desc)
 	act_ctrl_val = ACT_CTRL_OPCODE_ACTIVATE << ACT_CTRL_OPCODE_SHIFT;
 
 	ret = llcc_update_act_ctrl(desc->slice_id, act_ctrl_val,
-				  DEACTIVATE);
+				  DEACTIVATE, desc->hwlock);
 	if (ret) {
 		mutex_unlock(&drv_data->lock);
 		return ret;
@@ -2040,7 +2064,7 @@ int llcc_slice_deactivate(struct llcc_slice_desc *desc)
 	act_ctrl_val = ACT_CTRL_OPCODE_DEACTIVATE << ACT_CTRL_OPCODE_SHIFT;
 
 	ret = llcc_update_act_ctrl(desc->slice_id, act_ctrl_val,
-				  ACTIVATE);
+				  ACTIVATE, desc->hwlock);
 	if (ret) {
 		mutex_unlock(&drv_data->lock);
 		return ret;
@@ -2670,13 +2694,14 @@ done:
 static int qcom_llcc_mem_based_init(struct platform_device *pdev)
 {
 	int ret = -EINVAL;
-	u32 i, sz;
+	u32 i, sz, n;
 	struct slc_sct_slice_desc *memslice;
 	struct device *dev = &pdev->dev;
 	struct device_node *tcm_memory_node;
 	const struct llcc_slice_config *llcc_cfg = NULL;
 	struct resource *res;
 	struct slc_sct_mem __iomem *slc_mem = NULL;
+	struct hwspinlock *hwlocks[SD_HWMUTEX_MAX] = {};
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "slc_mem_base");
 	if (!res)
@@ -2755,6 +2780,33 @@ static int qcom_llcc_mem_based_init(struct platform_device *pdev)
 	drv_data->cfg = NULL;
 	drv_data->cfg_size = sz;
 	drv_data->max_slices = slc_mem->scid_max;
+
+	/* Request HW spinlocks for slices that declare a hwmutex index.
+	 * Index 0 is reserved to mean "no HW mutex". Multiple slices may
+	 * share the same hwmutex index; cache handles to avoid requesting
+	 * the same lock twice.
+	 */
+	for (i = 0; i < sz; i++) {
+		n = slc_mem->slice_descs[i].hwmutex;
+		if (!n)
+			continue;
+
+		if (n >= SD_HWMUTEX_MAX) {
+			dev_err(dev, "hwmutex index %u out of range\n", n);
+			continue;
+		}
+
+		if (!hwlocks[n]) {
+			hwlocks[n] = devm_hwspin_lock_request_specific(dev, n);
+			if (!hwlocks[n]) {
+				dev_err(dev, "Failed to request HW spinlock %u\n", n);
+				ret = -EPROBE_DEFER;
+				goto end;
+			}
+		}
+
+		drv_data->desc[i].hwlock = hwlocks[n];
+	}
 
 	tcm_memory_node = of_parse_phandle(dev->of_node, "memory-region", 0);
 	if (tcm_memory_node) {
@@ -3009,3 +3061,4 @@ module_platform_driver(qcom_llcc_driver);
 
 MODULE_DESCRIPTION("Qualcomm Last Level Cache Controller");
 MODULE_LICENSE("GPL v2");
+MODULE_SOFTDEP("pre: qcom_hwspinlock");
