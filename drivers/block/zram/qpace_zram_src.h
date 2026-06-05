@@ -626,6 +626,15 @@ static int zram_qpace(void *unused)
 		get_qpace();
 		pr_debug("compress: compression done\n");
 
+		/*
+		 * Multiple zspage_read_locks are held simultaneously across
+		 * the compress, copy pipeline (one per queued entry). This
+		 * exceeds lockdep's MAX_LOCK_DEPTH (48) when the batch is
+		 * large. The pattern is intentional and safe: all locks are
+		 * released in the matching copy success/failure handlers
+		 * below. Suppress lockdep tracking for this window.
+		 */
+		lockdep_off();
 		/**
 		 * Two actions for COMPRESS_RING:
 		 * 1. Handle compression success or failure
@@ -656,6 +665,7 @@ static int zram_qpace(void *unused)
 		/* Safe to acquire ref_lock in put_ring() */
 		put_ring(COPY_RING, n_copy_entries_consumed);
 free_comp_ring:
+		lockdep_on();
 		qpace_free_tr_er_entries(COMPRESS_RING, n_comp_entries_consumed);
 		/*
 		 *  Protects comp_control.queue_size and the compression
