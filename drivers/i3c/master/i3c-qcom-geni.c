@@ -792,7 +792,7 @@ static void geni_i3c_handle_received_ibi(struct geni_i3c_dev *gi3c)
 		slot->len = min_t(unsigned int, gi3c->ibi.data.info.fields.num_bytes,
 				  dev->ibi->max_payload_len);
 
-		dev_err(gi3c->se.dev, "IBI: info: 0x%x, ts: 0x%x, Data: 0x%x\n",
+		i3c_trace_log(gi3c->se.dev, "IBI: info: 0x%x, ts: 0x%x, Data: 0x%x\n",
 			gi3c->ibi.data.info.info, gi3c->ibi.data.ts, gi3c->ibi.data.payload);
 	}
 
