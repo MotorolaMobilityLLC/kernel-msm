@@ -19,8 +19,10 @@
 
 #define ROOT_NODE "root"
 
-#define REPORT_UNITS_OFFSET 4
+#define REPORT_UNITS_OFFSET      4
 #define LIMITS_CAPABILITY_OFFSET 32
+#define ENABLE_SPEL_OFFSET       0x84
+#define ENABLE_SPEL_BIT_MASK     0x80000000
 
 struct child_spec {
 	enum CHILD_NODE	index;
@@ -214,12 +216,30 @@ static void spel_init_constraints(void __iomem *address)
 
 static int hw_set_enable(struct spel *spel, bool enable)
 {
+	void __iomem *address = (void __iomem *)base_address.constraints;
+	u32 val = spel_readl(MMIO_OFFSET(address, ENABLE_SPEL_OFFSET));
+
+	/* Negative logic */
+	if (enable)
+		val &= ~ENABLE_SPEL_BIT_MASK;
+	else
+		val |= ENABLE_SPEL_BIT_MASK;
+
+	spel_writel(val,
+		MMIO_OFFSET(base_address.constraints, ENABLE_SPEL_OFFSET));
+
 	return 0;
 }
 
 static int hw_get_enable(struct spel *spel, bool *enable)
 {
-	*enable = true;
+	void __iomem *address = (void __iomem *)base_address.constraints;
+	u32 val = 0;
+
+	val = spel_readl(MMIO_OFFSET(address, ENABLE_SPEL_OFFSET));
+
+	/* Negative logic */
+	*enable = (bool)((val & ENABLE_SPEL_BIT_MASK) == 0);
 
 	return 0;
 }
