@@ -71,7 +71,9 @@ static void attach_tasks_core(struct list_head *tasks, struct rq *rq)
  * there's no concurrency possible, we hold the required locks anyway
  * because of lock validation efforts.
  *
- * The function will skip CPU pinned kthreads.
+ * The function will skip CPU pinned kthreads and proxy-blocked
+ * tasks; proxy execution will migrate them to the owner's CPU
+ * when the owner is scheduled.
  */
 static void migrate_tasks(struct rq *dead_rq, struct rq_flags *rf)
 {
@@ -122,6 +124,18 @@ static void migrate_tasks(struct rq *dead_rq, struct rq_flags *rf)
 		 */
 
 		if (is_per_cpu_kthread(next)) {
+			detach_one_task_core(next, rq, &percpu_kthreads);
+			num_pinned_kthreads += 1;
+			continue;
+		}
+
+		/*
+		 * Skip tasks that are blocked on a mutex/rwsem.
+		 * Proxy execution will migrate them to the owner's
+		 * CPU when the owner is scheduled. Forcibly migrating
+		 * them here would break the blocked_on chain.
+		 */
+		if (task_is_blocked(next)) {
 			detach_one_task_core(next, rq, &percpu_kthreads);
 			num_pinned_kthreads += 1;
 			continue;
@@ -185,7 +199,6 @@ static int drain_rq_cpu_stop(void *data)
 {
 	struct rq *rq = this_rq();
 	struct rq_flags rf;
-	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
 
 	rq_lock_irqsave(rq, &rf);
 	/* rq lock is pinned */
@@ -207,11 +220,7 @@ static int drain_rq_cpu_stop(void *data)
 	 * any subsequent calls to rq_lock... will see an rq->balance_callback set to
 	 * the default (0 or balance_push_callback);
 	 */
-	wrq->enqueue_counter = 0;
 	__balance_callbacks(rq);
-	if (wrq->enqueue_counter && cpumask_test_cpu(cpu_of(rq), cpu_halt_mask))
-		WALT_BUG(WALT_BUG_BRINGUP, NULL, "cpu: %d task was re-enqueued",
-			 cpu_of(rq));
 
 	/* lock is no longer pinned, raw unlock using same flags as locking */
 	raw_spin_rq_unlock_irqrestore(rq, rf.flags);

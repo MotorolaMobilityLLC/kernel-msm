@@ -5504,9 +5504,6 @@ static void android_rvh_enqueue_task(void *unused, struct rq *rq,
 	if (flags & ENQUEUE_WAKEUP)
 		per_cpu(wakeup_ctr, cpu_of(rq)) += 1;
 
-	if (!is_per_cpu_kthread(p))
-		wrq->enqueue_counter++;
-
 	if (task_thread_info(p)->cpu != cpu_of(rq))
 		WALT_BUG(WALT_BUG_UPSTREAM, p, "enqueuing on rq %d when task->cpu is %d\n",
 				cpu_of(rq), task_thread_info(p)->cpu);

@@ -303,7 +303,6 @@ struct walt_rq {
 	bool			skip_mvp;
 
 	u64			latest_clock;
-	u32			enqueue_counter;
 	unsigned long	cpu_capacity_orig;
 	/* UCLAMP tracking */
 	unsigned long		uclamp_limit[UCLAMP_CNT];
