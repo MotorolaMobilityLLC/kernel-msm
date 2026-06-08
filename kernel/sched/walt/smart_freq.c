@@ -11,6 +11,25 @@ bool smart_freq_init_done;
 char reason_dump[1024];
 static DEFINE_MUTEX(freq_reason_mutex);
 
+static int append_reason_dump(int pos, const char *fmt, ...)
+{
+	int remaining;
+	va_list args;
+
+	if (pos < 0 || pos >= sizeof(reason_dump))
+		return sizeof(reason_dump) - 1;
+
+	remaining = sizeof(reason_dump) - pos;
+	if (remaining <= 1)
+		return sizeof(reason_dump) - 1;
+
+	va_start(args, fmt);
+	pos += vscnprintf(reason_dump + pos, remaining, fmt, args);
+	va_end(args);
+
+	return pos;
+}
+
 inline bool cluster_in_smart_lrpb(struct walt_sched_cluster *cluster)
 {
 	int cpu;
@@ -40,13 +59,17 @@ int sched_smart_freq_legacy_dump_handler(const struct ctl_table *table, int writ
 		return -EINVAL;
 
 	mutex_lock(&freq_reason_mutex);
+	reason_dump[0] = '\0';
 	for (j = 0; j < num_sched_clusters; j++) {
 		for (i = 0; i < LEGACY_SMART_FREQ; i++) {
-			pos += snprintf(reason_dump + pos, 50, "%d:%d:%lu:%llu:%d\n", j, i,
-			       default_freq_config[j].legacy_reason_config[i].freq_allowed,
-			       default_freq_config[j].legacy_reason_config[i].hyst_ns,
-			       !!(default_freq_config[j].smart_freq_participation_mask &
-				  BIT(i)));
+			unsigned long freq_allowed =
+				default_freq_config[j].legacy_reason_config[i].freq_allowed;
+			u64 hyst_ns = default_freq_config[j].legacy_reason_config[i].hyst_ns;
+			bool enabled = !!(default_freq_config[j].smart_freq_participation_mask &
+					 BIT(i));
+
+			pos = append_reason_dump(pos, "%d:%d:%lu:%llu:%d\n", j, i,
+						 freq_allowed, hyst_ns, enabled);
 		}
 	}
 
@@ -54,6 +77,34 @@ int sched_smart_freq_legacy_dump_handler(const struct ctl_table *table, int writ
 	mutex_unlock(&freq_reason_mutex);
 
 	return ret;
+}
+
+int sched_smart_freq_legacy_fmin_dump_handler(const struct ctl_table *table, int write,
+					      void __user *buffer, size_t *lenp,
+					      loff_t *ppos)
+{
+	int pos = 0, i, j;
+
+	if (!smart_freq_init_done)
+		return -EINVAL;
+
+	mutex_lock(&freq_reason_mutex);
+	reason_dump[0] = '\0';
+	for (j = 0; j < num_sched_clusters; j++) {
+		for (i = 0; i < LEGACY_SMART_FREQ; i++) {
+			unsigned int fmin_freq =
+				default_freq_config[j].legacy_reason_config[i].fmin_freq;
+			u64 hyst_ns = default_freq_config[j].legacy_reason_config[i].hyst_ns;
+			bool enabled = !!(default_freq_config[j].smart_freq_participation_mask &
+					 BIT(i));
+
+			pos = append_reason_dump(pos, "%d:%d:%u:%llu:%d\n", j, i,
+						 fmin_freq, hyst_ns, enabled);
+		}
+	}
+	mutex_unlock(&freq_reason_mutex);
+
+	return 0;
 }
 
 int sched_smart_freq_ipc_dump_handler(const struct ctl_table *table, int write,
@@ -66,15 +117,19 @@ int sched_smart_freq_ipc_dump_handler(const struct ctl_table *table, int write,
 		return -EINVAL;
 
 	mutex_lock(&freq_reason_mutex);
+	reason_dump[0] = '\0';
 
 	for (j = 0; j < num_sched_clusters; j++) {
 		for (i = 0; i < SMART_FMAX_IPC_MAX; i++) {
-			pos += snprintf(reason_dump + pos, 50, "%d:%d:%lu:%lu:%llu:%d\n", j, i,
-			       default_freq_config[j].ipc_reason_config[i].ipc,
-			       default_freq_config[j].ipc_reason_config[i].freq_allowed,
-			       default_freq_config[j].ipc_reason_config[i].hyst_ns,
-			       !!(default_freq_config[j].smart_freq_ipc_participation_mask &
-					BIT(i)));
+			unsigned long ipc = default_freq_config[j].ipc_reason_config[i].ipc;
+			unsigned long freq_allowed =
+				default_freq_config[j].ipc_reason_config[i].freq_allowed;
+			u64 hyst_ns = default_freq_config[j].ipc_reason_config[i].hyst_ns;
+			bool enabled = !!(default_freq_config[j].smart_freq_ipc_participation_mask &
+					 BIT(i));
+
+			pos = append_reason_dump(pos, "%d:%d:%lu:%lu:%llu:%d\n", j, i,
+						 ipc, freq_allowed, hyst_ns, enabled);
 		}
 	}
 
@@ -82,6 +137,36 @@ int sched_smart_freq_ipc_dump_handler(const struct ctl_table *table, int write,
 	mutex_unlock(&freq_reason_mutex);
 
 	return ret;
+}
+
+int sched_smart_freq_ipc_fmin_dump_handler(const struct ctl_table *table, int write,
+					   void __user *buffer, size_t *lenp,
+					   loff_t *ppos)
+{
+	int pos = 0, i, j;
+
+	if (!smart_freq_init_done)
+		return -EINVAL;
+
+	mutex_lock(&freq_reason_mutex);
+	reason_dump[0] = '\0';
+
+	for (j = 0; j < num_sched_clusters; j++) {
+		for (i = 0; i < SMART_FMAX_IPC_MAX; i++) {
+			unsigned long ipc = default_freq_config[j].ipc_reason_config[i].ipc;
+			unsigned int fmin_freq =
+				default_freq_config[j].ipc_reason_config[i].fmin_freq;
+			u64 hyst_ns = default_freq_config[j].ipc_reason_config[i].hyst_ns;
+			bool enabled = !!(default_freq_config[j].smart_freq_ipc_participation_mask &
+					 BIT(i));
+
+			pos = append_reason_dump(pos, "%d:%d:%lu:%u:%llu:%d\n", j, i,
+						 ipc, fmin_freq, hyst_ns, enabled);
+		}
+	}
+	mutex_unlock(&freq_reason_mutex);
+
+	return 0;
 }
 
 int sched_smart_freq_legacy_freq_handler(const struct ctl_table *table, int write,
@@ -152,10 +237,11 @@ int sched_smart_freq_legacy_freq_handler(const struct ctl_table *table, int writ
 		id = 3;
 
 	/*
-	 * IPC/freq should be in increasing order, and since NO_REASON_SMART_FREQ and IPC_A  need
+	 * IPC/freq should be in increasing order, and since NO_REASON_SMART_FREQ and IPC_A need
 	 * to be same ensure the no_reason_freq if set here is lesser than IPC_B and when so
 	 * update both IPC_A as well as NO_REASON_SMART_FREQ
 	 */
+
 	if (no_reason_freq != 0
 		&& default_freq_config[id].smart_freq_ipc_participation_mask) {
 		if (no_reason_freq >
@@ -324,6 +410,14 @@ int sched_smart_freq_ipc_handler(const struct ctl_table *table, int write,
 			goto unlock;
 	}
 
+	for (i = 0; i < SMART_FMAX_IPC_MAX; i++) {
+		unsigned int existing_fmin =
+			default_freq_config[cluster_id].ipc_reason_config[i].fmin_freq;
+
+		if ((unsigned int)val[i] < existing_fmin)
+			goto unlock;
+	}
+
 	default_freq_config[cluster_id].legacy_reason_config[NO_REASON_SMART_FREQ].freq_allowed =
 		no_reason_freq;
 
@@ -392,9 +486,12 @@ static inline bool has_internal_freq_limit_changed(struct walt_sched_cluster *cl
 	internal_freq = cluster->walt_internal_freq_limit;
 	cluster->walt_internal_freq_limit = cluster->max_freq;
 
-	for (i = 0; i < MAX_FREQ_CAP; i++)
+	for (i = 0; i < MAX_FREQ_CAP; i++) {
+		if (i == SMART_FREQ_FMIN)
+			continue;
 		cluster->walt_internal_freq_limit = min(freq_cap[i][cluster->id],
 				     cluster->walt_internal_freq_limit);
+	}
 
 	ipc_freq = (smci->smart_freq_ipc_participation_mask) ?
 		smci->ipc_reason_config[smci->cluster_ipc_level].freq_allowed : 0;
@@ -449,8 +546,13 @@ static void smart_freq_update_one_cluster(struct walt_sched_cluster *cluster,
 	struct smart_freq_cluster_info *smart_freq_info = cluster->smart_freq_info;
 	unsigned long max_cap =
 		smart_freq_info->legacy_reason_config[NO_REASON_SMART_FREQ].freq_allowed;
-	int max_reason, i;
-	unsigned long old_freq_cap = freq_cap[SMART_FREQ][cluster->id];
+	int max_reason = NO_REASON_SMART_FREQ, i;
+	int min_reason = NO_REASON_SMART_FREQ;
+	unsigned long old_freq_cap = freq_cap[SMART_FREQ_FMAX][cluster->id];
+	unsigned int max_fmin =
+		smart_freq_info->legacy_reason_config[NO_REASON_SMART_FREQ].fmin_freq;
+	unsigned int old_fmin = freq_cap[SMART_FREQ_FMIN][cluster->id];
+	u32 active_reason;
 	struct rq *rq;
 
 	for (i = 0; i < LEGACY_SMART_FREQ; i++) {
@@ -494,16 +596,23 @@ static void smart_freq_update_one_cluster(struct walt_sched_cluster *cluster,
 				max_cap = smart_freq_info->legacy_reason_config[i].freq_allowed;
 				max_reason = i;
 			}
+			if (max_fmin < smart_freq_info->legacy_reason_config[i].fmin_freq) {
+				max_fmin = smart_freq_info->legacy_reason_config[i].fmin_freq;
+				min_reason = i;
+			}
 		}
 	}
 
-	trace_sched_freq_uncap(cluster->id, nr_big, wakeup_ctr_sum, current_reasons,
-				smart_freq_info->cluster_active_reason, max_cap, max_reason);
+	active_reason = smart_freq_info->cluster_active_reason;
 
-	if (old_freq_cap == max_cap)
+	trace_sched_freq_uncap(cluster->id, nr_big, wakeup_ctr_sum, current_reasons,
+			active_reason, max_cap, max_reason);
+
+	if (old_freq_cap == max_cap && old_fmin == max_fmin)
 		return;
 
-	freq_cap[SMART_FREQ][cluster->id] = max_cap;
+	freq_cap[SMART_FREQ_FMAX][cluster->id] = max_cap;
+	freq_cap[SMART_FREQ_FMIN][cluster->id] = max_fmin;
 
 	rq = cpu_rq(cpumask_first(&cluster->cpus));
 	/*
@@ -731,7 +840,8 @@ void smart_freq_init(const char *name)
 		cluster->smart_freq_info->cluster_active_reason = 0;
 		cluster->smart_freq_info->min_cycles = 100;
 		cluster->smart_freq_info->smart_freq_ipc_participation_mask = 0;
-		freq_cap[SMART_FREQ][cluster->id] = FREQ_QOS_MAX_DEFAULT_VALUE;
+		freq_cap[SMART_FREQ_FMAX][cluster->id] = FREQ_QOS_MAX_DEFAULT_VALUE;
+		freq_cap[SMART_FREQ_FMIN][cluster->id] = 0;
 
 		memset(cluster->smart_freq_info->legacy_reason_status, 0,
 		       sizeof(struct smart_freq_legacy_reason_status) *
@@ -746,10 +856,12 @@ void smart_freq_init(const char *name)
 		for (j = 0; j < LEGACY_SMART_FREQ; j++) {
 			cluster->smart_freq_info->legacy_reason_config[j].freq_allowed =
 				FREQ_QOS_MAX_DEFAULT_VALUE;
+			cluster->smart_freq_info->legacy_reason_config[j].fmin_freq = 0;
 		}
 		for (j = 0; j < SMART_FMAX_IPC_MAX; j++) {
 			cluster->smart_freq_info->ipc_reason_config[j].freq_allowed =
 				FREQ_QOS_MAX_DEFAULT_VALUE;
+			cluster->smart_freq_info->ipc_reason_config[j].fmin_freq = 0;
 			sysctl_ipc_freq_levels_cluster0[j] = FREQ_QOS_MAX_DEFAULT_VALUE;
 			sysctl_ipc_freq_levels_cluster1[j] = FREQ_QOS_MAX_DEFAULT_VALUE;
 			sysctl_ipc_freq_levels_cluster2[j] = FREQ_QOS_MAX_DEFAULT_VALUE;

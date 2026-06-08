@@ -100,8 +100,9 @@ enum pipeline_types {
 
 enum freq_caps {
 	PARTIAL_HALT_CAP,
-	SMART_FREQ,
+	SMART_FREQ_FMAX,
 	HIGH_PERF_CAP,
+	SMART_FREQ_FMIN,
 	MAX_FREQ_CAP,
 };
 
@@ -229,12 +230,14 @@ struct smart_freq_legacy_reason_status {
 
 struct smart_freq_legacy_reason_config {
 	unsigned long freq_allowed;
+	unsigned int fmin_freq;
 	u64 hyst_ns;
 };
 
 struct smart_freq_ipc_reason_config {
 	unsigned long ipc;
 	unsigned long freq_allowed;
+	unsigned int fmin_freq;
 	u64 hyst_ns;
 };
 
@@ -386,7 +389,8 @@ struct waltgov_policy {
 	unsigned int		next_freq;
 	unsigned int		cached_raw_freq;
 	unsigned int		driving_cpu;
-	unsigned int		ipc_smart_freq;
+	unsigned int		ipc_smart_freq_fmax;
+	unsigned int		ipc_smart_freq_fmin;
 
 	/* The next fields are only needed if fast switch cannot be used: */
 	struct	irq_work	irq_work;
@@ -694,6 +698,7 @@ extern cpumask_t pipeline_config[MAX_PIPELINE_CONFIG][NR_MAX];
 #define CPUFREQ_REASON_SYNC_CLUST1		BIT(23)
 #define CPUFREQ_REASON_SYNC_CLUST2		BIT(24)
 #define CPUFREQ_REASON_SYNC_CLUST3		BIT(25)
+#define CPUFREQ_REASON_SMART_FREQ_FMIN_BIT	BIT(26)
 
 enum sched_boost_policy {
 	SCHED_BOOST_NONE,
@@ -1735,7 +1740,13 @@ extern char reason_dump[1024];
 extern void update_smart_freq_capacities_one_cluster(struct walt_sched_cluster *cluster);
 extern int sched_smart_freq_legacy_dump_handler(const struct ctl_table *table, int write,
 					      void __user *buffer, size_t *lenp, loff_t *ppos);
+
+extern int sched_smart_freq_legacy_fmin_dump_handler(const struct ctl_table *table, int write,
+					      void __user *buffer, size_t *lenp, loff_t *ppos);
+
 extern int sched_smart_freq_ipc_dump_handler(const struct ctl_table *table, int write,
+					   void __user *buffer, size_t *lenp, loff_t *ppos);
+extern int sched_smart_freq_ipc_fmin_dump_handler(const struct ctl_table *table, int write,
 					   void __user *buffer, size_t *lenp, loff_t *ppos);
 extern unsigned int sysctl_ipc_freq_levels_cluster0[SMART_FMAX_IPC_MAX];
 extern unsigned int sysctl_ipc_freq_levels_cluster1[SMART_FMAX_IPC_MAX];
@@ -1745,17 +1756,16 @@ extern unsigned int sysctl_ipc_levels_cluster0[SMART_FMAX_IPC_MAX];
 extern unsigned int sysctl_ipc_levels_cluster1[SMART_FMAX_IPC_MAX];
 extern unsigned int sysctl_ipc_levels_cluster2[SMART_FMAX_IPC_MAX];
 extern unsigned int sysctl_ipc_levels_cluster3[SMART_FMAX_IPC_MAX];
-extern unsigned int sysctl_legacy_freq_levels_cluster0[LEGACY_SMART_FREQ*2];
-extern unsigned int sysctl_legacy_freq_levels_cluster1[LEGACY_SMART_FREQ*2];
-extern unsigned int sysctl_legacy_freq_levels_cluster2[LEGACY_SMART_FREQ*2];
-extern unsigned int sysctl_legacy_freq_levels_cluster3[LEGACY_SMART_FREQ*2];
+extern unsigned int sysctl_legacy_freq_levels_cluster0[LEGACY_SMART_FREQ * 2];
+extern unsigned int sysctl_legacy_freq_levels_cluster1[LEGACY_SMART_FREQ * 2];
+extern unsigned int sysctl_legacy_freq_levels_cluster2[LEGACY_SMART_FREQ * 2];
+extern unsigned int sysctl_legacy_freq_levels_cluster3[LEGACY_SMART_FREQ * 2];
 extern int sched_smart_freq_ipc_handler(const struct ctl_table *table, int write,
 				      void __user *buffer, size_t *lenp,
 				      loff_t *ppos);
 extern int sched_smart_freq_ipc_levels_handler(const struct ctl_table *table, int write,
 				      void __user *buffer, size_t *lenp,
 				      loff_t *ppos);
-
 extern int sched_smart_freq_legacy_freq_handler(const struct ctl_table *table, int write,
 				void __user *buffer, size_t *lenp,
 				loff_t *ppos);

@@ -773,10 +773,11 @@ TRACE_EVENT(waltgov_next_freq,
 	    TP_PROTO(struct cpufreq_policy *policy, unsigned long util, unsigned long max,
 		     unsigned int raw_freq, unsigned int freq, unsigned int cached_raw_freq,
 		     bool need_freq_update, bool thermal_isolated, unsigned int driving_cpu,
-		     unsigned int reason, unsigned int ipc_smart_freq, unsigned int final_freq),
+			 unsigned int reason, unsigned int ipc_smart_freq_fmax,
+			 unsigned int final_freq),
 	    TP_ARGS(policy, util, max, raw_freq, freq,
 		    cached_raw_freq, need_freq_update, thermal_isolated, driving_cpu, reason,
-		    ipc_smart_freq, final_freq),
+		    ipc_smart_freq_fmax, final_freq),
 	    TP_STRUCT__entry(
 		    __field(unsigned int, cpu)
 		    __field(unsigned long, util)
@@ -792,7 +793,7 @@ TRACE_EVENT(waltgov_next_freq,
 		    __field(unsigned int, driving_cpu)
 		    __field(unsigned int, reason)
 		    __field(unsigned int, smart_freq)
-		    __field(unsigned int, ipc_smart_freq)
+		    __field(unsigned int, ipc_smart_freq_fmax)
 		    __field(unsigned int, final_freq)
 	    ),
 	    TP_fast_assign(
@@ -810,11 +811,11 @@ TRACE_EVENT(waltgov_next_freq,
 		    __entry->driving_cpu	= driving_cpu;
 		    __entry->reason		= reason;
 		    __entry->smart_freq		=
-				freq_cap[SMART_FREQ][cpu_cluster(policy->cpu)->id];
-		    __entry->ipc_smart_freq	= ipc_smart_freq;
+				freq_cap[SMART_FREQ_FMAX][cpu_cluster(policy->cpu)->id];
+			__entry->ipc_smart_freq_fmax = ipc_smart_freq_fmax;
 		    __entry->final_freq		= final_freq;
 	    ),
-	    TP_printk("cpu=%u util=%lu max=%lu raw_freq=%u freq=%u policy_min_freq=%u policy_max_freq=%u cached_raw_freq=%u need_update=%d thermal_isolated=%d rt_util=%u driv_cpu=%u reason=0x%x smart_freq=%u ipc_smart_freq=%u final_freq=%u",
+	    TP_printk("cpu=%u util=%lu max=%lu raw_freq=%u freq=%u policy_min_freq=%u policy_max_freq=%u cached_raw_freq=%u need_update=%d thermal_isolated=%d rt_util=%u driv_cpu=%u reason=0x%x smart_freq=%u ipc_smart_freq_fmax=%u final_freq=%u",
 		      __entry->cpu,
 		      __entry->util,
 		      __entry->max,
@@ -829,7 +830,7 @@ TRACE_EVENT(waltgov_next_freq,
 		      __entry->driving_cpu,
 		      __entry->reason,
 		      __entry->smart_freq,
-		      __entry->ipc_smart_freq,
+		       __entry->ipc_smart_freq_fmax,
 		      __entry->final_freq)
 );
 
