@@ -40,6 +40,7 @@ enum {
 	GPU,
 	NSP,
 	CAMERA,
+	VIDEO,
 	CLIENT_MAX,
 };
 
@@ -249,6 +250,7 @@ static char *client[] = {
 	"gpu",
 	"nsp",
 	"camera",
+	"video",
 };
 
 static struct msc_query msc_queries[] = {
@@ -271,6 +273,11 @@ static struct msc_query msc_queries[] = {
 		.qcom_msc_id = {0, 0, 2},
 		.part_id = 0,
 		.client_id = 3,
+	},
+	[VIDEO] = {
+		.qcom_msc_id = {0, 0, 2},
+		.part_id = 0,
+		.client_id = 5,
 	},
 };
 
@@ -945,9 +952,11 @@ static void slc_get_monitor_data(struct cache_allocation *pdev)
 		msc_system_mon_stats_read(SLC, &msc_queries[i], &monitor_data);
 		pdev->slc_mon_value[i].curr->last_capture_time =
 					monitor_data.mon_stats.last_capture_time;
-		if (i != CAMERA) {
+		if (i != CAMERA)
 			pdev->slc_mon_value[i].curr->num_cache_lines =
 					monitor_data.mon_stats.num_cache_lines;
+
+		if (i < CAMERA) {
 			pdev->slc_mon_value[i].curr->slc_fe_bytes =
 						monitor_data.mon_stats.slc_fe_bytes;
 			pdev->slc_mon_value[i].curr->slc_be_bytes =
