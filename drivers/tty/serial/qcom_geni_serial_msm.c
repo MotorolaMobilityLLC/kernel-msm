@@ -29,6 +29,7 @@
 #define CREATE_TRACE_POINTS
 #include <trace/events/qup_buses_trace.h>
 #include <trace/events/qup_serial_trace.h>
+#include <linux/qcom-geni-se-common.h>
 #include <linux/qcom-geni-se-trace.h>
 
 /* UART specific GENI registers */
@@ -1602,6 +1603,10 @@ static int geni_serial_set_rate(struct uart_port *uport, unsigned long baud)
 						: GENI_DEFAULT_BW;
 	port->se.icc_paths[GENI_TO_CORE].avg_bw = avg_bw_core;
 	port->se.icc_paths[CPU_TO_GENI].avg_bw = Bps_to_icc(baud);
+	/* Add GENI_TO_DDR ICC voting only for non-console (DMA mode) */
+	if (!uart_console(uport))
+		port->se.icc_paths[GENI_TO_DDR].avg_bw = DEFAULT_SE_CLK * DEFAULT_BUS_WIDTH;
+
 	geni_icc_set_bw(&port->se);
 
 	writel(ser_clk_cfg, uport->membase + GENI_SER_M_CLK_CFG);
@@ -2000,6 +2005,7 @@ static int geni_serial_pwr_init(struct uart_port *uport)
 static int geni_serial_resource_init(struct uart_port *uport)
 {
 	struct qcom_geni_serial_port *port = to_dev_port(uport);
+	bool is_console = uart_console(uport);
 	int ret;
 
 	port->se.clk = devm_clk_get(port->se.dev, "se");
@@ -2009,12 +2015,15 @@ static int geni_serial_resource_init(struct uart_port *uport)
 		return ret;
 	}
 
-	ret = geni_icc_get(&port->se, NULL);
+	ret = geni_icc_get(&port->se, is_console ? NULL : "qup-memory");
 	if (ret)
 		return ret;
 
 	port->se.icc_paths[GENI_TO_CORE].avg_bw = GENI_DEFAULT_BW;
 	port->se.icc_paths[CPU_TO_GENI].avg_bw = GENI_DEFAULT_BW;
+	/* Add GENI_TO_DDR ICC voting only for non-console (DMA mode) */
+	if (!uart_console(uport))
+		port->se.icc_paths[GENI_TO_DDR].avg_bw = GENI_DEFAULT_BW;
 
 	/* Set BW for register access */
 	ret = geni_icc_set_bw(&port->se);
