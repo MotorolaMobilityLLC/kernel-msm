@@ -575,10 +575,7 @@ static __ref int qcom_wdt_kthread(void *arg)
 		if (wdog_dd->do_ipi_ping)
 			qcom_wdt_ping_other_cpus(wdog_dd);
 
-		do {
-			ret = wait_event_interruptible(wdog_dd->pet_complete,
-						wdog_dd->user_pet_complete);
-		} while (ret != 0);
+		wait_event(wdog_dd->pet_complete, wdog_dd->user_pet_complete);
 		ret = 0;
 
 		wdog_dd->timer_expired = false;
