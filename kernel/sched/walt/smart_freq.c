@@ -468,6 +468,7 @@ unsigned int get_cluster_ipc_level_freq(int curr_cpu, u64 time)
 
 	trace_ipc_freq(cluster->id, winning_cpu, index,
 		smart_freq_info->ipc_reason_config[index].freq_allowed,
+		smart_freq_info->ipc_reason_config[index].fmin_freq,
 		time, per_cpu(ipc_deactivate_ns, winning_cpu), curr_cpu,
 		per_cpu(ipc_cnt, curr_cpu));
 
@@ -606,7 +607,7 @@ static void smart_freq_update_one_cluster(struct walt_sched_cluster *cluster,
 	active_reason = smart_freq_info->cluster_active_reason;
 
 	trace_sched_freq_uncap(cluster->id, nr_big, wakeup_ctr_sum, current_reasons,
-			active_reason, max_cap, max_reason);
+			active_reason, max_cap, max_reason, max_fmin, min_reason);
 
 	if (old_freq_cap == max_cap && old_fmin == max_fmin)
 		return;

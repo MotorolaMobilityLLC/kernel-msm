@@ -1649,9 +1649,11 @@ TRACE_EVENT(update_cpu_capacity,
 TRACE_EVENT(sched_freq_uncap,
 
 	TP_PROTO(int id, int nr_big, u32 wakeup_ctr_sum, uint32_t reasons,
-		 uint32_t cluster_active_reason, unsigned long max_cap, int max_reason),
+		 uint32_t cluster_active_reason, unsigned long max_cap, int max_reason,
+		 unsigned int max_fmin, int min_reason),
 
-	TP_ARGS(id, nr_big, wakeup_ctr_sum, reasons, cluster_active_reason, max_cap, max_reason),
+	TP_ARGS(id, nr_big, wakeup_ctr_sum, reasons, cluster_active_reason, max_cap,
+		max_reason, max_fmin, min_reason),
 
 	TP_STRUCT__entry(
 		__field(int, id)
@@ -1661,6 +1663,8 @@ TRACE_EVENT(sched_freq_uncap,
 		__field(uint32_t, cluster_active_reason)
 		__field(unsigned long, max_cap)
 		__field(int, max_reason)
+		__field(unsigned int, max_fmin)
+		__field(int, min_reason)
 	),
 
 	TP_fast_assign(
@@ -1671,25 +1675,29 @@ TRACE_EVENT(sched_freq_uncap,
 		__entry->cluster_active_reason = cluster_active_reason;
 		__entry->max_cap = max_cap;
 		__entry->max_reason = BIT(max_reason);
+		__entry->max_fmin = max_fmin;
+		__entry->min_reason = BIT(min_reason);
 	),
 
-	TP_printk("cluster=%d nr_big=%d wakeup_ctr_sum=%d current_reasons=0x%x cluster_active_reason=0x%x max_cap=%lu max_reason=0x%x",
+	TP_printk("cluster=%d nr_big=%d wakeup_ctr_sum=%d current_reasons=0x%x cluster_active_reason=0x%x max_cap=%lu max_reason=0x%x max_fmin=%u min_reason=0x%x",
 		  __entry->id, __entry->nr_big, __entry->wakeup_ctr_sum, __entry->reasons,
-		  __entry->cluster_active_reason, __entry->max_cap, __entry->max_reason)
+		  __entry->cluster_active_reason, __entry->max_cap, __entry->max_reason,
+		  __entry->max_fmin, __entry->min_reason)
 );
 
 TRACE_EVENT(ipc_freq,
 
-	TP_PROTO(int id, int cpu, int index, unsigned int freq, u64 time, u64 deactivate_ns,
-		 int curr_cpu, unsigned long ipc_cnt),
+	TP_PROTO(int id, int cpu, int index, unsigned int freq, unsigned int fmin_freq,
+		 u64 time, u64 deactivate_ns, int curr_cpu, unsigned long ipc_cnt),
 
-	TP_ARGS(id, cpu, index, freq, time, deactivate_ns, curr_cpu, ipc_cnt),
+	TP_ARGS(id, cpu, index, freq, fmin_freq, time, deactivate_ns, curr_cpu, ipc_cnt),
 
 	TP_STRUCT__entry(
 		__field(int, id)
 		__field(int, cpu)
 		__field(int, index)
 		__field(unsigned int, freq)
+		__field(unsigned int, fmin_freq)
 		__field(u64, time)
 		__field(u64, deactivate_ns)
 		__field(int, curr_cpu)
@@ -1701,15 +1709,17 @@ TRACE_EVENT(ipc_freq,
 		__entry->cpu = cpu;
 		__entry->index = index;
 		__entry->freq = freq;
+		__entry->fmin_freq = fmin_freq;
 		__entry->time = time;
 		__entry->deactivate_ns = deactivate_ns;
 		__entry->curr_cpu = curr_cpu;
 		__entry->ipc_cnt = ipc_cnt;
 	),
 
-	TP_printk("cluster=%d winning_cpu=%d winning_index=%d winning_freq=%u curr_time=%llu deactivate_time=%llu current_cpu=%d current_cpu_ipc_count=%lu",
+	TP_printk("cluster=%d winning_cpu=%d winning_index=%d winning_freq=%u winning_fmin=%u curr_time=%llu deactivate_time=%llu current_cpu=%d current_cpu_ipc_count=%lu",
 		  __entry->id, __entry->cpu, __entry->index, __entry->freq,
-		  __entry->time, __entry->deactivate_ns, __entry->curr_cpu, __entry->ipc_cnt)
+		  __entry->fmin_freq, __entry->time, __entry->deactivate_ns,
+		  __entry->curr_cpu, __entry->ipc_cnt)
 );
 
 TRACE_EVENT(ipc_update,
