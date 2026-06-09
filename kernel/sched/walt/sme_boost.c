@@ -9,6 +9,8 @@
  *
  * SMSTART: sets sme_boost flag in walt_task_struct to keep the task on
  *          high-capacity CPUs and prevent migration to lower clusters.
+ *          Also triggers an immediate active migration to a large CPU if
+ *          the task is currently running on a smaller cluster.
  * SMSTOP:  clears the sme_boost flag.
  *
  */
@@ -44,6 +46,67 @@
 #define SME_OPCODE_SMSTOP		0xD503467FU
 
 /* ------------------------------------------------------------------ */
+/* Active migration to a large CPU                                     */
+/* ------------------------------------------------------------------ */
+
+/*
+ * sme_boost_migrate - trigger active migration of @task to a large CPU.
+ * @task: the task that triggered SMSTART (must be current)
+ *
+ * Called directly from the SMSTART trap handler after sme_boost is set.
+ * If the task is already on a large CPU, returns immediately.
+ * Otherwise, finds a large CPU via walt_find_energy_efficient_cpu and
+ * initiates active migration using stop_one_cpu_nowait,
+ * mirroring walt_lb_tick.
+ *
+ * Acquires rq->__lock (a raw spinlock) — safe in exception context.
+ */
+static void sme_boost_migrate(struct task_struct *task)
+{
+	int prev_cpu = task_cpu(task);
+	int new_cpu;
+	struct rq *rq;
+	struct walt_rq *wrq;
+	unsigned long flags;
+
+	/* Already on a large CPU — nothing to do */
+	if (is_max_possible_cluster_cpu(prev_cpu))
+		return;
+
+	rcu_read_lock();
+	new_cpu = walt_find_energy_efficient_cpu(task, prev_cpu, 0, 1);
+	rcu_read_unlock();
+
+	if (new_cpu < 0 || new_cpu == prev_cpu)
+		return;
+
+	rq = task_rq(task);
+	wrq = &per_cpu(walt_rq, prev_cpu);
+
+	raw_spin_lock_irqsave(&rq->__lock, flags);
+
+	/* Bail if active balance is already in progress on this rq */
+	if (rq->active_balance)
+		goto unlock;
+
+	rq->active_balance = 1;
+	rq->push_cpu = new_cpu;
+	get_task_struct(task);
+	wrq->push_task = task;
+	raw_spin_unlock_irqrestore(&rq->__lock, flags);
+
+	mark_reserved(new_cpu);
+
+	if (!stop_one_cpu_nowait(prev_cpu, stop_walt_lb_active_migration,
+			    rq, &rq->active_balance_work))
+		clear_reserved(new_cpu);
+	return;
+
+unlock:
+	raw_spin_unlock_irqrestore(&rq->__lock, flags);
+}
+
+/* ------------------------------------------------------------------ */
 /* Exception-context helpers — set/clear flag directly, cannot sleep   */
 /* ------------------------------------------------------------------ */
 
@@ -60,6 +123,13 @@ static void walt_sme_set_task_boost(struct task_struct *task)
 		return;
 
 	walt_flag_set(task, WALT_SME_BOOST_BIT, 1);
+
+	/*
+	 * Trigger immediate migration to a large CPU so the task benefits
+	 * from higher capacity for its SME workload without waiting for
+	 * the next scheduler tick.
+	 */
+	sme_boost_migrate(task);
 }
 
 static void walt_sme_remove_task_boost(struct task_struct *task)
@@ -79,8 +149,8 @@ static void walt_sme_remove_task_boost(struct task_struct *task)
  *
  * Called from do_sme_acc() after TIF_SME is set and SME state is
  * fully initialised. Sets the sme_boost flag to keep the task on
- * high-capacity CPUs. Fired exactly once per task on the first SME
- * access trap (EC=0x1D).
+ * high-capacity CPUs and triggers immediate migration if needed.
+ * Fired exactly once per task on the first SME access trap (EC=0x1D).
  */
 static void sme_smstart_handler(void *data, struct task_struct *task)
 {
@@ -92,7 +162,7 @@ static void sme_smstart_handler(void *data, struct task_struct *task)
  *
  * Called from el0_inv() for every IMP_DEF (EC=0x1f, IL=1) exception.
  * Decodes ESR_ELx[63:32] | 0x600 (CRm normalisation) and dispatches:
- *   0xD503477F -> SMSTART: set sme_boost flag.
+ *   0xD503477F -> SMSTART: set sme_boost flag and migrate to large CPU.
  *                          Handles all SMSTART traps after the first
  *                          (do_sme_acc fires android_rvh_sme_smstart
  *                          for the first enable via EC=0x1D).
