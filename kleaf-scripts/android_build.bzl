@@ -172,6 +172,42 @@ def define_single_android_build(
         ramdisk_compression_args = "-12",
     )
 
+    hermetic_genrule(
+        name = "{}_extra_cmdline".format(stem),
+        outs = ["board_extra_cmdline_{}".format(stem)],
+        cmd = """
+	    echo {cmdline} > "$@"
+	""".format(cmdline = consolidate_kernel_cmdline if "consolidate" in stem else perf_kernel_cmdline),
+    )
+
+    hermetic_genrule(
+        name = "{}_extra_bootconfig".format(stem),
+        outs = ["board_extra_bootconfig_{}".format(stem)],
+        cmd = """
+	    cat > "$@" << 'EOF'
+{bootconfig}
+EOF
+	""".format(bootconfig = "androidboot.serialconsole=1" if "consolidate" in stem else "androidboot.serialconsole=0"),
+    )
+
+    copy_file(
+        name = "{}_system_dlkm_blocklist".format(stem),
+        src = "modules-lists/modules.systemdlkm_blocklist.msm.{}".format(name),
+        out = "{}/system_dlkm.modules.blocklist".format(stem),
+    )
+
+    hermetic_genrule(
+        name = "{}_vendor_dlkm_modules_list_generated".format(stem),
+        srcs = [],
+        outs = ["modules.list.vendor_dlkm.{}".format(stem)],
+        cmd = """
+          touch "$@"
+          for module in {mod_list}; do
+            basename "$$module".ko >> "$@"
+          done
+        """.format(mod_list = " ".join(modules)),
+    )
+
     avb_sign_boot_image(
         name = "{}_avb_sign_boot_image".format(stem),
         artifacts = "{}_gki_artifacts".format(base_kernel),
@@ -267,6 +303,8 @@ def define_single_android_build(
         "{}_base_kernel".format(stem),
         "{}_combined_config".format(stem),
         "{}_modules_install".format(stem),
+        "{}_extra_bootconfig".format(stem),
+        "{}_extra_cmdline".format(stem),
     ]
 
     vendor_dlkm_module_unprotected_list = get_unprotected_vendor_modules_list(stem)
