@@ -115,6 +115,9 @@ static void migrate_tasks(struct rq *dead_rq, struct rq_flags *rf)
 
 		next = pick_task(rq, rf);
 
+		if (unlikely(next == RETRY_TASK))
+			continue;
+
 		if (walt_is_idle_task(next))
 			break;
 
