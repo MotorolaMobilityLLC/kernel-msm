@@ -275,6 +275,9 @@ void walt_task_dump(struct task_struct *p)
 	SCHED_PRINT(wts->grp);
 	SCHED_PRINT(p->on_cpu);
 	SCHED_PRINT(p->on_rq);
+	SCHED_PRINT(task_on_scx(p));
+	printk_deferred("p->cpus_ptr=%*pbl\n", cpumask_pr_args(p->cpus_ptr));
+	SCHED_PRINT(task_is_blocked(p));
 	SCHED_PRINT(p->se.sched_delayed);
 }
 
@@ -329,6 +332,10 @@ void walt_dump(void)
 
 	printk_deferred("============ WALT RQ DUMP START ==============\n");
 	printk_deferred("Sched clock: %llu\n", walt_sched_clock());
+	SCHED_PRINT(scx_enabled());
+	printk_deferred("cpu_online_mask=%*pbl\n", cpumask_pr_args(cpu_online_mask));
+	printk_deferred("cpu_active_mask=%*pbl\n", cpumask_pr_args(cpu_active_mask));
+	printk_deferred("cpu_halt_mask=%*pbl\n", cpumask_pr_args(cpu_halt_mask));
 	printk_deferred("Time last window changed=%llu\n",
 			sched_ravg_window_change_time);
 	printk_deferred("global_ws=%llu\n",
