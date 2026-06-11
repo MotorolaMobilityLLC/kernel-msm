@@ -56,6 +56,10 @@ static int find_slc_monitor_idx(void *mon_info)
 	slc_capability = (struct qcom_slc_capability *)slc_msc->msc_capability;
 	slc_client_cap = slc_capability->slc_client_cap;
 
+	if (slc_monitor->type == SLC_TOTAL_FE ||
+	    slc_monitor->type == SLC_TOTAL_BE)
+		return 0;
+
 	if (slc_capability->firmware_ver.firmware_version == SLC_MPAM_VERSION_0)
 		data = &(mon_mem->mem_v0.data[0]);
 	else if (slc_capability->firmware_ver.firmware_version ==
@@ -182,6 +186,8 @@ static int get_slc_monitor_info_v0(void *mon_info, int mon_idx)
 	case SLC_BE_BYTES:
 	case SLC_BE_BYTES_R:
 	case SLC_BE_BYTES_W:
+	case SLC_TOTAL_FE:
+	case SLC_TOTAL_BE:
 	default:
 		pr_err("Invalid monitor type\n");
 		return -ENOTTY;
@@ -306,6 +312,8 @@ static int get_slc_monitor_info_v1(void *mon_info, int mon_idx)
 
 	case SLC_FE_BYTES:
 	case SLC_BE_BYTES:
+	case SLC_TOTAL_FE:
+	case SLC_TOTAL_BE:
 	default:
 		pr_err("Invalid monitor type\n");
 		return -ENOTTY;
@@ -388,6 +396,7 @@ static int get_slc_monitor_info_v2(void *mon_info, int mon_idx)
 		break;
 
 	case SLC_FE_BYTES:
+	case SLC_TOTAL_FE:
 		data_v2 = &(mon_mem->mem_v2.data[mon_idx]);
 		if (data_v2->mon_enabled & (1 << fe_mon_support)) {
 			offset = (uint64_t)(&(data_v2->fe_bytes)) -
@@ -398,6 +407,7 @@ static int get_slc_monitor_info_v2(void *mon_info, int mon_idx)
 		break;
 
 	case SLC_BE_BYTES:
+	case SLC_TOTAL_BE:
 		data_v2 = &(mon_mem->mem_v2.data[mon_idx]);
 		if (data_v2->mon_enabled & (1 << be_mon_support)) {
 			offset = (uint64_t)(&(data_v2->be_bytes)) -
@@ -463,6 +473,11 @@ int get_slc_monitor_info(void *mon_info, int mon_idx)
 		break;
 
 	case SLC_MPAM_VERSION_1_0:
+		if ((slc_monitor->type == SLC_TOTAL_FE) ||
+		    (slc_monitor->type == SLC_TOTAL_BE)) {
+			mon_idx = slc_capability->num_partids;
+		}
+
 		ret = get_slc_monitor_info_v2(slc_monitor, mon_idx);
 		if (ret != 0)
 			return ret;
