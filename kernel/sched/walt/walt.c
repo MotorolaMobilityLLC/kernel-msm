@@ -5071,9 +5071,12 @@ adjust_smart_freq_capacities:
 	update_smart_freq_capacities();
 }
 
-#define ASSIST_HYST_NS  100000000ULL  /* 100ms in nanoseconds */
+#define ASSIST_HYST_NS       100000000ULL  /* 100ms in nanoseconds */
+#define ASSIST_HYST_SHORT_NS  20000000ULL  /*  20ms in nanoseconds */
 bool cluster_assist_active[MAX_CLUSTERS];
 static u64 cluster_assist_deactivate_ns[MAX_CLUSTERS];
+static u64 cluster_assist_active_ts[MAX_CLUSTERS];
+static u64 cluster_assist_hyst_ns[MAX_CLUSTERS];
 void check_assist(u64 window_start)
 {
 	struct walt_sched_cluster *cluster;
@@ -5093,10 +5096,26 @@ void check_assist(u64 window_start)
 		if (!is_assisting)
 			continue;
 
-		/* Compute assist state with 100ms deactivation hysteresis */
+		/* Compute assist state with adaptive deactivation hysteresis */
 		current_state = core_ctl_cluster_assist_needed(cluster->id);
 
 		if (current_state) {
+			u64 last_ts = cluster_assist_active_ts[cluster->id];
+
+			/*
+			 * Determine hysteresis for the next deactivation based on
+			 * the interval since the previous activation. If the interval
+			 * is >= 100ms (sparse assist), use a short 20ms hysteresis to
+			 * allow faster deactivation. If the interval is < 100ms
+			 * (frequent assist), use a longer 100ms hysteresis to avoid
+			 * rapid toggling.
+			 */
+			if (last_ts && (window_start - last_ts) >= ASSIST_HYST_NS)
+				cluster_assist_hyst_ns[cluster->id] = ASSIST_HYST_SHORT_NS;
+			else
+				cluster_assist_hyst_ns[cluster->id] = ASSIST_HYST_NS;
+
+			cluster_assist_active_ts[cluster->id] = window_start;
 			cluster_assist_deactivate_ns[cluster->id] = 0;
 			cluster_assist_active[cluster->id] = true;
 		} else if (cluster_assist_active[cluster->id]) {
@@ -5105,12 +5124,19 @@ void check_assist(u64 window_start)
 			} else {
 				u64 delta = window_start -
 					cluster_assist_deactivate_ns[cluster->id];
-				if (delta >= ASSIST_HYST_NS) {
+				if (delta >= cluster_assist_hyst_ns[cluster->id]) {
 					cluster_assist_deactivate_ns[cluster->id] = 0;
 					cluster_assist_active[cluster->id] = false;
 				}
 			}
 		}
+
+		trace_sched_walt_assist(cluster->id, current_state,
+				cluster_assist_active[cluster->id],
+				cluster_assist_active_ts[cluster->id],
+				cluster_assist_hyst_ns[cluster->id],
+				cluster_assist_deactivate_ns[cluster->id],
+				window_start);
 
 		/* Vote for load sync on all pairs where this cluster is the assisting side */
 		for (j = 0; j < num_sched_clusters; j++) {
