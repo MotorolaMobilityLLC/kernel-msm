@@ -416,8 +416,9 @@ static int smmu_pmu_event_init(struct perf_event *event)
 
 	/* Verify specified event is supported on this PMU */
 	event_id = get_event(event);
-	if ((event_id <= SMMU_MAX_EVENT_ID &&
-	    (!test_bit(event_id, smmu_pmu->supported_events))) || (event_id > SMMU_MAX_EVENT_ID)) {
+
+	if (event_id > SMMU_MAX_EVENT_ID ||
+	    !test_bit(event_id, smmu_pmu->supported_events)) {
 		dev_err(&smmu_pmu->pdev->dev,
 				"Invalid event %d for this PMU\n", event_id);
 		return -EINVAL;
