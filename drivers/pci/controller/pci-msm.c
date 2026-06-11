@@ -4596,26 +4596,118 @@ static int msm_pcie_core_phy_reset(struct msm_pcie_dev_t *dev)
 	return rc;
 }
 
+struct msm_pcie_bw_vote {
+	u32 ab; /* average bandwidth in kBps */
+	u32 ib; /* instantaneous (peak) bandwidth in kBps */
+};
+
+struct msm_pcie_bw_profile {
+	struct msm_pcie_bw_vote pwr_st_1; /* Active */
+	struct msm_pcie_bw_vote pwr_st_0; /* Link idle — L1SS permitted, clk_req de-asserted */
+};
+
+/*
+ * Per-lane ICC BW votes (kBps) for each CESTA power state, indexed by gen speed.
+ *
+ * pwr_st_1 - active: ib = peak per-lane BW, ab = 50% utilization estimate.
+ * pwr_st_0 - L1SS sleep allowed: ab = 0, ib = 2500 flat — covers infrequent
+ *            config access regardless of gen speed. During DRV 0/0 is always voted.
+ */
+static const struct msm_pcie_bw_profile msm_pcie_bw_table[] = {
+	[0] = {},
+	[GEN1_SPEED] = {
+		.pwr_st_1 = { .ab = 125000, .ib = 250000 },
+		.pwr_st_0 = { .ab = 0, .ib = 2500 },
+	},
+	[GEN2_SPEED] = {
+		.pwr_st_1 = { .ab = 250000, .ib = 500000 },
+		.pwr_st_0 = { .ab = 0, .ib = 2500 },
+	},
+	[GEN3_SPEED] = {
+		.pwr_st_1 = { .ab = 500000, .ib = 1000000 },
+		.pwr_st_0 = { .ab = 0, .ib = 2500 },
+	},
+	[GEN4_SPEED] = {
+		.pwr_st_1 = { .ab = 1000000, .ib = 2000000 },
+		.pwr_st_0 = { .ab = 0, .ib = 2500 },
+	},
+};
+
+static int msm_pcie_cesta_bw_vote(struct msm_pcie_dev_t *dev, u8 speed, u8 width, bool drv_state)
+{
+	int ret = 0;
+	const struct msm_pcie_bw_profile *profile;
+	u32 ps0_ab, ps0_ib, ps1_ab, ps1_ib;
+
+	if (!dev->icc_path)
+		return 0;
+
+	if (!dev->pcie_sm || speed > GEN4_SPEED)
+		return -EINVAL;
+
+	/* When speed is 0, all bw will be voted to 0 and width is ignored */
+	if (speed != 0 && (width == 0 || width > 32)) {
+		PCIE_ERR(dev, "PCIe: RC%u: Invalid link width: %u\n",
+				dev->rc_idx, width);
+		return -EINVAL;
+	}
+
+	if (speed == 0) {
+		ps0_ab = ps0_ib = ps1_ab = ps1_ib = 0;
+	} else if (dev->no_client_based_bw_voting) {
+		profile = &msm_pcie_bw_table[speed];
+		ps0_ab = drv_state ? 0 : profile->pwr_st_0.ab * width;
+		ps0_ib = drv_state ? 0 : profile->pwr_st_0.ib * width;
+		ps1_ab = profile->pwr_st_1.ab * width;
+		ps1_ib = profile->pwr_st_1.ib * width;
+	} else {
+		ps0_ab = ICC_AVG_BW;
+		ps0_ib = ICC_PEAK_BW;
+		ps1_ab = ICC_AVG_BW;
+		ps1_ib = ICC_PEAK_BW;
+	}
+
+	icc_set_tag(dev->icc_path, QCOM_ICC_TAG_PWR_ST_0);
+	ret = icc_set_bw(dev->icc_path, ps0_ab, ps0_ib);
+	if (ret) {
+		PCIE_ERR(dev, "PCIe: RC%u: Failed to set bw for power state 0 %d\n",
+				dev->rc_idx, ret);
+		return ret;
+	}
+
+	icc_set_tag(dev->icc_path, QCOM_ICC_TAG_PWR_ST_1);
+	ret = icc_set_bw(dev->icc_path, ps1_ab, ps1_ib);
+	if (ret) {
+		PCIE_ERR(dev, "PCIe: RC%u: Failed to set bw for power state 1 %d\n",
+				dev->rc_idx, ret);
+		return ret;
+	}
+
+	/*
+	 * When PCIe-CESTA is enabled, need to explicitly call
+	 * crm_write_pwr_states() API so that the icc votes are
+	 * reflected at the HW level.
+	 */
+	ret = crm_write_pwr_states(dev->crm_dev, dev->rc_idx);
+	if (ret)
+		PCIE_ERR(dev, "PCIe: RC%u: Failed to write bandwidth to cesta %d\n",
+			dev->rc_idx, ret);
+	else
+		PCIE_DBG(dev, "PCIe: RC%d: ICC vote successful\n", dev->rc_idx);
+
+	return ret;
+}
+
 static int msm_pcie_icc_vote(struct msm_pcie_dev_t *dev, u8 speed,
 						u8 width, bool drv_state)
 {
 	u32 bw;
 	int rc = 0;
-	u32 icc_tags;
+
+	if (dev->pcie_sm)
+		return msm_pcie_cesta_bw_vote(dev, speed, width, drv_state);
 
 	if (dev->icc_path) {
-		icc_tags = drv_state ? QCOM_ICC_TAG_PWR_ST_1 :
-			QCOM_ICC_TAG_PWR_ST_0 | QCOM_ICC_TAG_PWR_ST_1;
-
-		/*
-		 * This API icc_set_tag() call is needed when CESTA is enabled.
-		 * Instead of pcie driver settiing up the icc bandwidth votes
-		 * for different power states of CESTA, icc driver will take
-		 * care of it when we call icc_set_tag API.
-		 */
-		if (dev->pcie_sm)
-			icc_set_tag(dev->icc_path, icc_tags);
-
 		switch (speed) {
 		case 1:
 			bw = 250000; /* avg bw / AB: 2.5 GBps, peak bw / IB: no vote */
@@ -4660,19 +4752,6 @@ static int msm_pcie_icc_vote(struct msm_pcie_dev_t *dev, u8 speed,
 			PCIE_DBG(dev,
 				"PCIe: RC%d: ICC vote successful\n",
 				dev->rc_idx);
-
-		/*
-		 * When PCIe-CESTA is enabled, need to explicitly call
-		 * crm_write_pwr_states() API so that the icc votes are
-		 * reflected at the HW level.
-		 */
-		if (dev->pcie_sm) {
-			rc = crm_write_pwr_states(dev->crm_dev, dev->rc_idx);
-			if (rc) {
-				PCIE_DBG(dev, "PCIe: RC%d: pwr_states %d\n",
-						dev->rc_idx, rc);
-			}
-		}
 	}
 
 	return rc;
