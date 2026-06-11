@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2019-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef _CORESIGHT_COMMON_H
@@ -28,14 +28,20 @@ extern int coresight_csr_hwctrl_set(struct coresight_csr *csr, uint64_t addr,
 				 uint32_t val);
 extern void coresight_csr_set_byte_cntr(struct coresight_csr *csr, int irqctrl_offset,
 				 uint32_t count);
+extern void coresight_csr_set_hbeat(struct coresight_csr *csr);
+extern void coresight_csr_disable_hbeat(struct coresight_csr *csr);
 extern struct coresight_csr *coresight_csr_get(const char *name);
 extern int coresight_csr_set_etr_atid(struct coresight_device *csdev,
 				      int atid, bool enable, struct list_head *path);
 #if IS_ENABLED(CONFIG_OF)
 extern int of_get_coresight_csr_name(struct device_node *node,
 				const char **csr_name);
+extern int of_get_coresight_swao_csr_name(struct device_node *node,
+				const char **csr_name);
 #else
 static inline int of_get_coresight_csr_name(struct device_node *node,
+		const char **csr_name){ return -EINVAL; }
+static inline int of_get_coresight_swao_csr_name(struct device_node *node,
 		const char **csr_name){ return -EINVAL; }
 #endif
 
@@ -49,11 +55,15 @@ static inline int coresight_csr_hwctrl_set(struct coresight_csr *csr,
 	uint64_t addr, uint32_t val) { return -EINVAL; }
 static inline void coresight_csr_set_byte_cntr(struct coresight_csr *csr, int irqctrl_offset,
 					   uint32_t count) {}
+static inline void coresight_csr_set_hbeat(struct coresight_csr *csr) {}
+static inline void coresight_csr_disable_hbeat(struct coresight_csr *csr) {}
 static inline struct coresight_csr *coresight_csr_get(const char *name)
 					{ return NULL; }
 static inline int coresight_csr_set_etr_atid(struct coresight_device *csdev, int atid, bool enable,
 		struct list_head *path)	{return -EINVAL; }
 static inline int of_get_coresight_csr_name(struct device_node *node,
+		const char **csr_name){ return -EINVAL; }
+static inline int of_get_coresight_swao_csr_name(struct device_node *node,
 		const char **csr_name){ return -EINVAL; }
 #endif
 #if IS_ENABLED(CONFIG_CORESIGHT_CTI) && IS_ENABLED(CONFIG_OF)
