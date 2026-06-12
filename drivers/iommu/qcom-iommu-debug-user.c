@@ -490,9 +490,12 @@ static int iommu_debug_build_phoney_sg_table(struct device *dev,
 	unsigned long nents = total_size / chunk_size;
 	struct scatterlist *sg;
 	int i, j;
+	int tgsz;
 	struct page *page;
 
-	if (!IS_ALIGNED(total_size, IO_PAGE_SIZE))
+	tgsz = get_tg_size(dev);
+
+	if (!IS_ALIGNED(total_size, tgsz))
 		return -EINVAL;
 	if (!IS_ALIGNED(total_size, chunk_size))
 		return -EINVAL;
@@ -622,14 +625,16 @@ static int __functional_dma_api_map_sg_test(struct device *dev, struct seq_file 
 					    struct iommu_domain *domain, size_t sizes[])
 {
 	const size_t *sz;
+	int tgsz;
 	int ret = 0, count = 0;
 
 	ps_printf(dev_name(dev), s, "Map SG DMA API test");
+	tgsz = get_tg_size(dev);
 
 	for (sz = sizes; *sz; ++sz) {
 		size_t size = *sz;
 		struct sg_table table;
-		unsigned long chunk_size = IO_PAGE_SIZE;
+		unsigned long chunk_size = tgsz;
 
 		/* Build us a table */
 		ret = iommu_debug_build_phoney_sg_table(dev, &table, size, chunk_size);
@@ -889,6 +894,8 @@ static int __tlb_stress_sweep(struct device *dev, struct seq_file *s,
 {
 	int i, ret = 0;
 	int nr_maps = 0;
+	int size_1tg;	/* size of one translation granule */
+	int size_2tg;	/* size of two translation granules */
 	u64 iova;
 	u64 first_iova = 0;
 	const u64  max = SZ_1G * 4ULL - 1;
@@ -896,27 +903,30 @@ static int __tlb_stress_sweep(struct device *dev, struct seq_file *s,
 	phys_addr_t phys;
 	dma_addr_t dma_addr;
 
+	size_1tg = get_tg_size(dev);
+	size_2tg = size_1tg * 2;
+
 	/*
-	 * we'll be doing 4K and 8K mappings.  Need to own an entire 8K
-	 * chunk that we can work with.
+	 * we'll be doing mappings of size_1tg and size_2tg.  Need to own an
+	 * entire size_2tg chunk that we can work with.
 	 */
-	virt = (void *)__get_free_pages(GFP_KERNEL, get_order(SZ_8K));
+	virt = (void *)__get_free_pages(GFP_KERNEL, get_order(size_2tg));
 	phys = virt_to_phys(virt);
 
 	/* fill the whole 4GB space */
-	for (iova = 0, i = 0; iova < max; iova += SZ_8K, ++i) {
+	for (iova = 0, i = 0; iova < max; iova += size_2tg, ++i) {
 		if (iova == MSI_IOVA_BASE) {
-			iova = MSI_IOVA_BASE + MSI_IOVA_LENGTH - SZ_8K;
+			iova = MSI_IOVA_BASE + MSI_IOVA_LENGTH - size_2tg;
 			continue;
 		}
 
-		dma_addr = dma_map_single(dev, virt, SZ_8K, DMA_TO_DEVICE);
+		dma_addr = dma_map_single(dev, virt, size_2tg, DMA_TO_DEVICE);
 		if (dma_addr == DMA_MAPPING_ERROR) {
 			dev_err_ratelimited(dev, "Failed map on iter %d\n", i);
 			ret = -EINVAL;
 			goto out;
 		} else if (dma_addr != iova) {
-			dma_unmap_single(dev, dma_addr, SZ_8K, DMA_TO_DEVICE);
+			dma_unmap_single(dev, dma_addr, size_2tg, DMA_TO_DEVICE);
 			dev_err_ratelimited(dev, "Failed map on iter %d\n", i);
 			ret = -EINVAL;
 			goto out;
@@ -924,30 +934,30 @@ static int __tlb_stress_sweep(struct device *dev, struct seq_file *s,
 		nr_maps++;
 	}
 
-	if (dma_map_single(dev, virt, SZ_4K, DMA_TO_DEVICE) != DMA_MAPPING_ERROR) {
+	if (dma_map_single(dev, virt, size_1tg, DMA_TO_DEVICE) != DMA_MAPPING_ERROR) {
 		dev_err_ratelimited(dev, "dma_map_single unexpectedly (VA should have been exhausted)\n");
 		ret = -EINVAL;
 		goto out;
 	}
 
 	/*
-	 * free up 4K at the very beginning, then leave one 4K mapping,
-	 * then free up 8K.  This will result in the next 8K map to skip
-	 * over the 4K hole and take the 8K one.
-	 * i.e
+	 * free up 1 TG at the very beginning, then leave one TG mapping,
+	 * then free up 2 TG.  This will result in the next 2 TG map to skip
+	 * over the 1TG holes and take the 2 TG one.
+	 * i.e, with TG=4K
 	 *	 0K..4K	  Hole
 	 *	 4K..8K	  Map R1
 	 *	 8K..12K  Hole
 	 *	12K..4G   Map R2
 	 */
 	dma_unmap_single(dev, 0, SZ_4K, DMA_TO_DEVICE);
-	dma_unmap_single(dev, SZ_8K, SZ_4K, DMA_TO_DEVICE);
-	dma_unmap_single(dev, SZ_8K + SZ_4K, SZ_4K, DMA_TO_DEVICE);
+	dma_unmap_single(dev, size_2tg, size_1tg, DMA_TO_DEVICE);
+	dma_unmap_single(dev, size_2tg + size_1tg, size_1tg, DMA_TO_DEVICE);
 
 	/* remap 8K */
-	dma_addr = dma_map_single(dev, virt, SZ_8K, DMA_TO_DEVICE);
-	if (dma_addr != SZ_8K) {
-		dma_addr_t expected = SZ_8K;
+	dma_addr = dma_map_single(dev, virt, size_2tg, DMA_TO_DEVICE);
+	if (dma_addr != size_2tg) {
+		dma_addr_t expected = size_2tg;
 
 		dev_err_ratelimited(dev, "Unexpected dma_addr. got: %pa expected: %pa\n",
 				    &dma_addr, &expected);
@@ -956,32 +966,33 @@ static int __tlb_stress_sweep(struct device *dev, struct seq_file *s,
 		 * and 12K..16K) here and the rest (16K..4G) in 8K increments
 		 * in the for loop.
 		 */
-		dma_unmap_single(dev, SZ_4K, SZ_4K, DMA_TO_DEVICE);
-		dma_unmap_single(dev, SZ_8K+SZ_4K, SZ_4K, DMA_TO_DEVICE);
+		dma_unmap_single(dev, size_1tg, size_1tg, DMA_TO_DEVICE);
+		dma_unmap_single(dev, size_2tg+size_1tg, size_1tg, DMA_TO_DEVICE);
 		nr_maps -= 2;
-		first_iova = SZ_8K + SZ_8K;
+		first_iova = size_2tg + size_2tg;
 
 		ret = -EINVAL;
 		goto out;
 	}
 
 	/*
-	 * Now we have 0..4K hole and 4K..4G mapped.
-	 * Remap 4K.  We should get the first 4K chunk that was skipped
-	 * over during the previous 8K map.  If we missed a TLB invalidate
+	 * Now we have 0..1TG hole and 1TG..4G mapped.
+	 * Remap 1TG.  We should get the first TG chunk that was skipped
+	 * over during the previous 2TG map.  If we missed a TLB invalidate
 	 * at that point this should explode.
 	 */
-	dma_addr = dma_map_single(dev, virt, SZ_4K, DMA_TO_DEVICE);
+	dma_addr = dma_map_single(dev, virt, size_1tg, DMA_TO_DEVICE);
 	if (dma_addr != 0) {
 		dma_addr_t expected = 0;
 
 		dev_err_ratelimited(dev, "Unexpected dma_addr. got: %pa expected: %pa\n",
 				    &dma_addr, &expected);
-		/* To simplify error handling, unmap the 4K region (4K..8K)
-		 * here and rest (8K..4G) in 8K increments in the for loop.
+		/* To simplify error handling, unmap the 1TG region (4K..8K
+		 * with 4K pages, 16K..32K with 16K pages) here and rest
+		 (8K..4G if TG=4K) in 2xTG increments in the for loop.
 		 */
-		dma_unmap_single(dev, SZ_4K, SZ_4K, DMA_TO_DEVICE);
-		first_iova = SZ_8K;
+		dma_unmap_single(dev, size_1tg, size_1tg, DMA_TO_DEVICE);
+		first_iova = size_2tg;
 		nr_maps -= 1;
 		ret = -EINVAL;
 		goto out;
@@ -989,7 +1000,7 @@ static int __tlb_stress_sweep(struct device *dev, struct seq_file *s,
 
 	first_iova = 0;
 
-	if (dma_map_single(dev, virt, SZ_4K, DMA_TO_DEVICE) != DMA_MAPPING_ERROR) {
+	if (dma_map_single(dev, virt, size_1tg, DMA_TO_DEVICE) != DMA_MAPPING_ERROR) {
 		dev_err_ratelimited(dev, "dma_map_single unexpectedly after remaps (VA should have been exhausted)\n");
 		ret = -EINVAL;
 		goto out;
@@ -997,15 +1008,15 @@ static int __tlb_stress_sweep(struct device *dev, struct seq_file *s,
 
 out:
 	/* we're all full again. unmap everything. */
-	for (iova = first_iova; iova < max && nr_maps--; iova += SZ_8K) {
+	for (iova = first_iova; iova < max && nr_maps--; iova += size_2tg) {
 		if (iova == MSI_IOVA_BASE) {
-			iova = MSI_IOVA_BASE + MSI_IOVA_LENGTH - SZ_8K;
+			iova = MSI_IOVA_BASE + MSI_IOVA_LENGTH - size_2tg;
 			continue;
 		}
-		dma_unmap_single(dev, (dma_addr_t)iova, SZ_8K, DMA_TO_DEVICE);
+		dma_unmap_single(dev, (dma_addr_t)iova, size_2tg, DMA_TO_DEVICE);
 	}
 
-	free_pages((unsigned long)virt, get_order(SZ_8K));
+	free_pages((unsigned long)virt, get_order(size_2tg));
 	return ret;
 }
 
@@ -1292,6 +1303,7 @@ static void iommu_debug_device_profiling(struct seq_file *s, struct iommu_debug_
 					 const size_t sizes[])
 {
 	const size_t *sz;
+	int tgsz;
 	struct iommu_domain *domain;
 	struct device *dev;
 	unsigned long iova = 0x10000;
@@ -1303,6 +1315,8 @@ static void iommu_debug_device_profiling(struct seq_file *s, struct iommu_debug_
 
 	domain = ddev->domain;
 	dev = ddev->test_dev;
+	tgsz = get_tg_size(dev);
+	WARN_ON_ONCE(tgsz != 4096);
 
 	seq_printf(s, "(average over %d iterations)\n", ddev->nr_iters);
 	seq_printf(s, "%8s %19s %16s\n", "size", "iommu_map", "iommu_unmap");
@@ -1365,7 +1379,7 @@ static void iommu_debug_device_profiling(struct seq_file *s, struct iommu_debug_
 		u32 map_elapsed_rem = 0, unmap_elapsed_rem = 0;
 		ktime_t tbefore, tafter, diff;
 		struct sg_table table;
-		unsigned long chunk_size = IO_PAGE_SIZE;
+		unsigned long chunk_size = tgsz;
 		int i;
 		unsigned long align_mask = iommu_debug_get_align_mask(size);
 

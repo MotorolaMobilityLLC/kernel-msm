@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/dma-mapping.h>
@@ -23,7 +23,28 @@
 /* some redundant definitions... :( TODO: move to io-pgtable-fast.h */
 #define FAST_PAGE_SHIFT		12
 #define FAST_PAGE_SIZE (1UL << FAST_PAGE_SHIFT)
-#define FAST_PAGE_MASK (~(PAGE_SIZE - 1))
+#define FAST_PAGE_MASK (~(FAST_PAGE_SIZE - 1))
+
+static __always_inline __attribute_const__ int get_order4k(unsigned long size)
+{
+	if (__builtin_constant_p(size)) {
+		if (!size)
+			return BITS_PER_LONG - FAST_PAGE_SHIFT;
+
+		if (size < (1UL << FAST_PAGE_SHIFT))
+			return 0;
+
+		return ilog2((size) - 1) - FAST_PAGE_SHIFT + 1;
+	}
+
+	size--;
+	size >>= FAST_PAGE_SHIFT;
+#if BITS_PER_LONG == 32
+	return fls(size);
+#else
+	return fls64(size);
+#endif
+}
 
 static struct rb_root mappings;
 static DEFINE_RWLOCK(mappings_lock);
