@@ -610,7 +610,7 @@ static void geni_i2c_rx_msg_cleanup(struct geni_i2c_dev *gi2c,
 		    cur ? cur->len : 0);
 
 	gi2c->cur_rd = 0;
-	if (gi2c->dma_buf) {
+	if (gi2c->dma_buf && cur) {
 		if (gi2c->err)
 			geni_i2c_rx_fsm_rst(gi2c);
 		geni_se_rx_dma_unprep(&gi2c->se, gi2c->dma_addr, gi2c->xfer_len);
@@ -628,7 +628,7 @@ static void geni_i2c_tx_msg_cleanup(struct geni_i2c_dev *gi2c,
 		    cur ? cur->len : 0);
 
 	gi2c->cur_wr = 0;
-	if (gi2c->dma_buf) {
+	if (gi2c->dma_buf && cur) {
 		if (gi2c->err)
 			geni_i2c_tx_fsm_rst(gi2c);
 		geni_se_tx_dma_unprep(&gi2c->se, gi2c->dma_addr, gi2c->xfer_len);
@@ -932,7 +932,7 @@ static int geni_i2c_gpi(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[],
 	struct gpi_i2c_config *peripheral;
 	void *dma_buf = NULL;
 	dma_addr_t addr = 0;
-	enum dma_data_direction map_dirn;
+	enum dma_data_direction map_dirn = DMA_TO_DEVICE;
 	enum dma_transfer_direction dma_dirn;
 	struct dma_async_tx_descriptor *desc;
 	int ret;
