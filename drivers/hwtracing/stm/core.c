@@ -2,7 +2,7 @@
 /*
  * System Trace Module (STM) infrastructure
  * Copyright (c) 2014, Intel Corporation.
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * STM class implements generic infrastructure for  System Trace Module devices
  * as defined in MIPI STPv2 specification.
@@ -41,7 +41,7 @@ static ssize_t masters_show(struct device *dev,
 	struct stm_device *stm = to_stm_device(dev);
 	int ret;
 
-	ret = sprintf(buf, "%u %u\n", stm->data->sw_start, stm->data->sw_end);
+	ret = scnprintf(buf, PAGE_SIZE, "%u %u\n", stm->data->sw_start, stm->data->sw_end);
 
 	return ret;
 }
@@ -55,7 +55,7 @@ static ssize_t channels_show(struct device *dev,
 	struct stm_device *stm = to_stm_device(dev);
 	int ret;
 
-	ret = sprintf(buf, "%u\n", stm->data->sw_nchannels);
+	ret = scnprintf(buf, PAGE_SIZE, "%u\n", stm->data->sw_nchannels);
 
 	return ret;
 }
@@ -69,7 +69,7 @@ static ssize_t hw_override_show(struct device *dev,
 	struct stm_device *stm = to_stm_device(dev);
 	int ret;
 
-	ret = sprintf(buf, "%u\n", stm->data->hw_override);
+	ret = scnprintf(buf, PAGE_SIZE, "%u\n", stm->data->hw_override);
 
 	return ret;
 }
@@ -191,7 +191,7 @@ static void stm_output_claim(struct stm_device *stm, struct stm_output *output)
 	lockdep_assert_held(&stm->mc_lock);
 	lockdep_assert_held(&output->lock);
 
-	if (WARN_ON_ONCE(master->nr_free < output->nr_chans))
+	if (WARN_ON_ONCE(!master || master->nr_free < output->nr_chans))
 		return;
 
 	bitmap_allocate_region(&master->chan_map[0], output->channel,
@@ -207,6 +207,9 @@ stm_output_disclaim(struct stm_device *stm, struct stm_output *output)
 
 	lockdep_assert_held(&stm->mc_lock);
 	lockdep_assert_held(&output->lock);
+
+	if (WARN_ON_ONCE(!master))
+		return;
 
 	bitmap_release_region(&master->chan_map[0], output->channel,
 			      ilog2(output->nr_chans));
@@ -263,7 +266,7 @@ stm_find_master_chan(struct stm_device *stm, unsigned int width,
 
 		master = stm_master(stm, midx);
 
-		if (!master->nr_free)
+		if (!master || !master->nr_free)
 			continue;
 
 		pos = find_free_channels(master->chan_map, *cstart, cend,
@@ -1157,7 +1160,7 @@ static ssize_t stm_source_link_show(struct device *dev,
 
 	idx = srcu_read_lock_notrace(&stm_source_srcu);
 	stm = srcu_dereference_notrace(src->link, &stm_source_srcu);
-	ret = sprintf(buf, "%s\n",
+	ret = scnprintf(buf, PAGE_SIZE, "%s\n",
 		      stm ? dev_name(&stm->dev) : "<none>");
 	srcu_read_unlock_notrace(&stm_source_srcu, idx);
 

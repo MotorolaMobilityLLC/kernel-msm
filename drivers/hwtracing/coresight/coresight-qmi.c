@@ -3187,6 +3187,9 @@ int coresight_qmi_qdcp_set_atid(enum  coresight_qdcp_trace_source_enum_type_v01 
 	struct coresight_qdcp_atid_set_resp_msg_v01 resp = {};
 	int ret = 0;
 
+	if (!atid || num_atids == 0 || num_atids > sizeof(req.atids))
+		return -EINVAL;
+
 	req.trace_source.trace_source_type = trace_source;
 	req.trace_source.trace_source_id = trace_source_id;
 	memcpy(&req.atids, atid, num_atids);

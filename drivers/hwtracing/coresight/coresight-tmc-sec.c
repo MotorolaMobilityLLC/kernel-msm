@@ -530,6 +530,10 @@ static int disable_secure_etr_sink(struct coresight_device *csdev)
 		goto unlock_out;
 	}
 
+	if (!drvdata->real_sink) {
+		ret = -EINVAL;
+		goto unlock_out;
+	}
 	ret = coresight_qmi_trace_etr_assign(CORESIGHT_QDCP_TRACE_SOURCE_ETM_V01,
 			drvdata->inst_id, drvdata->real_sink->tmc_id,
 			CORESIGHT_QDCP_STATE_DISABLED_V01);

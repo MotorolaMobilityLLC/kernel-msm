@@ -1030,7 +1030,8 @@ static struct etr_buf *tmc_alloc_etr_buf(struct tmc_drvdata *drvdata,
 static void tmc_free_etr_buf(struct etr_buf *etr_buf)
 {
 	WARN_ON(!etr_buf->ops || !etr_buf->ops->free);
-	etr_buf->ops->free(etr_buf);
+	if (etr_buf->ops && etr_buf->ops->free)
+		etr_buf->ops->free(etr_buf);
 	kfree(etr_buf);
 }
 
@@ -1112,7 +1113,8 @@ static void tmc_sync_etr_buf(struct tmc_drvdata *drvdata)
 
 	WARN_ON(!etr_buf->ops || !etr_buf->ops->sync);
 
-	etr_buf->ops->sync(etr_buf, rrp, rwp);
+	if (etr_buf->ops && etr_buf->ops->sync)
+		etr_buf->ops->sync(etr_buf, rrp, rwp);
 }
 
 static int __tmc_etr_enable_hw(struct tmc_drvdata *drvdata)

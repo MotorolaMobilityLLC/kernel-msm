@@ -344,9 +344,11 @@ int cti_add_connection_entry(struct device *dev, struct cti_drvdata *drvdata,
 
 	/* add connection usage bit info to overall info */
 	bitmap_or(drvdata->config.trig_in_use, drvdata->config.trig_in_use,
-			tc->con_in->used_mask, drvdata->config.nr_trig_max);
+			tc->con_in->used_mask,
+			min_t(int, drvdata->config.nr_trig_max, CTIINOUTEN_MAX));
 	bitmap_or(drvdata->config.trig_out_use, drvdata->config.trig_out_use,
-			tc->con_out->used_mask, drvdata->config.nr_trig_max);
+			tc->con_out->used_mask,
+			min_t(int, drvdata->config.nr_trig_max, CTIINOUTEN_MAX));
 
 	return 0;
 }
@@ -388,7 +390,7 @@ struct cti_trig_con *cti_allocate_trig_con(struct device *dev, int in_sigs,
 int cti_add_default_connection(struct device *dev, struct cti_drvdata *drvdata)
 {
 	int ret = 0;
-	int n_trigs = drvdata->config.nr_trig_max;
+	int n_trigs = min_t(int, drvdata->config.nr_trig_max, CTIINOUTEN_MAX);
 	struct cti_trig_con *tc = NULL;
 
 	/*
