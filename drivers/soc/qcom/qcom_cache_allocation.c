@@ -1812,6 +1812,16 @@ static struct freq_mon_config art_cpu_gpu_freq_cfg[] = {
 	},
 };
 
+static struct freq_mon_config pebble_cpu_gpu_freq_cfg[] = {
+	[0] = {
+		.cluster_id = 0,
+		.cpu_boost_thresh = 1500000,
+		.cpu_restore_thresh = 1000000,
+		.cpu_instant_thresh = { 115200, 1996800 },
+		.gpu_instant_thresh = 443,
+	},
+};
+
 static int canoe_bw_mon_ratio_thresh[] = { 10, 50, 150, 1000};
 static struct client_ratio_gear canoe_bw_gear[] = {
 		{GEAR_BYPASS, GEAR_LVL_11},
@@ -1875,6 +1885,27 @@ static struct cpu_mpam_config art_cpu_mpam_cfg = {
 	.mbwu = 30,
 };
 
+static int pebble_bw_mon_ratio_thresh[] = { 10, 50, 150, 1000};
+static struct client_ratio_gear pebble_bw_gear[] = {
+		{GEAR_BYPASS, GEAR_LVL_11},
+		{GEAR_LVL_5, GEAR_LVL_11},
+		{GEAR_LVL_10, GEAR_LVL_11},
+		{GEAR_LVL_10, GEAR_LVL_6},
+		{GEAR_LVL_10, GEAR_BYPASS},
+};
+
+static struct bw_ratio_config pebble_bw_ratio_cfg = {
+	.bw_mon_ratio_thresh = pebble_bw_mon_ratio_thresh,
+	.bw_mon_ratio_thresh_size = ARRAY_SIZE(pebble_bw_mon_ratio_thresh),
+	.bw_gear = pebble_bw_gear,
+	.bw_gear_size = ARRAY_SIZE(pebble_bw_gear),
+};
+
+static struct cpu_mpam_config pebble_cpu_mpam_cfg = {
+	.tp = 600,
+	.mbwu = 30,
+};
+
 struct soc_config canoe_config = {
 	.freq_cfg = canoe_cpu_gpu_freq_cfg,
 	.bw_ratio_cfg = &canoe_bw_ratio_cfg,
@@ -1893,10 +1924,17 @@ struct soc_config art_config = {
 	.cpu_mpam_cfg = &art_cpu_mpam_cfg,
 };
 
+struct soc_config pebble_config = {
+	.freq_cfg = pebble_cpu_gpu_freq_cfg,
+	.bw_ratio_cfg = &pebble_bw_ratio_cfg,
+	.cpu_mpam_cfg = &pebble_cpu_mpam_cfg,
+};
+
 static const struct of_device_id cache_allocation_table[] = {
 	{ .compatible = "qcom,cache-allocation-canoe", .data = &canoe_config },
 	{ .compatible = "qcom,cache-allocation-alor", .data = &alor_config },
 	{ .compatible = "qcom,cache-allocation-art", .data = &art_config },
+	{ .compatible = "qcom,cache-allocation-pebble", .data = &pebble_config },
 	{ },
 };
 MODULE_DEVICE_TABLE(of, cache_allocation_table);
