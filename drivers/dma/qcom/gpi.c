@@ -2522,12 +2522,6 @@ gpi_prep_slave_sg(struct dma_chan *chan, struct scatterlist *sgl,
 		return NULL;
 	}
 
-	if (sg_len > 1) {
-		GPI_ERR_LOG(LOG_LVL_ERROR, dev,
-			    "Multi sg sent, we support only one atm: %d\n", sg_len);
-		return NULL;
-	}
-
 	nr_tre = 3;
 	set_config = *(u32 *)gchan->config;
 	if (!set_config)
