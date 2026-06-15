@@ -1298,6 +1298,7 @@ static inline bool is_smart_freq_limiting(int cpu)
 	return capacity_orig_of(cpu) != cluster->pre_smart_freq_capacity;
 }
 
+extern bool should_spread_task_placements(int from_cluster, int to_cluster);
 /*
  * task_fits_capacity - check if task fits on dst_cpu, incorporating
  * the smart_freq misfit delay mechanism.
@@ -1341,8 +1342,20 @@ static inline bool task_fits_capacity(struct task_struct *p,
 	 * check could make the task appear to fit a smaller cluster and
 	 * trigger a wrong down-migration.
 	 */
-	if (!same_cluster(task_cpu(p), dst_cpu))
+	if (!same_cluster(task_cpu(p), dst_cpu)) {
+		int src_id = cpu_cluster(task_cpu(p))->id;
+		int dst_id = cpu_cluster(dst_cpu)->id;
+
+		/*
+		 * If spreading is enabled between the task's current cluster and
+		 * dst_cpu's cluster, force-fit so the task is allowed to spread
+		 * across the cluster pair instead of being blocked by capacity.
+		 */
+		if (should_spread_task_placements(src_id, dst_id))
+			return true;
+
 		return fits;
+	}
 
 	/* mart_freq not limiting, or task already fits: no delay needed. */
 	if (!is_smart_freq_limiting(dst_cpu) || fits) {
