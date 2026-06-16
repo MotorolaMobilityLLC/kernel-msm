@@ -666,8 +666,6 @@ static void print_fault_regs(struct arm_smmu_domain *smmu_domain,
 		dev_name(smmu_domain->dev));
 	dev_err(smmu->dev, "FAR    = 0x%016lx\n",
 		iova);
-	dev_err(smmu->dev, "PAR    = 0x%pK\n",
-		(void *) arm_smmu_cb_readq(smmu, idx, ARM_SMMU_CB_PAR));
 
 	dev_err(smmu->dev,
 		"FSR    = 0x%08x [%s%s%s%s%s%s%s%s%s%s]\n",
@@ -690,20 +688,16 @@ static void print_fault_regs(struct arm_smmu_domain *smmu_domain,
 	dev_err(smmu->dev, "context bank#    = 0x%x\n", idx);
 
 	if (cfg->fmt == ARM_SMMU_CTX_FMT_AARCH32_S) {
-		dev_err(smmu->dev, "TTBR0  = 0x%pK\n",
-			(void *) (unsigned long)
+		dev_err(smmu->dev, "TTBR0  = 0x%x\n",
 			arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_TTBR0));
-		dev_err(smmu->dev, "TTBR1  = 0x%pK\n",
-			(void *) (unsigned long)
+		dev_err(smmu->dev, "TTBR1  = 0x%x\n",
 			arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_TTBR1));
 	} else {
-		dev_err(smmu->dev, "TTBR0  = 0x%pK\n",
-			(void *) arm_smmu_cb_readq(smmu, idx,
-						   ARM_SMMU_CB_TTBR0));
+		dev_err(smmu->dev, "TTBR0  = 0x%llx\n",
+			arm_smmu_cb_readq(smmu, idx, ARM_SMMU_CB_TTBR0));
 		if (stage1)
-			dev_err(smmu->dev, "TTBR1  = 0x%pK\n",
-				(void *) arm_smmu_cb_readq(smmu, idx,
-							   ARM_SMMU_CB_TTBR1));
+			dev_err(smmu->dev, "TTBR1  = 0x%llx\n",
+				arm_smmu_cb_readq(smmu, idx, ARM_SMMU_CB_TTBR1));
 	}
 
 	dev_err(smmu->dev, "SCTLR  = 0x%08x ACTLR  = 0x%08x\n",
