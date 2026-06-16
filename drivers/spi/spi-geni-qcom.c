@@ -1590,6 +1590,7 @@ static int spi_geni_transfer_one_message(struct spi_controller *spi, struct spi_
 		if (!time_left) {
 			SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Transfer timed out\n");
 			ret = -ETIMEDOUT;
+			spi_geni_handle_err(spi, msg);
 			goto out_err;
 		}
 
