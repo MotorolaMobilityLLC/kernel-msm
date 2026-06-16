@@ -246,6 +246,11 @@ static void i3c_trace_log(struct device *dev, const char *fmt, ...)
 
 #define I3C_START_ADDR		8
 
+/* Constants for skip_entdaa_mask */
+#define LOW_STATIC_ADDR_MASK	GENMASK(7, 0)
+#define HIGH_DYN_ADDR_MASK	GENMASK(15, 8)
+#define NON_MANAGER_EE_SET	BIT(16)
+
 enum geni_i3c_err_code {
 	RD_TERM,
 	NACK,
@@ -375,6 +380,7 @@ struct geni_i3c_dev {
 	struct geni_i3c_gpi_multi_desc_xfer i3c_multi_desc_config;
 	enum i3c_op op;
 	bool is_shared;
+	u32 skip_entdaa_mask; /* skip entdaa mask flag for secure slaves */
 };
 
 struct geni_i3c_i2c_dev_data {
@@ -2385,6 +2391,11 @@ static int geni_i3c_master_send_ccc_cmd(struct i3c_master_controller *m, struct 
 	if (!(cmd->id & I3C_CCC_DIRECT) && cmd->ndests != 1)
 		return -EINVAL;
 
+	if ((gi3c->skip_entdaa_mask & NON_MANAGER_EE_SET) && cmd->id == I3C_CCC_RSTDAA(true)) {
+		i3c_trace_log(gi3c->se.dev, "skip RSTDAA command for multi_ee manager");
+		return 0;
+	}
+
 	if (gi3c->is_hj_in_progress) {
 		gi3c->is_hj_in_progress = false;
 		complete(&gi3c->wait_for_hj_done);
@@ -2538,9 +2549,80 @@ static void geni_i3c_master_detach_i3c_dev(struct i3c_dev_desc *dev)
 	kfree(data);
 }
 
-static int geni_i3c_master_do_daa(struct i3c_master_controller *m)
+static int geni_i3c_send_setdasa(struct i3c_master_controller *master, u8 static_addr, u8 dyn_addr)
 {
-	struct geni_i3c_dev *gi3c = to_geni_i3c_master(m);
+	struct i3c_ccc_cmd_dest dest;
+	struct i3c_ccc_setda *setda;
+	struct i3c_ccc_cmd cmd;
+	int ret;
+
+	dest.addr = static_addr;
+	dest.payload.len = sizeof(*setda);
+	dest.payload.data = kzalloc(dest.payload.len, GFP_KERNEL);
+	if (!dest.payload.data)
+		return -ENOMEM;
+
+	setda = (struct i3c_ccc_setda *)dest.payload.data;
+	setda->addr = dyn_addr << 1;
+
+	cmd.rnw = 0;
+	cmd.id = I3C_CCC_SETDASA;
+	cmd.dests = &dest;
+	cmd.ndests = 1;
+	cmd.err = I3C_ERROR_UNKNOWN;
+
+	ret = geni_i3c_master_send_ccc_cmd(master, &cmd);
+
+	kfree(dest.payload.data);
+
+	return ret;
+}
+
+static void geni_i3c_bus_set_addr_slot_status(struct i3c_bus *bus, u16 addr,
+					      enum i3c_addr_slot_status status)
+{
+	int bitpos = addr * 2;
+	unsigned long *ptr;
+
+	if (addr > I2C_MAX_ADDR)
+		return;
+
+	ptr = bus->addrslots + (bitpos / BITS_PER_LONG);
+	*ptr &= ~((unsigned long)I3C_ADDR_SLOT_STATUS_MASK <<
+			(bitpos % BITS_PER_LONG));
+	*ptr |= (unsigned long)status << (bitpos % BITS_PER_LONG);
+}
+
+static int geni_i3c_do_setdasa(struct geni_i3c_dev *gi3c)
+{
+	int ret = 0;
+	struct i3c_master_controller *master = &gi3c->ctrlr;
+	u8 skip_entdaa_static_addr, skip_entdaa_assigned_addr;
+
+	skip_entdaa_static_addr = gi3c->skip_entdaa_mask & LOW_STATIC_ADDR_MASK;
+	skip_entdaa_assigned_addr = (gi3c->skip_entdaa_mask & HIGH_DYN_ADDR_MASK) >> 8;
+
+	ret = geni_i3c_send_setdasa(master, skip_entdaa_static_addr, skip_entdaa_assigned_addr);
+	if (ret) {
+		dev_err(gi3c->se.dev, "setdasa failed %d\n", ret);
+		return ret;
+	}
+
+	geni_i3c_bus_set_addr_slot_status(&master->bus, skip_entdaa_assigned_addr,
+					  I3C_ADDR_SLOT_FREE);
+
+	ret = i3c_master_add_i3c_dev_locked(master, skip_entdaa_assigned_addr);
+	if (ret) {
+		dev_err(gi3c->se.dev, "adding i3c dev failed %d\n", ret);
+		return ret;
+	}
+
+	return 0;
+}
+
+static int geni_i3c_master_entdaa_locked(struct geni_i3c_dev *gi3c)
+{
+	struct i3c_master_controller *m = &gi3c->ctrlr;
 	u8 addr = 0;
 	int ret;
 
@@ -2558,6 +2640,23 @@ static int geni_i3c_master_do_daa(struct i3c_master_controller *m)
 	i3c_master_enec_locked(m, I3C_BROADCAST_ADDR, I3C_CCC_EVENT_MR | I3C_CCC_EVENT_HJ);
 
 	return 0;
+}
+
+static int geni_i3c_master_do_daa(struct i3c_master_controller *m)
+{
+	struct geni_i3c_dev *gi3c = to_geni_i3c_master(m);
+
+	dev_dbg(gi3c->se.dev, "%s skip_entdaa:0x%x\n", __func__, gi3c->skip_entdaa_mask);
+	/*
+	 * If MultiEE feature is enabled:
+	 * Skip ENTDAA to avoid overwriting secure device dynamic addresses.
+	 * Always use SETDASA after probe completion for non-secure targets.
+	 * Before probe completion, return without issuing ENTDAA or SETDASA.
+	 */
+	if (gi3c->skip_entdaa_mask)
+		return gi3c->ctrlr.init_done ? geni_i3c_do_setdasa(gi3c) : 0;
+
+	return geni_i3c_master_entdaa_locked(gi3c);
 }
 
 static int geni_i3c_master_bus_init(struct i3c_master_controller *m)
@@ -3156,6 +3255,15 @@ static int geni_i3c_probe(struct platform_device *pdev)
 		return -ENXIO;
 	}
 
+	/* Read skip_entdaa_mask from device tree */
+	if (!of_property_read_u32(pdev->dev.of_node, "qcom,use_setdasa",
+				  &gi3c->skip_entdaa_mask)) {
+		dev_dbg(gi3c->se.dev,
+			"SETDASA to assign static addr:0x%lx dyn addr:0x%lx\n",
+			gi3c->skip_entdaa_mask & LOW_STATIC_ADDR_MASK,
+			(gi3c->skip_entdaa_mask & HIGH_DYN_ADDR_MASK) >> 8);
+	}
+
 	fifo_disable = readl_relaxed(gi3c->se.base + GENI_IF_DISABLE_RO);
 	if (fifo_disable) {
 		/* FIFO is disabled, so we can only use GPI DMA */
@@ -3222,6 +3330,8 @@ static int geni_i3c_probe(struct platform_device *pdev)
 	gi3c->hj_wq = alloc_workqueue("%s", WQ_UNBOUND | WQ_HIGHPRI, 1, dev_name(gi3c->se.dev));
 	geni_i3c_enable_hotjoin_irq(gi3c, true);
 	qcom_geni_i3c_conf(gi3c, PUSH_PULL_MODE);
+
+	gi3c->ctrlr.init_done = true;
 	return 0;
 
 err_dma:
