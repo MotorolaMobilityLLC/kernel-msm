@@ -19,8 +19,8 @@
 
 /* SCMI MESSAGE IDS */
 enum fast_set_param_ids {
-	PARAM_SET_TRH_CONFIG = 1,
-	PARAM_SET_TRH_POLICY = 2,
+	PARAM_SET_CONFIG = 1,
+	/* 2: reserved */
 	PARAM_SET_TRH_THRESHOLD = 3,
 	PARAM_SET_HBPM_THRESHOLD = 4,
 	PARAM_SET_HBPM_HYSTERESIS = 5,
@@ -29,15 +29,17 @@ enum fast_set_param_ids {
 
 enum fast_get_param_ids {
 	PARAM_GET_VERSION = 1,
-	PARAM_GET_TRH_CONFIG = 2,
-	PARAM_GET_TRH_POLICIES = 3,
-	PARAM_GET_TRH_CURRENT_POLICY = 4,
-	PARAM_GET_TRH_CURRENT_PROFILE = 5,
-	PARAM_GET_TRH_THRESHOLD = 6,
+	PARAM_GET_CONFIG = 2,
+	PARAM_GET_POLICIES = 3,
+	PARAM_GET_TRH_CURRENT_PROFILE = 4,
+	PARAM_GET_TRH_THRESHOLD = 5,
+	/* 6: reserved */
 	PARAM_GET_HBPM_ENABLED = 7,
 	PARAM_GET_HBPM_THRESHOLD = 8,
 	PARAM_GET_HBPM_HYSTERESIS = 9,
 	PARAM_GET_HBPM_OFFSET = 10,
+	PARAM_GET_HBPM_VOTE_TRACE = 11,
+	/* 12: reserved */
 };
 
 #define PARAM_TRH_START_STOP	1
@@ -53,16 +55,28 @@ static struct scmi_protocol_handle *ph;
 static const struct qcom_scmi_vendor_ops *ops;
 static struct scmi_device *sdev;
 
-/* DEBUGFS Handlers */
-#define FAST_HBPM_START		1
-#define FAST_HBPM_THRESHOLD	2
-#define FAST_HBPM_HYSTERESIS	3
-#define FAST_HBPM_OFFSET	4
+/* DEBUGFS Handlers
+ * Store the SCMI GET param ID directly as the debugfs data pointer so
+ * get_hbpm_param() needs no translation table.  The SET param ID is
+ * derived by the same offset from the GET base.
+ */
+struct hbpm_param {
+	u32 get_id;
+	u32 set_id;
+};
 
-static u64 fast_hbpm_start = FAST_HBPM_START;
-static u64 fast_hbpm_threshold = FAST_HBPM_THRESHOLD;
-static u64 fast_hbpm_hysteresis = FAST_HBPM_HYSTERESIS;
-static u64 fast_hbpm_offset = FAST_HBPM_OFFSET;
+static struct hbpm_param hbpm_param_threshold = {
+	PARAM_GET_HBPM_THRESHOLD, PARAM_SET_HBPM_THRESHOLD
+};
+static struct hbpm_param hbpm_param_hysteresis = {
+	PARAM_GET_HBPM_HYSTERESIS, PARAM_SET_HBPM_HYSTERESIS
+};
+static struct hbpm_param hbpm_param_offset = {
+	PARAM_GET_HBPM_OFFSET, PARAM_SET_HBPM_OFFSET
+};
+static struct hbpm_param hbpm_param_start = {
+	PARAM_GET_HBPM_ENABLED, 0
+};
 
 /* FAST internals */
 struct qcom_cpucp_fast {
@@ -134,22 +148,6 @@ static void qcom_cpucp_fast_rx(struct mbox_client *cl, void *msg)
 	}
 }
 
-static int get_hbpm_start(void *data, u64 *val)
-{
-	uint32_t curr_sts = 0;
-	int ret;
-
-	ret =  ops->get_param(ph, &curr_sts, FAST_ALGO_STR,
-			PARAM_GET_HBPM_ENABLED, 0, sizeof(uint32_t));
-	if (ret < 0) {
-		pr_err("failed to get current status, ret = %d\n", ret);
-		return ret;
-	}
-
-	*val = curr_sts;
-	return 0;
-}
-
 static int set_hbpm_start(void *data, u64 val)
 {
 	int ret = -EAGAIN;
@@ -169,89 +167,50 @@ static int set_hbpm_start(void *data, u64 val)
 	return ret;
 }
 
-static int set_hbpm_threshold(void *data, u64 val)
+static int set_hbpm_param(void *data, u64 val)
 {
-	unsigned int data_type = *(unsigned int *)data;
-	int ret = -EAGAIN, param_id;
+	struct hbpm_param *p = data;
+	u32 uval = (u32)val;
+	int ret;
 
-	if (val < 0)
-		return -ERANGE;
-
-	switch (data_type) {
-	case FAST_HBPM_THRESHOLD:
-		param_id = PARAM_SET_HBPM_THRESHOLD;
-		break;
-	case FAST_HBPM_HYSTERESIS:
-		param_id = PARAM_SET_HBPM_HYSTERESIS;
-		break;
-	case FAST_HBPM_OFFSET:
-		param_id = PARAM_SET_HBPM_OFFSET;
-		break;
-	default:
-		param_id = 0;
-	}
-
-	if (!param_id)
-		return -EINVAL;
-
-	ret =  ops->set_param(ph, &val, FAST_ALGO_STR, param_id,
-				sizeof(uint32_t));
-	if (ret < 0) {
-		pr_err("FAST: failed to set tunable (%d), ret=%d\n",
-				data_type, ret);
-		return ret;
-	}
-
-	return 0;
+	ret = ops->set_param(ph, &uval, FAST_ALGO_STR, p->set_id, sizeof(u32));
+	if (ret < 0)
+		pr_err("FAST: failed to set HBPM param %u, ret=%d\n", p->set_id, ret);
+	return ret;
 }
 
-static int get_hbpm_threshold(void *data, u64 *val)
+static int get_hbpm_param(void *data, u64 *val)
 {
-	uint32_t curr_thresh = 0;
-	unsigned int data_type = *(unsigned int *)data;
-	int ret, param_id;
+	struct hbpm_param *p = data;
+	uint32_t result = 0;
+	int ret;
 
-	switch (data_type) {
-	case FAST_HBPM_START:
-		param_id = PARAM_GET_HBPM_ENABLED;
-		break;
-	case FAST_HBPM_THRESHOLD:
-		param_id = PARAM_GET_HBPM_THRESHOLD;
-		break;
-	case FAST_HBPM_HYSTERESIS:
-		param_id = PARAM_GET_HBPM_HYSTERESIS;
-		break;
-	case FAST_HBPM_OFFSET:
-		param_id = PARAM_GET_HBPM_OFFSET;
-		break;
-	default:
-		param_id = 0;
-	}
-
-	if (!param_id)
-		return -EINVAL;
-
-	ret = ops->get_param(ph, &curr_thresh, FAST_ALGO_STR, param_id, 0,
-			sizeof(uint32_t));
-	if (ret < 0) {
-		pr_err("failed to get current tunable (%d), ret=%d\n",
-				data_type, ret);
-		return ret;
-	}
-
-	*val = curr_thresh;
-	return 0;
+	ret = ops->get_param(ph, &result, FAST_ALGO_STR, p->get_id, 0, sizeof(u32));
+	if (ret < 0)
+		pr_err("FAST: failed to get HBPM param %u, ret=%d\n", p->get_id, ret);
+	else
+		*val = result;
+	return ret;
 }
 
-DEFINE_DEBUGFS_ATTRIBUTE(fast_hbpm_start_ops, get_hbpm_start,
-				set_hbpm_start, "%llu\n");
-DEFINE_DEBUGFS_ATTRIBUTE(fast_hbpm_ops, get_hbpm_threshold,
-				set_hbpm_threshold, "%llu\n");
+DEFINE_DEBUGFS_ATTRIBUTE(fast_hbpm_start_ops, get_hbpm_param, set_hbpm_start, "%llu\n");
+DEFINE_DEBUGFS_ATTRIBUTE(fast_hbpm_ops, get_hbpm_param, set_hbpm_param, "%llu\n");
 
 static int qcom_fast_create_debug_entries(void)
 {
-	struct dentry *ret, *dir;
+	static const struct {
+		const char *name;
+		void *data;
+		const struct file_operations *fops;
+	} entries[] = {
+		{ "hbpm_threshold",  &hbpm_param_threshold,  &fast_hbpm_ops       },
+		{ "hbpm_hysteresis", &hbpm_param_hysteresis, &fast_hbpm_ops       },
+		{ "hbpm_offset",     &hbpm_param_offset,     &fast_hbpm_ops       },
+		{ "hbpm_start",      &hbpm_param_start,      &fast_hbpm_start_ops },
+	};
 	struct qcom_cpucp_fast *data = &fast_data;
+	struct dentry *dir, *f;
+	int i;
 
 	dir = debugfs_create_dir("cpucp_fast", 0);
 	if (IS_ERR(dir)) {
@@ -259,36 +218,15 @@ static int qcom_fast_create_debug_entries(void)
 		return -ENOENT;
 	}
 
-	ret = debugfs_create_file("hbpm_threshold", 0644, dir,
-					&fast_hbpm_threshold, &fast_hbpm_ops);
-	if (IS_ERR(ret)) {
-		dev_err(data->cl.dev, "threshold file creation failed\n");
-		debugfs_remove_recursive(dir);
-		return -ENOENT;
-	}
-
-	ret = debugfs_create_file("hbpm_hysteresis", 0644, dir,
-					&fast_hbpm_hysteresis, &fast_hbpm_ops);
-	if (IS_ERR(ret)) {
-		dev_err(data->cl.dev, "hbpm hysteresis file creation failed\n");
-		debugfs_remove_recursive(dir);
-		return -ENOENT;
-	}
-
-	ret = debugfs_create_file("hbpm_offset", 0644, dir,
-			&fast_hbpm_offset, &fast_hbpm_ops);
-	if (IS_ERR(ret)) {
-		dev_err(data->cl.dev, "offset file creation failed\n");
-		debugfs_remove_recursive(dir);
-		return -ENOENT;
-	}
-
-	ret = debugfs_create_file("hbpm_start", 0644,
-				dir, &fast_hbpm_start, &fast_hbpm_start_ops);
-	if (IS_ERR(ret)) {
-		dev_err(data->cl.dev, "hbpm_start file creation failed\n");
-		debugfs_remove_recursive(dir);
-		return -ENOENT;
+	for (i = 0; i < ARRAY_SIZE(entries); i++) {
+		f = debugfs_create_file(entries[i].name, 0644, dir,
+					entries[i].data, entries[i].fops);
+		if (IS_ERR(f)) {
+			dev_err(data->cl.dev, "Failed to create debugfs entry: %s\n",
+				entries[i].name);
+			debugfs_remove_recursive(dir);
+			return -ENOENT;
+		}
 	}
 
 	return 0;
@@ -324,10 +262,10 @@ static int qcom_fast_scmi_discovery(struct platform_device *pdev)
 		return -EOPNOTSUPP;
 
 	ret = ops->get_param(ph, &data->num_policies, FAST_ALGO_STR,
-				PARAM_GET_TRH_POLICIES,	0, sizeof(uint32_t));
-	if (ret || (data->num_policies != FAST_MAX_POLICIES)) {
+				PARAM_GET_POLICIES,	0, sizeof(uint32_t));
+	if (ret || (data->num_policies > FAST_MAX_POLICIES)) {
 		pr_err("FAST: Invalid policy information\n");
-		return ret;
+		return ret ? ret : -EINVAL;
 	}
 
 	pr_info("FAST version=%d no.of policies:%d\n", data->version, data->num_policies);
@@ -348,10 +286,9 @@ static int qcom_cpucp_fast_probe(struct platform_device *pdev)
 	data->ch = mbox_request_channel(&data->cl, 0);
 	if (IS_ERR(data->ch)) {
 		ret = PTR_ERR(data->ch);
-		if (ret != -EPROBE_DEFER) {
+		if (ret != -EPROBE_DEFER)
 			dev_err(dev, "Error getting mailbox %d\n", ret);
-			goto err_ch;
-		}
+		goto err_ch;
 	}
 
 	ret = of_property_read_u32(dev->of_node, "qcom,policy-cpus", &cpu);
