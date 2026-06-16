@@ -264,11 +264,18 @@ static const struct stats_id_offset qcom_cpuss_regs_offset_art = {
 	.residency_regs_offset = { 17, 33, 69, 77 },
 };
 
+static const struct stats_id_offset qcom_cpuss_regs_offset_pebble = {
+	.count_regs_offset = { 16, 32, 68, 76 },
+	.residency_regs_offset = { 17, 33, 69, 77 },
+};
+
 static const struct of_device_id qcom_cpuss_regs_offset_tlb[] = {
 	{ .compatible = "qcom,cpuss-sleep-stats-canoe",
 	  .data = &qcom_cpuss_regs_offset_canoe },
 	{ .compatible = "qcom,cpuss-sleep-stats-art",
 	  .data = &qcom_cpuss_regs_offset_art },
+	{ .compatible = "qcom,cpuss-sleep-stats-pebble",
+	  .data = &qcom_cpuss_regs_offset_pebble },
 	{ },
 };
 
