@@ -98,5 +98,6 @@ art_tuivm_config = {
     "CONFIG_ZRAM_WRITEBACK": "n",
     "CONFIG_ZSMALLOC": "m",
     "CONFIG_ZSMALLOC_CHAIN_SIZE": "8",
+    "CONFIG_ZSMALLOC_NO_ZONE_NORMAL": "y",
     "CONFIG_ZSMALLOC_STAT": "n",
 }
