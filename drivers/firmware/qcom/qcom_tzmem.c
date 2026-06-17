@@ -22,7 +22,6 @@
 #include <linux/slab.h>
 #include <linux/spinlock.h>
 #include <linux/types.h>
-#include <linux/wait.h>
 
 #include "qcom_tzmem.h"
 
@@ -41,7 +40,6 @@ struct qcom_tzmem_pool {
 	size_t increment;
 	size_t max_size;
 	spinlock_t lock;
-	wait_queue_head_t waitq;
 	bool is_cached;
 };
 
@@ -664,15 +662,6 @@ qcom_tzmem_pool_new(const struct qcom_tzmem_pool_config *config)
 	pool->is_cached = config->is_cached;
 	INIT_LIST_HEAD(&pool->areas);
 	spin_lock_init(&pool->lock);
-	init_waitqueue_head(&pool->waitq);
-
-	/*
-	 * Static pool policy pre-allocates a fixed-size(initial_size) memory pool
-	 * at initialization time. Below check ensures max_size is same as
-	 * initial_size.
-	 */
-	if (config->policy == QCOM_TZMEM_POLICY_STATIC)
-		pool->max_size = config->initial_size;
 
 	if (config->initial_size) {
 		ret = qcom_tzmem_pool_add_memory(pool, config->initial_size,
@@ -807,9 +796,6 @@ void *qcom_tzmem_alloc(struct qcom_tzmem_pool *pool, size_t size, gfp_t gfp)
 
 	size = PAGE_ALIGN(size);
 
-	if (pool->max_size && size > pool->max_size)
-		return NULL;
-
 	struct qcom_tzmem_chunk *chunk __free(kfree) = kzalloc(sizeof(*chunk),
 							       gfp);
 	if (!chunk)
@@ -820,18 +806,6 @@ again:
 	if (!vaddr) {
 		if (qcom_tzmem_try_grow_pool(pool, size, gfp))
 			goto again;
-
-		if (gfpflags_allow_blocking(gfp)) {
-			/*
-			 * Pool is exhausted and cannot grow. Block until
-			 * another thread frees memory back to the pool,
-			 * then retry. Killed signals abort the wait.
-			 */
-			if (wait_event_killable(pool->waitq,
-					gen_pool_avail(pool->genpool) >= size))
-				return NULL;
-			goto again;
-		}
 
 		/* No runtime allocation for QTVM */
 		if (IS_ENABLED(CONFIG_ARCH_QTI_VM))
@@ -890,7 +864,6 @@ void qcom_tzmem_free(void *vaddr)
 		scoped_guard(spinlock_irqsave, &chunk->owner->lock)
 			gen_pool_free(chunk->owner->genpool, (unsigned long)vaddr,
 				      chunk->size);
-		wake_up_all(&chunk->owner->waitq);
 	}
 	kfree(chunk);
 }
