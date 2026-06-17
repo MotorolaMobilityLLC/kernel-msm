@@ -920,14 +920,8 @@ static int gpi_config_interrupts(struct gpii *gpii, enum gpii_irq_settings setti
 		    gpii->gpii_id, settings, mask);
 
 	if (!gpii->configured_irq) {
-		/*
-		 * IRQF_NO_SUSPEND: IRQ state managed by gpi_{pause,resume}().
-		 * IRQF_EARLY_RESUME: no-op, kept for clarity.
-		 */
 		ret = devm_request_irq(gpii->gpi_dev->dev, gpii->irq,
-				       gpi_handle_irq,
-				       IRQF_TRIGGER_HIGH | IRQF_NO_SUSPEND | IRQF_EARLY_RESUME,
-				       "gpi-dma", gpii);
+				       gpi_handle_irq, IRQF_TRIGGER_HIGH, "gpi-dma", gpii);
 		if (ret < 0) {
 			GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
 				    "error request irq:%d ret:%d\n", gpii->irq, ret);
