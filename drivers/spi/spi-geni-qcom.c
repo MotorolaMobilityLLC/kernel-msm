@@ -1924,7 +1924,7 @@ static int __maybe_unused spi_geni_runtime_resume(struct device *dev)
 	return ret;
 }
 
-static int __maybe_unused spi_geni_suspend(struct device *dev)
+static int __maybe_unused spi_geni_suspend_late(struct device *dev)
 {
 	struct spi_controller *spi = dev_get_drvdata(dev);
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
@@ -1949,7 +1949,7 @@ static int __maybe_unused spi_geni_suspend(struct device *dev)
 	return ret;
 }
 
-static int __maybe_unused spi_geni_resume(struct device *dev)
+static int __maybe_unused spi_geni_resume_early(struct device *dev)
 {
 	struct spi_controller *spi = dev_get_drvdata(dev);
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
@@ -1977,7 +1977,7 @@ static int __maybe_unused spi_geni_resume(struct device *dev)
 static const struct dev_pm_ops spi_geni_pm_ops = {
 	SET_RUNTIME_PM_OPS(spi_geni_runtime_suspend,
 					spi_geni_runtime_resume, NULL)
-	SET_SYSTEM_SLEEP_PM_OPS(spi_geni_suspend, spi_geni_resume)
+	SET_LATE_SYSTEM_SLEEP_PM_OPS(spi_geni_suspend_late, spi_geni_resume_early)
 };
 
 static const struct of_device_id spi_geni_dt_match[] = {
