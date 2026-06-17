@@ -1635,7 +1635,6 @@ static int ufs_qcom_link_startup_notify(struct ufs_hba *hba,
 {
 	int err = 0;
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
-	struct phy *phy = host->generic_phy;
 	struct device *dev = hba->dev;
 	struct device_node *np = dev->of_node;
 	u32 temp;
@@ -1653,8 +1652,6 @@ static int ufs_qcom_link_startup_notify(struct ufs_hba *hba,
 			err = -EINVAL;
 			goto out;
 		}
-
-		ufs_qcom_phy_ctrl_rx_linecfg(phy, true);
 
 		err = ufs_qcom_set_dme_vs_core_clk_ctrl_max_freq_mode(hba);
 		if (err)
