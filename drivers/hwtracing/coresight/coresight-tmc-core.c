@@ -865,18 +865,6 @@ static int tmc_add_coresight_dev(struct device *dev, struct resource *res)
 		}
 	}
 
-	ret = of_get_coresight_swao_csr_name(dev->of_node, &drvdata->swao_csr_name);
-	if (ret) {
-		dev_dbg(dev, "No csr data\n");
-	} else {
-		drvdata->swao_csr = coresight_csr_get(drvdata->swao_csr_name);
-		if (IS_ERR(drvdata->swao_csr)) {
-			dev_dbg(dev, "failed to get csr, defer probe\n");
-			ret = -EPROBE_DEFER;
-			goto out;
-		}
-	}
-
 	desc.dev = dev;
 	drvdata->stop_on_flush = false;
 
