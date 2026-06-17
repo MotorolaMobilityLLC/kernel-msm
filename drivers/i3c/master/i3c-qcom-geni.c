@@ -1105,8 +1105,14 @@ static int geni_i3c_prep_multi_desc_buf_and_submit(struct geni_i3c_dev *gi3c, vo
 	gi3c_gpi_xfer->buf_idx = (msg_idx + 1) % QCOM_I3C_GPI_MAX_NUM_MSGS;
 
 	if ((msg_idx == (gi3c->num_msgs - 1)) ||
-	    (msg_idx && (((msg_idx + 1) % QCOM_I3C_GPI_NUM_MSGS_PER_IRQ) == 0)))
+	    (msg_idx && (((msg_idx + 1) % QCOM_I3C_GPI_NUM_MSGS_PER_IRQ) == 0))) {
 		reinit_completion(&gi3c->done);
+		/*
+		 * Ensure done->done = 0 is visible to all CPUs before
+		 * wait_for_completion_timeout() reads it.
+		 */
+		smp_mb();
+	}
 
 	dma_async_issue_pending(gi3c->tx_c);
 	if ((msg_idx == (gi3c->num_msgs - 1)) || (gi3c_gpi_xfer->msg_idx_cnt >=
@@ -1513,6 +1519,12 @@ static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 		i3c_trace_log(gi3c->se.dev, "msg[%d].len:%d op:%d\n", i, len, op);
 
 		reinit_completion(&gi3c->done);
+		/*
+		 * Ensure done->done = 0 is visible to all CPUs before
+		 * wait_for_completion_timeout() reads it.
+		 */
+		smp_mb();
+
 
 		/* Set LOCK and UNLOCK flags for shared SE */
 		if (gi3c->is_shared) {
