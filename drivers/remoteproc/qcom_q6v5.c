@@ -37,6 +37,7 @@
 #define LINE_LEN 128
 #define UUID_LEN 36
 #define SMEM_BUFFER_LEN 4096
+#define Q6V5_DYNAMIC_USER_PD_CRASH_INFO_TAG "Dynamic User PD crash info"
 
 #ifdef CONFIG_QCOM_CRASH_SYMBOL_MATCH
 struct symbol_entry {
@@ -298,6 +299,14 @@ static void symbol_loader_work(struct work_struct *work)
 		return;
 	}
 
+	/* If msg contains the string Q6V5_DYNAMIC_USER_PD_CRASH_INFO_TAG,
+	 * symbols are already pre-parsed. Print msg directly and return.
+	 */
+	if (strnstr(msg, Q6V5_DYNAMIC_USER_PD_CRASH_INFO_TAG, len)) {
+		dev_err(q6v5->dev, "%s\n", msg);
+		return;
+	}
+
 	if (len < (UUID_LEN + 1)) {
 		dev_err(q6v5->dev, "Not enough data for UUID: %zu\n", len);
 		return;
@@ -416,11 +425,13 @@ static irqreturn_t q6v5_fatal_interrupt(int irq, void *data)
 		dev_err(q6v5->dev, "fatal error without message\n");
 
 #ifdef CONFIG_QCOM_CRASH_SYMBOL_MATCH
-	if (queue_work(system_freezable_wq, &q6v5->symbol_loader)) {
-		dev_info(q6v5->dev, "Symbol loader work started\n");
-		flush_work(&q6v5->symbol_loader);
-	} else {
-		dev_err(q6v5->dev, "Failed to queue symbol loader work\n");
+	if (q6v5->crash_stack) {
+		if (queue_work(system_freezable_wq, &q6v5->symbol_loader)) {
+			dev_info(q6v5->dev, "Symbol loader work started\n");
+			flush_work(&q6v5->symbol_loader);
+		} else {
+			dev_err(q6v5->dev, "Failed to queue symbol loader work\n");
+		}
 	}
 #else
 	if (q6v5->crash_stack) {
