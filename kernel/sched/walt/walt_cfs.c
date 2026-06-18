@@ -361,7 +361,9 @@ static bool select_prev_cpu_fastpath(int prev_cpu, int start_cpu, int order_inde
 	valid_part_haltable_prev_cpu = cpumask_test_cpu(prev_cpu, &part_haltable_cpus) &&
 					((order_index == 0 && cpu_partial_halted(prev_cpu)) ||
 					 (order_index == 1 && !cpu_partial_halted(prev_cpu)));
-	valid_prev_cpu = (prev_wrq->cluster->id == start_wrq->cluster->id);
+	valid_prev_cpu = (prev_wrq->cluster->id == start_wrq->cluster->id) ||
+			 should_spread_task_placements(start_wrq->cluster->id,
+					       prev_wrq->cluster->id);
 
 	if (!(valid_part_haltable_prev_cpu || valid_prev_cpu))
 		return false;
