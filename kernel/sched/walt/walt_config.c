@@ -218,7 +218,7 @@ void walt_config(void)
 		trailblazer_spread_cluster_b = 1;
 
 		for (i = 0; i < MAX_CLUSTERS - 1; i++) {
-			sf_misfit_delay_low_cap[i]  = 32 * NSEC_PER_MSEC;
+			sf_misfit_delay_low_cap[i]  = 0;
 			sf_misfit_delay_high_cap[i] = 0;
 		}
 
