@@ -142,7 +142,7 @@ static void telemetry_memory_deallocation(void)
 
 static int cpuss_telemetry_create_fs_entries(struct scmi_device *sdev)
 {
-	struct dentry *ret;
+	struct dentry *ret = NULL;
 	struct device *dev = &sdev->dev;
 	char sub_dir_name[MAX_NAME_LENGTH];
 	static struct dentry *soc_dir;
