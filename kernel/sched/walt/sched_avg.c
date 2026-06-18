@@ -187,6 +187,19 @@ struct sched_avg_stats *sched_get_nr_running_avg(void)
 			vote(sync_votable, TRAILBLAZER_SYNC, vote_val, 0);
 	}
 
+	if (trailblazer_spread_cluster_a != trailblazer_spread_cluster_b &&
+	    trailblazer_spread_cluster_a < num_sched_clusters &&
+	    trailblazer_spread_cluster_b < num_sched_clusters) {
+		struct votable *spread_votable =
+			spread_tasks[trailblazer_spread_cluster_a][trailblazer_spread_cluster_b];
+		bool vote_val = sysctl_walt_feat(WALT_FEAT_TRAILBLAZER_BIT) &&
+					(trailblazer_boost_state_ns != 0);
+
+		if (spread_votable && vote_val !=
+		    get_client_vote_locked(spread_votable, TRAILBLAZER_SPREAD))
+			vote(spread_votable, TRAILBLAZER_SPREAD, vote_val, 0);
+	}
+
 	/* collect cluster load stats */
 	for_each_sched_cluster(cluster) {
 		unsigned int num_cpus = cpumask_weight(&cluster->cpus);

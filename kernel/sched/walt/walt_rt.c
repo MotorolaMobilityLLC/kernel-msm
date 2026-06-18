@@ -93,7 +93,9 @@ int sched_long_running_rt_task_ms_handler(const struct ctl_table *table, int wri
 	return ret;
 }
 
-static void walt_rt_energy_aware_wake_cpu(struct task_struct *task, struct cpumask *lowest_mask,
+static void walt_rt_energy_aware_wake_cpu(struct task_struct *task,
+					  struct cpumask *lowest_mask,
+					  struct cpumask *reduce_mask,
 					  int ret, int *best_cpu)
 {
 	int cpu;
@@ -108,6 +110,8 @@ static void walt_rt_energy_aware_wake_cpu(struct task_struct *task, struct cpuma
 	int order_index = (boost_on_big && num_sched_clusters > 1) ? 1 : 0;
 	int end_index = 0;
 	bool best_cpu_lt = true;
+	int best_tier = INT_MAX;
+	bool pipeline_active = pipeline_in_progress();
 
 	if (unlikely(walt_disabled))
 		return;
@@ -122,7 +126,8 @@ static void walt_rt_energy_aware_wake_cpu(struct task_struct *task, struct cpuma
 
 	for (cluster = 0; cluster < num_sched_clusters; cluster++) {
 		for_each_cpu_and(cpu, lowest_mask, &cpu_array[order_index][cluster]) {
-			bool lt;
+			bool lt, in_reduce, is_pipeline;
+			int tier;
 
 			trace_sched_cpu_util(cpu, lowest_mask);
 
@@ -144,14 +149,47 @@ static void walt_rt_energy_aware_wake_cpu(struct task_struct *task, struct cpuma
 				walt_nr_rtg_high_prio(cpu));
 
 			/*
+			 * Placement tier (lower = more preferred):
+			 *   0: in reduce_mask, not a pipeline CPU  (ideal)
+			 *   1: not in reduce_mask, not a pipeline CPU
+			 *   2: in reduce_mask, but a pipeline CPU
+			 *   3: not in reduce_mask, and a pipeline CPU (last resort)
+			 *
+			 * When pipeline is inactive, is_pipeline is always false,
+			 * so tier collapses to 0 (reduce) or 1 (non-reduce) —
+			 * identical to the old two-pass behaviour.
+			 */
+			in_reduce   = cpumask_test_cpu(cpu, reduce_mask);
+			is_pipeline = pipeline_active &&
+				      cpumask_test_cpu(cpu, &cpus_for_pipeline);
+			tier = (in_reduce ? 0 : 1) | (is_pipeline ? 2 : 0);
+
+			/* A strictly better tier wins unconditionally. */
+			if (tier > best_tier)
+				continue;
+
+			/*
+			 * Compute these unconditionally: needed by both the
+			 * same-tier C-state tie-breakers below and the update
+			 * block at accept:.
+			 */
+			cpu_idle_exit_latency = walt_get_idle_exit_latency(cpu_rq(cpu));
+			util_cum = cpu_util_cum(cpu);
+
+			if (tier < best_tier)
+				goto accept;
+
+			/* Same tier: apply the existing lt and load tie-breakers. */
+
+			/*
 			 * When the best is suitable and the current is not,
-			 * skip it
+			 * skip it.
 			 */
 			if (lt && !best_cpu_lt)
 				continue;
 
 			/*
-			 * Either both are sutilable or unsuitable, load takes
+			 * Either both are suitable or unsuitable, load takes
 			 * precedence.
 			 */
 			if (!(best_cpu_lt ^ lt) && (util > best_cpu_util))
@@ -171,9 +209,6 @@ static void walt_rt_energy_aware_wake_cpu(struct task_struct *task, struct cpuma
 			 * conditions are same, select the least cumulative
 			 * window demand CPU.
 			 */
-			cpu_idle_exit_latency = walt_get_idle_exit_latency(cpu_rq(cpu));
-
-			util_cum = cpu_util_cum(cpu);
 			if (cpu != task_cpu(task) && best_cpu_util == util) {
 				if (best_idle_exit_latency < cpu_idle_exit_latency)
 					continue;
@@ -183,11 +218,13 @@ static void walt_rt_energy_aware_wake_cpu(struct task_struct *task, struct cpuma
 					continue;
 			}
 
+accept:
 			best_idle_exit_latency = cpu_idle_exit_latency;
 			best_cpu_util_cum = util_cum;
 			best_cpu_util = util;
 			*best_cpu = cpu;
 			best_cpu_lt = lt;
+			best_tier = tier;
 		}
 		if (cluster < end_index) {
 			if (*best_cpu == -1 || !available_idle_cpu(*best_cpu))
@@ -252,7 +289,6 @@ static void walt_select_task_rq_rt(void *unused, struct task_struct *task, int c
 	struct cpumask *lowest_mask = NULL;
 	int packing_cpu = -1;
 	int fastpath = NONE;
-	struct cpumask lowest_mask_reduced = { CPU_BITS_NONE };
 	struct walt_task_struct *wts;
 
 	if (unlikely(walt_disabled))
@@ -336,11 +372,8 @@ static void walt_select_task_rq_rt(void *unused, struct task_struct *task, int c
 		}
 	}
 
-	cpumask_and(&lowest_mask_reduced, lowest_mask, &wts->reduce_mask);
-	if (!cpumask_empty(&lowest_mask_reduced))
-		walt_rt_energy_aware_wake_cpu(task, &lowest_mask_reduced, ret, &target);
-	if (target == -1)
-		walt_rt_energy_aware_wake_cpu(task, lowest_mask, ret, &target);
+	walt_rt_energy_aware_wake_cpu(task, lowest_mask,
+				      &wts->reduce_mask, ret, &target);
 
 	/*
 	 * If cpu is non-preemptible, prefer remote cpu
@@ -378,7 +411,6 @@ static void walt_rt_find_lowest_rq(void *unused, struct task_struct *sched_ctx,
 	int packing_cpu = -1;
 	int fastpath = 0;
 	struct walt_task_struct *wts;
-	struct cpumask lowest_mask_reduced = { CPU_BITS_NONE };
 
 	if (unlikely(walt_disabled))
 		return;
@@ -408,11 +440,8 @@ static void walt_rt_find_lowest_rq(void *unused, struct task_struct *sched_ctx,
 		}
 	}
 
-	cpumask_and(&lowest_mask_reduced, lowest_mask, &wts->reduce_mask);
-	if (!cpumask_empty(&lowest_mask_reduced))
-		walt_rt_energy_aware_wake_cpu(sched_ctx, &lowest_mask_reduced, ret, best_cpu);
-	if (*best_cpu == -1)
-		walt_rt_energy_aware_wake_cpu(sched_ctx, lowest_mask, ret, best_cpu);
+	walt_rt_energy_aware_wake_cpu(sched_ctx, lowest_mask,
+				      &wts->reduce_mask, ret, best_cpu);
 
 	/*
 	 * Walt was not able to find a non-halted best cpu. Ensure that
