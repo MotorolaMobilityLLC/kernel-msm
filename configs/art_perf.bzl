@@ -152,6 +152,7 @@ art_perf_config = {
     "CONFIG_QCE_OPTIMIZED_BAM": "y",
     "CONFIG_QCOM_ADSP_SLEEPMON": "m",
     "CONFIG_QCOM_AOSS_QMP": "m",
+    "CONFIG_QCOM_BAM_DMA": "m",
     "CONFIG_QCOM_BWMON": "m",
     "CONFIG_QCOM_CACHE_ALLOCATION": "m",
     "CONFIG_QCOM_CDSP_RM": "m",
