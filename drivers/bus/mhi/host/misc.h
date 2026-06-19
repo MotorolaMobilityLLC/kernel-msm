@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved. */
+/* Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries. */
 
 #ifndef _MHI_CORE_MISC_H_
 #define _MHI_CORE_MISC_H_
@@ -94,6 +94,27 @@ enum mhi_bw_scale_req_status {
 #define MHI_HOST_NOTIFY_CFG_SETUP ((MHI_HOST_NOTIFY_ENABLE_SETUP) | \
 					(MHI_HOST_NOTIFY_DB_SETUP))
 
+/* MHI DEBUG_CAP offsets and masks */
+#define DEBUG_CAP_ID                   7  /* MHI spec v1.2 rev AC, capability ID */
+
+#define DEBUG_CAP_CAPS_OFFSET          0x04
+#define DEBUG_CAP_CTRL_OFFSET          0x08
+#define DEBUG_CAP_SESSION_ID_OFFSET    0x0C
+#define DEBUG_CAP_SFR_ADDR_LO_OFFSET   0x10
+#define DEBUG_CAP_SFR_ADDR_HI_OFFSET   0x14
+#define DEBUG_CAP_SFR_SIZE_OFFSET      0x18
+/* 0x1C reserved - alignment padding before DATA_ADDR */
+#define DEBUG_CAP_DATA_ADDR_LO_OFFSET  0x20
+#define DEBUG_CAP_DATA_ADDR_HI_OFFSET  0x24
+#define DEBUG_CAP_DATA_SIZE_OFFSET     0x28
+
+#define DEBUG_CAP_HDR_VERSION_MASK     GENMASK(3, 0)
+#define DEBUG_CAP_VERSION              0x1
+#define DEBUG_CAP_SFR_SUPPORTED        BIT(0)
+#define DEBUG_CAP_DATA_SUPPORTED       BIT(1)
+#define DEBUG_CAP_CTRL_SFR_ENABLE      BIT(0)
+#define DEBUG_CAP_CTRL_DATA_ENABLE     BIT(1)
+
 #define MHI_VERB(dev, fmt, ...) do { \
 	struct mhi_private *mhi_priv = \
 		dev_get_drvdata(&mhi_cntrl->mhi_dev->dev); \
@@ -186,6 +207,20 @@ struct reg_write_info {
 };
 
 /**
+ * struct mhi_debug_cap - DEBUG_CAP capability state
+ * @sfr_dma_addr - SFR buffer IOVA
+ * @sfr_size - SFR buffer size in bytes
+ * @data_dma_addr - data buffer IOVA
+ * @data_size - data buffer size in bytes
+ */
+struct mhi_debug_cap {
+	dma_addr_t sfr_dma_addr;
+	u32 sfr_size;
+	dma_addr_t data_dma_addr;
+	u32 data_size;
+};
+
+/*
  * struct mhi_private - For private variables of an MHI controller
  */
 struct mhi_private {
@@ -205,6 +240,7 @@ struct mhi_private {
 	u32 bw_response;
 	struct mhi_sfr_info *sfr_info;
 	struct mhi_timesync *timesync;
+	struct mhi_debug_cap *debug_cap;
 
 	/* reg write offload */
 	struct workqueue_struct *offload_wq;

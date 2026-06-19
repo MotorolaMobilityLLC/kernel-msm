@@ -353,18 +353,26 @@ int mhi_misc_register_controller(struct mhi_controller *mhi_cntrl)
 
 	INIT_WORK(&mhi_priv->reg_write_work, mhi_reg_write_work);
 
+	mhi_priv->debug_cap = kzalloc_obj(*mhi_priv->debug_cap, GFP_KERNEL);
+	if (!mhi_priv->debug_cap) {
+		ret = -ENOMEM;
+		goto wq_cleanup;
+	}
+
 	mhi_priv->reg_write_q = kcalloc(REG_WRITE_QUEUE_LEN,
 					sizeof(*mhi_priv->reg_write_q),
 					GFP_KERNEL);
 	if (!mhi_priv->reg_write_q) {
 		ret = -ENOMEM;
-		goto wq_cleanup;
+		goto free_debug_cap;
 	}
 
 	atomic_set(&mhi_priv->write_idx, -1);
 
 	return 0;
 
+free_debug_cap:
+	kfree(mhi_priv->debug_cap);
 wq_cleanup:
 	destroy_workqueue(mhi_priv->offload_wq);
 ipc_ctx_cleanup:
@@ -390,6 +398,17 @@ void mhi_misc_unregister_controller(struct mhi_controller *mhi_cntrl)
 		kfree(mhi_priv->sfr_info->str);
 	kfree(mhi_priv->sfr_info);
 	kfree(mhi_priv->timesync);
+
+	if (mhi_priv->debug_cap) {
+		if (mhi_priv->debug_cap->sfr_dma_addr)
+			dma_unmap_single(mhi_cntrl->cntrl_dev, mhi_priv->debug_cap->sfr_dma_addr,
+					 mhi_priv->debug_cap->sfr_size, DMA_FROM_DEVICE);
+		if (mhi_priv->debug_cap->data_dma_addr)
+			dma_unmap_single(mhi_cntrl->cntrl_dev, mhi_priv->debug_cap->data_dma_addr,
+					 mhi_priv->debug_cap->data_size, DMA_FROM_DEVICE);
+	}
+
+	kfree(mhi_priv->debug_cap);
 	kfree(mhi_priv);
 }
 
@@ -1247,6 +1266,74 @@ static int mhi_init_host_notification(struct mhi_controller *mhi_cntrl,
 	return 0;
 }
 
+static int mhi_init_debug_cap(struct mhi_controller *mhi_cntrl)
+{
+	struct device *dev = &mhi_cntrl->mhi_dev->dev;
+	struct mhi_private *mhi_priv = dev_get_drvdata(dev);
+	struct mhi_debug_cap *debug_cap = mhi_priv->debug_cap;
+	u32 cap_offset, cap_version, debug_caps, debug_ctrl = 0;
+	int ret;
+
+	ret = mhi_get_capability_offset(mhi_cntrl, DEBUG_CAP_ID, &cap_offset);
+	if (ret)
+		return ret;
+
+	ret = mhi_read_reg_field(mhi_cntrl, mhi_cntrl->regs, cap_offset,
+				 DEBUG_CAP_HDR_VERSION_MASK, &cap_version);
+	if (ret)
+		return ret;
+
+	if (cap_version != DEBUG_CAP_VERSION) {
+		MHI_LOG(dev, "DEBUG_CAP version %u not supported\n", cap_version);
+		return -ENODEV;
+	}
+
+	mhi_write_reg(mhi_cntrl, mhi_cntrl->regs,
+		      cap_offset + DEBUG_CAP_SESSION_ID_OFFSET,
+		      mhi_cntrl->session_id);
+
+	ret = mhi_read_reg(mhi_cntrl, mhi_cntrl->regs,
+			   cap_offset + DEBUG_CAP_CAPS_OFFSET, &debug_caps);
+	if (ret) {
+		MHI_ERR(dev, "Failed to read DEBUG_CAP_CAPS: %d\n", ret);
+		return ret;
+	}
+
+	if ((debug_caps & DEBUG_CAP_SFR_SUPPORTED) && debug_cap->sfr_dma_addr) {
+		mhi_write_reg(mhi_cntrl, mhi_cntrl->regs,
+			      cap_offset + DEBUG_CAP_SFR_ADDR_HI_OFFSET,
+			      upper_32_bits(debug_cap->sfr_dma_addr));
+		mhi_write_reg(mhi_cntrl, mhi_cntrl->regs,
+			      cap_offset + DEBUG_CAP_SFR_ADDR_LO_OFFSET,
+			      lower_32_bits(debug_cap->sfr_dma_addr));
+		mhi_write_reg(mhi_cntrl, mhi_cntrl->regs,
+			      cap_offset + DEBUG_CAP_SFR_SIZE_OFFSET,
+			      debug_cap->sfr_size);
+		debug_ctrl |= DEBUG_CAP_CTRL_SFR_ENABLE;
+	}
+
+	if ((debug_caps & DEBUG_CAP_DATA_SUPPORTED) && debug_cap->data_dma_addr) {
+		mhi_write_reg(mhi_cntrl, mhi_cntrl->regs,
+			      cap_offset + DEBUG_CAP_DATA_ADDR_HI_OFFSET,
+			      upper_32_bits(debug_cap->data_dma_addr));
+		mhi_write_reg(mhi_cntrl, mhi_cntrl->regs,
+			      cap_offset + DEBUG_CAP_DATA_ADDR_LO_OFFSET,
+			      lower_32_bits(debug_cap->data_dma_addr));
+		mhi_write_reg(mhi_cntrl, mhi_cntrl->regs,
+			      cap_offset + DEBUG_CAP_DATA_SIZE_OFFSET,
+			      debug_cap->data_size);
+		debug_ctrl |= DEBUG_CAP_CTRL_DATA_ENABLE;
+	}
+
+	mhi_write_reg(mhi_cntrl, mhi_cntrl->regs,
+		      cap_offset + DEBUG_CAP_CTRL_OFFSET, debug_ctrl);
+
+	if (debug_ctrl)
+		MHI_LOG(dev, "DEBUG_CAP initialized, ctrl:%#x\n", debug_ctrl);
+
+	return 0;
+}
+
 int mhi_misc_init_mmio(struct mhi_controller *mhi_cntrl)
 {
 	struct device *dev = &mhi_cntrl->mhi_dev->dev;
@@ -1275,6 +1362,10 @@ int mhi_misc_init_mmio(struct mhi_controller *mhi_cntrl)
 						(8 * MHI_HOST_NOTIFY_DB)));
 	if (ret)
 		MHI_LOG(dev, "Host notification doorbell setup failure\n");
+
+	ret = mhi_init_debug_cap(mhi_cntrl);
+	if (ret)
+		MHI_LOG(dev, "DEBUG_CAP unavailable: %d\n", ret);
 
 	return 0;
 }
@@ -1720,6 +1811,59 @@ int mhi_controller_set_sfr_support(struct mhi_controller *mhi_cntrl, size_t len)
 	return 0;
 }
 EXPORT_SYMBOL(mhi_controller_set_sfr_support);
+
+static int mhi_debug_cap_map_buf(struct mhi_controller *mhi_cntrl, void *buf, u32 size,
+				dma_addr_t *out_dma_addr, u32 *out_size)
+{
+	struct device *dev = &mhi_cntrl->mhi_dev->dev;
+	dma_addr_t dma_addr;
+
+	if (!buf || !size) {
+		MHI_ERR(dev, "DEBUG_CAP buf and size must be non-zero\n");
+		return -EINVAL;
+	}
+
+	if (!IS_ALIGNED((unsigned long)buf, SZ_4K)) {
+		MHI_ERR(dev, "DEBUG_CAP buf must be 4K-aligned\n");
+		return -EINVAL;
+	}
+
+	if (*out_dma_addr) {
+		MHI_ERR(dev, "DEBUG_CAP buffer already mapped\n");
+		return -EBUSY;
+	}
+
+	dma_addr = dma_map_single(mhi_cntrl->cntrl_dev, buf, size, DMA_FROM_DEVICE);
+	if (dma_mapping_error(mhi_cntrl->cntrl_dev, dma_addr)) {
+		MHI_ERR(dev, "Failed to DMA map DEBUG_CAP buffer\n");
+		return -EIO;
+	}
+
+	*out_dma_addr = dma_addr;
+	*out_size = size;
+
+	return 0;
+}
+
+int mhi_debug_cap_en_sfr(struct mhi_controller *mhi_cntrl, void *buf, u32 size)
+{
+	struct mhi_private *mhi_priv = dev_get_drvdata(&mhi_cntrl->mhi_dev->dev);
+
+	return mhi_debug_cap_map_buf(mhi_cntrl, buf, size,
+				    &mhi_priv->debug_cap->sfr_dma_addr,
+				    &mhi_priv->debug_cap->sfr_size);
+}
+EXPORT_SYMBOL_GPL(mhi_debug_cap_en_sfr);
+
+int mhi_debug_cap_en_data(struct mhi_controller *mhi_cntrl, void *buf, u32 size)
+{
+	struct mhi_private *mhi_priv = dev_get_drvdata(&mhi_cntrl->mhi_dev->dev);
+
+	return mhi_debug_cap_map_buf(mhi_cntrl, buf, size,
+				    &mhi_priv->debug_cap->data_dma_addr,
+				    &mhi_priv->debug_cap->data_size);
+}
+EXPORT_SYMBOL_GPL(mhi_debug_cap_en_data);
 
 void mhi_misc_mission_mode(struct mhi_controller *mhi_cntrl)
 {
