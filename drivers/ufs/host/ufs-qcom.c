@@ -29,6 +29,7 @@
 #include <linux/cpufreq.h>
 #include <linux/debugfs.h>
 #include <linux/pm_domain.h>
+#include <linux/unaligned.h>
 #include <trace/hooks/ufshcd.h>
 #include <linux/ipc_logging.h>
 #include <soc/qcom/minidump.h>
@@ -287,6 +288,7 @@ static int ufs_qcom_ber_threshold_set(const char *val, const struct kernel_param
 static int ufs_qcom_ber_duration_set(const char *val, const struct kernel_param *kp);
 static void ufs_qcom_ber_mon_init(struct ufs_hba *hba);
 static void ufs_qcom_enable_vccq_proxy_vote(struct ufs_hba *hba);
+static int ufs_qcom_link_recovery(struct ufs_hba *hba);
 
 static s64 idle_time[UFS_QCOM_BER_MODE_MAX];
 static ktime_t idle_start;
@@ -7304,6 +7306,29 @@ static int ufs_qcom_refresh_device_fom(struct ufs_hba *hba,
 	return ret;
 }
 
+static void ufs_qcom_print_tx_eq_params(struct ufs_hba *hba,
+					struct ufshcd_tx_eq_params *params)
+{
+	int lane;
+
+	if (!params)
+		return;
+
+	for (lane = 0; lane < UFS_MAX_LANES; lane++)
+		dev_err(hba->dev, "Host TX Lane %d EQ Params: PreShoot %u, DeEmphasis %u, FOM %u, PreCodeEn %d\n",
+			lane, params->host[lane].preshoot,
+			params->host[lane].deemphasis,
+			params->host[lane].fom_val,
+			params->host[lane].precode_en);
+
+	for (lane = 0; lane < UFS_MAX_LANES; lane++)
+		dev_err(hba->dev, "Device TX Lane %d EQ Params: PreShoot %u, DeEmphasis %u, FOM %u, PreCodeEn %d\n",
+			lane, params->device[lane].preshoot,
+			params->device[lane].deemphasis,
+			params->device[lane].fom_val,
+			params->device[lane].precode_en);
+}
+
 static int
 ufs_qcom_get_host_rx_fom_hw_ver_7(struct ufs_hba *hba,
 				  struct ufs_pa_layer_attr *pwr_mode,
@@ -7318,6 +7343,7 @@ ufs_qcom_get_host_rx_fom_hw_ver_7(struct ufs_hba *hba,
 	u32 gear = pwr_mode->gear_tx;
 	u32 rate = pwr_mode->hs_rate;
 	int lane, ret;
+	u32 val;
 
 	if (host->hw_ver.major != 0x7 || host->hw_ver.minor > 0x1 ||
 	    gear <= UFS_HS_G5 || !d_iter || !d_iter->is_updated)
@@ -7342,23 +7368,30 @@ ufs_qcom_get_host_rx_fom_hw_ver_7(struct ufs_hba *hba,
 	if (ret) {
 		dev_err(hba->dev, "%s: Failed to apply TX EQ settings for HS-G%u: %d\n",
 			__func__, gear, ret);
-		goto link_recover_and_restore;
+		return ret;
 	}
 
 	/* Force PMC to target HS Gear to use new TX Equalization settings. */
 	ret = ufshcd_change_power_mode(hba, pwr_mode, UFSHCD_PMC_POLICY_FORCE);
 	if (ret) {
+		ufs_qcom_print_tx_eq_params(hba, params);
 		dev_err(hba->dev, "%s: Failed to change power mode to HS-G%u, Rate-%s: %d\n",
 			__func__, gear, ufs_hs_rate_to_str(rate), ret);
-		goto link_recover_and_restore;
+		return ret;
 	}
 
 	ret = ufs_qcom_host_rx_fom_hw_ver_7(hba, pwr_mode->lane_rx, gear, fom);
-	if (ret)
+	if (ret) {
+		ufs_qcom_print_tx_eq_params(hba, params);
 		dev_err(hba->dev, "Failed to get SW FOM of TX (PreShoot: %u, DeEmphasis: %u): %d\n",
 			d_iter->preshoot, d_iter->deemphasis, ret);
+		return ret;
+	}
 
-link_recover_and_restore:
+	/* Populate calculated FOMs to d_iter */
+	for (lane = 0; lane < pwr_mode->lane_rx; lane++)
+		d_iter->fom[lane] = fom[lane];
+
 	/* Restore Device's TX Equalization settings. */
 	ret = ufshcd_apply_tx_eq_settings(hba, &hba->tx_eq_params[gear - 1], gear);
 	if (ret) {
@@ -7375,10 +7408,57 @@ link_recover_and_restore:
 		return ret;
 	}
 
-	for (lane = 0; lane < pwr_mode->lane_rx; lane++)
-		d_iter->fom[lane] = fom[lane];
+	/* Do a DME_PEER_GET to check whether the link is good or not. */
+	return ufshcd_dme_peer_get(hba, UIC_ARG_MIB(PA_CONNECTEDTXDATALANES), &val);
+}
 
-	return 0;
+static int ufs_qcom_tx_eqtr_link_recovery(struct ufs_hba *hba,
+					  struct ufs_pa_layer_attr *pwr_mode,
+					  u32 eqtr_gear)
+{
+	struct ufshcd_tx_eqtr_record *eqtr_rec;
+	struct ufshcd_tx_eq_params *params;
+	u32 val, curr_ahit;
+	int ret;
+
+	if (eqtr_gear < UFS_HS_G1 || eqtr_gear > UFS_HS_GEAR_MAX)
+		return -ERANGE;
+
+	/* Cache the auto hibernate idle timer */
+	curr_ahit = ufshcd_readl(hba, REG_AUTO_HIBERNATE_IDLE_TIMER);
+
+	ret = ufs_qcom_link_recovery(hba);
+	if (ret) {
+		dev_err(hba->dev, "Failed to recover link: %d\n", ret);
+		return ret;
+	}
+
+	/* Restore the auto hibernate idle timer */
+	ufshcd_writel(hba, curr_ahit, REG_AUTO_HIBERNATE_IDLE_TIMER);
+
+	params = &hba->tx_eq_params[eqtr_gear - 1];
+	eqtr_rec = params->eqtr_record;
+	if (eqtr_rec) {
+		/* Restore the PA_TXADAPTLENGTH_EQTR */
+		ret = ufshcd_dme_set(hba, UIC_ARG_MIB(PA_TXADAPTLENGTH_EQTR),
+				     eqtr_rec->saved_adapt_eqtr);
+		if (ret) {
+			dev_err(hba->dev, "Failed to recover PA_TXADAPTLENGTH_EQTR: %d\n",
+				ret);
+			return ret;
+		}
+	}
+
+	/* Change to target Power Mode. */
+	ret = ufshcd_change_power_mode(hba, pwr_mode, UFSHCD_PMC_POLICY_FORCE);
+	if (ret) {
+		dev_err(hba->dev, "%s: Failed to retore power mode to HS-G%u: %d\n",
+			__func__, pwr_mode->gear_tx, ret);
+		return ret;
+	}
+
+	/* Do a DME_PEER_GET to check whether the link is good or not. */
+	return ufshcd_dme_peer_get(hba, UIC_ARG_MIB(PA_CONNECTEDTXDATALANES), &val);
 }
 
 static int ufs_qcom_get_rx_fom(struct ufs_hba *hba,
@@ -7387,19 +7467,31 @@ static int ufs_qcom_get_rx_fom(struct ufs_hba *hba,
 			       struct tx_eqtr_iter *d_iter)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
-	int ret;
+	struct ufs_pa_layer_attr old_pwr_info;
+	int ret, link_recover_retries = 0;
+	u32 gear = pwr_mode->gear_tx;
+
+	memcpy(&old_pwr_info, &hba->pwr_info, sizeof(struct ufs_pa_layer_attr));
 
 	ret = ufs_qcom_refresh_device_fom(hba, pwr_mode);
 	if (ret) {
 		dev_err(hba->dev, "%s: Failed to refresh device FOM: %d\n",
 			__func__, ret);
-		return ret;
+		goto tx_eqtr_link_recovery;
 	}
 
 	ret = ufs_qcom_get_host_rx_fom_hw_ver_7(hba, pwr_mode, h_iter, d_iter);
 	if (ret)
 		dev_err(hba->dev, "%s: Failed to get Host (HW ver major %d, minor %d) RX FOM: %d\n",
 			__func__, host->hw_ver.major, host->hw_ver.minor, ret);
+
+tx_eqtr_link_recovery:
+	while (ret && link_recover_retries++ < 3) {
+		ret = ufs_qcom_tx_eqtr_link_recovery(hba, &old_pwr_info, gear);
+		if (ret)
+			dev_err(hba->dev, "%s: Failed to recover link: %d, retries: %d\n",
+				__func__, ret, link_recover_retries);
+	}
 
 	return ret;
 }
@@ -7551,6 +7643,1857 @@ static const struct ufs_hba_variant_ops ufs_hba_qcom_vops = {
 	.apply_tx_eqtr_settings	= ufs_qcom_apply_tx_eqtr_settings,
 	.tx_eqtr_notify		= ufs_qcom_tx_eqtr_notify,
 };
+
+#define UFS_QCOM_UIC_CMD_TIMEOUT_MS		2000
+#define UFS_QCOM_DEV_CMD_TIMEOUT_MS		2000
+#define UFS_QCOM_DME_LINKSTARTUP_RETRIES	3
+#define UFS_QCOM_FDEVICEINIT_COMPL_TIMEOUT	1500
+#define UFS_QCOM_VERIFY_DEV_INIT_RETRIES	10
+#define UFS_QCOM_QUERY_REQ_RETRIES		3
+#define UFS_QCOM_MASK_QUERY_UPIU_FLAG_LOC	0xFF
+#define UFS_QCOM_EH_IN_PROGRESS			BIT(0)
+
+/**
+ * ufs_qcom_print_overall_status - Dump high-level host/link/device state
+ * @hba: per-adapter instance
+ *
+ * Emits state fields used by local recovery diagnostics, including current
+ * power mode, saved error state, and UniPro PA error counters.
+ */
+static void ufs_qcom_print_overall_status(struct ufs_hba *hba)
+{
+	static const char * const names[] = {
+		"INVALID MODE",
+		"FAST MODE",
+		"SLOW_MODE",
+		"INVALID MODE",
+		"FASTAUTO_MODE",
+		"SLOWAUTO_MODE",
+		"INVALID MODE",
+	};
+
+	dev_err(hba->dev, "UFS Host state=%d\n", hba->ufshcd_state);
+	dev_err(hba->dev, "Device power mode=%d, UIC link state=%d\n",
+		hba->curr_dev_pwr_mode, hba->uic_link_state);
+	dev_err(hba->dev, "Current power mode [RX, TX]: gear=[%d, %d], lane[%d, %d], pwr[%s, %s], rate = %d\n",
+		hba->pwr_info.gear_rx, hba->pwr_info.gear_tx,
+		hba->pwr_info.lane_rx, hba->pwr_info.lane_tx,
+		names[hba->pwr_info.pwr_rx],
+		names[hba->pwr_info.pwr_tx],
+		hba->pwr_info.hs_rate);
+	dev_err(hba->dev, "saved_err=0x%x, saved_uic_err=0x%x\n",
+		hba->saved_err, hba->saved_uic_err);
+	dev_err(hba->dev, "hba->ahit=0x%x, AHIT reg=0x%x\n", hba->ahit,
+		ufshcd_readl(hba, REG_AUTO_HIBERNATE_IDLE_TIMER));
+	ufs_qcom_dump_pa_tfs_error_count(hba);
+}
+
+/*
+ * Local link-recovery mirrors
+ * ===========================
+ * mirrors ufshcd.c ufshcd_link_recovery()
+ *
+ * Main behavioral difference vs the core call tree:
+ * ufs_qcom_dev_man_lock() only takes hba->dev_cmd.lock (plus ufshcd_hold()).
+ * It intentionally does not take hba->clk_scaling_lock read lock.
+ *
+ * Rationale: recovery can be invoked from paths that already hold
+ * clk_scaling_lock for write (for example clock-scaling and TX-EQ retrain
+ * flows). Taking a read lock here would deadlock in those contexts.
+ *
+ * Keep these local mirrors semantically aligned with the corresponding core
+ * helpers as much as practical.
+ */
+
+/**
+ * ufs_qcom_wait_for_register - Poll until masked register value matches
+ * @hba: per-adapter instance
+ * @reg: MMIO register offset
+ * @mask: bit mask applied before comparison
+ * @val: expected masked value
+ * @interval_us: poll interval in microseconds
+ * @timeout_ms: overall timeout in milliseconds
+ *
+ * Counterpart: common/drivers/ufs/core/ufshcd.c::ufshcd_wait_for_register().
+ *
+ * Return: 0 on match, or -ETIMEDOUT if timeout expires.
+ */
+static int ufs_qcom_wait_for_register(struct ufs_hba *hba, u32 reg, u32 mask,
+				      u32 val, unsigned long interval_us,
+				      unsigned long timeout_ms)
+{
+	ktime_t timeout = ktime_add_ms(ktime_get(), timeout_ms);
+	u32 reg_val;
+
+	val &= mask;
+	do {
+		reg_val = ufshcd_readl(hba, reg);
+		if ((reg_val & mask) == val)
+			return 0;
+		usleep_range(interval_us, interval_us + 50);
+	} while (ktime_before(ktime_get(), timeout));
+
+	return -ETIMEDOUT;
+}
+
+/**
+ * ufs_qcom_set_eh_in_progress - Mark local recovery as in progress
+ * @hba: per-adapter instance
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_set_eh_in_progress().
+ */
+static inline void ufs_qcom_set_eh_in_progress(struct ufs_hba *hba)
+{
+	hba->eh_flags |= UFS_QCOM_EH_IN_PROGRESS;
+}
+
+/**
+ * ufs_qcom_clear_eh_in_progress - Clear local recovery-in-progress marker
+ * @hba: per-adapter instance
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_clear_eh_in_progress().
+ */
+static inline void ufs_qcom_clear_eh_in_progress(struct ufs_hba *hba)
+{
+	hba->eh_flags &= ~UFS_QCOM_EH_IN_PROGRESS;
+}
+
+/**
+ * ufs_qcom_send_uic_cmd - Send a UIC command through polled completion path
+ * @hba: per-adapter instance
+ * @uic_cmd: command payload and response argument storage
+ *
+ * Counterpart: common/drivers/ufs/core/ufshcd.c::ufshcd_send_uic_cmd().
+ *
+ * Uses local register polling and temporarily masks UFS interrupts to avoid
+ * racing with normal IRQ command completion handling.
+ *
+ * Return: 0 on success or a negative errno/UIC status on failure.
+ */
+static int ufs_qcom_send_uic_cmd(struct ufs_hba *hba, struct uic_command *uic_cmd)
+{
+	bool irq_was_enabled;
+	int ret;
+
+	ufshcd_hold(hba);
+	mutex_lock(&hba->uic_cmd_mutex);
+
+	irq_was_enabled = hba->is_irq_enabled;
+	if (irq_was_enabled)
+		ufshcd_disable_irq(hba);
+
+	ret = ufs_qcom_wait_for_register(hba, REG_CONTROLLER_STATUS,
+					 UIC_COMMAND_READY, UIC_COMMAND_READY,
+					 500, UFS_QCOM_UIC_CMD_TIMEOUT_MS);
+	if (ret) {
+		dev_err(hba->dev, "%s: controller is not ready for UIC command\n",
+			__func__);
+		goto out;
+	}
+
+	/* Clear stale UIC command completion status before dispatch. */
+	ufshcd_writel(hba, UIC_COMMAND_COMPL, REG_INTERRUPT_STATUS);
+
+	ufshcd_writel(hba, uic_cmd->argument1, REG_UIC_COMMAND_ARG_1);
+	ufshcd_writel(hba, uic_cmd->argument2, REG_UIC_COMMAND_ARG_2);
+	ufshcd_writel(hba, uic_cmd->argument3, REG_UIC_COMMAND_ARG_3);
+	ufshcd_writel(hba, uic_cmd->command & COMMAND_OPCODE_MASK,
+		      REG_UIC_COMMAND);
+
+	ret = ufs_qcom_wait_for_register(hba, REG_INTERRUPT_STATUS,
+					 UIC_COMMAND_COMPL, UIC_COMMAND_COMPL,
+					 500, UFS_QCOM_UIC_CMD_TIMEOUT_MS);
+	if (ret) {
+		dev_err(hba->dev,
+			"%s: uic cmd 0x%x with arg3 0x%x completion timeout\n",
+			__func__, uic_cmd->command, uic_cmd->argument3);
+		goto out;
+	}
+
+	/* Ack UIC command completion. */
+	ufshcd_writel(hba, UIC_COMMAND_COMPL, REG_INTERRUPT_STATUS);
+
+	uic_cmd->argument2 = ufshcd_readl(hba, REG_UIC_COMMAND_ARG_2);
+	uic_cmd->argument3 = ufshcd_readl(hba, REG_UIC_COMMAND_ARG_3);
+	ret = uic_cmd->argument2 & MASK_UIC_COMMAND_RESULT;
+	if (ret)
+		dev_err(hba->dev,
+			"%s: uic cmd 0x%x failed, arg2=0x%x arg3=0x%x ret=%d\n",
+			__func__, uic_cmd->command, uic_cmd->argument2,
+			uic_cmd->argument3, ret);
+
+out:
+	if (irq_was_enabled)
+		ufshcd_enable_irq(hba);
+	mutex_unlock(&hba->uic_cmd_mutex);
+	ufshcd_release(hba);
+	return ret;
+}
+
+/**
+ * ufs_qcom_dme_link_startup - Issue DME_LINK_STARTUP through local UIC path
+ * @hba: per-adapter instance
+ *
+ * Counterpart: common/drivers/ufs/core/ufshcd.c::ufshcd_dme_link_startup().
+ *
+ * Return: 0 on success or a negative errno/UIC status on failure.
+ */
+static int ufs_qcom_dme_link_startup(struct ufs_hba *hba)
+{
+	struct uic_command uic_cmd = {
+		.command = UIC_CMD_DME_LINK_STARTUP,
+	};
+	int ret;
+
+	ret = ufs_qcom_send_uic_cmd(hba, &uic_cmd);
+	if (ret)
+		dev_err(hba->dev, "%s: dme-link-startup failed: %d\n",
+			__func__, ret);
+
+	return ret;
+}
+
+/**
+ * ufs_qcom_dev_man_lock - Acquire local device-management serialization
+ * @hba: per-adapter instance
+ *
+ * Counterpart: common/drivers/ufs/core/ufshcd.c::ufshcd_dev_man_lock().
+ *
+ * This local mirror intentionally does not take hba->clk_scaling_lock.
+ * Link-recovery paths may invoke it while already holding the write side
+ * of that lock, so taking the core read lock would deadlock.
+ */
+static inline void ufs_qcom_dev_man_lock(struct ufs_hba *hba)
+{
+	ufshcd_hold(hba);
+	mutex_lock(&hba->dev_cmd.lock);
+}
+
+/**
+ * ufs_qcom_dev_man_unlock - Release local device-management serialization
+ * @hba: per-adapter instance
+ *
+ * Counterpart: common/drivers/ufs/core/ufshcd.c::ufshcd_dev_man_unlock().
+ */
+static inline void ufs_qcom_dev_man_unlock(struct ufs_hba *hba)
+{
+	mutex_unlock(&hba->dev_cmd.lock);
+	ufshcd_release(hba);
+}
+
+/**
+ * ufs_qcom_init_query - Initialize QUERY request/response wrappers
+ * @hba: per-adapter instance
+ * @request: output pointer for QUERY request object
+ * @response: output pointer for QUERY response object
+ * @opcode: query opcode
+ * @idn: query identifier
+ * @index: query index
+ * @selector: query selector
+ *
+ * Counterpart: common/drivers/ufs/core/ufshcd.c::ufshcd_init_query().
+ */
+static inline void ufs_qcom_init_query(struct ufs_hba *hba,
+				       struct ufs_query_req **request,
+				       struct ufs_query_res **response,
+				       enum query_opcode opcode, u8 idn,
+				       u8 index, u8 selector)
+{
+	*request = &hba->dev_cmd.query.request;
+	*response = &hba->dev_cmd.query.response;
+	memset(*request, 0, sizeof(struct ufs_query_req));
+	memset(*response, 0, sizeof(struct ufs_query_res));
+	(*request)->upiu_req.opcode = opcode;
+	(*request)->upiu_req.idn = idn;
+	(*request)->upiu_req.index = index;
+	(*request)->upiu_req.selector = selector;
+}
+
+static inline enum upiu_response_transaction
+ufs_qcom_get_req_rsp(struct utp_upiu_rsp *ucd_rsp_ptr)
+{
+	return ucd_rsp_ptr->header.transaction_code;
+}
+
+/**
+ * ufs_qcom_copy_query_response - Copy Query response and descriptor payload
+ * @hba: per-adapter instance
+ * @lrbp: local reference block carrying response UPIU
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_copy_query_response().
+ *
+ * Handles READ_DESC payload copying into the caller-provided descriptor
+ * buffer after validating the response data length.
+ *
+ * Return: 0 on success, negative errno on malformed response data.
+ */
+static int ufs_qcom_copy_query_response(struct ufs_hba *hba,
+					struct ufshcd_lrb *lrbp)
+{
+	struct ufs_query_res *query_res = &hba->dev_cmd.query.response;
+
+	memcpy(&query_res->upiu_res, &lrbp->ucd_rsp_ptr->qr, QUERY_OSF_SIZE);
+
+	if (hba->dev_cmd.query.descriptor &&
+	    lrbp->ucd_rsp_ptr->qr.opcode == UPIU_QUERY_OPCODE_READ_DESC) {
+		u8 *descp = (u8 *)lrbp->ucd_rsp_ptr + GENERAL_UPIU_REQUEST_SIZE;
+		u16 resp_len;
+		u16 buf_len;
+
+		resp_len = be16_to_cpu(lrbp->ucd_rsp_ptr->header.data_segment_length);
+		buf_len = be16_to_cpu(hba->dev_cmd.query.request.upiu_req.length);
+		if (likely(buf_len >= resp_len)) {
+			memcpy(hba->dev_cmd.query.descriptor, descp, resp_len);
+		} else {
+			dev_warn(hba->dev,
+				 "%s: rsp size %u is bigger than buffer size %u\n",
+				 __func__, resp_len, buf_len);
+			return -EINVAL;
+		}
+	}
+
+	return 0;
+}
+
+/**
+ * ufs_qcom_mcq_inc_sq_tail - Advance SQ tail pointer for local MCQ submit
+ * @q: MCQ hardware queue
+ *
+ * Counterpart: common/drivers/ufs/core/ufshcd-priv.h::ufshcd_inc_sq_tail().
+ */
+static inline void ufs_qcom_mcq_inc_sq_tail(struct ufs_hw_queue *q)
+{
+	u32 val;
+
+	q->sq_tail_slot++;
+	if (q->sq_tail_slot == q->max_entries)
+		q->sq_tail_slot = 0;
+	val = q->sq_tail_slot * sizeof(struct utp_transfer_req_desc);
+	writel(val, q->mcq_sq_tail);
+}
+
+/**
+ * ufs_qcom_send_command - Submit a local device-management request
+ * @hba: per-adapter instance
+ * @task_tag: reserved dev-cmd task tag
+ * @hwq: MCQ queue used for submission when MCQ is enabled
+ *
+ * Counterpart: common/drivers/ufs/core/ufshcd.c::ufshcd_send_command().
+ *
+ * This local mirror is intentionally scoped to the device-management
+ * command path used by local recovery and query helpers.
+ *
+ * Return: 0 on success or a negative errno value.
+ */
+static int ufs_qcom_send_command(struct ufs_hba *hba, unsigned int task_tag,
+				 struct ufs_hw_queue *hwq)
+{
+	struct ufshcd_lrb *lrbp = &hba->lrb[task_tag];
+	unsigned long flags;
+
+	if (hba->mcq_enabled) {
+		struct utp_transfer_req_desc *dest;
+
+		if (!hwq)
+			return -EINVAL;
+
+		spin_lock(&hwq->sq_lock);
+		dest = hwq->sqe_base_addr + hwq->sq_tail_slot;
+		memcpy(dest, lrbp->utr_descriptor_ptr, sizeof(*dest));
+		ufs_qcom_mcq_inc_sq_tail(hwq);
+		spin_unlock(&hwq->sq_lock);
+	} else {
+		spin_lock_irqsave(&hba->outstanding_lock, flags);
+		if (hba->vops && hba->vops->setup_xfer_req)
+			hba->vops->setup_xfer_req(hba, lrbp->task_tag, false);
+		__set_bit(lrbp->task_tag, &hba->outstanding_reqs);
+		ufshcd_writel(hba, BIT(lrbp->task_tag),
+			      REG_UTP_TRANSFER_REQ_DOOR_BELL);
+		spin_unlock_irqrestore(&hba->outstanding_lock, flags);
+	}
+
+	return 0;
+}
+
+/**
+ * ufs_qcom_prepare_req_desc_hdr - Initialize UTRD header for dev-cmd submit
+ * @lrbp: local reference block for reserved dev-cmd slot
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_prepare_req_desc_hdr().
+ */
+static void ufs_qcom_prepare_req_desc_hdr(struct ufshcd_lrb *lrbp)
+{
+	struct utp_transfer_req_desc *req_desc = lrbp->utr_descriptor_ptr;
+	struct request_desc_header *h = &req_desc->header;
+
+	lrbp->command_type = UTP_CMD_TYPE_UFS_STORAGE;
+	*h = (typeof(*h)){ };
+	h->command_type = lrbp->command_type;
+	h->data_direction = UTP_NO_DATA_TRANSFER;
+	h->interrupt = 1;
+	h->ocs = OCS_INVALID_COMMAND_STATUS;
+	req_desc->prd_table_length = 0;
+}
+
+/**
+ * ufs_qcom_setup_dev_cmd - Prepare reserved slot metadata for a dev command
+ * @hba: per-adapter instance
+ * @lrbp: local reference block for reserved dev-cmd slot
+ * @cmd_type: command type to execute
+ * @tag: task tag used by the reserved slot
+ *
+ * Counterpart: common/drivers/ufs/core/ufshcd.c::ufshcd_setup_dev_cmd().
+ */
+static void ufs_qcom_setup_dev_cmd(struct ufs_hba *hba, struct ufshcd_lrb *lrbp,
+				   enum dev_cmd_type cmd_type, int tag)
+{
+	memset(lrbp->ucd_req_ptr, 0, sizeof(*lrbp->ucd_req_ptr));
+	lrbp->cmd = NULL;
+	lrbp->task_tag = tag;
+	lrbp->lun = 0;
+	lrbp->intr_cmd = true;
+	lrbp->req_abort_skip = false;
+	hba->dev_cmd.type = cmd_type;
+}
+
+/**
+ * ufs_qcom_compose_devman_upiu - Build Query/NOP UPIU for dev-cmd slot
+ * @hba: per-adapter instance
+ * @lrbp: local reference block for reserved dev-cmd slot
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_compose_devman_upiu().
+ *
+ * Return: 0 on success, or -EINVAL if the dev-cmd type is unsupported.
+ */
+static int ufs_qcom_compose_devman_upiu(struct ufs_hba *hba,
+					struct ufshcd_lrb *lrbp)
+{
+	struct ufs_query *query = &hba->dev_cmd.query;
+	struct utp_upiu_req *ucd_req_ptr = lrbp->ucd_req_ptr;
+	u8 iid = !!(hba->android_quirks & UFSHCD_ANDROID_QUIRK_SET_IID_TO_ONE);
+	u16 len = be16_to_cpu(query->request.upiu_req.length);
+
+	ufs_qcom_prepare_req_desc_hdr(lrbp);
+
+	if (hba->dev_cmd.type == DEV_CMD_TYPE_QUERY) {
+		ucd_req_ptr->header = (struct utp_upiu_header){
+			.transaction_code = UPIU_TRANSACTION_QUERY_REQ,
+			.flags = UPIU_CMD_FLAGS_NONE,
+			.lun = lrbp->lun,
+			.task_tag = lrbp->task_tag,
+			.iid = iid,
+			.query_function = query->request.query_func,
+			.data_segment_length =
+				query->request.upiu_req.opcode ==
+					UPIU_QUERY_OPCODE_WRITE_DESC ?
+				cpu_to_be16(len) : 0,
+		};
+		memcpy(&ucd_req_ptr->qr, &query->request.upiu_req, QUERY_OSF_SIZE);
+		if (query->request.upiu_req.opcode == UPIU_QUERY_OPCODE_WRITE_DESC)
+			memcpy(ucd_req_ptr + 1, query->descriptor, len);
+	} else if (hba->dev_cmd.type == DEV_CMD_TYPE_NOP) {
+		memset(ucd_req_ptr, 0, sizeof(*ucd_req_ptr));
+		ucd_req_ptr->header = (struct utp_upiu_header){
+			.transaction_code = UPIU_TRANSACTION_NOP_OUT,
+			.task_tag = lrbp->task_tag,
+			.iid = iid,
+		};
+	} else {
+		return -EINVAL;
+	}
+
+	memset(lrbp->ucd_rsp_ptr, 0, sizeof(struct utp_upiu_rsp));
+	return 0;
+}
+
+/**
+ * ufs_qcom_dev_cmd_completion - Validate and decode dev-cmd response UPIU
+ * @hba: per-adapter instance
+ * @lrbp: local reference block with completion data
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_dev_cmd_completion().
+ *
+ * Return: 0 on success, negative errno on response/transaction mismatch.
+ */
+static int ufs_qcom_dev_cmd_completion(struct ufs_hba *hba,
+				       struct ufshcd_lrb *lrbp)
+{
+	enum upiu_response_transaction resp;
+	int err = 0;
+
+	hba->ufs_stats.last_hibern8_exit_tstamp = ktime_set(0, 0);
+	resp = ufs_qcom_get_req_rsp(lrbp->ucd_rsp_ptr);
+
+	switch (resp) {
+	case UPIU_TRANSACTION_NOP_IN:
+		if (hba->dev_cmd.type != DEV_CMD_TYPE_NOP) {
+			err = -EINVAL;
+			dev_err(hba->dev, "%s: unexpected response 0x%x\n",
+				__func__, resp);
+		}
+		break;
+	case UPIU_TRANSACTION_QUERY_RSP: {
+		u8 response = lrbp->ucd_rsp_ptr->header.response;
+
+		if (hba->dev_cmd.type != DEV_CMD_TYPE_QUERY) {
+			err = -EINVAL;
+			dev_err(hba->dev, "%s: unexpected response 0x%x\n",
+				__func__, resp);
+			break;
+		}
+
+		if (response == 0) {
+			err = ufs_qcom_copy_query_response(hba, lrbp);
+		} else {
+			err = -EINVAL;
+			dev_err(hba->dev, "%s: unexpected response in Query RSP: 0x%x\n",
+				__func__, response);
+		}
+		break;
+	}
+	case UPIU_TRANSACTION_REJECT_UPIU:
+		err = -EPERM;
+		dev_err(hba->dev, "%s: Reject UPIU not fully implemented\n",
+			__func__);
+		break;
+	case UPIU_TRANSACTION_RESPONSE:
+		if (hba->dev_cmd.type != DEV_CMD_TYPE_RPMB) {
+			err = -EINVAL;
+			dev_err(hba->dev, "%s: unexpected response 0x%x\n",
+				__func__, resp);
+		}
+		break;
+	default:
+		err = -EINVAL;
+		dev_err(hba->dev, "%s: Invalid device management cmd response: 0x%x\n",
+			__func__, resp);
+		break;
+	}
+
+	WARN_ONCE(err > 0, "%s: Incorrect return value %d > 0\n", __func__, err);
+	return err;
+}
+
+/**
+ * ufs_qcom_issue_dev_cmd_locked - Submit dev-cmd and wait for completion
+ * @hba: per-adapter instance
+ * @cmd_type: request type for the reserved dev-cmd slot
+ * @timeout_ms: completion timeout in milliseconds
+ *
+ * Counterpart sequence in common/drivers/ufs/core/ufshcd.c:
+ * ufshcd_exec_dev_cmd(), ufshcd_issue_dev_cmd(),
+ * ufshcd_wait_for_dev_cmd(), and ufshcd_dev_cmd_completion().
+ *
+ * The caller must hold hba->dev_cmd.lock.
+ *
+ * Return: 0 on success, negative errno, or OCS error code on failure.
+ */
+static int ufs_qcom_issue_dev_cmd_locked(struct ufs_hba *hba,
+					 enum dev_cmd_type cmd_type,
+					 int timeout_ms)
+{
+	struct ufshcd_lrb *lrbp = &hba->lrb[hba->nutrs - 1];
+	unsigned long time_left;
+	u32 ocs;
+	int ret;
+
+	lockdep_assert_held(&hba->dev_cmd.lock);
+
+	ufs_qcom_setup_dev_cmd(hba, lrbp, cmd_type, hba->nutrs - 1);
+
+	ret = ufs_qcom_compose_devman_upiu(hba, lrbp);
+	if (ret)
+		return ret;
+
+	reinit_completion(&hba->dev_cmd.complete);
+
+	ret = ufs_qcom_send_command(hba, lrbp->task_tag, hba->dev_cmd_queue);
+	if (ret)
+		return ret;
+
+	time_left = wait_for_completion_timeout(&hba->dev_cmd.complete,
+						msecs_to_jiffies(timeout_ms));
+	if (!time_left) {
+		dev_err(hba->dev, "%s: dev_cmd request timed out, tag %d\n",
+			__func__, lrbp->task_tag);
+		return -ETIMEDOUT;
+	}
+
+	ocs = lrbp->utr_descriptor_ptr->header.ocs & MASK_OCS;
+	if (ocs != OCS_SUCCESS) {
+		dev_err(hba->dev, "%s: dev cmd OCS error: 0x%x\n", __func__, ocs);
+		return ocs;
+	}
+
+	return ufs_qcom_dev_cmd_completion(hba, lrbp);
+}
+
+/**
+ * ufs_qcom_query_flag - Execute QUERY FLAG with local dev-cmd locking
+ * @hba: per-adapter instance
+ * @opcode: query opcode (read/set/clear/toggle flag)
+ * @idn: flag identifier
+ * @index: flag index used by the query request
+ * @flag_res: output buffer for READ_FLAG result, unused for writes
+ *
+ * Counterpart: common/drivers/ufs/core/ufshcd.c::ufshcd_query_flag().
+ * Uses ufs_qcom_dev_man_lock() / ufs_qcom_dev_man_unlock() so it can be
+ * safely called from local recovery paths that cannot use core locking.
+ *
+ * Return: 0 on success or negative errno on failure.
+ */
+static int ufs_qcom_query_flag(struct ufs_hba *hba, enum query_opcode opcode,
+			       enum flag_idn idn, u8 index, bool *flag_res)
+{
+	struct ufs_query_req *request = NULL;
+	struct ufs_query_res *response = NULL;
+	int err, selector = 0;
+
+	ufs_qcom_dev_man_lock(hba);
+
+	ufs_qcom_init_query(hba, &request, &response, opcode, idn, index,
+			    selector);
+
+	switch (opcode) {
+	case UPIU_QUERY_OPCODE_SET_FLAG:
+	case UPIU_QUERY_OPCODE_CLEAR_FLAG:
+	case UPIU_QUERY_OPCODE_TOGGLE_FLAG:
+		request->query_func = UPIU_QUERY_FUNC_STANDARD_WRITE_REQUEST;
+		break;
+	case UPIU_QUERY_OPCODE_READ_FLAG:
+		request->query_func = UPIU_QUERY_FUNC_STANDARD_READ_REQUEST;
+		if (!flag_res) {
+			err = -EINVAL;
+			goto out_unlock;
+		}
+		break;
+	default:
+		err = -EINVAL;
+		goto out_unlock;
+	}
+
+	err = ufs_qcom_issue_dev_cmd_locked(hba, DEV_CMD_TYPE_QUERY,
+					    UFS_QCOM_DEV_CMD_TIMEOUT_MS);
+	if (err) {
+		dev_err(hba->dev,
+			"%s: Sending flag query for idn %d failed, err = %d\n",
+			__func__, idn, err);
+		goto out_unlock;
+	}
+
+	if (flag_res)
+		*flag_res = (be32_to_cpu(response->upiu_res.value) &
+			     UFS_QCOM_MASK_QUERY_UPIU_FLAG_LOC) & 0x1;
+
+out_unlock:
+	ufs_qcom_dev_man_unlock(hba);
+	return err;
+}
+
+/**
+ * ufs_qcom_query_flag_retry - Retry wrapper around ufs_qcom_query_flag()
+ * @hba: per-adapter instance
+ * @opcode: query opcode
+ * @idn: flag identifier
+ * @index: flag index used by the query request
+ * @flag_res: optional READ_FLAG output
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_query_flag_retry().
+ *
+ * Return: 0 on success or the last error returned by query execution.
+ */
+static int ufs_qcom_query_flag_retry(struct ufs_hba *hba,
+				     enum query_opcode opcode,
+				     enum flag_idn idn, u8 index, bool *flag_res)
+{
+	int ret;
+	int retries;
+
+	for (retries = 0; retries < UFS_QCOM_QUERY_REQ_RETRIES; retries++) {
+		ret = ufs_qcom_query_flag(hba, opcode, idn, index, flag_res);
+		if (!ret)
+			break;
+	}
+
+	if (ret)
+		dev_err(hba->dev,
+			"%s: opcode %d, idn %d, failed with error %d after %d retries\n",
+			__func__, opcode, idn, ret, retries);
+
+	return ret;
+}
+
+/**
+ * ufs_qcom_query_attr - Execute QUERY ATTR with local dev-cmd locking
+ * @hba: per-adapter instance
+ * @opcode: query opcode (read/write attribute)
+ * @idn: attribute identifier
+ * @index: attribute index
+ * @selector: attribute selector
+ * @attr_val: value buffer used for both read and write
+ *
+ * Counterpart: common/drivers/ufs/core/ufshcd.c::ufshcd_query_attr().
+ *
+ * Return: 0 on success or negative errno on failure.
+ */
+static int ufs_qcom_query_attr(struct ufs_hba *hba, enum query_opcode opcode,
+			       enum attr_idn idn, u8 index, u8 selector,
+			       u32 *attr_val)
+{
+	struct ufs_query_req *request = NULL;
+	struct ufs_query_res *response = NULL;
+	int err;
+
+	if (!attr_val)
+		return -EINVAL;
+
+	ufs_qcom_dev_man_lock(hba);
+
+	ufs_qcom_init_query(hba, &request, &response, opcode, idn, index,
+			    selector);
+
+	switch (opcode) {
+	case UPIU_QUERY_OPCODE_WRITE_ATTR:
+		request->query_func = UPIU_QUERY_FUNC_STANDARD_WRITE_REQUEST;
+		request->upiu_req.value = cpu_to_be32(*attr_val);
+		break;
+	case UPIU_QUERY_OPCODE_READ_ATTR:
+		request->query_func = UPIU_QUERY_FUNC_STANDARD_READ_REQUEST;
+		break;
+	default:
+		err = -EINVAL;
+		goto out_unlock;
+	}
+
+	err = ufs_qcom_issue_dev_cmd_locked(hba, DEV_CMD_TYPE_QUERY,
+					    UFS_QCOM_DEV_CMD_TIMEOUT_MS);
+	if (err)
+		goto out_unlock;
+
+	*attr_val = be32_to_cpu(response->upiu_res.value);
+
+out_unlock:
+	ufs_qcom_dev_man_unlock(hba);
+	return err;
+}
+
+/**
+ * ufs_qcom_query_attr_retry - Retry wrapper around ufs_qcom_query_attr()
+ * @hba: per-adapter instance
+ * @opcode: query opcode
+ * @idn: attribute identifier
+ * @index: attribute index
+ * @selector: attribute selector
+ * @attr_val: value buffer used for both read and write
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_query_attr_retry().
+ *
+ * Return: 0 on success or the last error returned by query execution.
+ */
+static int ufs_qcom_query_attr_retry(struct ufs_hba *hba,
+				     enum query_opcode opcode,
+				     enum attr_idn idn, u8 index, u8 selector,
+				     u32 *attr_val)
+{
+	int ret;
+	int retries;
+
+	for (retries = 0; retries < UFS_QCOM_QUERY_REQ_RETRIES; retries++) {
+		ret = ufs_qcom_query_attr(hba, opcode, idn, index, selector,
+					  attr_val);
+		if (!ret)
+			break;
+	}
+
+	return ret;
+}
+
+/**
+ * ufs_qcom_query_descriptor - Execute QUERY DESC with local dev-cmd locking
+ * @hba: per-adapter instance
+ * @opcode: query opcode (read/write descriptor)
+ * @idn: descriptor identifier
+ * @index: descriptor index
+ * @selector: descriptor selector
+ * @desc_buf: descriptor data buffer
+ * @buf_len: in/out buffer size and returned response size
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_query_descriptor().
+ *
+ * Return: 0 on success or negative errno on failure.
+ */
+static int ufs_qcom_query_descriptor(struct ufs_hba *hba,
+				     enum query_opcode opcode,
+				     enum desc_idn idn, u8 index, u8 selector,
+				     u8 *desc_buf, int *buf_len)
+{
+	struct ufs_query_req *request = NULL;
+	struct ufs_query_res *response = NULL;
+	int err;
+
+	if (!desc_buf) {
+		dev_err(hba->dev,
+			"%s: descriptor buffer required for opcode 0x%x\n",
+			__func__, opcode);
+		return -EINVAL;
+	}
+
+	if (!buf_len || *buf_len < QUERY_DESC_MIN_SIZE ||
+	    *buf_len > QUERY_DESC_MAX_SIZE) {
+		dev_err(hba->dev,
+			"%s: descriptor buffer size (%d) is out of range\n",
+			__func__, buf_len ? *buf_len : -1);
+		return -EINVAL;
+	}
+
+	ufs_qcom_dev_man_lock(hba);
+
+	ufs_qcom_init_query(hba, &request, &response, opcode, idn, index,
+			    selector);
+	hba->dev_cmd.query.descriptor = desc_buf;
+	request->upiu_req.length = cpu_to_be16(*buf_len);
+
+	switch (opcode) {
+	case UPIU_QUERY_OPCODE_WRITE_DESC:
+		request->query_func = UPIU_QUERY_FUNC_STANDARD_WRITE_REQUEST;
+		break;
+	case UPIU_QUERY_OPCODE_READ_DESC:
+		request->query_func = UPIU_QUERY_FUNC_STANDARD_READ_REQUEST;
+		break;
+	default:
+		dev_err(hba->dev,
+			"%s: expected query descriptor opcode but got = 0x%.2x\n",
+			__func__, opcode);
+		err = -EINVAL;
+		goto out_unlock;
+	}
+
+	err = ufs_qcom_issue_dev_cmd_locked(hba, DEV_CMD_TYPE_QUERY,
+					    UFS_QCOM_DEV_CMD_TIMEOUT_MS);
+	if (err) {
+		dev_err(hba->dev,
+			"%s: opcode 0x%.2x for idn %d failed, index %d, err = %d\n",
+			__func__, opcode, idn, index, err);
+		goto out_unlock;
+	}
+
+	*buf_len = be16_to_cpu(response->upiu_res.length);
+
+out_unlock:
+	hba->dev_cmd.query.descriptor = NULL;
+	ufs_qcom_dev_man_unlock(hba);
+	return err;
+}
+
+/**
+ * ufs_qcom_query_descriptor_retry - Retry wrapper for QUERY DESC requests
+ * @hba: per-adapter instance
+ * @opcode: query opcode
+ * @idn: descriptor identifier
+ * @index: descriptor index
+ * @selector: descriptor selector
+ * @desc_buf: descriptor data buffer
+ * @buf_len: in/out buffer size and returned response size
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_query_descriptor_retry().
+ *
+ * Return: 0 on success or the last error returned by query execution.
+ */
+static int ufs_qcom_query_descriptor_retry(struct ufs_hba *hba,
+					   enum query_opcode opcode,
+					   enum desc_idn idn, u8 index,
+					   u8 selector, u8 *desc_buf,
+					   int *buf_len)
+{
+	int err;
+	int retries;
+
+	for (retries = UFS_QCOM_QUERY_REQ_RETRIES; retries > 0; retries--) {
+		err = ufs_qcom_query_descriptor(hba, opcode, idn, index, selector,
+						desc_buf, buf_len);
+		if (!err || err == -EINVAL)
+			break;
+	}
+
+	return err;
+}
+
+/**
+ * ufs_qcom_read_desc_param - Read a descriptor or descriptor sub-field
+ * @hba: per-adapter instance
+ * @desc_id: descriptor identifier
+ * @desc_index: descriptor index
+ * @param_offset: offset inside descriptor payload
+ * @param_read_buf: destination buffer
+ * @param_size: number of bytes requested
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_read_desc_param().
+ *
+ * Return: 0 on success or negative errno on failure.
+ */
+static int ufs_qcom_read_desc_param(struct ufs_hba *hba,
+				    enum desc_idn desc_id, int desc_index,
+				    u8 param_offset, u8 *param_read_buf,
+				    u8 param_size)
+{
+	int ret;
+	u8 *desc_buf;
+	int buff_len = QUERY_DESC_MAX_SIZE;
+	bool is_kmalloc = true;
+
+	if (desc_id >= QUERY_DESC_IDN_MAX || !param_size)
+		return -EINVAL;
+
+	if (param_offset != 0 || param_size < buff_len) {
+		desc_buf = kzalloc(buff_len, GFP_KERNEL);
+		if (!desc_buf)
+			return -ENOMEM;
+	} else {
+		desc_buf = param_read_buf;
+		is_kmalloc = false;
+	}
+
+	ret = ufs_qcom_query_descriptor_retry(hba, UPIU_QUERY_OPCODE_READ_DESC,
+					      desc_id, desc_index, 0,
+					      desc_buf, &buff_len);
+	if (ret) {
+		dev_err(hba->dev,
+			"%s: failed reading descriptor. desc_id %d, desc_index %d, param_offset %d, ret %d\n",
+			__func__, desc_id, desc_index, param_offset, ret);
+		goto out;
+	}
+
+	buff_len = desc_buf[QUERY_DESC_LENGTH_OFFSET];
+	if (param_offset >= buff_len) {
+		dev_err(hba->dev,
+			"%s: invalid offset 0x%x in descriptor IDN 0x%x, length 0x%x\n",
+			__func__, param_offset, desc_id, buff_len);
+		ret = -EINVAL;
+		goto out;
+	}
+
+	if (desc_buf[QUERY_DESC_DESC_TYPE_OFFSET] != desc_id) {
+		dev_err(hba->dev, "%s: invalid desc_id %d in descriptor header\n",
+			__func__, desc_buf[QUERY_DESC_DESC_TYPE_OFFSET]);
+		ret = -EINVAL;
+		goto out;
+	}
+
+	if (is_kmalloc) {
+		if (param_offset >= buff_len)
+			ret = -EINVAL;
+		else
+			memcpy(param_read_buf, &desc_buf[param_offset],
+			       min_t(u32, param_size, buff_len - param_offset));
+	}
+out:
+	if (is_kmalloc)
+		kfree(desc_buf);
+	return ret;
+}
+
+/**
+ * ufs_qcom_verify_dev_init - Verify device readiness with NOP OUT
+ * @hba: per-adapter instance
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_verify_dev_init().
+ *
+ * Uses the local device-management command path and retries NOP OUT
+ * according to UFS_QCOM_VERIFY_DEV_INIT_RETRIES.
+ *
+ * Return: 0 on success or negative errno on failure.
+ */
+static int ufs_qcom_verify_dev_init(struct ufs_hba *hba)
+{
+	int err = 0;
+	int retries;
+
+	ufs_qcom_dev_man_lock(hba);
+	for (retries = UFS_QCOM_VERIFY_DEV_INIT_RETRIES; retries > 0; retries--) {
+		err = ufs_qcom_issue_dev_cmd_locked(hba, DEV_CMD_TYPE_NOP,
+						    hba->nop_out_timeout);
+		if (!err || err == -ETIMEDOUT)
+			break;
+		dev_dbg(hba->dev, "%s: error %d retrying\n", __func__, err);
+	}
+	ufs_qcom_dev_man_unlock(hba);
+
+	if (err)
+		dev_err(hba->dev, "%s: NOP OUT failed %d\n", __func__, err);
+	return err;
+}
+
+/**
+ * ufs_qcom_complete_dev_init - Complete fDeviceInit handshaking
+ * @hba: per-adapter instance
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_complete_dev_init().
+ *
+ * Sets fDeviceInit and polls until the device clears it or the local
+ * timeout expires.
+ *
+ * Return: 0 on success or negative errno on failure.
+ */
+static int ufs_qcom_complete_dev_init(struct ufs_hba *hba)
+{
+	bool flag_res = true;
+	ktime_t timeout;
+	int ret;
+
+	ret = ufs_qcom_query_flag_retry(hba, UPIU_QUERY_OPCODE_SET_FLAG,
+					QUERY_FLAG_IDN_FDEVICEINIT, 0, NULL);
+	if (ret) {
+		dev_err(hba->dev, "%s: setting fDeviceInit flag failed: %d\n",
+			__func__, ret);
+		return ret;
+	}
+
+	timeout = ktime_add_ms(ktime_get(), UFS_QCOM_FDEVICEINIT_COMPL_TIMEOUT);
+	do {
+		ret = ufs_qcom_query_flag(hba, UPIU_QUERY_OPCODE_READ_FLAG,
+					  QUERY_FLAG_IDN_FDEVICEINIT, 0, &flag_res);
+		if (!flag_res)
+			break;
+		usleep_range(500, 1000);
+	} while (ktime_before(ktime_get(), timeout));
+
+	if (ret) {
+		dev_err(hba->dev, "%s: reading fDeviceInit flag failed: %d\n",
+			__func__, ret);
+	} else if (flag_res) {
+		dev_err(hba->dev, "%s: fDeviceInit was not cleared by the device\n",
+			__func__);
+		ret = -EBUSY;
+	}
+
+	return ret;
+}
+
+static void ufs_qcom_clear_dbg_ufs_stats(struct ufs_hba *hba)
+{
+	hba->ufs_stats.hibern8_exit_cnt = 0;
+	hba->ufs_stats.last_hibern8_exit_tstamp = ktime_set(0, 0);
+	hba->req_abort_count = 0;
+}
+
+/**
+ * ufs_qcom_init_pwr_info - Reset cached negotiated power-mode fields
+ * @hba: per-adapter instance
+ *
+ * Counterpart: common/drivers/ufs/core/ufshcd.c::ufshcd_init_pwr_info().
+ *
+ * Initializes link state to the same baseline used by core startup flow
+ * before negotiated high-speed settings are restored.
+ */
+static void ufs_qcom_init_pwr_info(struct ufs_hba *hba)
+{
+	hba->pwr_info.gear_rx = UFS_PWM_G1;
+	hba->pwr_info.gear_tx = UFS_PWM_G1;
+	hba->pwr_info.lane_rx = UFS_LANE_1;
+	hba->pwr_info.lane_tx = UFS_LANE_1;
+	hba->pwr_info.pwr_rx = SLOWAUTO_MODE;
+	hba->pwr_info.pwr_tx = SLOWAUTO_MODE;
+	hba->pwr_info.hs_rate = 0;
+}
+
+/**
+ * ufs_qcom_apply_valid_tx_eq_settings - Re-apply valid TX EQ settings
+ * @hba: per-adapter instance
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufs-txeq.c::ufshcd_apply_valid_tx_eq_settings().
+ */
+static void ufs_qcom_apply_valid_tx_eq_settings(struct ufs_hba *hba)
+{
+	struct ufshcd_tx_eq_params *params;
+	int gear, ret;
+
+	if (!ufshcd_is_tx_eq_supported(hba))
+		return;
+
+	if (!hba->max_pwr_info.is_valid) {
+		dev_err(hba->dev, "Max power info is invalid, skip applying TX EQ settings\n");
+		return;
+	}
+
+	for (gear = UFS_HS_G1; gear <= UFS_HS_GEAR_MAX; gear++) {
+		params = &hba->tx_eq_params[gear - 1];
+		if (!params->is_valid)
+			continue;
+
+		ret = ufshcd_apply_tx_eq_settings(hba, params, gear);
+		if (ret) {
+			params->is_applied = false;
+			dev_err(hba->dev,
+				"Failed to apply TX EQ settings for HS-G%u: %d\n",
+				gear, ret);
+		} else {
+			params->is_applied = true;
+		}
+	}
+}
+
+/**
+ * ufs_qcom_link_startup - Run link startup with local retry handling
+ * @hba: per-adapter instance
+ *
+ * Counterpart: common/drivers/ufs/core/ufshcd.c:: ufshcd_link_startup().
+ *
+ * Return: 0 on success or negative errno on failure.
+ */
+static int ufs_qcom_link_startup(struct ufs_hba *hba)
+{
+	int ret;
+	int retries = UFS_QCOM_DME_LINKSTARTUP_RETRIES;
+
+	do {
+		ret = ufs_qcom_link_startup_notify(hba, PRE_CHANGE);
+		if (ret)
+			return ret;
+
+		ret = ufs_qcom_dme_link_startup(hba);
+		if (!ret && !(ufshcd_readl(hba, REG_CONTROLLER_STATUS) & DEVICE_PRESENT)) {
+			ret = -ENXIO;
+			dev_err(hba->dev, "%s: Device not present\n", __func__);
+		}
+
+		/*
+		 * Retry link startup after re-enabling HBA when startup fails.
+		 * This mirrors the core ufshcd recovery behavior.
+		 */
+		if (ret && retries && ufshcd_hba_enable(hba)) {
+			ufshcd_update_evt_hist(hba, UFS_EVT_LINK_STARTUP_FAIL,
+					       (u32)ret);
+			return ret;
+		}
+	} while (ret && retries--);
+
+	if (ret) {
+		ufshcd_update_evt_hist(hba, UFS_EVT_LINK_STARTUP_FAIL, (u32)ret);
+		dev_err(hba->dev, "%s: link startup failed %d\n", __func__, ret);
+		return ret;
+	}
+
+	ret = ufs_qcom_link_startup_notify(hba, POST_CHANGE);
+	if (ret)
+		return ret;
+
+	/* Clear UECPA once due to LINERESET has happened during LINK_STARTUP. */
+	ufshcd_readl(hba, REG_UIC_ERROR_CODE_PHY_ADAPTER_LAYER);
+
+	return 0;
+}
+
+/**
+ * ufs_qcom_config_mcq - Reconfigure MCQ resources after local re-init
+ * @hba: per-adapter instance
+ *
+ * Counterpart: common/drivers/ufs/core/ufshcd.c::ufshcd_config_mcq().
+ */
+static void ufs_qcom_config_mcq(struct ufs_hba *hba)
+{
+	int ret;
+
+	ret = ufs_qcom_config_esi(hba);
+	hba->mcq_esi_enabled = !ret;
+	dev_info(hba->dev, "ESI %sconfigured\n", ret ? "is not " : "");
+
+	ufshcd_mcq_make_queues_operational(hba);
+	ufshcd_mcq_config_mac(hba, hba->nutrs);
+	ufshcd_mcq_enable(hba);
+
+	dev_info(hba->dev, "MCQ configured, nr_queues=%d, io_queues=%d, read_queue=%d, poll_queues=%d, queue_depth=%d\n",
+		 hba->nr_hw_queues, hba->nr_queues[HCTX_TYPE_DEFAULT],
+		 hba->nr_queues[HCTX_TYPE_READ], hba->nr_queues[HCTX_TYPE_POLL],
+		 hba->nutrs);
+}
+
+/**
+ * ufs_qcom_enable_auto_bkops - Enable BKOPS via QUERY FLAG
+ * @hba: per-adapter instance
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_enable_auto_bkops().
+ *
+ * Return: 0 on success or negative errno on failure.
+ */
+static int ufs_qcom_enable_auto_bkops(struct ufs_hba *hba)
+{
+	int err;
+
+	if (hba->auto_bkops_enabled)
+		return 0;
+
+	err = ufs_qcom_query_flag_retry(hba, UPIU_QUERY_OPCODE_SET_FLAG,
+					QUERY_FLAG_IDN_BKOPS_EN, 0, NULL);
+	if (err) {
+		dev_err(hba->dev, "%s: failed to enable bkops %d\n",
+			__func__, err);
+		return err;
+	}
+
+	hba->auto_bkops_enabled = true;
+	return 0;
+}
+
+/**
+ * ufs_qcom_disable_auto_bkops - Disable BKOPS via QUERY FLAG
+ * @hba: per-adapter instance
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_disable_auto_bkops().
+ *
+ * Return: 0 on success or negative errno on failure.
+ */
+static int ufs_qcom_disable_auto_bkops(struct ufs_hba *hba)
+{
+	int err;
+
+	if (!hba->auto_bkops_enabled)
+		return 0;
+
+	err = ufs_qcom_query_flag_retry(hba, UPIU_QUERY_OPCODE_CLEAR_FLAG,
+					QUERY_FLAG_IDN_BKOPS_EN, 0, NULL);
+	if (err) {
+		dev_err(hba->dev, "%s: failed to disable bkops %d\n",
+			__func__, err);
+		return err;
+	}
+
+	hba->auto_bkops_enabled = false;
+	hba->urgent_bkops_lvl = BKOPS_STATUS_PERF_IMPACT;
+	hba->is_urgent_bkops_lvl_checked = false;
+	return 0;
+}
+
+/**
+ * ufs_qcom_force_reset_auto_bkops - Rebuild BKOPS software state after reset
+ * @hba: per-adapter instance
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_force_reset_auto_bkops().
+ *
+ * Reapplies policy based on
+ * UFSHCD_CAP_KEEP_AUTO_BKOPS_ENABLED_EXCEPT_SUSPEND and synchronizes
+ * urgent BKOPS bookkeeping.
+ */
+static void ufs_qcom_force_reset_auto_bkops(struct ufs_hba *hba)
+{
+	if (hba->caps & UFSHCD_CAP_KEEP_AUTO_BKOPS_ENABLED_EXCEPT_SUSPEND) {
+		hba->auto_bkops_enabled = false;
+		hba->ee_ctrl_mask |= MASK_EE_URGENT_BKOPS;
+		ufs_qcom_enable_auto_bkops(hba);
+	} else {
+		hba->auto_bkops_enabled = true;
+		hba->ee_ctrl_mask &= ~MASK_EE_URGENT_BKOPS;
+		ufs_qcom_disable_auto_bkops(hba);
+	}
+
+	hba->urgent_bkops_lvl = BKOPS_STATUS_PERF_IMPACT;
+	hba->is_urgent_bkops_lvl_checked = false;
+}
+
+static unsigned long ufs_qcom_ref_clk_freq_to_hz(u32 ref_clk_freq)
+{
+	switch (ref_clk_freq) {
+	case REF_CLK_FREQ_19_2_MHZ:
+		return 19200000;
+	case REF_CLK_FREQ_26_MHZ:
+		return 26000000;
+	case REF_CLK_FREQ_38_4_MHZ:
+		return 38400000;
+	case REF_CLK_FREQ_52_MHZ:
+		return 52000000;
+	default:
+		return 0;
+	}
+}
+
+/**
+ * ufs_qcom_set_dev_ref_clk - Program bRefClkFreq to the requested value
+ * @hba: per-adapter instance
+ *
+ * Counterpart: common/drivers/ufs/core/ufshcd.c::ufshcd_set_dev_ref_clk().
+ *
+ * Return: 0 on success or negative errno on failure.
+ */
+static int ufs_qcom_set_dev_ref_clk(struct ufs_hba *hba)
+{
+	u32 freq = hba->dev_ref_clk_freq;
+	unsigned long freq_hz;
+	u32 ref_clk;
+	int err;
+
+	err = ufs_qcom_query_attr_retry(hba, UPIU_QUERY_OPCODE_READ_ATTR,
+					QUERY_ATTR_IDN_REF_CLK_FREQ, 0, 0,
+					&ref_clk);
+	if (err) {
+		dev_err(hba->dev, "failed reading bRefClkFreq. err = %d\n", err);
+		return err;
+	}
+
+	if (ref_clk == freq)
+		return 0;
+
+	err = ufs_qcom_query_attr_retry(hba, UPIU_QUERY_OPCODE_WRITE_ATTR,
+					QUERY_ATTR_IDN_REF_CLK_FREQ, 0, 0,
+					&freq);
+	if (err) {
+		freq_hz = ufs_qcom_ref_clk_freq_to_hz(freq);
+		if (freq_hz)
+			dev_err(hba->dev, "bRefClkFreq setting to %lu Hz failed\n",
+				freq_hz);
+		else
+			dev_err(hba->dev, "bRefClkFreq setting to enum %u failed\n",
+				freq);
+		return err;
+	}
+
+	freq_hz = ufs_qcom_ref_clk_freq_to_hz(freq);
+	if (freq_hz)
+		dev_dbg(hba->dev, "bRefClkFreq setting to %lu Hz succeeded\n",
+			freq_hz);
+	else
+		dev_dbg(hba->dev, "bRefClkFreq setting to enum %u succeeded\n",
+			freq);
+
+	return 0;
+}
+
+/**
+ * ufs_qcom_get_max_icc_level - Find highest supported ICC level for a rail
+ * @sup_curr_uA: rail current capability in microamps
+ * @start_scan: highest level index to consider
+ * @buff: pointer to descriptor ICC table for a rail
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_get_max_icc_level().
+ *
+ * Return: selected ICC level index.
+ */
+static u32 ufs_qcom_get_max_icc_level(int sup_curr_uA, u32 start_scan,
+				      const char *buff)
+{
+	int i;
+	int curr_uA;
+	u16 data;
+	u16 unit;
+
+	for (i = start_scan; i >= 0; i--) {
+		data = get_unaligned_be16(&buff[2 * i]);
+		unit = (data & ATTR_ICC_LVL_UNIT_MASK) >>
+			ATTR_ICC_LVL_UNIT_OFFSET;
+		curr_uA = data & ATTR_ICC_LVL_VALUE_MASK;
+		switch (unit) {
+		case UFSHCD_NANO_AMP:
+			curr_uA = curr_uA / 1000;
+			break;
+		case UFSHCD_MILI_AMP:
+			curr_uA = curr_uA * 1000;
+			break;
+		case UFSHCD_AMP:
+			curr_uA = curr_uA * 1000 * 1000;
+			break;
+		case UFSHCD_MICRO_AMP:
+		default:
+			break;
+		}
+		if (sup_curr_uA >= curr_uA)
+			break;
+	}
+	if (i < 0) {
+		i = 0;
+		pr_err("%s: Couldn't find valid icc_level = %d\n",
+		       __func__, i);
+	}
+
+	return (u32)i;
+}
+
+/**
+ * ufs_qcom_find_max_sup_active_icc_level - Compute common active ICC level
+ * @hba: per-adapter instance
+ * @desc_buf: power descriptor payload
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_find_max_sup_active_icc_level().
+ *
+ * Return: ICC level index supported by all relevant rails.
+ */
+static u32 ufs_qcom_find_max_sup_active_icc_level(struct ufs_hba *hba,
+						  const u8 *desc_buf)
+{
+	u32 icc_level = 0;
+
+	if (!hba->vreg_info.vcc || !hba->vreg_info.vccq ||
+	    !hba->vreg_info.vccq2) {
+		/*
+		 * Using dev_dbg to avoid messages during runtime PM to avoid
+		 * never-ending cycles of messages written back to storage by
+		 * user space causing runtime resume, causing more messages and
+		 * so on.
+		 */
+		dev_dbg(hba->dev,
+			"%s: Regulator capability was not set, actvIccLevel=%u",
+			__func__, icc_level);
+		return icc_level;
+	}
+
+	if (hba->vreg_info.vcc->max_uA)
+		icc_level = ufs_qcom_get_max_icc_level(
+				hba->vreg_info.vcc->max_uA,
+				POWER_DESC_MAX_ACTV_ICC_LVLS - 1,
+				&desc_buf[PWR_DESC_ACTIVE_LVLS_VCC_0]);
+
+	if (hba->vreg_info.vccq->max_uA)
+		icc_level = ufs_qcom_get_max_icc_level(
+				hba->vreg_info.vccq->max_uA,
+				icc_level,
+				&desc_buf[PWR_DESC_ACTIVE_LVLS_VCCQ_0]);
+
+	if (hba->vreg_info.vccq2->max_uA)
+		icc_level = ufs_qcom_get_max_icc_level(
+				hba->vreg_info.vccq2->max_uA,
+				icc_level,
+				&desc_buf[PWR_DESC_ACTIVE_LVLS_VCCQ2_0]);
+
+	return icc_level;
+}
+
+/**
+ * ufs_qcom_set_active_icc_lvl - Program bActiveICCLevel after reset
+ * @hba: per-adapter instance
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_set_active_icc_lvl().
+ */
+static void ufs_qcom_set_active_icc_lvl(struct ufs_hba *hba)
+{
+	int ret;
+	u8 *desc_buf;
+	u32 icc_level;
+
+	desc_buf = kzalloc(QUERY_DESC_MAX_SIZE, GFP_KERNEL);
+	if (!desc_buf)
+		return;
+
+	ret = ufs_qcom_read_desc_param(hba, QUERY_DESC_IDN_POWER, 0, 0,
+				       desc_buf, QUERY_DESC_MAX_SIZE);
+	if (ret) {
+		dev_err(hba->dev,
+			"%s: Failed reading power descriptor ret = %d\n",
+			__func__, ret);
+		goto out;
+	}
+
+	icc_level = ufs_qcom_find_max_sup_active_icc_level(hba, desc_buf);
+	dev_dbg(hba->dev, "%s: setting icc_level 0x%x\n", __func__, icc_level);
+
+	ret = ufs_qcom_query_attr_retry(hba, UPIU_QUERY_OPCODE_WRITE_ATTR,
+					QUERY_ATTR_IDN_ACTIVE_ICC_LVL, 0, 0,
+					&icc_level);
+	if (ret)
+		dev_err(hba->dev,
+			"%s: Failed configuring bActiveICCLevel = %u ret = %d\n",
+			__func__, icc_level, ret);
+
+out:
+	kfree(desc_buf);
+}
+
+/**
+ * ufs_qcom_is_wb_buf_flush_allowed - Check if manual WB flush is permitted
+ * @hba: per-adapter instance
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_is_wb_buf_flush_allowed().
+ *
+ * Kept local to avoid dependency on private ufshcd-priv.h.
+ *
+ * Return: true if WB flush can be toggled, false otherwise.
+ */
+static inline bool ufs_qcom_is_wb_buf_flush_allowed(struct ufs_hba *hba)
+{
+	return ufshcd_is_wb_allowed(hba) &&
+		!(hba->quirks & UFSHCI_QUIRK_SKIP_MANUAL_WB_FLUSH_CTRL);
+}
+
+/**
+ * __ufs_qcom_wb_toggle - Send WB flag operation for a selected flag IDN
+ * @hba: per-adapter instance
+ * @set: true to send SET_FLAG, false to send CLEAR_FLAG
+ * @idn: WB-related flag to toggle
+ *
+ * Counterpart: common/drivers/ufs/core/ufshcd.c::__ufshcd_wb_toggle().
+ *
+ * Return: 0 on success or negative errno on failure.
+ */
+static int __ufs_qcom_wb_toggle(struct ufs_hba *hba, bool set,
+				enum flag_idn idn)
+{
+	u8 index;
+	enum query_opcode opcode = set ? UPIU_QUERY_OPCODE_SET_FLAG :
+					   UPIU_QUERY_OPCODE_CLEAR_FLAG;
+
+	index = ufshcd_wb_get_query_index(hba);
+	return ufs_qcom_query_flag_retry(hba, opcode, idn, index, NULL);
+}
+
+/**
+ * ufs_qcom_wb_toggle - Enable or disable Write Booster
+ * @hba: per-adapter instance
+ * @enable: requested WB state
+ *
+ * Counterpart: common/drivers/ufs/core/ufshcd.c::ufshcd_wb_toggle().
+ *
+ * Return: 0 on success or negative errno on failure.
+ */
+static int ufs_qcom_wb_toggle(struct ufs_hba *hba, bool enable)
+{
+	int ret;
+
+	if (!ufshcd_is_wb_allowed(hba) ||
+	    hba->dev_info.wb_enabled == enable)
+		return 0;
+
+	ret = __ufs_qcom_wb_toggle(hba, enable, QUERY_FLAG_IDN_WB_EN);
+	if (ret) {
+		dev_err(hba->dev, "%s: Write Booster %s failed %d\n",
+			__func__, enable ? "enabling" : "disabling", ret);
+		return ret;
+	}
+
+	hba->dev_info.wb_enabled = enable;
+	dev_dbg(hba->dev, "%s: Write Booster %s\n",
+		__func__, enable ? "enabled" : "disabled");
+
+	return ret;
+}
+
+/**
+ * ufs_qcom_wb_toggle_buf_flush_during_h8 - Toggle WB flush in Hibern8
+ * @hba: per-adapter instance
+ * @enable: requested WB flush-during-hibern8 state
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_wb_toggle_buf_flush_during_h8().
+ */
+static void ufs_qcom_wb_toggle_buf_flush_during_h8(struct ufs_hba *hba,
+						   bool enable)
+{
+	int ret;
+
+	ret = __ufs_qcom_wb_toggle(hba, enable,
+				   QUERY_FLAG_IDN_WB_BUFF_FLUSH_DURING_HIBERN8);
+	if (ret) {
+		dev_err(hba->dev, "%s: WB-Buf Flush during H8 %s failed %d\n",
+			__func__, enable ? "enabling" : "disabling", ret);
+		return;
+	}
+	dev_dbg(hba->dev, "%s: WB-Buf Flush during H8 %s\n",
+		__func__, enable ? "enabled" : "disabled");
+}
+
+/**
+ * ufs_qcom_wb_toggle_buf_flush - Toggle manual WB buffer flush
+ * @hba: per-adapter instance
+ * @enable: requested WB buffer flush state
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_wb_toggle_buf_flush().
+ *
+ * Return: 0 on success or negative errno on failure.
+ */
+static int ufs_qcom_wb_toggle_buf_flush(struct ufs_hba *hba, bool enable)
+{
+	int ret;
+
+	if (!ufshcd_is_wb_allowed(hba) ||
+	    hba->dev_info.wb_buf_flush_enabled == enable)
+		return 0;
+
+	ret = __ufs_qcom_wb_toggle(hba, enable, QUERY_FLAG_IDN_WB_BUFF_FLUSH_EN);
+	if (ret) {
+		dev_err(hba->dev, "%s: WB-Buf Flush %s failed %d\n",
+			__func__, enable ? "enabling" : "disabling", ret);
+		return ret;
+	}
+
+	hba->dev_info.wb_buf_flush_enabled = enable;
+	dev_dbg(hba->dev, "%s: WB-Buf Flush %s\n",
+		__func__, enable ? "enabled" : "disabled");
+
+	return ret;
+}
+
+/**
+ * ufs_qcom_configure_wb - Restore WB configuration after local recovery
+ * @hba: per-adapter instance
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_configure_wb().
+ */
+static void ufs_qcom_configure_wb(struct ufs_hba *hba)
+{
+	if (!ufshcd_is_wb_allowed(hba))
+		return;
+
+	ufs_qcom_wb_toggle(hba, true);
+	ufs_qcom_wb_toggle_buf_flush_during_h8(hba, true);
+
+	if (ufs_qcom_is_wb_buf_flush_allowed(hba))
+		ufs_qcom_wb_toggle_buf_flush(hba, true);
+}
+
+/**
+ * __ufs_qcom_write_ee_control - Write EE control mask through QUERY ATTR
+ * @hba: per-adapter instance
+ * @ee_ctrl_mask: exception-event control mask to program
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::__ufshcd_write_ee_control().
+ *
+ * Return: 0 on success or negative errno on failure.
+ */
+static int __ufs_qcom_write_ee_control(struct ufs_hba *hba, u32 ee_ctrl_mask)
+{
+	return ufs_qcom_query_attr_retry(hba, UPIU_QUERY_OPCODE_WRITE_ATTR,
+					 QUERY_ATTR_IDN_EE_CONTROL, 0, 0,
+					 &ee_ctrl_mask);
+}
+
+/**
+ * ufs_qcom_write_ee_control - Write host EE control with serialization
+ * @hba: per-adapter instance
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_write_ee_control().
+ *
+ * Return: 0 on success or negative errno on failure.
+ */
+static int ufs_qcom_write_ee_control(struct ufs_hba *hba)
+{
+	int err;
+
+	mutex_lock(&hba->ee_ctrl_mutex);
+	err = __ufs_qcom_write_ee_control(hba, hba->ee_ctrl_mask);
+	mutex_unlock(&hba->ee_ctrl_mutex);
+	if (err)
+		dev_err(hba->dev, "%s: failed to write ee control %d\n",
+			__func__, err);
+	return err;
+}
+
+/**
+ * ufs_qcom_configure_auto_hibern8 - Restore auto-hibern8 idle timer
+ * @hba: per-adapter instance
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_configure_auto_hibern8().
+ */
+static void ufs_qcom_configure_auto_hibern8(struct ufs_hba *hba)
+{
+	if (!ufshcd_is_auto_hibern8_supported(hba))
+		return;
+
+	ufshcd_writel(hba, hba->ahit, REG_AUTO_HIBERNATE_IDLE_TIMER);
+}
+
+/**
+ * ufs_qcom_quirk_override_pa_h8time - Extend PA_HIBERN8TIME for quirked devices
+ * @hba: per-adapter instance
+ *
+ * Counterpart:
+ * common/drivers/ufs/core/ufshcd.c::ufshcd_quirk_override_pa_h8time().
+ */
+static void ufs_qcom_quirk_override_pa_h8time(struct ufs_hba *hba)
+{
+	u32 pa_h8time;
+	int ret;
+
+	ret = ufshcd_dme_get(hba, UIC_ARG_MIB(PA_HIBERN8TIME), &pa_h8time);
+	if (ret) {
+		dev_err(hba->dev, "Failed to get PA_HIBERN8TIME: %d\n", ret);
+		return;
+	}
+
+	/* Increment by 1 to increase hibernation time by 100 µs */
+	ret = ufshcd_dme_set(hba, UIC_ARG_MIB(PA_HIBERN8TIME), pa_h8time + 1);
+	if (ret)
+		dev_err(hba->dev, "Failed updating PA_HIBERN8TIME: %d\n", ret);
+}
+
+/**
+ * ufs_qcom_tune_unipro_params - Restore post-link-startup UniPro tuning state
+ * @hba: per-adapter instance
+ *
+ * Counterpart: common/drivers/ufs/core/ufshcd.c::ufshcd_tune_unipro_params().
+ */
+static void ufs_qcom_tune_unipro_params(struct ufs_hba *hba)
+{
+	ufs_qcom_apply_dev_quirks(hba);
+
+	if (hba->dev_quirks & UFS_DEVICE_QUIRK_PA_TACTIVATE)
+		/* set 1ms timeout for PA_TACTIVATE */
+		ufshcd_dme_set(hba, UIC_ARG_MIB(PA_TACTIVATE), 10);
+
+	if (hba->dev_quirks & UFS_DEVICE_QUIRK_PA_HIBER8TIME)
+		ufs_qcom_quirk_override_pa_h8time(hba);
+
+	ufs_qcom_apply_valid_tx_eq_settings(hba);
+}
+
+/**
+ * ufs_qcom_ufs_system_init - Rebuild UFS runtime state after local reset
+ * @hba: per-adapter instance
+ *
+ * Counterpart flow in common/drivers/ufs/core/ufshcd.c:
+ * reset-and-restore path used by ufshcd_link_recovery().
+ *
+ * Re-runs link startup, makes the HBA operational, completes
+ * fDeviceInit, restores UniPro tuning and runtime software state
+ * (BKOPS, ref-clk, ICC level, WB, EE control, auto-hibern8).
+ *
+ * Return: 0 on success or a negative errno on the first failed step.
+ */
+static int ufs_qcom_ufs_system_init(struct ufs_hba *hba)
+{
+	int ret;
+
+	ret = ufs_qcom_link_startup(hba);
+	if (ret)
+		return ret;
+
+	ufs_qcom_init_pwr_info(hba);
+
+	ret = ufshcd_make_hba_operational(hba);
+	if (ret)
+		return ret;
+
+	ufshcd_set_link_active(hba);
+
+	if (hba->mcq_enabled)
+		ufs_qcom_config_mcq(hba);
+
+	ret = ufs_qcom_verify_dev_init(hba);
+	if (ret)
+		return ret;
+
+	ret = ufs_qcom_complete_dev_init(hba);
+	if (ret)
+		return ret;
+
+	/* Debug counters initialization */
+	ufs_qcom_clear_dbg_ufs_stats(hba);
+
+	/* UFS device is active now after link re-initialization. */
+	ufshcd_set_ufs_dev_active(hba);
+
+	ufs_qcom_tune_unipro_params(hba);
+
+	/* Indicate that DME QoS Monitor has been reset. */
+	atomic_set(&hba->dme_qos_notification, 0x1);
+	if (hba->dme_qos_sysfs_handle)
+		sysfs_notify_dirent(hba->dme_qos_sysfs_handle);
+
+	/* Keep BKOPS software state in sync after device reset. */
+	ufs_qcom_force_reset_auto_bkops(hba);
+
+	/*
+	 * Set the right value to bRefClkFreq before attempting to
+	 * switch to HS gears.
+	 */
+	if (hba->dev_ref_clk_freq != REF_CLK_FREQ_INVAL)
+		ufs_qcom_set_dev_ref_clk(hba);
+
+	ufs_qcom_set_active_icc_lvl(hba);
+
+	/* Enable UFS Write Booster if supported */
+	ufs_qcom_configure_wb(hba);
+
+	if (hba->ee_usr_mask)
+		ufs_qcom_write_ee_control(hba);
+
+	ufs_qcom_configure_auto_hibern8(hba);
+
+	return 0;
+}
+
+/**
+ * ufs_qcom_link_recovery - Perform variant-local UFS link recovery
+ * @hba: per-adapter instance
+ *
+ * Counterpart: common/drivers/ufs/core/ufshcd.c::ufshcd_link_recovery().
+ *
+ * This sequence keeps behavior aligned with the core recovery flow but
+ * avoids the core dev-man locking model that can deadlock when recovery
+ * is triggered from paths already holding clk_scaling_lock for write.
+ *
+ * Return: 0 on success or a negative errno on recovery failure.
+ */
+static int ufs_qcom_link_recovery(struct ufs_hba *hba)
+{
+	unsigned long flags;
+	int ret;
+
+	dev_err(hba->dev, ">>>>>> Qcom UFS Link recovery <<<<<<\n");
+
+	ufs_qcom_print_overall_status(hba);
+
+	spin_lock_irqsave(hba->host->host_lock, flags);
+	hba->saved_err = 0;
+	hba->saved_uic_err = 0;
+	hba->ufshcd_state = UFSHCD_STATE_RESET;
+	ufs_qcom_set_eh_in_progress(hba);
+	spin_unlock_irqrestore(hba->host->host_lock, flags);
+
+	/* Hard reset attached device + host/PHY. */
+	ret = ufs_qcom_device_reset(hba);
+	if (ret && ret != -EOPNOTSUPP)
+		dev_warn(hba->dev, "%s: device reset returned %d\n",
+			 __func__, ret);
+	ufshcd_update_evt_hist(hba, UFS_EVT_DEV_RESET, ret);
+
+	ufshcd_hba_stop(hba);
+
+	ret = ufshcd_hba_enable(hba);
+	if (!ret)
+		ret = ufs_qcom_ufs_system_init(hba);
+
+	spin_lock_irqsave(hba->host->host_lock, flags);
+	if (ret)
+		hba->ufshcd_state = UFSHCD_STATE_ERROR;
+	else if (hba->ufshcd_state == UFSHCD_STATE_RESET)
+		hba->ufshcd_state = UFSHCD_STATE_OPERATIONAL;
+	ufs_qcom_clear_eh_in_progress(hba);
+	spin_unlock_irqrestore(hba->host->host_lock, flags);
+
+	ufshcd_update_evt_hist(hba, UFS_EVT_HOST_RESET, (u32)ret);
+
+	if (ret)
+		dev_err(hba->dev, "UFS Link recovery fails: %d\n", ret);
+	else
+		dev_err(hba->dev, "UFS Link recovery succeeds.\n");
+
+	ufs_qcom_print_overall_status(hba);
+
+	dev_err(hba->dev, "<<<<<< Qcom UFS Link recovery >>>>>>\n");
+
+	return ret;
+}
 
 /**
  * QCOM specific sysfs group and nodes
