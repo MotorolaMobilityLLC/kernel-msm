@@ -166,19 +166,27 @@ struct llcc_slice_config {
  * @ERR_INVALID_SCT: Unable select SCT based on SKU
  * @ERR_INVALID_GROUP_CFG: Invalid grouping cfg for SCID, SCID details in param
  * @ERR_SCID_REPROGRAM: SCID reprogrammed, SCID details in param
- * @ERR_SCID_ATTR_MISSMATCH: Attribute mismatched on programmed SCID, SCID details in param
+ * @ERR_SCID_ATTR_MISMATCH: Attribute mismatched on programmed SCID, SCID details in param
  * @ERR_SCID_ACT_ON_BOOT: SCID Activation failure, SCID details in param
  * @ERR_SCT_VERIF_FAILED: SCT table verification failed, SCID details in param
+ * @ERR_TCM_OVERFLOW_CNT: TCM SCIDs exceeding the max, SCID details in param
+ * @ERR_TCM_INVALID_WAYS_CFG: TCM SCID has invalid ways configuration, SCID details in param
+ * @ERR_SLC_ADR_VDR_INIT: Failed to initialize ADR
+ * @ERR_SCID_PAS_EN: Invalid proactive scrubber configuration
  * @ERR_SCT_PROGRAM_UNDEFINED: Place holder to undefined failure cases
  */
 enum sct_errors {
-	SCT_PROGRAM_SUCCESS = 0,
-	ERR_INVALID_SCT = 1,
-	ERR_INVALID_GROUP_CFG = 2,
-	ERR_SCID_REPROGRAM = 3,
-	ERR_SCID_ATTR_MISSMATCH = 4,
-	ERR_SCID_ACT_ON_BOOT = 5,
-	ERR_SCT_VERIF_FAILED = 6,
+	SCT_PROGRAM_SUCCESS      = 0,
+	ERR_INVALID_SCT          = 1,
+	ERR_INVALID_GROUP_CFG    = 2,
+	ERR_SCID_REPROGRAM       = 3,
+	ERR_SCID_ATTR_MISMATCH   = 4,
+	ERR_SCID_ACT_ON_BOOT     = 5,
+	ERR_SCT_VERIF_FAILED     = 6,
+	ERR_TCM_OVERFLOW_CNT     = 7,
+	ERR_TCM_INVALID_WAYS_CFG = 8,
+	ERR_SLC_ADR_VDR_INIT     = 9,
+	ERR_SCID_PAS_EN          = 10,
 	ERR_SCT_PROGRAM_UNDEFINED = 255,
 };
 
@@ -190,6 +198,27 @@ enum sct_errors {
 struct slc_sct_error {
 	uint64_t code;
 	uint64_t param;
+};
+
+/**
+ * slc_sct_scid_failures - Per-SCID failure bitmasks written by firmware
+ *                         immediately past slice_descs[scid_max] in shared mem
+ * @errors_bitfield: sct_errors encoded as bitfield (bit N set = error N fired)
+ * @reprograms: bitmask of SCIDs that failed reprogram check
+ * @group_cfg: bitmask of SCIDs that failed group config check
+ * @attr_mismatch: bitmask of SCIDs that failed attribute mismatch check
+ * @act_on_boot: bitmask of SCIDs that failed to activate on boot
+ * @sc_tcm_overflow: bitmask of SCIDs causing TCM overflow
+ * @sc_tcm_invalid_ways_cfg: bitmask of SCIDs with invalid TCM ways config
+ */
+struct slc_sct_scid_failures {
+	uint64_t errors_bitfield;
+	uint64_t reprograms;
+	uint64_t group_cfg;
+	uint64_t attr_mismatch;
+	uint64_t act_on_boot;
+	uint64_t sc_tcm_overflow;
+	uint64_t sc_tcm_invalid_ways_cfg;
 };
 
 /**
@@ -247,17 +276,30 @@ struct slc_tcm_mem {
 	struct slc_tcm_region tcm_regions[];
 };
 
+#define SD_SLICE_SIZE_BIT_SZ	20
+#define SD_RESERVED_BIT_SZ	4
+#define SD_FLAGS_BIT_SZ		3
+#define SD_HWMUTEX_BIT_SZ	5
+#define SD_HWMUTEX_MAX		(1 << SD_HWMUTEX_BIT_SZ)
+#define SD_HWMUTEX_TIMEOUT	1000
+
 /**
  * slc_sct_slice_desc - Slice descriptor definition used in shmem
- * @slice_id:  SCID of the slice
+ * @slice_id:   SCID of the slice
  * @usecase_id: Usecase ID of the slice
  * @slice_size: Slice size
+ * @reserved:   Reserved
+ * @flags:      SCID flags
+ * @hwmutex:    TCSR HW mutex index (0 = not supported).
  */
 struct slc_sct_slice_desc {
 	uint16_t slice_id;
 	uint16_t usecase_id;
-	uint32_t slice_size;
-};
+	uint32_t slice_size : SD_SLICE_SIZE_BIT_SZ;
+	uint32_t reserved   : SD_RESERVED_BIT_SZ;
+	uint32_t flags      : SD_FLAGS_BIT_SZ;
+	uint32_t hwmutex    : SD_HWMUTEX_BIT_SZ;
+} __packed;
 
 /**
  * slc_sct_mem - Shared memory structure
@@ -1610,6 +1652,12 @@ static int qcom_llcc_tcm_init(struct platform_device *pdev,
 	tcm_drv_data->tcm_data->phys_addr = r.start;
 
 	if (!drv_data->sct_initialized) {
+		if (!table) {
+			pr_err("Missing LLCC slice configuration for TCM init\n");
+			ret = -EINVAL;
+			goto cfg_err;
+		}
+
 		tcm_drv_data->tcm_slice = llcc_slice_getd(LLCC_APTCM);
 		if (IS_ERR_OR_NULL(tcm_drv_data->tcm_slice)) {
 			pr_err("Failed to get tcm slice from llcc driver\n");
@@ -1874,7 +1922,8 @@ void llcc_slice_putd(struct llcc_slice_desc *desc)
 EXPORT_SYMBOL_GPL(llcc_slice_putd);
 
 static int llcc_update_act_ctrl(u32 sid,
-				u32 act_ctrl_reg_val, u32 status)
+				u32 act_ctrl_reg_val, u32 status,
+				struct hwspinlock *hwlock)
 {
 	struct regmap *regmap;
 	u32 act_ctrl_reg;
@@ -1886,6 +1935,12 @@ static int llcc_update_act_ctrl(u32 sid,
 	if (IS_ERR(drv_data))
 		return PTR_ERR(drv_data);
 
+	if (hwlock) {
+		ret = hwspin_lock_timeout(hwlock, SD_HWMUTEX_TIMEOUT);
+		if (ret)
+			return ret;
+	}
+
 	act_ctrl_reg = LLCC_TRP_ACT_CTRLn(sid);
 	act_clear_reg = LLCC_TRP_ACT_CLEARn(sid);
 	status_reg = LLCC_TRP_STATUSn(sid);
@@ -1895,14 +1950,14 @@ static int llcc_update_act_ctrl(u32 sid,
 	ret = regmap_write(drv_data->bcast_regmap, act_ctrl_reg,
 				act_ctrl_reg_val);
 	if (ret)
-		return ret;
+		goto out;
 
 	/* Clear the ACTIVE trigger */
 	act_ctrl_reg_val &= ~ACT_CTRL_ACT_TRIG;
 	ret = regmap_write(drv_data->bcast_regmap, act_ctrl_reg,
 				act_ctrl_reg_val);
 	if (ret)
-		return ret;
+		goto out;
 
 	if (drv_data->version >= LLCC_VERSION_4_1_0_0) {
 		regmap = drv_data->bcast_and_regmap ?: drv_data->bcast_regmap;
@@ -1910,18 +1965,22 @@ static int llcc_update_act_ctrl(u32 sid,
 				      slice_status, (slice_status & ACT_COMPLETE),
 				      0, LLCC_STATUS_READ_DELAY);
 		if (ret)
-			return ret;
+			goto out;
 	}
 
 	ret = regmap_read_poll_timeout(drv_data->bcast_regmap, status_reg,
 				      slice_status, !(slice_status & status),
 				      0, LLCC_STATUS_READ_DELAY);
 	if (ret)
-		return ret;
+		goto out;
 
 	if (drv_data->version >= LLCC_VERSION_4_1_0_0)
 		ret = regmap_write(drv_data->bcast_regmap, act_clear_reg,
 					ACT_CLEAR);
+
+out:
+	if (hwlock)
+		hwspin_unlock(hwlock);
 
 	return ret;
 }
@@ -1959,7 +2018,7 @@ int llcc_slice_activate(struct llcc_slice_desc *desc)
 	act_ctrl_val = ACT_CTRL_OPCODE_ACTIVATE << ACT_CTRL_OPCODE_SHIFT;
 
 	ret = llcc_update_act_ctrl(desc->slice_id, act_ctrl_val,
-				  DEACTIVATE);
+				  DEACTIVATE, desc->hwlock);
 	if (ret) {
 		mutex_unlock(&drv_data->lock);
 		return ret;
@@ -2005,7 +2064,7 @@ int llcc_slice_deactivate(struct llcc_slice_desc *desc)
 	act_ctrl_val = ACT_CTRL_OPCODE_DEACTIVATE << ACT_CTRL_OPCODE_SHIFT;
 
 	ret = llcc_update_act_ctrl(desc->slice_id, act_ctrl_val,
-				  ACTIVATE);
+				  ACTIVATE, desc->hwlock);
 	if (ret) {
 		mutex_unlock(&drv_data->lock);
 		return ret;
@@ -2548,43 +2607,101 @@ static int qcom_llcc_get_cfg_index(struct platform_device *pdev, u8 *cfg_index, 
 	return ret;
 }
 
-static int _qcom_llcc_mem_verification(struct device *dev, struct slc_sct_mem *slc_mem)
+static int _qcom_llcc_mem_verification(struct device *dev,
+				       struct slc_sct_mem *slc_mem)
 {
 	const struct slc_sct_status *slc_status = &slc_mem->sct_status;
-
-	if (!slc_status->program_status)
-		return -EPROBE_DEFER;
+	const struct slc_sct_scid_failures *scid_fails = NULL;
+	int res = 0;
 
 	if (slc_status->program_status == SLC_SCT_DONE) {
-		if (slc_mem->slice_descs_count <= slc_mem->scid_max) {
-			dev_info(dev, "SCT initialized with slice descriptor : %d\n",
+		dev_info(dev, "SCT initialized with slice descriptor : %d\n",
 					slc_mem->slice_descs_count);
-			return 0;
+		res = 0;
+	} else if (slc_status->program_status == SLC_SCT_FAIL) {
+		dev_err(dev, "Error Failed to Initialize\n");
+		res = -EINVAL;
+	} else {
+		dev_err(dev, "Error Undefined version\n");
+		res = -EPROBE_DEFER;
+		goto done;
+	}
+
+	if (slc_mem->slice_descs_count > slc_mem->scid_max) {
+		dev_err(dev,
+				"SCT slice descriptor count %d exceeds max %d\n",
+				slc_mem->slice_descs_count, slc_mem->scid_max);
+		res = -EINVAL;
+		goto done;
+	}
+
+	if (slc_status->version == SLC_SCT_MEM_LAYOUT_VERSION) {
+		scid_fails = (const struct slc_sct_scid_failures *)&slc_mem
+				     ->slice_descs[slc_mem->scid_max];
+
+		if (scid_fails->errors_bitfield > 0) {
+			dev_err(dev,
+				"SCT failures: invalid_sct=%d invalid_group_cfg=%d scid_reprogram=%d attr_mismatch=%d act_on_boot=%d sct_verif_failed=%d tcm_overflow=%d tcm_invalid_ways=%d slc_adr_vdr_init=%d scid_pas_en=%d\n",
+			!!(scid_fails->errors_bitfield &
+				 (1ull << ERR_INVALID_SCT)),
+			!!(scid_fails->errors_bitfield &
+				 (1ull << ERR_INVALID_GROUP_CFG)),
+			!!(scid_fails->errors_bitfield &
+				 (1ull << ERR_SCID_REPROGRAM)),
+			!!(scid_fails->errors_bitfield &
+				 (1ull << ERR_SCID_ATTR_MISMATCH)),
+			!!(scid_fails->errors_bitfield &
+				 (1ull << ERR_SCID_ACT_ON_BOOT)),
+			!!(scid_fails->errors_bitfield &
+				 (1ull << ERR_SCT_VERIF_FAILED)),
+			!!(scid_fails->errors_bitfield &
+				(1ull << ERR_TCM_OVERFLOW_CNT)),
+			!!(scid_fails->errors_bitfield &
+				(1ull << ERR_TCM_INVALID_WAYS_CFG)),
+			!!(scid_fails->errors_bitfield &
+				 (1ull << ERR_SLC_ADR_VDR_INIT)),
+			!!(scid_fails->errors_bitfield &
+				 (1ull << ERR_SCID_PAS_EN))
+			);
 		}
 
-	} else if (slc_status->program_status == SLC_SCT_FAIL) {
-		if (slc_status->version == SLC_SCT_MEM_LAYOUT_VERSION)
-			dev_err(dev, "SCT Initialization failed with error : %llu and param: %llu\n",
-					slc_status->error.code, slc_status->error.param);
-		else
-			dev_err(dev, "Error Undefined version\n");
-	} else
-		dev_err(dev, "Unknown SCT Initialization error\n");
+		uint64_t error_scid_bitfield =
+			scid_fails->reprograms | scid_fails->group_cfg |
+			scid_fails->attr_mismatch | scid_fails->act_on_boot |
+			scid_fails->sc_tcm_overflow |
+			scid_fails->sc_tcm_invalid_ways_cfg;
+		for (int scid_index = 0; error_scid_bitfield > 0;
+				scid_index++, error_scid_bitfield >>= 1) {
+			if ((error_scid_bitfield & 0x1) == 0)
+				continue;
+			const uint64_t scid_bit = (1ull << scid_index);
 
-
-	return -EINVAL;
+			dev_err(dev,
+				"SCT SCID[%d] failures: reprograms=%d group_cfg=%d attr_mismatch=%d act_on_boot=%d tcm_overflow=%d tcm_invalid_ways=%d\n",
+				scid_index,
+				!!(scid_bit & scid_fails->reprograms),
+				!!(scid_bit & scid_fails->group_cfg),
+				!!(scid_bit & scid_fails->attr_mismatch),
+				!!(scid_bit & scid_fails->act_on_boot),
+				!!(scid_bit & scid_fails->sc_tcm_overflow),
+				!!(scid_bit & scid_fails->sc_tcm_invalid_ways_cfg));
+		}
+	}
+done:
+	return res;
 }
 
 static int qcom_llcc_mem_based_init(struct platform_device *pdev)
 {
 	int ret = -EINVAL;
-	u32 i, sz;
+	u32 i, sz, n;
 	struct slc_sct_slice_desc *memslice;
 	struct device *dev = &pdev->dev;
 	struct device_node *tcm_memory_node;
 	const struct llcc_slice_config *llcc_cfg = NULL;
 	struct resource *res;
 	struct slc_sct_mem __iomem *slc_mem = NULL;
+	struct hwspinlock *hwlocks[SD_HWMUTEX_MAX] = {};
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "slc_mem_base");
 	if (!res)
@@ -2663,6 +2780,33 @@ static int qcom_llcc_mem_based_init(struct platform_device *pdev)
 	drv_data->cfg = NULL;
 	drv_data->cfg_size = sz;
 	drv_data->max_slices = slc_mem->scid_max;
+
+	/* Request HW spinlocks for slices that declare a hwmutex index.
+	 * Index 0 is reserved to mean "no HW mutex". Multiple slices may
+	 * share the same hwmutex index; cache handles to avoid requesting
+	 * the same lock twice.
+	 */
+	for (i = 0; i < sz; i++) {
+		n = slc_mem->slice_descs[i].hwmutex;
+		if (!n)
+			continue;
+
+		if (n >= SD_HWMUTEX_MAX) {
+			dev_err(dev, "hwmutex index %u out of range\n", n);
+			continue;
+		}
+
+		if (!hwlocks[n]) {
+			hwlocks[n] = devm_hwspin_lock_request_specific(dev, n);
+			if (!hwlocks[n]) {
+				dev_err(dev, "Failed to request HW spinlock %u\n", n);
+				ret = -EPROBE_DEFER;
+				goto end;
+			}
+		}
+
+		drv_data->desc[i].hwlock = hwlocks[n];
+	}
 
 	tcm_memory_node = of_parse_phandle(dev->of_node, "memory-region", 0);
 	if (tcm_memory_node) {
@@ -2917,3 +3061,4 @@ module_platform_driver(qcom_llcc_driver);
 
 MODULE_DESCRIPTION("Qualcomm Last Level Cache Controller");
 MODULE_LICENSE("GPL v2");
+MODULE_SOFTDEP("pre: qcom_hwspinlock");

@@ -199,6 +199,9 @@ COPY_FILES = [
     "net/mac80211/wpa.c",
     "net/mac80211/wpa.h",
     # mac80211.ko files end
+    #gpio-sbu-mux.ko files begin
+    "drivers/usb/typec/mux/gpio-sbu-mux.c",
+    #gpio-sbu-mux.ko files end
 ]
 
 def define_common_upstream_files():

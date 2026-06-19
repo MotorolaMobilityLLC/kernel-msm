@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #define pr_fmt(fmt) "Minidump: " fmt
@@ -309,15 +309,20 @@ static int msm_minidump_add_header(void)
 	struct elf_shdr *shdr;
 	struct elf_phdr *phdr;
 	unsigned int strtbl_off, elfh_size, phdr_off;
+	size_t linux_banner_len;
 	char *banner, *linux_banner;
 
 	linux_banner = DEBUG_SYMBOL_LOOKUP(linux_banner);
+	if (!linux_banner)
+		return -ENXIO;
+
+	linux_banner_len = strlen(linux_banner) + 1;
 	/* Header buffer contains:
 	 * elf header, MAX_NUM_ENTRIES+4 of section and program elf headers,
 	 * string table section and linux banner.
 	 */
 	elfh_size = sizeof(*ehdr) + MAX_STRTBL_SIZE +
-			(strlen(linux_banner) + 1) +
+			linux_banner_len +
 			((sizeof(*shdr) + sizeof(*phdr))
 			 * (MAX_NUM_ENTRIES + 4));
 
@@ -369,11 +374,11 @@ static int msm_minidump_add_header(void)
 
 	/* 4th section is linux banner */
 	banner = (char *)ehdr + strtbl_off + MAX_STRTBL_SIZE;
-	strscpy(banner, linux_banner, MAX_STRTBL_SIZE);
+	strscpy(banner, linux_banner, linux_banner_len);
 
 	shdr->sh_type = SHT_PROGBITS;
 	shdr->sh_offset = (elf_addr_t)(strtbl_off + MAX_STRTBL_SIZE);
-	shdr->sh_size = strlen(linux_banner) + 1;
+	shdr->sh_size = linux_banner_len;
 	shdr->sh_addr = (elf_addr_t)linux_banner;
 	shdr->sh_entsize = 0;
 	shdr->sh_flags = SHF_WRITE;
@@ -383,7 +388,7 @@ static int msm_minidump_add_header(void)
 	phdr->p_offset = (elf_addr_t)(strtbl_off + MAX_STRTBL_SIZE);
 	phdr->p_vaddr = (elf_addr_t)linux_banner;
 	phdr->p_paddr = virt_to_phys(linux_banner);
-	phdr->p_filesz = phdr->p_memsz = strlen(linux_banner) + 1;
+	phdr->p_filesz = phdr->p_memsz = linux_banner_len;
 	phdr->p_flags = PF_R | PF_W;
 
 	/* Update headers count*/

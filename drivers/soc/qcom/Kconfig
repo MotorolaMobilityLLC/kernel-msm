@@ -1242,6 +1242,18 @@ config QCOM_VM_CRASH_DMESG_DUMP
 	  and post-mortem analysis of VM crashes.
 	  If not sure, say N.
 
+config AIFF_PERF
+	tristate "AIFF Performance sysfs driver"
+	depends on SYSFS
+	help
+	  Exposes two sysfs nodes under /sys/kernel/aiff_perf/parameters:
+	    frame_period_util  - static NPU runtime percentage
+	    perf_boost         - dynamic performance level index override
+
+	  On write perf_boost, sends a uevent to userspace so that these
+	  values can be notified to clients.
+	  If not sure, say N.
+
 source "$(KCONFIG_EXT_PREFIX)drivers/soc/qcom/sahara/Kconfig"
 
 config QCOM_SC_TCM_MEM

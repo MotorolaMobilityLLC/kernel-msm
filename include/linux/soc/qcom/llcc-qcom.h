@@ -4,6 +4,7 @@
  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
+#include <linux/hwspinlock.h>
 #include <linux/platform_device.h>
 #ifndef __LLCC_QCOM__
 #define __LLCC_QCOM__
@@ -114,11 +115,13 @@
  * struct llcc_slice_desc - Cache slice descriptor
  * @slice_id: llcc slice id
  * @slice_size: Size allocated for the llcc slice
+ * @hwlock: TCSR HW spinlock handle (NULL if not supported)
  */
 struct llcc_slice_desc {
 	u32 slice_id;
 	size_t slice_size;
 	atomic_t refcount;
+	struct hwspinlock *hwlock;
 };
 
 /**

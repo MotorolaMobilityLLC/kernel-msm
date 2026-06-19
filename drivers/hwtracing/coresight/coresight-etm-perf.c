@@ -331,7 +331,7 @@ static void *etm_setup_aux(struct perf_event *event, void **pages,
 	if (event->attr.config2 & GENMASK_ULL(31, 0)) {
 		id = (u32)event->attr.config2;
 		sink = user_sink = coresight_get_sink_by_id(id);
-		if (sink->type == CORESIGHT_DEV_TYPE_SINK &&
+		if (sink && sink->type == CORESIGHT_DEV_TYPE_SINK &&
 			coresight_is_cpu_local_sink(sink))
 			sink = user_sink = NULL;
 	}

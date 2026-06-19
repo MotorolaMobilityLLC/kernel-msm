@@ -86,6 +86,7 @@ def define_typical_16k_android_build(
                 "base_kernel": "//soc-repo:kernel_aarch64_consolidate_16k",
             } | consolidate_kwargs,
         },
+        dtb_target = name,
         page_size = "16k",
         **kwargs
     )

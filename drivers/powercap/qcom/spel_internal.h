@@ -48,14 +48,14 @@
 #define CHILD_NODE_SOC_USB3_NAME "usb3"
 #define CHILD_NODE_SOC_MODEM_NAME "modem"
 
-#define CONSTRAINT_NAME_SYS_PL1 "sys pl1"
-#define CONSTRAINT_NAME_SYS_PL2 "sys pl2"
-#define CONSTRAINT_NAME_SYS_PL3 "sys pl3"
-#define CONSTRAINT_NAME_SYS_PL4 "sys pl4"
-#define CONSTRAINT_NAME_SOC_PL1 "soc pl1"
-#define CONSTRAINT_NAME_SOC_PL2 "soc pl2"
-#define CONSTRAINT_NAME_SOC_PL3 "soc pl3"
-#define CONSTRAINT_NAME_SOC_PL4 "soc pl4"
+#define CONSTRAINT_NAME_SYS_PL1 "sys_pl1"
+#define CONSTRAINT_NAME_SYS_PL2 "sys_pl2"
+#define CONSTRAINT_NAME_SYS_PL3 "sys_pl3"
+#define CONSTRAINT_NAME_SYS_PL4 "sys_pl4"
+#define CONSTRAINT_NAME_SOC_PL1 "soc_pl1"
+#define CONSTRAINT_NAME_SOC_PL2 "soc_pl2"
+#define CONSTRAINT_NAME_SOC_PL3 "soc_pl3"
+#define CONSTRAINT_NAME_SOC_PL4 "soc_pl4"
 #define CONSTRAINT_NAME_UNDEFINED "unknown"
 
 enum CHILD_NODE {

@@ -727,13 +727,14 @@ static inline u64 freq_policy_load(struct rq *rq, unsigned int *reason,
 	}
 
 	if (wrq->lrb_pipeline_start_time) {
-		unsigned long boost_limit = arch_scale_cpu_capacity(cpu_of(rq)) >> 1;
-		unsigned long base_util = wrq->lrpb_boosted_util ? wrq->lrpb_boosted_util : util;
-
-		util = mult_frac(base_util, 100 + sysctl_pipeline_busy_boost_pct, 100);
+		/*
+		 * lrpb_boosted_util is computed and compounded in
+		 * update_busy_bitmap() at genuine-need intervals. Use it here
+		 * as a floor to prevent the frequency from dropping below the
+		 * level established by the last boost increment.
+		 */
+		util = max(util, wrq->lrpb_boosted_util);
 		*reason |= CPUFREQ_REASON_PIPELINE_BUSY_BIT;
-		util = min(util, wrq->util_at_lrpb_onset + boost_limit);
-		wrq->lrpb_boosted_util = util;
 	}
 
 out_max:
@@ -3131,6 +3132,9 @@ static void check_busy_bitmap(struct task_struct *p, int *no_boost_reason)
 	}
 }
 
+/* Minimum interval between successive lrpb_boosted_util increments */
+#define LRPB_BOOST_INTERVAL_NS		3500000ULL
+
 static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 		u64 wallclock)
 {
@@ -3138,6 +3142,8 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 	struct walt_rq *wrq = &per_cpu(walt_rq, task_cpu(p));
 	int no_boost_reason = 0;
 	int lrpb_criteria = frame_size_ns ? 2 : 1;
+	bool genuine_need = false;
+	bool orig_lrpb = !!wrq->lrb_pipeline_start_time;
 
 	if (!pipeline_in_progress()) {
 		wrq->lrb_pipeline_start_time = 0;
@@ -3145,12 +3151,69 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 		goto out;
 	}
 
-	if (wrq->lrb_pipeline_start_time) {
+	if (wts->pipeline_cpu == -1) {
+		wts->mark_start_lrpb = 0;
+		goto hysteresis;
+	}
+
+	/* pipeline task: always update bitmap first */
+	__update_busy_bitmap(p, rq, event, wallclock);
+
+	/*
+	 * task is not on_rq - if it is in the process of waking up, boost
+	 * will be applied on the right cpu at PICK event.
+	 */
+	if (!task_is_runnable(p)) {
+		no_boost_reason = 1;
+		goto hysteresis;
+	}
+
+	/*
+	 * Check if LRPB is genuinely needed right now, regardless of whether
+	 * it is already active. This lets us distinguish genuine need from
+	 * pure hysteresis coasting.
+	 */
+	check_busy_bitmap(p, &no_boost_reason);
+	if (!no_boost_reason)
+		genuine_need = true;
+
+hysteresis:
+	if (genuine_need) {
+		unsigned long boost_limit = arch_scale_cpu_capacity(cpu_of(rq)) >> 1;
+
+		walt_flag_set(p, WALT_LRB_PIPELINE_BIT, 1);
+
+		if (!wrq->lrb_pipeline_start_time) {
+			/*
+			 * Onset: seed lrpb_boosted_util with one immediate step
+			 * from recent_util and record the onset util.
+			 */
+			wrq->util_at_lrpb_onset = wrq->recent_util;
+			wrq->lrpb_boosted_util = min(
+				mult_frac(wrq->recent_util,
+					  100 + sysctl_pipeline_busy_boost_pct, 100),
+				wrq->util_at_lrpb_onset + boost_limit);
+			wrq->lrb_pipeline_start_time = wallclock;
+		} else if (wallclock > wrq->lrb_pipeline_start_time + LRPB_BOOST_INTERVAL_NS) {
+			/*
+			 * At least LRPB_BOOST_INTERVAL_NS has elapsed since the
+			 * last increment. Compound lrpb_boosted_util by one step
+			 * and advance start_time to wallclock so hysteresis is
+			 * always measured from the last genuine-need event.
+			 */
+			wrq->lrpb_boosted_util = min(
+				mult_frac(wrq->lrpb_boosted_util,
+					  100 + sysctl_pipeline_busy_boost_pct, 100),
+				wrq->util_at_lrpb_onset + boost_limit);
+			wrq->lrb_pipeline_start_time = wallclock;
+		}
+		/* else: within interval, no increment, start_time unchanged */
+	} else if (wrq->lrb_pipeline_start_time) {
 		u64 lrb_threshold_ns;
+
 		/*
-		 * If it has been active for more than threshold mS turn it off, the task that
-		 * caused this * activation should have slept and if its still running it must
-		 * have updated its load via prs. No need to continue boosting.
+		 * No genuine need: let hysteresis run its course.
+		 * Clear start_time only once the window expires.
 		 */
 		if (!frame_size_ns)
 			lrb_threshold_ns = (sched_ravg_window <= SCHED_RAVG_8MS_WINDOW) ?
@@ -3162,42 +3225,12 @@ static void update_busy_bitmap(struct task_struct *p, struct rq *rq, int event,
 			wrq->lrb_pipeline_start_time = 0;
 	}
 
-	if (wts->pipeline_cpu == -1) {
-		/* not a pipeline task; reset lrpb anchor for when it joins a pipeline */
-		wts->mark_start_lrpb = 0;
-		goto out;
-	}
-
-	/* pipeline task, proceed to update bitmap and boost checks */
-	__update_busy_bitmap(p, rq, event, wallclock);
-
-	/* cpu already boosted, don't extend */
-	if (wrq->lrb_pipeline_start_time) {
-		no_boost_reason = 5;
-		goto out_trace;
-	}
-
-	/*
-	 * task is not on_rq - if it is in the process of waking up, boost will be applied on the
-	 * right cpu at PICK event
-	 */
-	if (!task_is_runnable(p)) {
-		no_boost_reason = 1;
-		goto out_trace;
-	}
-
-	check_busy_bitmap(p, &no_boost_reason);
-	if (no_boost_reason)
-		goto out_trace;
-
-	walt_flag_set(p, WALT_LRB_PIPELINE_BIT, 1);
-	wrq->lrb_pipeline_start_time = wallclock;
-	if (!wrq->util_at_lrpb_onset)
-		wrq->util_at_lrpb_onset = wrq->recent_util;
-
-out_trace:
-	trace_sched_update_busy_bitmap(p, rq, wts, wrq, event,
+	/* trace print only if we flip the boost OR the task is pipeline */
+	if (orig_lrpb != !!wrq->lrb_pipeline_start_time ||
+			wts->pipeline_cpu != -1) {
+		trace_sched_update_busy_bitmap(p, rq, wts, wrq, event,
 			wallclock, no_boost_reason, lrpb_criteria);
+	}
 out:
 	if (!wrq->lrb_pipeline_start_time) {
 		wrq->util_at_lrpb_onset = 0;
@@ -4526,8 +4559,6 @@ static inline void update_freq_policy_load(struct rq *rq)
 	if (sysctl_walt_feat(WALT_FEAT_TOPAPP_BASED_HISPEED))
 		wrq->recent_non_boosted_util = scale_time_to_util(wrq->grp_time.prev_runnable_sum);
 	wrq->recent_util_reason = reason;
-	/* reset so next LRPB call uses the new recent_util as base */
-	wrq->lrpb_boosted_util = 0;
 }
 
 u64 walt_rotation_stop_hyst_start_ts;

@@ -408,7 +408,7 @@ static bool ssctl_request_shutdown_wait(struct qcom_sysmon *sysmon)
  */
 static bool ssctl_request_shutdown(struct qcom_sysmon *sysmon)
 {
-	struct ssctl_shutdown_resp resp;
+	struct ssctl_shutdown_resp resp = {};
 	struct qmi_txn txn;
 	bool acked = false;
 	int ret;
@@ -456,22 +456,20 @@ static bool ssctl_request_shutdown(struct qcom_sysmon *sysmon)
 static int ssctl_send_event_legacy(struct qcom_sysmon *sysmon,
 			const struct qcom_sysmon *source)
 {
-	struct ssctl_subsys_event_resp resp;
-	struct ssctl_subsys_event_req_legacy req;
+	struct ssctl_subsys_event_resp resp = {};
+	struct ssctl_subsys_event_req_legacy req = {};
 	struct qmi_txn txn;
 	int ret;
 
 	if (sysmon->ssctl_instance == -EINVAL)
 		return -EINVAL;
 
-	memset(&resp, 0, sizeof(resp));
 	ret = qmi_txn_init(&sysmon->qmi, &txn, ssctl_subsys_event_resp_ei, &resp);
 	if (ret < 0) {
 		dev_err(sysmon->dev, "failed to allocate QMI txn\n");
 		return ret;
 	}
 
-	memset(&req, 0, sizeof(req));
 	strscpy(req.subsys_name, source->name, sizeof(req.subsys_name));
 	req.subsys_name_len = strlen(req.subsys_name);
 	req.event = source->state;
@@ -514,22 +512,20 @@ static int ssctl_send_event_legacy(struct qcom_sysmon *sysmon,
 static int ssctl_send_event(struct qcom_sysmon *sysmon,
 			     const struct qcom_sysmon *source)
 {
-	struct ssctl_subsys_event_resp resp;
-	struct ssctl_subsys_event_req req;
+	struct ssctl_subsys_event_resp resp = {};
+	struct ssctl_subsys_event_req req = {};
 	struct qmi_txn txn;
 	int ret;
 
 	if (sysmon->ssctl_instance == -EINVAL)
 		return -EINVAL;
 
-	memset(&resp, 0, sizeof(resp));
 	ret = qmi_txn_init(&sysmon->qmi, &txn, ssctl_subsys_event_resp_ei, &resp);
 	if (ret < 0) {
 		dev_err(sysmon->dev, "failed to allocate QMI txn\n");
 		return ret;
 	}
 
-	memset(&req, 0, sizeof(req));
 	strscpy(req.subsys_name, source->name, sizeof(req.subsys_name));
 	req.subsys_name_len = strlen(req.subsys_name);
 	req.event = source->state;

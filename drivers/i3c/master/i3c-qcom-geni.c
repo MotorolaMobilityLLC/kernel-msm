@@ -792,7 +792,7 @@ static void geni_i3c_handle_received_ibi(struct geni_i3c_dev *gi3c)
 		slot->len = min_t(unsigned int, gi3c->ibi.data.info.fields.num_bytes,
 				  dev->ibi->max_payload_len);
 
-		dev_err(gi3c->se.dev, "IBI: info: 0x%x, ts: 0x%x, Data: 0x%x\n",
+		i3c_trace_log(gi3c->se.dev, "IBI: info: 0x%x, ts: 0x%x, Data: 0x%x\n",
 			gi3c->ibi.data.info.info, gi3c->ibi.data.ts, gi3c->ibi.data.payload);
 	}
 
@@ -1366,6 +1366,47 @@ static void geni_i3c_prepare_peripheral(struct geni_i3c_dev *gi3c,
 	}
 }
 
+/**
+ * geni_i3c_check_multi_desc_mode() - Determine if multi-descriptor BEI mode applies
+ * @gi3c: I3C device handle
+ * @ops_xfers: Transfer parameters containing transfer type and message array
+ * @num_xfers: Number of transfers in the batch
+ *
+ * Sets gi3c->is_tx_multi_desc_xfer to true only when all transfers in the
+ * batch are writes and the count meets the minimum threshold. Read transfers
+ * disable the BEI optimization.
+ */
+static void geni_i3c_check_multi_desc_mode(struct geni_i3c_dev *gi3c,
+					   struct geni_i3c_xfer_ccc_params *ops_xfers,
+					   int num_xfers)
+{
+	bool is_write;
+	int i;
+
+	if (num_xfers < QCOM_I3C_MIN_NUM_OF_MSGS_MULTI_DESC)
+		return;
+
+	gi3c->is_tx_multi_desc_xfer = true;
+	for (i = 0; i < num_xfers; i++) {
+		if (ops_xfers->is_cmd_xfer == I3C_XFER)
+			is_write = !ops_xfers->priv_xfers[i].rnw;
+		else if (ops_xfers->is_cmd_xfer == I2C_XFER)
+			is_write = !(ops_xfers->i2c_msgs[i].flags & I2C_M_RD);
+		else
+			break;
+
+		if (!is_write) {
+			/*
+			 * Multi descriptor transfer with BEI support is enabled
+			 * for write transfers only.
+			 * TODO: Add BEI optimization support for read transfers.
+			 */
+			gi3c->is_tx_multi_desc_xfer = false;
+			break;
+		}
+	}
+}
+
 static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 				  struct geni_i3c_xfer_ccc_params *ops_xfers, u8 dyn_addr,
 				  int num_xfers)
@@ -1393,29 +1434,10 @@ static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 	memset(tx_multi_xfer, 0, sizeof(*tx_multi_xfer));
 
 	/*
-	 * If number of write messages are two and higher then
-	 * configure hardware for multi descriptor transfers with BEI.
+	 * Determine whether multi-descriptor BEI mode can be used for this
+	 * batch (all-write transfers with count >= minimum threshold).
 	 */
-	if (num_xfers >= QCOM_I3C_MIN_NUM_OF_MSGS_MULTI_DESC) {
-		gi3c->is_tx_multi_desc_xfer = true;
-		for (i = 0; i < num_xfers; i++) {
-			if (ops_xfers->is_cmd_xfer == I3C_XFER)
-				is_write = !ops_xfers->priv_xfers[i].rnw;
-			else if (ops_xfers->is_cmd_xfer == I2C_XFER)
-				is_write = !(ops_xfers->i2c_msgs[i].flags & I2C_M_RD);
-
-			if (!is_write) {
-				/*
-				 * Multi descriptor transfer with BEI
-				 * support is enabled for write transfers.
-				 * TODO: Add BEI optimization support for
-				 * read transfers later.
-				 */
-				gi3c->is_tx_multi_desc_xfer = false;
-				break;
-			}
-		}
-	}
+	geni_i3c_check_multi_desc_mode(gi3c, ops_xfers, num_xfers);
 
 	gi3c->num_msgs = num_xfers;
 	i3c_trace_log(gi3c->se.dev, "Preparing for xfer, num_xfers:%d\n", num_xfers);
@@ -1425,12 +1447,6 @@ static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 
 		gi3c->err = 0;
 		peripheral.stop_stretch = (i < num_xfers - 1);
-
-		/* Set LOCK and UNLOCK flags for shared SE */
-		if (gi3c->is_shared) {
-			peripheral.set_lock_tre = (i == 0);
-			peripheral.set_unlock_tre = (i == num_xfers - 1);
-		}
 
 		switch (ops_xfers->is_cmd_xfer) {
 		case I3C_XFER: {
@@ -1477,6 +1493,13 @@ static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 		i3c_trace_log(gi3c->se.dev, "msg[%d].len:%d op:%d\n", i, len, op);
 
 		reinit_completion(&gi3c->done);
+
+		/* Set LOCK and UNLOCK flags for shared SE */
+		if (gi3c->is_shared) {
+			peripheral.set_lock_tre = (i == 0);
+			peripheral.set_unlock_tre = (i == num_xfers - 1);
+		}
+
 		if (is_write) {
 			geni_i3c_prepare_peripheral(gi3c, &peripheral, is_write, len, op);
 			tx_buf = buf;
@@ -1497,6 +1520,15 @@ static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 			/* Handle I3C_I2C_READ exception between DAA and mixed bus read */
 			rx_buf = buf;
 			op = 0;
+
+			/*
+			 * Clearing lock/unlock TRE'S for rx_c, lock/unlock
+			 * tre submitted through tx_c.
+			 */
+			if (gi3c->is_shared) {
+				peripheral.set_lock_tre = 0;
+				peripheral.set_unlock_tre = 0;
+			}
 
 			geni_i3c_prepare_peripheral(gi3c, &peripheral, is_write, len, op);
 			ret = geni_i3c_gpi_exec_xfer(gi3c, ops_xfers, cur_xfer, &config,

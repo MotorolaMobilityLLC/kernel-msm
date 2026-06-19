@@ -1,5 +1,6 @@
 art_perf_config = {
     # keep sorted
+    "CONFIG_AIFF_PERF": "m",
     "CONFIG_ARCH_ART": "y",
     "CONFIG_ARCH_COAST": "y",
     "CONFIG_ARCH_PEBBLE": "y",
@@ -13,6 +14,7 @@ art_perf_config = {
     "CONFIG_ARM_SMMU_PMU": "m",
     "CONFIG_ARM_SMMU_QCOM": "m",
     "CONFIG_ARM_SMMU_SELFTEST": "n",
+    "CONFIG_ARM_SPE_PMU": "m",
     "CONFIG_CFG80211": "m",
     "CONFIG_CFG80211_CERTIFICATION_ONUS": "n",
     "CONFIG_CFG80211_CRDA_SUPPORT": "n",
@@ -168,6 +170,7 @@ art_perf_config = {
     "CONFIG_QCOM_DCVS_FP": "m",
     "CONFIG_QCOM_DEBUG_SYMBOL": "m",
     "CONFIG_QCOM_DMABUF_HEAPS": "m",
+    "CONFIG_QCOM_DMABUF_HEAPS_BITSTREAM_CONTIG": "y",
     "CONFIG_QCOM_DMABUF_HEAPS_CARVEOUT": "y",
     "CONFIG_QCOM_DMABUF_HEAPS_CMA": "y",
     "CONFIG_QCOM_DMABUF_HEAPS_DEFERRED_FREE": "m",
@@ -380,6 +383,7 @@ art_perf_config = {
     "CONFIG_STM_SOURCE_CONSOLE": "m",
     "CONFIG_STM_SOURCE_FTRACE": "m",
     "CONFIG_STM_SOURCE_HEARTBEAT": "m",
+    "CONFIG_TYPEC_MUX_GPIO_SBU": "m",
     "CONFIG_UCSI_QTI_GLINK": "m",
     "CONFIG_UIO_MSM_SHAREDMEM": "m",
     "CONFIG_USB_CONFIGFS_F_CCID": "m",

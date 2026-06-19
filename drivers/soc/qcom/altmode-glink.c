@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2020-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) 2023, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 #define pr_fmt(fmt)	"altmode-glink: %s: " fmt, __func__
 
@@ -17,6 +17,10 @@
 #include <linux/slab.h>
 #include <linux/soc/qcom/altmode-glink.h>
 #include <linux/soc/qcom/qti_pmic_glink.h>
+#include <linux/usb/typec_altmode.h>
+#include <linux/usb/typec_dp.h>
+#include <linux/usb/typec_mux.h>
+#include <linux/usb/redriver.h>
 
 #define MSG_OWNER_USBC_PAN	32780
 #define MSG_TYPE_REQ_RESP	1
@@ -69,6 +73,9 @@ struct usbc_write_buffer_req_msg {
  * @debugfs_dir:	Dentry for debugfs directory "altmode"
  * @response_received:	To detect remote subsystem response failures
  * @ack_port_index:	Port index to ack for a nonexistent client
+ * @typec_switch:	typec switch for controlling DP altmode
+ * @state:		typec state of the altmode device
+ * @typec_mux:		typec mux for controlling DP altmode orientation
  */
 struct altmode_dev {
 	struct device			*dev;
@@ -83,6 +90,9 @@ struct altmode_dev {
 	struct dentry			*debugfs_dir;
 	struct completion		response_received;
 	u8				ack_port_index;
+	struct typec_switch		*typec_switch;
+	struct typec_mux_state		state;
+	struct typec_mux		*typec_mux;
 };
 
 /**
@@ -525,9 +535,22 @@ static void altmode_send_pan_ack(struct work_struct *work)
 	altmode_send_ack(amdev, amdev->ack_port_index);
 }
 
+static int dpam_to_typec_orientation(int orientation)
+{
+	switch (orientation) {
+	case ORIENTATION_CC1:
+		return TYPEC_ORIENTATION_NORMAL;
+	case ORIENTATION_CC2:
+		return TYPEC_ORIENTATION_REVERSE;
+	}
+
+	return TYPEC_ORIENTATION_NONE;
+}
+
 #define USBC_NOTIFY_IND_MASK	GENMASK(7, 0)
 #define GET_OP(opcode)		(opcode & USBC_NOTIFY_IND_MASK)
 #define GET_SVID(opcode)	(opcode >> 16)
+#define ALTMODE_PIN_MASK	GENMASK(5, 0)
 
 static int altmode_callback(void *priv, void *data, size_t len)
 {
@@ -537,6 +560,7 @@ static int altmode_callback(void *priv, void *data, size_t len)
 	struct altmode_dev *amdev = priv;
 	struct altmode_client *amclient;
 	u8 port_index;
+	int orientation;
 
 	altmode_dbg("len: %zu owner: %u type: %u opcode %04x\n", len, hdr->owner,
 			hdr->type, hdr->opcode);
@@ -579,6 +603,15 @@ static int altmode_callback(void *priv, void *data, size_t len)
 					msecs_to_jiffies(20));
 			return 0;
 		}
+
+		orientation = dpam_to_typec_orientation(notify_msg->payload[1]);
+		typec_switch_set(amdev->typec_switch, orientation);
+
+		/* If pin config is active, set DP state to enable DP mux */
+		amdev->state.mode = (notify_msg->payload[8] & ALTMODE_PIN_MASK) ?
+				     TYPEC_DP_STATE_C : TYPEC_STATE_SAFE;
+
+		typec_mux_set(amdev->typec_mux, &amdev->state);
 
 		cancel_work_sync(&amclient->client_cb_work);
 		memcpy(&amclient->msg, notify_msg->payload,
@@ -732,10 +765,30 @@ static int altmode_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, amdev);
 
+	amdev->typec_mux = fwnode_typec_mux_get(dev->fwnode);
+	if (IS_ERR(amdev->typec_mux)) {
+		rc = PTR_ERR(amdev->typec_mux);
+		if (rc != -EPROBE_DEFER)
+			dev_err(dev, "Error in mux get: %d\n",
+				rc);
+		amdev->typec_mux = NULL;
+		goto unreg_pmic_glink;
+	}
+
+	amdev->typec_switch = fwnode_typec_switch_get(dev->fwnode);
+	if (IS_ERR(amdev->typec_switch)) {
+		rc = PTR_ERR(amdev->typec_switch);
+		if (rc != -EPROBE_DEFER)
+			dev_err(dev, "Error in switch get: %d\n",
+				rc);
+		amdev->typec_switch = NULL;
+		goto error_mux_put;
+	}
+
 	rc = altmode_setup_debugfs(amdev);
 	if (rc < 0) {
 		dev_err(amdev->dev, "Failed to create debugfs: %d\n", rc);
-		goto unreg_pmic_glink;
+		goto error_switch_put;
 	}
 
 	altmode_ipc_log = ipc_log_context_create(NUM_LOG_PAGES, "altmode", 0);
@@ -746,6 +799,10 @@ static int altmode_probe(struct platform_device *pdev)
 
 	return 0;
 
+error_switch_put:
+	typec_switch_put(amdev->typec_switch);
+error_mux_put:
+	typec_mux_put(amdev->typec_mux);
 unreg_pmic_glink:
 	pmic_glink_unregister_client(amdev->pgclient);
 error_register:

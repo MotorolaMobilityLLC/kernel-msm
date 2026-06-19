@@ -3,5 +3,6 @@
 if TYPEC
 
 source "$(KCONFIG_EXT_PREFIX)drivers/usb/typec/ucsi/Kconfig"
+source "$(KCONFIG_EXT_PREFIX)drivers/usb/typec/mux/Kconfig"
 
 endif # TYPEC

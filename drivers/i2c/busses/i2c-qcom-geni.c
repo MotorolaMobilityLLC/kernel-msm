@@ -191,6 +191,7 @@ struct geni_i2c_dev {
 	struct clk *core_clk;
 	u32 clk_freq_out;
 	const struct geni_i2c_clk_fld *clk_fld;
+	const struct geni_i2c_desc *desc;
 	int suspended;
 	void *dma_buf;
 	size_t xfer_len;
@@ -643,7 +644,7 @@ static int geni_i2c_rx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 {
 	dma_addr_t rx_dma = 0;
 	unsigned long time_left;
-	void *dma_buf;
+	void *dma_buf = NULL;
 	struct geni_se *se = &gi2c->se;
 	size_t len = msg->len;
 	struct i2c_msg *cur;
@@ -651,7 +652,9 @@ static int geni_i2c_rx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "RX transfer len=%zu addr=0x%x param=0x%x\n",
 		    len, msg->addr, m_param);
 
-	dma_buf = i2c_get_dma_safe_msg_buf(msg, 32);
+	if (!(gi2c->desc && gi2c->desc->no_dma_support))
+		dma_buf = i2c_get_dma_safe_msg_buf(msg, 32);
+
 	if (dma_buf) {
 		geni_se_select_mode(se, GENI_SE_DMA);
 		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "Using DMA mode for RX transfer\n");
@@ -697,7 +700,7 @@ static int geni_i2c_tx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 {
 	dma_addr_t tx_dma = 0;
 	unsigned long time_left;
-	void *dma_buf;
+	void *dma_buf = NULL;
 	struct geni_se *se = &gi2c->se;
 	size_t len = msg->len;
 	struct i2c_msg *cur;
@@ -705,7 +708,9 @@ static int geni_i2c_tx_one_msg(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "TX transfer len=%zu addr=0x%x param=0x%x\n",
 		    len, msg->addr, m_param);
 
-	dma_buf = i2c_get_dma_safe_msg_buf(msg, 32);
+	if (!(gi2c->desc && gi2c->desc->no_dma_support))
+		dma_buf = i2c_get_dma_safe_msg_buf(msg, 32);
+
 	if (dma_buf) {
 		geni_se_select_mode(se, GENI_SE_DMA);
 		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "Using DMA mode for TX transfer\n");
@@ -1304,6 +1309,7 @@ static int geni_i2c_xfer(struct i2c_adapter *adap,
 	gi2c->cnt = 0;
 	reinit_completion(&gi2c->done);
 	if (!gi2c->is_le_vm || !gi2c->pm_ctrl_client) {
+		/* Ensure device is powered for transfer */
 		ret = pm_runtime_get_sync(gi2c->se.dev);
 		if (ret < 0) {
 			I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev,
@@ -1542,7 +1548,7 @@ static int geni_i2c_init_hw_resources(struct geni_i2c_dev *gi2c,
 		goto err_clk;
 	}
 
-	ret = geni_i2c_proto_and_mode_check(gi2c, desc);
+	ret = geni_i2c_proto_and_mode_check(gi2c, gi2c->desc);
 	if (ret) {
 		I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Protocol and mode check failed ret:%d\n", ret);
 		goto err_resources;
@@ -1641,7 +1647,6 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	struct geni_i2c_dev *gi2c;
 	int ret;
 	struct device *dev = &pdev->dev;
-	const struct geni_i2c_desc *desc = NULL;
 
 	gi2c = devm_kzalloc(dev, sizeof(*gi2c), GFP_KERNEL);
 	if (!gi2c) {
@@ -1657,9 +1662,9 @@ static int geni_i2c_probe(struct platform_device *pdev)
 		return PTR_ERR(gi2c->se.base);
 	}
 
-	desc = device_get_match_data(&pdev->dev);
+	gi2c->desc = device_get_match_data(&pdev->dev);
 
-	ret = geni_i2c_read_dt_properties(pdev, desc, gi2c);
+	ret = geni_i2c_read_dt_properties(pdev, gi2c->desc, gi2c);
 	if (ret)
 		return ret;
 
@@ -1708,8 +1713,12 @@ static int geni_i2c_probe(struct platform_device *pdev)
 
 		I2C_DBG_LOG(LOG_LVL_DEBUG, dev, "IRQ %d acquired successfully\n", gi2c->irq);
 
-		/* Keep interrupts disabled initially to allow for low-power modes */
-		ret = devm_request_irq(dev, gi2c->irq, geni_i2c_irq, IRQF_NO_AUTOEN,
+		/*
+		 * IRQF_NO_AUTOEN: start disabled; enable in runtime_resume.
+		 * IRQF_NO_SUSPEND: IRQ state managed by runtime PM callbacks.
+		 */
+		ret = devm_request_irq(dev, gi2c->irq, geni_i2c_irq,
+				       IRQF_NO_AUTOEN | IRQF_NO_SUSPEND | IRQF_EARLY_RESUME,
 				       dev_name(dev), gi2c);
 		if (ret) {
 			I2C_ERR_LOG(LOG_LVL_ERROR, dev, "Failed to request IRQ %d\n", gi2c->irq);
@@ -1724,7 +1733,7 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	strscpy(gi2c->adap.name, "Geni-I2C", sizeof(gi2c->adap.name));
 
 	if (!gi2c->is_le_vm) {
-		ret = geni_i2c_init_hw_resources(gi2c, desc, pdev);
+		ret = geni_i2c_init_hw_resources(gi2c, gi2c->desc, pdev);
 		if (ret) {
 			I2C_ERR_LOG(LOG_LVL_ERROR, dev,
 				    "Failed to initialize hardware resources\n");
@@ -1909,6 +1918,7 @@ out_icc_disable:
 static int __maybe_unused geni_i2c_suspend_noirq(struct device *dev)
 {
 	struct geni_i2c_dev *gi2c = dev_get_drvdata(dev);
+	int ret;
 
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "Entry - system suspend (no IRQ)\n");
 
@@ -1923,13 +1933,13 @@ static int __maybe_unused geni_i2c_suspend_noirq(struct device *dev)
 		return 0;
 	}
 
-	if (!gi2c->suspended) {
-		geni_i2c_runtime_suspend(dev);
-		pm_runtime_disable(dev);
-		pm_runtime_set_suspended(dev);
-		pm_runtime_enable(dev);
-	} else {
-		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "Device already suspended\n");
+	/* Suspend device via runtime PM; resumed in resume_noirq */
+	ret = pm_runtime_force_suspend(dev);
+	if (ret) {
+		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev,
+			    "pm_runtime_force_suspend failed: %d\n", ret);
+		i2c_mark_adapter_resumed(&gi2c->adap);
+		return ret;
 	}
 
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "System suspend completed\n");
@@ -1939,8 +1949,24 @@ static int __maybe_unused geni_i2c_suspend_noirq(struct device *dev)
 static int __maybe_unused geni_i2c_resume_noirq(struct device *dev)
 {
 	struct geni_i2c_dev *gi2c = dev_get_drvdata(dev);
+	int ret = 0;
 
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "Entry - system resume (no IRQ)\n");
+
+	if (gi2c->pm_ctrl_client) {
+		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev,
+			    "PM control client mode, skip force_resume\n");
+		i2c_mark_adapter_resumed(&gi2c->adap);
+		return 0;
+	}
+
+	/* Restore PM runtime state after suspend_noirq */
+	ret = pm_runtime_force_resume(dev);
+	if (ret) {
+		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev,
+			    "pm_runtime_force_resume failed: %d\n", ret);
+		return ret;
+	}
 
 	i2c_mark_adapter_resumed(&gi2c->adap);
 

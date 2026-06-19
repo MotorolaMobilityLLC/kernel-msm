@@ -9,6 +9,14 @@
 #include <linux/types.h>
 #include <linux/notifier.h>
 
+struct slc_notifier_priv {
+	uint32_t curr_gear;
+	uint32_t target_gear;
+	int client_id;
+	int part_id;
+	bool tcm_alloc_notifier;
+};
+
 enum mpam_notifier_type {
 	MPAM_PRE_NOTIFIER = 0,
 	MPAM_POST_NOTIFIER,

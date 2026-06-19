@@ -1465,7 +1465,7 @@ struct coresight_device *coresight_register(struct coresight_desc *desc)
 
 	if ((csdev->type == CORESIGHT_DEV_TYPE_SINK ||
 	    csdev->type == CORESIGHT_DEV_TYPE_LINKSINK) &&
-			csdev->access.base) {
+	    sink_ops(csdev)->alloc_buffer && csdev->access.base) {
 		ret = etm_perf_add_symlink_sink(csdev);
 
 		if (ret) {

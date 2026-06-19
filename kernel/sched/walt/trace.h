@@ -1980,6 +1980,8 @@ TRACE_EVENT(sched_update_busy_bitmap,
 		__field(int,		lrpb_criteria)
 		__field(unsigned int,	window_size)
 		__field(unsigned int,	frame_rate)
+		__field(unsigned long,	util_at_lrpb_onset)
+		__field(unsigned long,	lrpb_boosted_util)
 		),
 
 	TP_fast_assign(
@@ -1998,16 +2000,19 @@ TRACE_EVENT(sched_update_busy_bitmap,
 		__entry->lrpb_criteria = criteria;
 		__entry->window_size = sched_ravg_window;
 		__entry->frame_rate = sysctl_frame_rate;
+		__entry->util_at_lrpb_onset = wrq->util_at_lrpb_onset;
+		__entry->lrpb_boosted_util = wrq->lrpb_boosted_util;
 
 		),
 
-	TP_printk("pid=%d comm=%s on_rq=%d wc=%llu ms=%llu rq_cpu=%d pipeline_cpu=%d event=%s busy_bits=0x%x period_contrib_run=%u lrpb_criteria=%d window_size=%u frame_rate=%u no_boost_reason=%d lrb_pipeline_start_time=%llu",
+	TP_printk("pid=%d comm=%s on_rq=%d wc=%llu ms=%llu rq_cpu=%d pipeline_cpu=%d event=%s busy_bits=0x%x period_contrib_run=%u lrpb_criteria=%d window_size=%u frame_rate=%u no_boost_reason=%d lrb_pipeline_start_time=%llu util_at_lrpb_onset=%lu lrpb_boosted_util=%lu",
 			__entry->pid, __entry->comm, __entry->on_rq, __entry->wallclock,
 			__entry->mark_start, __entry->rq_cpu, __entry->pipeline_cpu,
 			task_event_names[__entry->evt],	__entry->busy_bitmap,
 			__entry->period_contrib_run,
 			__entry->lrpb_criteria, __entry->window_size, __entry->frame_rate,
-			__entry->no_boost_reason, __entry->lrb_pipeline_start_time)
+			__entry->no_boost_reason, __entry->lrb_pipeline_start_time,
+			__entry->util_at_lrpb_onset, __entry->lrpb_boosted_util)
 );
 
 TRACE_EVENT(sched_load_sync_settings,

@@ -1,12 +1,13 @@
 diff --git a/include/linux/zsmalloc.h b/include/linux/zsmalloc.h
-index f3ccff2d966c..b200754998b9 100644
+index f3ccff2d966c..0e1c0446d8fe 100644
 --- a/include/linux/zsmalloc.h
 +++ b/include/linux/zsmalloc.h
-@@ -45,6 +45,7 @@ void zs_obj_read_end(struct zs_pool *pool, unsigned long handle,
+@@ -45,6 +45,8 @@ void zs_obj_read_end(struct zs_pool *pool, unsigned long handle,
  		     void *handle_mem);
  void zs_obj_write(struct zs_pool *pool, unsigned long handle,
  		  void *handle_mem, size_t mem_len);
-+bool zs_obj_straddle(struct zs_pool *pool, unsigned long handle);
++void* zs_obj_straddle_read_begin(struct zs_pool *pool, unsigned long handle,
++				size_t mem_len, bool *straddle);
 
  extern const struct movable_operations zsmalloc_mops;
 
