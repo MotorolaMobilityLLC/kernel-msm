@@ -150,6 +150,8 @@ enum wireless_property_id {
 	WLS_INPUT_CURR_LIMIT,
 	WLS_ADAP_TYPE,
 	WLS_CONN_TEMP,
+	WLS_CHG_CTRL_LIM,
+	WLS_CHG_CTRL_LIM_MAX,
 	WLS_PROP_MAX,
 };
 
@@ -347,6 +349,10 @@ struct battery_chg_dev {
 	u32				wls_fw_update_time_ms;
 	struct notifier_block		reboot_notifier;
 	u32				thermal_fcc_ua;
+	u32				wls_last_fcc_ua;
+	int				wls_curr_thermal_level;
+	int				wls_num_thermal_levels;
+	u32				wls_thermal_fcc_ua;
 	u32				restrict_fcc_ua;
 	u32				last_fcc_ua;
 	u32				usb_icl_ua;
@@ -416,6 +422,8 @@ static const int wls_prop_map[WLS_PROP_MAX] = {
 	[WLS_CURR_MAX]		= POWER_SUPPLY_PROP_CURRENT_MAX,
 	[WLS_INPUT_CURR_LIMIT]	= POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
 	[WLS_CONN_TEMP]		= POWER_SUPPLY_PROP_TEMP,
+	[WLS_CHG_CTRL_LIM]	= POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT,
+	[WLS_CHG_CTRL_LIM_MAX]	= POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX,
 };
 
 static const int qti_to_kernel_health_map[] = {
@@ -1127,6 +1135,63 @@ static int battery_chg_callback(void *priv, void *data, size_t len)
 	return 0;
 }
 
+static int __wireless_psy_set_charge_current(struct battery_chg_dev *bcdev,
+					u32 fcc_ua)
+{
+	int rc;
+
+	if (bcdev->restrict_chg_en) {
+		fcc_ua = min_t(u32, fcc_ua, bcdev->restrict_fcc_ua);
+		fcc_ua = min_t(u32, fcc_ua, bcdev->wls_thermal_fcc_ua);
+	}
+
+	rc = write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_WLS],
+				WLS_CHG_CTRL_LIM, fcc_ua);
+	if (rc < 0) {
+		pr_err("Failed to set WLS FCC %u, rc=%d\n", fcc_ua, rc);
+	} else {
+		pr_info("Set WLS FCC to %u uA\n", fcc_ua);
+		bcdev->wls_last_fcc_ua = fcc_ua;
+	}
+
+	return rc;
+}
+
+static int wireless_psy_set_charge_current(struct battery_chg_dev *bcdev,
+					int val)
+{
+	int rc;
+	u32 fcc_ua, prev_fcc_ua;
+
+	if (!bcdev->wls_num_thermal_levels)
+		return 0;
+
+	if (bcdev->wls_num_thermal_levels < 0) {
+		pr_err("Incorrect wls_num_thermal_levels\n");
+		return -EINVAL;
+	}
+
+	if (val < 0 || val > bcdev->wls_num_thermal_levels)
+		return -EINVAL;
+
+	if (bcdev->thermal_fcc_step == 0)
+		fcc_ua = bcdev->thermal_levels[val];
+	else
+		fcc_ua = bcdev->psy_list[PSY_TYPE_WLS].prop[WLS_CHG_CTRL_LIM_MAX]
+				- (bcdev->thermal_fcc_step * val);
+
+	prev_fcc_ua = bcdev->wls_thermal_fcc_ua;
+	bcdev->wls_thermal_fcc_ua = fcc_ua;
+
+	rc = __wireless_psy_set_charge_current(bcdev, fcc_ua);
+	if (!rc)
+		bcdev->wls_curr_thermal_level = val;
+	else
+		bcdev->wls_thermal_fcc_ua = prev_fcc_ua;
+
+	return rc;
+}
+
 static int wls_psy_get_prop(struct power_supply *psy,
 		enum power_supply_property prop,
 		union power_supply_propval *pval)
@@ -1137,25 +1202,34 @@ static int wls_psy_get_prop(struct power_supply *psy,
 
 	pval->intval = -ENODATA;
 
-	prop_id = get_property_id(pst, prop);
-	if (prop_id < 0)
-		return prop_id;
+	switch (prop) {
+	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT:
+		pval->intval = bcdev->wls_curr_thermal_level;
+		break;
+	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX:
+		pval->intval = bcdev->wls_num_thermal_levels;
+		break;
+	default:
+		prop_id = get_property_id(pst, prop);
+		if (prop_id < 0)
+			return prop_id;
 
-	rc = read_property_id(bcdev, pst, prop_id);
+		rc = read_property_id(bcdev, pst, prop_id);
 #ifdef QCOM_BASE
-	if (rc < 0)
-		return rc;
+		if (rc < 0)
+			return rc;
 #else
-	if (rc == -ETIMEDOUT || rc == -ECONNRESET || rc == -ENODATA) {
-		pr_err("wls read prop:%d timeout, use old prop value, rc = %d\n", prop_id, rc);
-		rc = 0;
-	} else if (rc < 0) {
-		pr_err("read prop:%d error, rc = %d", prop_id, rc);
-		return rc;
-	}
+		if (rc == -ETIMEDOUT || rc == -ECONNRESET || rc == -ENODATA) {
+			pr_err("wls read prop:%d timeout, use old prop value, rc = %d\n", prop_id, rc);
+			rc = 0;
+		} else if (rc < 0) {
+			pr_err("read prop:%d error, rc = %d", prop_id, rc);
+			return rc;
+		}
 #endif
-
-	pval->intval = pst->prop[prop_id];
+		pval->intval = pst->prop[prop_id];
+		break;
+	}
 
 	return 0;
 }
@@ -1164,12 +1238,26 @@ static int wls_psy_set_prop(struct power_supply *psy,
 		enum power_supply_property prop,
 		const union power_supply_propval *pval)
 {
+	struct battery_chg_dev *bcdev = power_supply_get_drvdata(psy);
+
+	switch (prop) {
+	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT:
+		return wireless_psy_set_charge_current(bcdev, pval->intval);
+	default:
+		break;
+	}
 	return 0;
 }
 
 static int wls_psy_prop_is_writeable(struct power_supply *psy,
 		enum power_supply_property prop)
 {
+	switch (prop) {
+	case POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT:
+		return 1;
+	default:
+		break;
+	}
 	return 0;
 }
 
@@ -1181,6 +1269,8 @@ static enum power_supply_property wls_props[] = {
 	POWER_SUPPLY_PROP_CURRENT_MAX,
 	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
 	POWER_SUPPLY_PROP_TEMP,
+	POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT,
+	POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX,
 };
 
 static const struct power_supply_desc wls_psy_desc = {
@@ -2687,7 +2777,7 @@ static int battery_chg_parse_dt(struct battery_chg_dev *bcdev)
 		 * Since len is truncated when calculated, check and adjust len so
 		 * that the above requirement is met.
 		 */
-		if (pst->prop[BATT_CHG_CTRL_LIM_MAX] - (bcdev->thermal_fcc_step * len) < 500000)
+		if (pst->prop[BATT_CHG_CTRL_LIM_MAX] - (bcdev->thermal_fcc_step * len) < 100000)
 			len = len - 1;
 	} else {
 		bcdev->thermal_fcc_step = 0;
@@ -2732,6 +2822,24 @@ static int battery_chg_parse_dt(struct battery_chg_dev *bcdev)
 
 	bcdev->num_thermal_levels = len;
 	bcdev->thermal_fcc_ua = pst->prop[BATT_CHG_CTRL_LIM_MAX];
+
+	pst = &bcdev->psy_list[PSY_TYPE_WLS];
+	rc = read_property_id(bcdev, pst, WLS_CHG_CTRL_LIM_MAX);
+	if (rc < 0) {
+		bcdev->wls_num_thermal_levels = -1;
+		pr_err("Failed to read prop WLS_CHG_CTRL_LIM_MAX, rc=%d\n",
+			rc);
+	} else {
+		if (bcdev->thermal_fcc_step > 0) {
+			len = pst->prop[WLS_CHG_CTRL_LIM_MAX] / bcdev->thermal_fcc_step;
+			if (pst->prop[WLS_CHG_CTRL_LIM_MAX] - (bcdev->thermal_fcc_step * len) < 100000)
+				len = len - 1;
+			bcdev->wls_num_thermal_levels = len;
+		} else {
+			bcdev->wls_num_thermal_levels = bcdev->num_thermal_levels;
+		}
+		bcdev->wls_thermal_fcc_ua = pst->prop[WLS_CHG_CTRL_LIM_MAX];
+	}
 
 	return 0;
 }
@@ -2872,6 +2980,43 @@ static int battery_chg_register_panel_notifier(struct battery_chg_dev *bcdev,
 	bcdev->notifier_cookie[cfg->type] = cookie;
 	return 0;
 }
+
+static int
+wireless_chg_get_max_charge_cntl_limit(struct thermal_cooling_device *tcd,
+					unsigned long *state)
+{
+	struct battery_chg_dev *bcdev = tcd->devdata;
+
+	*state = bcdev->wls_num_thermal_levels;
+
+	return 0;
+}
+
+static int
+wireless_chg_get_cur_charge_cntl_limit(struct thermal_cooling_device *tcd,
+					unsigned long *state)
+{
+	struct battery_chg_dev *bcdev = tcd->devdata;
+
+	*state = bcdev->wls_curr_thermal_level;
+
+	return 0;
+}
+
+static int
+wireless_chg_set_cur_charge_cntl_limit(struct thermal_cooling_device *tcd,
+					unsigned long state)
+{
+	struct battery_chg_dev *bcdev = tcd->devdata;
+
+	return wireless_psy_set_charge_current(bcdev, (int)state);
+}
+
+static const struct thermal_cooling_device_ops wireless_tcd_ops = {
+	.get_max_state = wireless_chg_get_max_charge_cntl_limit,
+	.get_cur_state = wireless_chg_get_cur_charge_cntl_limit,
+	.set_cur_state = wireless_chg_set_cur_charge_cntl_limit,
+};
 
 static int
 battery_chg_get_max_charge_cntl_limit(struct thermal_cooling_device *tcd,
@@ -3153,6 +3298,19 @@ static int battery_chg_probe(struct platform_device *pdev)
 			rc);
 		class_unregister(&bcdev->battery_class);
 		goto error;
+	}
+
+	if (bcdev->wls_num_thermal_levels > 0) {
+		pst = &bcdev->psy_list[PSY_TYPE_WLS];
+		tcd = devm_thermal_of_cooling_device_register(dev, dev->of_node,
+			pst->psy->desc->name, bcdev, &wireless_tcd_ops);
+		if (IS_ERR_OR_NULL(tcd)) {
+			rc = PTR_ERR_OR_ZERO(tcd);
+			dev_err(dev, "Failed to register thermal cooling device rc=%d\n",
+				rc);
+			class_unregister(&bcdev->battery_class);
+			goto error;
+		}
 	}
 
 	bcdev->wls_fw_update_time_ms = WLS_FW_UPDATE_TIME_MS;
