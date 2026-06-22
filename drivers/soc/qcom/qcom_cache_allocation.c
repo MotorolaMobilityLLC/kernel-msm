@@ -1555,53 +1555,31 @@ static void cache_allocation_monitor_work(struct work_struct *work)
 	schedule_delayed_work(&pdev->work, msecs_to_jiffies(pdev->sampling_time_ms));
 }
 
-static int cache_allocation_probe(struct platform_device *pdev)
+static int cache_allocation_alloc_buffers(struct platform_device *pdev,
+					  struct cache_allocation *pd)
 {
-	struct cache_allocation *pd;
-	struct soc_config *config;
-	int ret = 0, i, j;
-	struct resource *res;
-
-	config = (struct soc_config *)of_device_get_match_data(&pdev->dev);
-	if (!config)
-		return -ENODEV;
-
-	pd = devm_kzalloc(&pdev->dev, sizeof(*pd), GFP_KERNEL);
-	if (!pd)
-		return -ENOMEM;
-
-	ret = of_property_read_u32(pdev->dev.of_node,
-				"qcom,cluster-num", &pd->cluster_num);
-	if (ret)
-		return -EINVAL;
-
-	ret = of_property_read_u32(pdev->dev.of_node,
-				"qcom,slc-size-kb", &pd->slc_size_kb);
-	if (ret)
-		return -EINVAL;
-
 	pd->config = devm_kcalloc(&pdev->dev, pd->cluster_num,
-					sizeof(*pd->config), GFP_KERNEL);
+				  sizeof(*pd->config), GFP_KERNEL);
 	if (!pd->config)
 		return -ENOMEM;
 
 	pd->config->freq_cfg = devm_kcalloc(&pdev->dev, pd->cluster_num,
-						sizeof(struct freq_mon_config), GFP_KERNEL);
+					    sizeof(struct freq_mon_config), GFP_KERNEL);
 	if (!pd->config->freq_cfg)
 		return -ENOMEM;
 
 	pd->config->bw_ratio_cfg = devm_kzalloc(&pdev->dev,
-						sizeof(struct bw_ratio_config), GFP_KERNEL);
+						 sizeof(struct bw_ratio_config), GFP_KERNEL);
 	if (!pd->config->bw_ratio_cfg)
 		return -ENOMEM;
 
 	pd->cpu_freq_prev = devm_kcalloc(&pdev->dev, pd->cluster_num,
-						sizeof(u32), GFP_KERNEL);
+					 sizeof(u32), GFP_KERNEL);
 	if (!pd->cpu_freq_prev)
 		return -ENOMEM;
 
 	pd->cpu_freq_curr = devm_kcalloc(&pdev->dev, pd->cluster_num,
-						sizeof(u32), GFP_KERNEL);
+					 sizeof(u32), GFP_KERNEL);
 	if (!pd->cpu_freq_curr)
 		return -ENOMEM;
 
@@ -1611,14 +1589,132 @@ static int cache_allocation_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	pd->client_input_ext = devm_kcalloc(&pdev->dev, ARRAY_SIZE(msc_queries),
-					sizeof(*pd->client_input_ext), GFP_KERNEL);
+					    sizeof(*pd->client_input_ext), GFP_KERNEL);
 	if (!pd->client_input_ext)
 		return -ENOMEM;
 
 	pd->thread_mpam_input = devm_kcalloc(&pdev->dev, 2,
-					sizeof(*pd->thread_mpam_input), GFP_KERNEL);
+					     sizeof(*pd->thread_mpam_input), GFP_KERNEL);
 	if (!pd->thread_mpam_input)
 		return -ENOMEM;
+
+	return 0;
+}
+
+static int cache_allocation_alloc_mon_buffers(struct platform_device *pdev,
+					      struct cache_allocation *pd)
+{
+	int i, j;
+
+	pd->bw_monitor_data = devm_kcalloc(&pdev->dev, ARRAY_SIZE(slc_config),
+					   sizeof(*pd->bw_monitor_data), GFP_KERNEL);
+	if (!pd->bw_monitor_data)
+		return -ENOMEM;
+
+	pd->slc_mon_value = devm_kcalloc(&pdev->dev, ARRAY_SIZE(msc_queries),
+					 sizeof(*pd->slc_mon_value), GFP_KERNEL);
+	if (!pd->slc_mon_value)
+		return -ENOMEM;
+
+	for (i = 0; i < ARRAY_SIZE(msc_queries); i++) {
+		pd->slc_mon_value[i].prev = devm_kcalloc(&pdev->dev, 1,
+					sizeof(struct slc_mon_stats), GFP_KERNEL);
+		pd->slc_mon_value[i].curr = devm_kcalloc(&pdev->dev, 1,
+					sizeof(struct slc_mon_stats), GFP_KERNEL);
+	}
+
+	pd->cpu_mon_value = devm_kcalloc(&pdev->dev, pd->cluster_num,
+					 sizeof(*pd->cpu_mon_value), GFP_KERNEL);
+	if (!pd->cpu_mon_value)
+		return -ENOMEM;
+
+	for (i = 0; i < pd->cluster_num; i++) {
+		pd->cpu_mon_value[i].cpu_mon_prev = devm_kcalloc(&pdev->dev, 1,
+					sizeof(struct monitors_value), GFP_KERNEL);
+		pd->cpu_mon_value[i].cpu_mon_curr = devm_kcalloc(&pdev->dev, 1,
+					sizeof(struct monitors_value), GFP_KERNEL);
+	}
+
+	pd->cpu_mpam_ref = devm_kcalloc(&pdev->dev, pd->cluster_num,
+					sizeof(struct cpu_mpam_mon_ref), GFP_KERNEL);
+	if (!pd->cpu_mpam_ref)
+		return -ENOMEM;
+
+	for (i = 0; i < MONITOR_MAX; i++) {
+		cpu_mpam_value[i].mpam_val = devm_kcalloc(&pdev->dev, pd->cluster_num,
+						sizeof(struct mpam_config_val), GFP_KERNEL);
+		if (!cpu_mpam_value[i].mpam_val)
+			return -ENOMEM;
+
+		for (j = 0; j < pd->cluster_num; j++) {
+			cpu_mpam_value[i].mpam_val[j].capacity = 100;
+			cpu_mpam_value[i].mpam_val[j].dspri = 0;
+		}
+	}
+
+	return 0;
+}
+
+static int cache_allocation_init_hw(struct platform_device *pdev,
+				    struct cache_allocation *pd)
+{
+	struct resource *res;
+	int ret;
+
+	ret = qcom_mpam_get_version(&mpam_version);
+	if (ret || mpam_version.version < 0x10000) {
+		dev_err(&pdev->dev, "Platform MPAM is not available\n");
+		return -ENODEV;
+	}
+
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "mon-base");
+	pd->mon_base = devm_ioremap(&pdev->dev, res->start, resource_size(res));
+	if (IS_ERR_OR_NULL(pd->mon_base)) {
+		dev_err(&pdev->dev, "Error ioremap mpam_mon_base\n");
+		return -ENODEV;
+	}
+
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "cpu-mon-base");
+	pd->cpu_mon_base = devm_ioremap(&pdev->dev, res->start, resource_size(res));
+	if (IS_ERR_OR_NULL(pd->cpu_mon_base)) {
+		dev_err(&pdev->dev, "Error ioremap cpu mon base\n");
+		return -ENODEV;
+	}
+
+	return 0;
+}
+
+static int cache_allocation_probe(struct platform_device *pdev)
+{
+	struct cache_allocation *pd;
+	struct soc_config *config;
+	int ret = 0;
+
+	config = (struct soc_config *)of_device_get_match_data(&pdev->dev);
+	if (!config)
+		return -ENODEV;
+
+	pd = devm_kzalloc(&pdev->dev, sizeof(*pd), GFP_KERNEL);
+	if (!pd)
+		return -ENOMEM;
+
+	ret = of_property_read_u32(pdev->dev.of_node, "qcom,cluster-num",
+				   &pd->cluster_num);
+	if (ret)
+		return -EINVAL;
+
+	ret = of_property_read_u32(pdev->dev.of_node, "qcom,slc-size-kb",
+				   &pd->slc_size_kb);
+	if (ret)
+		return -EINVAL;
+
+	ret = cache_allocation_alloc_buffers(pdev, pd);
+	if (ret)
+		return ret;
+
+	ret = cache_allocation_alloc_mon_buffers(pdev, pd);
+	if (ret)
+		return ret;
 
 #if IS_ENABLED(CONFIG_QTI_GPU_RESOURCE_ENABLED)
 	struct platform_device *gpu_pdev;
@@ -1662,71 +1758,9 @@ static int cache_allocation_probe(struct platform_device *pdev)
 	of_node_put(pd->gpu_np);
 #endif
 
-	ret = qcom_mpam_get_version(&mpam_version);
-	if (ret || mpam_version.version < 0x10000) {
-		dev_err(&pdev->dev, "Platform MPAM is not available\n");
-		return -ENODEV;
-	}
-
-	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "mon-base");
-	pd->mon_base = devm_ioremap(&pdev->dev, res->start, resource_size(res));
-	if (IS_ERR_OR_NULL(pd->mon_base)) {
-		dev_err(&pdev->dev, "Error ioremap mpam_mon_base\n");
-		return -ENODEV;
-	}
-
-	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "cpu-mon-base");
-	pd->cpu_mon_base = devm_ioremap(&pdev->dev, res->start, resource_size(res));
-	if (IS_ERR_OR_NULL(pd->cpu_mon_base)) {
-		dev_err(&pdev->dev, "Error ioremap cpu mon base\n");
-		return -ENODEV;
-	}
-
-	pd->bw_monitor_data = devm_kcalloc(&pdev->dev, ARRAY_SIZE(slc_config),
-					sizeof(*pd->bw_monitor_data), GFP_KERNEL);
-	if (!pd->bw_monitor_data)
-		return -ENOMEM;
-
-	pd->slc_mon_value = devm_kcalloc(&pdev->dev, ARRAY_SIZE(msc_queries),
-					sizeof(*pd->slc_mon_value), GFP_KERNEL);
-	if (!pd->slc_mon_value)
-		return -ENOMEM;
-
-	for (i = 0; i < ARRAY_SIZE(msc_queries); i++) {
-		pd->slc_mon_value[i].prev = devm_kcalloc(&pdev->dev, 1,
-					sizeof(struct slc_mon_stats), GFP_KERNEL);
-		pd->slc_mon_value[i].curr = devm_kcalloc(&pdev->dev, 1,
-					sizeof(struct slc_mon_stats), GFP_KERNEL);
-	}
-
-	pd->cpu_mon_value = devm_kcalloc(&pdev->dev, pd->cluster_num,
-					sizeof(*pd->cpu_mon_value), GFP_KERNEL);
-	if (!pd->cpu_mon_value)
-		return -ENOMEM;
-
-	for (i = 0; i < pd->cluster_num; i++) {
-		pd->cpu_mon_value[i].cpu_mon_prev = devm_kcalloc(&pdev->dev, 1,
-					sizeof(struct monitors_value), GFP_KERNEL);
-		pd->cpu_mon_value[i].cpu_mon_curr = devm_kcalloc(&pdev->dev, 1,
-					sizeof(struct monitors_value), GFP_KERNEL);
-	}
-
-	pd->cpu_mpam_ref = devm_kcalloc(&pdev->dev, pd->cluster_num,
-					sizeof(struct cpu_mpam_mon_ref), GFP_KERNEL);
-	if (!pd->cpu_mpam_ref)
-		return -ENOMEM;
-
-	for (i = 0; i < MONITOR_MAX; i++) {
-		cpu_mpam_value[i].mpam_val = devm_kcalloc(&pdev->dev, pd->cluster_num,
-						sizeof(struct mpam_config_val), GFP_KERNEL);
-		if (!cpu_mpam_value[i].mpam_val)
-			return -ENOMEM;
-
-		for (j = 0; j < pd->cluster_num; j++) {
-			cpu_mpam_value[i].mpam_val[j].capacity = 100;
-			cpu_mpam_value[i].mpam_val[j].dspri = 0;
-		}
-	}
+	ret = cache_allocation_init_hw(pdev, pd);
+	if (ret)
+		return ret;
 
 	memcpy(pd->config->freq_cfg, config->freq_cfg,
 				pd->cluster_num * sizeof(struct freq_mon_config));
