@@ -177,3 +177,6 @@ sphinx_*/
 # Android ABI build files
 abi_gki_protected_exports
 all_kmi_symbols
+
+moto_product.bzl
+arch/arm64/configs/vendor/ext_config/moto_fragment.config
