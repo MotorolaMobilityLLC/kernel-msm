@@ -205,6 +205,19 @@ static inline bool walt_task_skip_min_cpu(struct task_struct *p)
 		(pipeline_in_progress() && walt_pipeline_low_latency_task(p)));
 }
 
+#define MIN_UTIL_FOR_ENERGY_EVAL	52
+#define MIN_UTIL_FOR_FULL_THROTTLE_BOOST 40
+static inline bool walt_task_honor_full_throttle_boost(struct task_struct *p)
+{
+	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
+
+	if (walt_get_rtg_status(p))
+		return wts->unfilter ||
+			(pipeline_in_progress() && walt_pipeline_low_latency_task(p));
+
+	return task_util(p) >= MIN_UTIL_FOR_FULL_THROTTLE_BOOST;
+}
+
 static inline bool walt_is_many_wakeup(int sibling_count_hint)
 {
 	return sibling_count_hint >= sysctl_sched_many_wakeup_threshold;
@@ -217,7 +230,6 @@ static inline bool walt_target_ok(int target_cpu, int order_index)
 		 (target_cpu == cpumask_first(&cpu_array[order_index][0])));
 }
 
-#define MIN_UTIL_FOR_ENERGY_EVAL	52
 static void walt_get_indicies(struct task_struct *p, int *order_index,
 		int *end_index, int per_task_boost, bool is_uclamp_boosted,
 		bool *energy_eval_needed)
@@ -240,16 +252,27 @@ static void walt_get_indicies(struct task_struct *p, int *order_index,
 	}
 
 	if (is_full_throttle_boost()) {
-		*energy_eval_needed = false;
-		*order_index = num_sched_clusters - 1;
-		*end_index = num_sched_clusters - 2;
-		if (soc_feat(SOC_ENABLE_FT_BOOST_TO_ALL))
-			*end_index = 1;
+		if (walt_task_honor_full_throttle_boost(p)) {
+			*energy_eval_needed = false;
+			*order_index = num_sched_clusters - 1;
+			*end_index = num_sched_clusters - 2;
+			if (soc_feat(SOC_ENABLE_FT_BOOST_TO_ALL))
+				*end_index = 1;
 
-		for (; *end_index >= 0; (*end_index)--)
-			if (task_demand_fits(p,
+			for (; *end_index >= 0; (*end_index)--)
+				if (task_demand_fits(p,
 					cpumask_first(&cpu_array[*order_index][*end_index])))
+					break;
+			return;
+		}
+
+		/* FT boost filtered tasks start from middle cluster when present */
+		*order_index = num_sched_clusters - 2;
+		for (; *order_index < num_sched_clusters - 1; (*order_index)++)
+			if (task_demand_fits(p, cpumask_first(&cpu_array[*order_index][0])))
 				break;
+
+		*energy_eval_needed = false;
 		return;
 	}
 
