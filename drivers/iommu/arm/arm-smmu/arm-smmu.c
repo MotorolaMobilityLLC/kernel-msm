@@ -871,9 +871,6 @@ static int report_iommu_fault_helper(struct arm_smmu_domain *smmu_domain,
 
 		return handler(domain, smmu->dev, iova, flags, token);
 	}
-
-	/* no client fault helper, print the default report. */
-	return -ENOSYS;
 #endif
 
 	return report_iommu_fault(domain, smmu->dev, iova, flags);
