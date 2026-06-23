@@ -941,12 +941,6 @@ static inline unsigned int walt_get_idle_exit_latency(struct rq *rq)
 	return 0; /* CPU is not idle */
 }
 
-static inline bool rt_boost_on_big(void)
-{
-	return sched_boost_type == FULL_THROTTLE_BOOST ?
-			(boost_policy == SCHED_BOOST_ON_BIG) : false;
-}
-
 static inline bool is_full_throttle_boost(void)
 {
 	return sched_boost_type == FULL_THROTTLE_BOOST;

@@ -105,9 +105,8 @@ static void walt_rt_energy_aware_wake_cpu(struct task_struct *task,
 	unsigned long tutil = task_util(task);
 	unsigned int best_idle_exit_latency = UINT_MAX;
 	unsigned int cpu_idle_exit_latency = UINT_MAX;
-	bool boost_on_big = rt_boost_on_big();
 	int cluster;
-	int order_index = (boost_on_big && num_sched_clusters > 1) ? 1 : 0;
+	int order_index = 0;
 	int end_index = 0;
 	bool best_cpu_lt = true;
 	int best_tier = INT_MAX;
