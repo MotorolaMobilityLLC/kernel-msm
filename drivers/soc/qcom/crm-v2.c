@@ -690,10 +690,13 @@ static int _crm_dump_drv_regs(struct crm_drv *drv, struct crm_drv_top *crm)
 
 skip_channel:
 	gic_irq_data = irq_get_irq_data(drv->irq);
+	if (!gic_irq_data)
+		goto skip_gic_irq_data;
 	irq_get_irqchip_state(drv->irq, IRQCHIP_STATE_PENDING, &gic_irq_sts);
 	pr_warn("HW IRQ %lu is %s at GIC\n", gic_irq_data->hwirq,
 		 gic_irq_sts ? "PENDING" : "NOT PENDING");
 
+skip_gic_irq_data:
 	for (m = 0; m < MAX_VCD_TYPE; m++) {
 		if (!(crm->desc->crm_capability & BIT(m)))
 			continue;
@@ -1718,22 +1721,22 @@ static int crm_probe_platform_resources(struct platform_device *pdev, struct crm
 		return -ENOMEM;
 
 	crm->crmb_mgr.base = devm_platform_get_and_ioremap_resource(pdev, 1, &res);
-	if (IS_ERR(crm->crmb_mgr.base))
+	if (IS_ERR_OR_NULL(crm->crmb_mgr.base))
 		return -ENOMEM;
 	strscpy(crm->crmb_mgr.name, res->name, sizeof(crm->crmb_mgr.name));
 
 	crm->crmb_pt_mgr.base = devm_platform_get_and_ioremap_resource(pdev, 2, &res);
-	if (IS_ERR(crm->crmb_pt_mgr.base))
+	if (IS_ERR_OR_NULL(crm->crmb_pt_mgr.base))
 		return -ENOMEM;
 	strscpy(crm->crmb_pt_mgr.name, res->name, sizeof(crm->crmb_pt_mgr.name));
 
 	crm->crmc_mgr.base = devm_platform_get_and_ioremap_resource(pdev, 3, &res);
-	if (IS_ERR(crm->crmc_mgr.base))
+	if (IS_ERR_OR_NULL(crm->crmc_mgr.base))
 		return -ENOMEM;
 	strscpy(crm->crmc_mgr.name, res->name, sizeof(crm->crmc_mgr.name));
 
 	crm->crmv_mgr.base = devm_platform_get_and_ioremap_resource(pdev, 4, &res);
-	if (IS_ERR(crm->crmv_mgr.base))
+	if (IS_ERR_OR_NULL(crm->crmv_mgr.base))
 		return -ENOMEM;
 	strscpy(crm->crmv_mgr.name, res->name, sizeof(crm->crmv_mgr.name));
 
