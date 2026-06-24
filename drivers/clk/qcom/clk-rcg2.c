@@ -652,7 +652,7 @@ static int clk_rcg2_configure(struct clk_rcg2 *rcg, const struct freq_tbl *f)
 static void clk_rcg2_list_registers(struct seq_file *f, struct clk_hw *hw)
 {
 	struct clk_rcg2 *rcg = to_clk_rcg2(hw);
-	static struct clk_register_data *data;
+	struct clk_register_data *data;
 	int i, val;
 
 	static struct clk_register_data data1[] = {
