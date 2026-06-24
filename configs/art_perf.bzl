@@ -142,6 +142,7 @@ art_perf_config = {
     "CONFIG_PHY_QCOM_UFS_V5_ART": "m",
     "CONFIG_PHY_QCOM_USB2_EMU": "m",
     "CONFIG_PINCTRL_ART": "m",
+    "CONFIG_PINCTRL_COAST": "m",
     "CONFIG_PINCTRL_MSM": "m",
     "CONFIG_PINCTRL_PEBBLE": "m",
     "CONFIG_PINCTRL_QCOM_SPMI_PMIC": "m",

@@ -64,6 +64,7 @@ qcom_logbuf_boot_log.ko
 pinctrl-msm.ko
 pinctrl-art.ko
 pinctrl-pebble.ko
+pinctrl-coast.ko
 qcom_tsens.ko
 qcom-ipcc.ko
 qcom-reboot-reason.ko
