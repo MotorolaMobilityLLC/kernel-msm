@@ -310,6 +310,11 @@ static const char *const pmic_models[] = {
 	[74] = "PMK8550",
 	[82] = "PMC8380",
 	[83] = "SMB2360",
+	[91] = "PMIV0108",
+	[92] = "PMK8850",
+	[93] = "PMH0101",
+	[96] = "PMH0104",
+	[97] = "PMH0110",
 };
 
 struct socinfo_params {
