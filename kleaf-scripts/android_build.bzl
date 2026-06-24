@@ -296,8 +296,7 @@ def define_single_android_build(
 
     define_dtc_dist(stem, name, variant)
 
-    if name != "art16k":
-        define_techpack_modules(stem, name, variant)
+    define_techpack_modules(stem, name, variant)
 
     define_extras(stem)
 
