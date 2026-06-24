@@ -575,7 +575,7 @@ size_t qcom_iommu_dma_prepare_map_sg(struct device *dev, struct iova_domain *iov
 		 *   iova_len == 0, thus we cannot dereference prev the first
 		 *   time through here (i.e. before it has a meaningful value).
 		 */
-		if (pad_len && pad_len < s_length - 1) {
+		if (pad_len && pad_len < s_length - 1 && prev) {
 			prev->length += pad_len;
 			iova_len += pad_len;
 		}

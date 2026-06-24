@@ -555,6 +555,8 @@ static struct dma_buf *system_heap_allocate(struct dma_heap *heap,
 		non_secure_sg = non_secure_table.sgl;
 	}
 
+	if (num_non_secure_pages && !non_secure_sg)
+		goto free_non_secure_sg;
 	page_list_merge(&secure_pages, &non_secure_pages, sg, non_secure_sg);
 
 	if (num_non_secure_pages) {
