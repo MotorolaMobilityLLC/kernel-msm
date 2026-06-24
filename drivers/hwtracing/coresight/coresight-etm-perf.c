@@ -29,6 +29,20 @@ static struct pmu etm_pmu;
 static bool etm_perf_up;
 
 /*
+ * Use a local variant of PMU_FORMAT_ATTR that replaces the deprecated sprintf
+ * with scnprintf.
+ */
+#define ETM_PMU_FORMAT_ATTR(_name, _format)				\
+static ssize_t _name##_show(struct device *dev,				\
+			    struct device_attribute *attr,		\
+			    char *page)					\
+{									\
+	BUILD_BUG_ON(sizeof(_format) >= PAGE_SIZE);			\
+	return scnprintf(page, PAGE_SIZE, _format "\n");		\
+}									\
+static struct device_attribute format_attr_##_name = __ATTR_RO(_name)
+
+/*
  * An ETM context for a running event includes the perf aux handle
  * and aux_data. For ETM, the aux_data (etm_event_data), consists of
  * the trace path and the sink configuration. The event data is accessible
@@ -54,21 +68,21 @@ static DEFINE_PER_CPU(struct coresight_device *, csdev_src);
  * The PMU formats were orignally for ETMv3.5/PTM's ETMCR 'config';
  * now take them as general formats and apply on all ETMs.
  */
-PMU_FORMAT_ATTR(branch_broadcast, "config:"__stringify(ETM_OPT_BRANCH_BROADCAST));
-PMU_FORMAT_ATTR(cycacc,		"config:" __stringify(ETM_OPT_CYCACC));
+ETM_PMU_FORMAT_ATTR(branch_broadcast, "config:"__stringify(ETM_OPT_BRANCH_BROADCAST));
+ETM_PMU_FORMAT_ATTR(cycacc,		"config:" __stringify(ETM_OPT_CYCACC));
 /* contextid1 enables tracing CONTEXTIDR_EL1 for ETMv4 */
-PMU_FORMAT_ATTR(contextid1,	"config:" __stringify(ETM_OPT_CTXTID));
+ETM_PMU_FORMAT_ATTR(contextid1,	"config:" __stringify(ETM_OPT_CTXTID));
 /* contextid2 enables tracing CONTEXTIDR_EL2 for ETMv4 */
-PMU_FORMAT_ATTR(contextid2,	"config:" __stringify(ETM_OPT_CTXTID2));
-PMU_FORMAT_ATTR(timestamp,	"config:" __stringify(ETM_OPT_TS));
-PMU_FORMAT_ATTR(retstack,	"config:" __stringify(ETM_OPT_RETSTK));
+ETM_PMU_FORMAT_ATTR(contextid2,	"config:" __stringify(ETM_OPT_CTXTID2));
+ETM_PMU_FORMAT_ATTR(timestamp,	"config:" __stringify(ETM_OPT_TS));
+ETM_PMU_FORMAT_ATTR(retstack,	"config:" __stringify(ETM_OPT_RETSTK));
 /* preset - if sink ID is used as a configuration selector */
-PMU_FORMAT_ATTR(preset,		"config:0-3");
+ETM_PMU_FORMAT_ATTR(preset,		"config:0-3");
 /* Sink ID - same for all ETMs */
-PMU_FORMAT_ATTR(sinkid,		"config2:0-31");
+ETM_PMU_FORMAT_ATTR(sinkid,		"config2:0-31");
 /* config ID - set if a system configuration is selected */
-PMU_FORMAT_ATTR(configid,	"config2:32-63");
-PMU_FORMAT_ATTR(cc_threshold,	"config3:0-11");
+ETM_PMU_FORMAT_ATTR(configid,	"config2:32-63");
+ETM_PMU_FORMAT_ATTR(cc_threshold,	"config3:0-11");
 
 
 /*
