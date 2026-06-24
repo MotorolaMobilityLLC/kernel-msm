@@ -298,8 +298,11 @@ static void smmu_pmu_event_update(struct perf_event *event)
 
 	/* handle overflow. */
 	delta = now - prev;
-	delta &= smmu_pmu->counter_mask;
 
+	if (event_id >= SMMU_STATS_START)
+		delta &= GENMASK_ULL(31, 0);
+	else
+		delta &= smmu_pmu->counter_mask;
 	local64_add(delta, &event->count);
 }
 
