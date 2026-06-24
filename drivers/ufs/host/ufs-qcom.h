@@ -734,7 +734,7 @@ struct ufs_qcom_host {
 	u32 esi_uba;
 
 	bool enforce_high_irq_cpus;
-	u32 cap_hs_gear_limit;
+	u32 cap_hs_gear_max;
 
 	bool bypass_pbl_rst_wa;
 	atomic_t cqhp_update_pending;

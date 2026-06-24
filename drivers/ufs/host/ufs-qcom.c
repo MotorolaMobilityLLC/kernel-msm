@@ -627,9 +627,9 @@ static int ufs_qcom_get_pwr_dev_param(struct ufs_qcom_dev_params *qcom_param,
 	else
 		agreed_pwr->gear_rx = agreed_pwr->gear_tx = min_qcom_gear;
 
-	if (host->cap_hs_gear_limit && is_qcom_max_hs)
+	if (host->cap_hs_gear_max && is_qcom_max_hs)
 		agreed_pwr->gear_rx = agreed_pwr->gear_tx = min_t(u32,
-						agreed_pwr->gear_rx, host->cap_hs_gear_limit);
+						agreed_pwr->gear_rx, host->cap_hs_gear_max);
 
 	agreed_pwr->hs_rate = qcom_param->hs_rate;
 	return 0;
@@ -7059,21 +7059,34 @@ static ssize_t boost_monitor_timer_ms_show(struct device *dev,
 
 static DEVICE_ATTR_RW(boost_monitor_timer_ms);
 
-static ssize_t cap_hs_gear_limit_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
+static ssize_t cap_hs_gear_max_show(struct device *dev,
+		 struct device_attribute *attr, char *buf)
 {
 	struct ufs_hba *hba = dev_get_drvdata(dev);
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct ufs_qcom_dev_params *host_pwr_cap = &host->host_pwr_cap;
+	u32 max_gear;
 
-	return scnprintf(buf, PAGE_SIZE, "%u\n", host->cap_hs_gear_limit);
+	if (host->cap_hs_gear_max) {
+		max_gear = host->cap_hs_gear_max;
+	} else {
+		max_gear = min_t(u32, host_pwr_cap->hs_rx_gear,
+				 host_pwr_cap->hs_tx_gear);
+		if (hba->max_pwr_info.is_valid)
+			max_gear = min_t(u32, max_gear,
+					 hba->max_pwr_info.info.gear_rx);
+	}
+
+	return sysfs_emit(buf, "%u\n", max_gear);
 }
 
-static ssize_t cap_hs_gear_limit_store(struct device *dev,
+static ssize_t cap_hs_gear_max_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t count)
 {
 	struct ufs_hba *hba = dev_get_drvdata(dev);
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
-	u32 value;
+	struct ufs_qcom_dev_params *host_pwr_cap = &host->host_pwr_cap;
+	u32 value, cur_max_gear;
 
 	if (!capable(CAP_SYS_ADMIN))
 		return -EACCES;
@@ -7081,11 +7094,21 @@ static ssize_t cap_hs_gear_limit_store(struct device *dev,
 	if (kstrtou32(buf, 0, &value))
 		return -EINVAL;
 
-	host->cap_hs_gear_limit = value;
+	cur_max_gear = min_t(u32, host_pwr_cap->hs_rx_gear,
+			     host_pwr_cap->hs_tx_gear);
+	if (hba->max_pwr_info.is_valid)
+		cur_max_gear = min_t(u32, cur_max_gear,
+				     hba->max_pwr_info.info.gear_rx);
+
+	if (value > cur_max_gear)
+		return -EINVAL;
+
+	host->cap_hs_gear_max = value;
+
 	return count;
 }
 
-static DEVICE_ATTR_RW(cap_hs_gear_limit);
+static DEVICE_ATTR_RW(cap_hs_gear_max);
 
 static ssize_t ufs_pm_mode_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
@@ -7392,7 +7415,7 @@ static struct attribute *ufs_qcom_sysfs_attrs[] = {
 	&dev_attr_boost_min_threshold.attr,
 	&dev_attr_boost_max_threshold.attr,
 	&dev_attr_boost_monitor_timer_ms.attr,
-	&dev_attr_cap_hs_gear_limit.attr,
+	&dev_attr_cap_hs_gear_max.attr,
 	&dev_attr_ufs_pm_mode.attr,
 	&dev_attr_eom_pam4_eye_sel.attr,
 	&dev_attr_eom_vstep.attr,
