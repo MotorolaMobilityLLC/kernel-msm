@@ -98,6 +98,7 @@ def define_single_android_build(
         name = "{}_vendor_dlkm".format(stem),
         kernel_modules_install = ":{}_modules_install".format(stem),
         modules_blocklist = "modules-lists/modules.vendor_blocklist.msm.{}".format(name),
+        modules_list = ":{}_vendor_dlkm_modules_list_generated".format(stem),
         vendor_boot_modules_load = "{}_initramfs".format(stem),
         archive = True,
         build_flatten = False,
