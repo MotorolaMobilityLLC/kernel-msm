@@ -312,7 +312,7 @@ int mon_idx_lookup(void __iomem *mem, int client_id, int part_id,
 		struct qcom_slc_capability *slc_capability)
 {
 	union qcom_slc_monitor_memory *mon_mem = (union qcom_slc_monitor_memory *)mem;
-	struct slc_partid_info *part_info;
+	struct slc_partid_info *part_info = NULL;
 	struct qcom_slc_mon_data *data;
 	struct qcom_slc_mon_data_v1 *data_v1;
 	struct qcom_slc_mon_data_v2 *data_v2;
@@ -346,7 +346,7 @@ int mon_idx_lookup(void __iomem *mem, int client_id, int part_id,
 		for (; mon_idx < mon_mem->mem_v2.v1.slc_reserved_bwmon; mon_idx++) {
 			data_v2 = &mon_mem->mem_v2.data[mon_idx];
 			part_info = &(data_v2->part_info);
-			if ((client_id == part_info->client_id) &&
+			if (part_info && (client_id == part_info->client_id) &&
 			    (part_id == part_info->part_id))
 				return mon_idx;
 		}
@@ -383,7 +383,7 @@ int mon_idx_lookup(void __iomem *mem, int client_id, int part_id,
 					}
 				}
 
-				if ((client_id == part_info->client_id) &&
+				if (part_info && (client_id == part_info->client_id) &&
 				    (part_id == part_info->part_id))
 					return mon_idx;
 
