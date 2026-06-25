@@ -428,7 +428,7 @@ static void fbt_try_idle_cpu(int cand_cpu, struct walt_rq *wrq, int prev_cpu,
 			     bool pipeline_active,
 			     struct fbt_cluster_state *cs)
 {
-	bool cand_is_pipeline    = cpumask_test_cpu(cand_cpu, &cpus_for_pipeline);
+	bool cand_is_pipeline    = cpumask_test_cpu(cand_cpu, &current_pipeline_cpus);
 	bool cand_is_nonpreferred = cpumask_test_cpu(cand_cpu, &nonpreferred_cpu_mask);
 	unsigned int cand_exit_latency = walt_get_idle_exit_latency(cpu_rq(cand_cpu));
 	unsigned long cand_util_cuml   = cpu_util_cum(cand_cpu);
@@ -1135,13 +1135,13 @@ int walt_find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 			 * not running any pipeline task(preference is give to prev_cpu if it
 			 * is a pipeline cpu).
 			 */
-			if (cpumask_test_cpu(prev_cpu, &cpus_for_pipeline) &&
+			if (cpumask_test_cpu(prev_cpu, &current_pipeline_cpus) &&
 				!walt_pipeline_low_latency_task(cpu_rq(prev_cpu)->curr)) {
 				pipeline_cpu = prev_cpu;
 			} else {
 				int itr_cpu;
 
-				for_each_cpu(itr_cpu, &cpus_for_pipeline) {
+				for_each_cpu(itr_cpu, &current_pipeline_cpus) {
 					if (itr_cpu == pipeline_cpu) {
 						continue;
 					} else if (!walt_pipeline_low_latency_task(

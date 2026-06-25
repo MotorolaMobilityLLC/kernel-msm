@@ -1222,8 +1222,7 @@ TRACE_EVENT(sched_task_util,
 		__field(int,		event_win)
 		__field(u32,		activity_cnt)
 		__field(bool,		lst)
-		__field(u64,		gold_demand)
-		__field(u64,		prime_demand)
+		__field(u32,		scaled_demand)
 	),
 
 	TP_fast_assign(
@@ -1263,11 +1262,11 @@ TRACE_EVENT(sched_task_util,
 					android_task_vendor_data(p))->pipeline_activity_cnt;
 		__entry->lst		=
 			((struct walt_task_struct *)android_task_vendor_data(p))->lst;
-		pipeline_demand(((struct walt_task_struct *)android_task_vendor_data(p)),
-				&__entry->gold_demand, &__entry->prime_demand);
+		__entry->scaled_demand =
+			pipeline_demand(((struct walt_task_struct *)android_task_vendor_data(p)));
 	),
 
-	TP_printk("pid=%d comm=%s util=%lu prev_cpu=%d candidates=%#lx best_energy_cpu=%d sync=%d need_idle=%d fastpath=%d placement_boost=%d latency=%llu stune_boosted=%d is_rtg=%d rtg_skip_min=%d start_cpu=%d unfilter=%u affinity=%lx task_boost=%d low_latency=%d iowaited=%d load_boost=%d sync_state=%d pipeline_cpu=%d yield_cnt=%d event_cnt=%d activity_cnt=%u lst=%d pipeline_gold_demand=%llu pipeline_prime_demand=%llu",
+	TP_printk("pid=%d comm=%s util=%lu prev_cpu=%d candidates=%#lx best_energy_cpu=%d sync=%d need_idle=%d fastpath=%d placement_boost=%d latency=%llu stune_boosted=%d is_rtg=%d rtg_skip_min=%d start_cpu=%d unfilter=%u affinity=%lx task_boost=%d low_latency=%d iowaited=%d load_boost=%d sync_state=%d pipeline_cpu=%d yield_cnt=%d event_cnt=%d activity_cnt=%u lst=%d pipeline_scaled_demand=%u",
 		__entry->pid, __entry->comm, __entry->util, __entry->prev_cpu,
 		__entry->candidates, __entry->best_energy_cpu, __entry->sync,
 		__entry->need_idle, __entry->fastpath, __entry->placement_boost,
@@ -1276,8 +1275,8 @@ TRACE_EVENT(sched_task_util,
 		__entry->unfilter, __entry->cpus_allowed, __entry->task_boost,
 		__entry->low_latency, __entry->iowaited, __entry->load_boost,
 		__entry->sync_state, __entry->pipeline_cpu, __entry->yield_cnt,
-		__entry->event_win, __entry->activity_cnt, __entry->lst, __entry->gold_demand,
-		__entry->prime_demand)
+		__entry->event_win, __entry->activity_cnt, __entry->lst,
+		__entry->scaled_demand)
 );
 
 /*
@@ -1775,9 +1774,9 @@ TRACE_EVENT(sched_update_updown_migrate_values,
 TRACE_EVENT(sched_pipeline_tasks,
 
 	TP_PROTO(int type, int index, struct walt_task_struct *heavy_wts, int nr, u32 total_util,
-		bool pipeline_pinning, int config, bool t0_bias),
+		bool pipeline_pinning, int config),
 
-	TP_ARGS(type, index, heavy_wts, nr, total_util, pipeline_pinning, config, t0_bias),
+	TP_ARGS(type, index, heavy_wts, nr, total_util, pipeline_pinning, config),
 
 	TP_STRUCT__entry(
 		__field(int, index)
@@ -1796,10 +1795,8 @@ TRACE_EVENT(sched_pipeline_tasks,
 		__field(int, event_windows)
 		__field(bool, pipeline_pinning)
 		__field(bool, lst)
-		__field(u64, scaled_gold_demand)
-		__field(u64, scaled_prime_demand)
+		__field(u32, scaled_demand)
 		__field(int, config)
-		__field(bool, t0_bias)
 	),
 
 	TP_fast_assign(
@@ -1819,21 +1816,19 @@ TRACE_EVENT(sched_pipeline_tasks,
 		__entry->pipeline_activity_cnt = heavy_wts->pipeline_activity_cnt;
 		__entry->lst		= heavy_wts->lst;
 		__entry->event_windows	= atomic_read(&heavy_wts->event_windows);
-		pipeline_demand(heavy_wts, &__entry->scaled_gold_demand,
-			&__entry->scaled_prime_demand);
+		__entry->scaled_demand = pipeline_demand(heavy_wts);
 		__entry->config		= config;
-		__entry->t0_bias	= t0_bias;
 	),
 
-	TP_printk("type=%d index=%d pid=%d comm=%s demand=%d coloc_demand=%d pipeline_cpu=%d low_latency=0x%x nr_pipeline=%d special_pid=%d util_thres=%u total_util=%u pipeline_pin=%d event_windows=%d pipeline_activity_cnt=%u lst=%d gold_demand=%llu prime_demand=%llu config=%d t0_bias=%d",
+	TP_printk("type=%d index=%d pid=%d comm=%s demand=%d coloc_demand=%d pipeline_cpu=%d low_latency=0x%x nr_pipeline=%d special_pid=%d util_thres=%u total_util=%u pipeline_pin=%d event_windows=%d pipeline_activity_cnt=%u lst=%d pipeline_scaled_demand=%u config=%d",
 			__entry->type, __entry->index, __entry->pid,
 			__entry->comm, __entry->demand_scaled, __entry->coloc_demand,
 			__entry->pipeline_cpu, __entry->low_latency, __entry->nr,
 			__entry->special_pid, __entry->util_thres, __entry->total_util,
 			__entry->pipeline_pinning, __entry->event_windows,
 			__entry->pipeline_activity_cnt, __entry->lst,
-			__entry->scaled_gold_demand, __entry->scaled_prime_demand,
-			__entry->config, __entry->t0_bias)
+			__entry->scaled_demand,
+			__entry->config)
 );
 
 TRACE_EVENT(sched_pipeline_swapped,

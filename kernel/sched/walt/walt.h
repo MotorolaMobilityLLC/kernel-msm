@@ -73,6 +73,7 @@ enum pipeline_types {
 	AUTO_PIPELINE,
 	MAX_PIPELINE_TYPES,
 };
+#define MAX_PIPELINE_CONFIG	10
 
 enum freq_caps {
 	PARTIAL_HALT_CAP,
@@ -254,6 +255,8 @@ struct walt_sched_cluster {
 	bool			cal_freq_flag[2];
 };
 
+#define task_cluster(wts)	((struct walt_sched_cluster *) \
+					(cpu_cluster(task_cpu(wts_to_ts(wts))))->id)
 struct walt_rq {
 	struct task_struct	*push_task;
 	struct walt_sched_cluster *cluster;
@@ -607,10 +610,19 @@ extern u8 lib_update_cnt;
 extern unsigned int sysctl_sched_sbt_enable;
 extern unsigned int sysctl_sched_sbt_delay_windows;
 
-extern cpumask_t cpus_for_pipeline;
+extern cpumask_t cpus_for_pipeline, config1_cpus, config2_cpus, current_pipeline_cpus;
+extern int max_pipeline_configs;
 extern cpumask_t nonpreferred_cpu_mask;
 extern unsigned int pipeline_swap_util_th;
-extern bool single_cluster_pipeline;
+extern int walt_configure_pipeline_configs(cpumask_t *tmp);
+extern void walt_update_pipeline_force_config(int val);
+enum num_pipeline_task {
+	NR_2,
+	NR_3,
+	NR_4,
+	NR_MAX
+};
+extern cpumask_t pipeline_config[MAX_PIPELINE_CONFIG][NR_MAX];
 
 /* WALT cpufreq interface */
 #define WALT_CPUFREQ_ROLLOVER_BIT		BIT(0)
@@ -1260,6 +1272,9 @@ extern int walt_find_cluster_packing_cpu(int start_cpu);
 extern bool walt_choose_packing_cpu(int packing_cpu, struct task_struct *p);
 extern void walt_cycle_counter_init(void);
 extern u64 walt_cpu_cycle_counter(int cpu, u64 wc);
+void walt_cgroup_init(void);
+void walt_init_tg_pointers(void);
+int __sched_set_group_id(struct task_struct *p, unsigned int group_id);
 
 static inline unsigned int cpu_max_possible_freq(int cpu)
 {
@@ -1653,7 +1668,6 @@ static inline void walt_lockdep_assert(int cond, int cpu, struct task_struct *p)
 	walt_lockdep_assert_held(&rq->__lock, cpu_of(rq), p)
 
 extern int pipeline_check(struct walt_rq *wrq);
-extern void pipeline_rearrange(struct walt_rq *wrq, int need_assign_heavy);
 extern void walt_configure_single_thread_pipeline(unsigned int val);
 extern struct walt_related_thread_group *lookup_related_thread_group(unsigned int group_id);
 extern bool prev_is_sbt;
@@ -1669,7 +1683,8 @@ extern void walt_attach_task(struct task_struct *p, struct rq *rq);
 
 extern void remove_heavy(struct walt_task_struct *wts);
 
-#define MAX_NR_PIPELINE 3
+#define MAX_NR_PIPELINE 4
+#define PIPELINE_SYNC_NR 3
 /* smart freq */
 #define SMART_FREQ_LEGACY_TUPLE_SIZE		3
 #define SMART_FREQ_IPC_TUPLE_SIZE		3
@@ -1783,14 +1798,14 @@ extern unsigned int sysctl_pipeline_non_special_task_util_thres;
 extern unsigned int sysctl_pipeline_pin_thres_low_pct;
 extern unsigned int sysctl_pipeline_pin_thres_high_pct;
 extern unsigned int sysctl_pipeline_rearrange_delay_ms[2];
-extern unsigned int demand_scaling_factor;
+extern int pipeline_demand_scaling_factor[MAX_CLUSTERS];
+extern bool pipeline_demand_scaling;
 extern unsigned int min_demand_for_activity_cnt;
 DECLARE_PER_CPU(unsigned int, walt_yield_to_sleep);
 extern unsigned int walt_sched_yield_counter;
 extern unsigned int sysctl_force_frequent_yielder;
 void account_yields(u64 window_start);
-extern void pipeline_demand(struct walt_task_struct *wts, u64 *scaled_gold_demand,
-		     u64 *scaled_prime_demand);
+extern u32 pipeline_demand(struct walt_task_struct *wts);
 extern unsigned int sysctl_pipeline_force_config;
 extern unsigned long walt_cpu_energy(int cpu,
 				     unsigned long max_util, unsigned long sum_util);

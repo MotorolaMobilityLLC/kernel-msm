@@ -20,16 +20,21 @@ int soc_sched_lib_name_capacity;
 #define PIPELINE_BUSY_THRESH_16MS_WINDOW 15
 unsigned int soc_cluster_freq_table_size[MAX_CLUSTERS];
 unsigned int soc_cluster_freq_table[MAX_CLUSTERS][MAX_FREQ_TABLE_ENTRIES];
-unsigned int demand_scaling_factor;
+int pipeline_demand_scaling_factor[MAX_CLUSTERS];
+bool pipeline_demand_scaling;
+int max_pipeline_configs = 1;
+cpumask_t pipeline_config[MAX_PIPELINE_CONFIG][NR_MAX] __read_mostly = {
+		[0 ... MAX_PIPELINE_CONFIG - 1][0 ... NR_MAX - 1] = CPU_MASK_NONE };
 unsigned int min_demand_for_activity_cnt;
 u8 trailblazer_sync_cluster_a, trailblazer_sync_cluster_b;
 u8 trailblazer_spread_cluster_a, trailblazer_spread_cluster_b;
+const char *soc_name;
 
 void walt_config(void)
 {
 	int i, j, cpu;
-	const char *name = socinfo_get_id_string();
 
+	soc_name = socinfo_get_id_string();
 	sysctl_sched_group_upmigrate_pct = 100;
 	sysctl_sched_group_downmigrate_pct = 95;
 	sysctl_sched_task_unfilter_period = 100000000;
@@ -61,7 +66,6 @@ void walt_config(void)
 
 	/* pipeline defaults */
 	pipeline_sync_cpus = CPU_MASK_NONE;
-	demand_scaling_factor = 100;
 	min_demand_for_activity_cnt = 50;
 
 	for_each_possible_cpu(cpu) {
@@ -121,14 +125,15 @@ void walt_config(void)
 
 	trailblazer_boost_thresh_ipc = TRAILBLAZER_BOOST_THRESH_IPC;
 
-	/* Initialize smart freq configurations */
-	smart_freq_init(name);
 	/* return if socinfo is not available */
-	if (!name)
+	if (!soc_name)
 		return;
 
-	if (!strcmp(name, "ART") || !strcmp(name, "ARTP") || !strcmp(name, "ARTL")
-			|| !strcmp(name, "ARTH") || !strcmp(name, "PEBBLE")) {
+	/* Initialize smart freq configurations */
+	smart_freq_init(soc_name);
+
+	if (!strcmp(soc_name, "ART") || !strcmp(soc_name, "ARTP") || !strcmp(soc_name, "ARTL")
+			|| !strcmp(soc_name, "ARTH") || !strcmp(soc_name, "PEBBLE")) {
 		sysctl_sched_suppress_region2		= 1;
 		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_TOPAPP_BIT);
 		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_FG_BIT);
@@ -189,7 +194,14 @@ void walt_config(void)
 				1;
 		}
 		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
-		demand_scaling_factor = 70;
+		/*
+		 * Scaling factor for pipeline:
+		 *  L -> M/ML = +70%
+		 */
+		pipeline_demand_scaling_factor[0] = 0;
+		pipeline_demand_scaling_factor[1] = 0;
+		pipeline_demand_scaling_factor[2] = 70;
+		pipeline_demand_scaling = true;
 
 		/* sync MLP and M during trailblazer */
 		trailblazer_sync_cluster_a = 0;
@@ -199,10 +211,11 @@ void walt_config(void)
 		trailblazer_spread_cluster_a = 0;
 		trailblazer_spread_cluster_b = 1;
 
-	} else if (!strcmp(name, "SUN") || !strcmp(name, "SUNP") || !strcmp(name, "CANOE")
-			|| !strcmp(name, "ALOR_INTERPOSER") || !strcmp(name, "ALOR")
-			|| !strcmp(name, "WHALE") || !strcmp(name, "WHALEP")
-			|| !strcmp(name, "CANOEPSG") || !strcmp(name, "CANOEP")) {
+	} else if (!strcmp(soc_name, "SUN") || !strcmp(soc_name, "SUNP") ||
+		   !strcmp(soc_name, "CANOE") || !strcmp(soc_name, "ALOR_INTERPOSER") ||
+		   !strcmp(soc_name, "ALOR") || !strcmp(soc_name, "WHALE") ||
+		   !strcmp(soc_name, "WHALEP") || !strcmp(soc_name, "CANOEPSG") ||
+		   !strcmp(soc_name, "CANOEP")) {
 		sysctl_sched_suppress_region2		= 1;
 		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_TOPAPP_BIT);
 		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_FG_BIT);
@@ -260,17 +273,24 @@ void walt_config(void)
 				1;
 		}
 		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
-		if (strcmp(name, "ALOR_INTERPOSER") && strcmp(name, "ALOR"))
-			demand_scaling_factor = 70;
+		if (strcmp(soc_name, "ALOR_INTERPOSER") && strcmp(soc_name, "ALOR")) {
+			/*
+			 * Scaling factor for pipeline:
+			 * M  <-> L = 70%
+			 */
+			pipeline_demand_scaling_factor[0] = 0;
+			pipeline_demand_scaling_factor[1] = 70;
+			pipeline_demand_scaling = true;
+		}
 
 		/*
 		 * By default this SOC flag will be disabled. Enable this only
 		 * for Alor platforms
 		 */
-		if (!strcmp(name, "ALOR_INTERPOSER") || !strcmp(name, "ALOR"))
+		if (!strcmp(soc_name, "ALOR_INTERPOSER") || !strcmp(soc_name, "ALOR"))
 			soc_feat_set(SOC_ENABLE_LIMIT_PRIME_USAGE);
 
-	} else if (!strcmp(name, "PINEAPPLE")) {
+	} else if (!strcmp(soc_name, "PINEAPPLE")) {
 		soc_feat_set(SOC_ENABLE_SILVER_RT_SPREAD_BIT);
 		soc_feat_set(SOC_ENABLE_BOOST_TO_NEXT_CLUSTER_BIT);
 
@@ -296,7 +316,9 @@ void walt_config(void)
 				&pipeline_sync_cpus, &cpu_array[0][3]);
 		}
 
-	} else if (!strcmp(name, "TUNA") || !strcmp(name, "TUNA7") || !strcmp(name, "TUNAP")) {
+
+	} else if (!strcmp(soc_name, "TUNA") || !strcmp(soc_name, "TUNA7") ||
+								!strcmp(soc_name, "TUNAP")) {
 		soc_feat_set(SOC_ENABLE_SILVER_RT_SPREAD_BIT);
 		soc_feat_set(SOC_ENABLE_BOOST_TO_NEXT_CLUSTER_BIT);
 		soc_feat_set(SOC_ENABLE_SINGLE_THREAD_PIPELINE_PINNING);
@@ -330,7 +352,8 @@ void walt_config(void)
 		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
 
 		sysctl_sched_suppress_region2 = 1;
-	} else if (!strcmp(name, "KERA")) {
+
+	} else if (!strcmp(soc_name, "KERA")) {
 		soc_sched_lib_name_capacity = 3;
 		/*
 		 * Trailblazer settings
@@ -346,7 +369,7 @@ void walt_config(void)
 		 */
 		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
 
-	} else if (!strcmp(name, "CHORA")) {
+	} else if (!strcmp(soc_name, "CHORA")) {
 		soc_sched_lib_name_capacity = 4;
 		/*
 		 * Trailblazer settings
@@ -362,7 +385,7 @@ void walt_config(void)
 		 */
 		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
 
-	} else if (!strcmp(name, "MALABAR")) {
+	} else if (!strcmp(soc_name, "MALABAR")) {
 		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_TOPAPP_BIT);
 		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_FG_BIT);
 		soc_feat_unset(SOC_ENABLE_UCLAMP_BOOSTED_BIT);
@@ -395,12 +418,13 @@ void walt_config(void)
 		}
 		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
 
-	} else if (!strcmp(name, "VIENNA") || !strcmp(name, "VIENNAP")) {
+	} else if (!strcmp(soc_name, "VIENNA") || !strcmp(soc_name, "VIENNAP")) {
 		/*
 		 * Do not put the whole cluster at Fmin during thermal halt condition.
 		 */
 		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
-	} else if (!strcmp(name, "X1E80100")) {
+
+	} else if (!strcmp(soc_name, "X1E80100")) {
 		/*
 		 * By default this SOC flag will be disabled. Enable this only
 		 * for X1E80100 platforms
@@ -412,14 +436,14 @@ void walt_config(void)
 
 void early_walt_config(void)
 {
-	const char *name = socinfo_get_id_string();
+	soc_name = socinfo_get_id_string();
 
-	if (!name)
+	if (!soc_name)
 		return;
 
 	memset(soc_cluster_freq_table_size, 0, sizeof(soc_cluster_freq_table_size));
 	memset(soc_cluster_freq_table, 0, sizeof(soc_cluster_freq_table));
-	if (!strcmp(name, "SUN") || !strcmp(name, "SUNP")) {
+	if (!strcmp(soc_name, "SUN") || !strcmp(soc_name, "SUNP")) {
 		soc_cluster_freq_table_size[0] = 16;
 		soc_cluster_freq_table_size[1] = 16;
 
@@ -456,8 +480,9 @@ void early_walt_config(void)
 		soc_cluster_freq_table[1][13] = 5087;
 		soc_cluster_freq_table[1][14] = 5390;
 		soc_cluster_freq_table[1][15] = 5516;
-	} else if (!strcmp(name, "CANOE") || !strcmp(name, "CANOEPSG") || !strcmp(name, "WHALE")
-			|| !strcmp(name, "WHALEP") || !strcmp(name, "CANOEP")) {
+	} else if (!strcmp(soc_name, "CANOE") || !strcmp(soc_name, "CANOEPSG") ||
+		   !strcmp(soc_name, "WHALE") || !strcmp(soc_name, "WHALEP") ||
+		   !strcmp(soc_name, "CANOEP")) {
 		soc_cluster_freq_table_size[0] = 32;
 		soc_cluster_freq_table_size[1] = 32;
 
@@ -526,8 +551,9 @@ void early_walt_config(void)
 		soc_cluster_freq_table[1][29] = 8680;
 		soc_cluster_freq_table[1][30] = 9099;
 		soc_cluster_freq_table[1][31] = 9502;
-	} else if (!strcmp(name, "ART") || !strcmp(name, "ARTP") || !strcmp(name, "ARTL")
-			|| !strcmp(name, "ARTH") || !strcmp(name, "PEBBLE")) {
+	} else if (!strcmp(soc_name, "ART") || !strcmp(soc_name, "ARTP") ||
+		   !strcmp(soc_name, "ARTL") || !strcmp(soc_name, "ARTH") ||
+		   !strcmp(soc_name, "PEBBLE")) {
 		soc_cluster_freq_table_size[0] = 35;
 		soc_cluster_freq_table_size[1] = 38;
 		soc_cluster_freq_table_size[2] = 40;
@@ -649,4 +675,151 @@ void early_walt_config(void)
 		soc_cluster_freq_table[2][39] = 7219;
 	}
 
+}
+
+static int single_pipeline_config(cpumask_t *tmp)
+{
+	cpumask_t gold_mask, prime_mask;
+
+	cpumask_and(&gold_mask, tmp,
+		    &sched_cluster[cpu_cluster(cpumask_first(tmp))->id]->cpus);
+	cpumask_and(&prime_mask, tmp,
+		    &sched_cluster[cpu_cluster(cpumask_last(tmp))->id]->cpus);
+
+	cpumask_or(&pipeline_config[1][NR_3], &gold_mask, &prime_mask);
+	cpumask_copy(&pipeline_config[1][NR_2], &gold_mask);
+
+	max_pipeline_configs = 1;
+
+	return 0;
+}
+
+static int two_pipeline_config(cpumask_t *tmp)
+{
+	cpumask_t gold_mask, prime_mask;
+
+	cpumask_and(&gold_mask, tmp,
+		    &sched_cluster[cpu_cluster(cpumask_first(tmp))->id]->cpus);
+	cpumask_and(&prime_mask, tmp,
+		    &sched_cluster[cpu_cluster(cpumask_last(tmp))->id]->cpus);
+
+	/* 1L_2M or 2M */
+	/* NR3 */
+	cpumask_copy(&pipeline_config[1][NR_3], &gold_mask);
+	cpumask_set_cpu(cpumask_first(&prime_mask), &pipeline_config[1][NR_3]);
+	/* NR2 */
+	cpumask_copy(&pipeline_config[1][NR_2], &gold_mask);
+
+	/* 2L_1M or 1L_1M */
+	/* NR3 */
+	cpumask_copy(&pipeline_config[2][NR_3], &prime_mask);
+	cpumask_set_cpu(cpumask_first(&gold_mask), &pipeline_config[2][NR_3]);
+	/* NR2 */
+	cpumask_set_cpu(cpumask_first(&prime_mask), &pipeline_config[2][NR_2]);
+	cpumask_set_cpu(cpumask_first(&gold_mask), &pipeline_config[2][NR_2]);
+
+	max_pipeline_configs = 2;
+
+	return 0;
+}
+
+/* Pipeline cpus:
+ * 2ML: cpu 1,2
+ * 2M: cpu 3,4,5
+ * 2L: cpu 6,7
+ */
+static int art_pipeline_config(void)
+{
+	/* config 1: 1L_3M 1L_2M or 2M */
+	/* NR4 */
+	cpumask_set_cpu(7, &pipeline_config[1][NR_4]);
+	cpumask_set_cpu(3, &pipeline_config[1][NR_4]);
+	cpumask_set_cpu(4, &pipeline_config[1][NR_4]);
+	cpumask_set_cpu(5, &pipeline_config[1][NR_4]);
+	/* NR3 */
+	cpumask_set_cpu(7, &pipeline_config[1][NR_3]);
+	cpumask_set_cpu(3, &pipeline_config[1][NR_3]);
+	cpumask_set_cpu(4, &pipeline_config[1][NR_3]);
+	/* NR2 */
+	cpumask_set_cpu(3, &pipeline_config[1][NR_2]);
+	cpumask_set_cpu(4, &pipeline_config[1][NR_2]);
+
+	/* config 2: 2L_2M 1L_2M or 1L_1M */
+	/* NR4 */
+	cpumask_set_cpu(7, &pipeline_config[2][NR_4]);
+	cpumask_set_cpu(6, &pipeline_config[2][NR_4]);
+	cpumask_set_cpu(4, &pipeline_config[2][NR_4]);
+	cpumask_set_cpu(3, &pipeline_config[2][NR_4]);
+	/* NR3 */
+	cpumask_set_cpu(7, &pipeline_config[2][NR_3]);
+	cpumask_set_cpu(6, &pipeline_config[2][NR_3]);
+	cpumask_set_cpu(3, &pipeline_config[2][NR_3]);
+	/* NR2 */
+	cpumask_set_cpu(7, &pipeline_config[2][NR_2]);
+	cpumask_set_cpu(3, &pipeline_config[2][NR_2]);
+
+	/* config 3: 1L_2M_1ML 1L_1M_1ML or 1M_1ML */
+	/* NR4 */
+	cpumask_set_cpu(7, &pipeline_config[3][NR_4]);
+	cpumask_set_cpu(4, &pipeline_config[3][NR_4]);
+	cpumask_set_cpu(3, &pipeline_config[3][NR_4]);
+	cpumask_set_cpu(2, &pipeline_config[3][NR_4]);
+	/* NR3 */
+	cpumask_set_cpu(7, &pipeline_config[3][NR_3]);
+	cpumask_set_cpu(3, &pipeline_config[3][NR_3]);
+	cpumask_set_cpu(2, &pipeline_config[3][NR_3]);
+	/* NR2 */
+	cpumask_set_cpu(4, &pipeline_config[3][NR_2]);
+	cpumask_set_cpu(2, &pipeline_config[3][NR_2]);
+
+	/* config 4:3M_1ML 3M or 2M */
+	/* NR4 */
+	cpumask_set_cpu(5, &pipeline_config[4][NR_4]);
+	cpumask_set_cpu(4, &pipeline_config[4][NR_4]);
+	cpumask_set_cpu(3, &pipeline_config[4][NR_4]);
+	cpumask_set_cpu(2, &pipeline_config[4][NR_4]);
+	/* NR3 */
+	cpumask_set_cpu(5, &pipeline_config[4][NR_3]);
+	cpumask_set_cpu(4, &pipeline_config[4][NR_3]);
+	cpumask_set_cpu(3, &pipeline_config[4][NR_3]);
+	/* NR2 */
+	cpumask_set_cpu(4, &pipeline_config[4][NR_2]);
+	cpumask_set_cpu(3, &pipeline_config[4][NR_2]);
+
+	max_pipeline_configs = 4;
+
+	return 0;
+}
+
+int walt_configure_pipeline_configs(cpumask_t *tmp)
+{
+	int ret = -EINVAL, i, j;
+
+	if (!soc_name)
+		return ret;
+
+	for (i = 0; i < MAX_PIPELINE_CONFIG; i++)
+		for (j = 0; j < NR_MAX; j++)
+			pipeline_config[i][j] = CPU_MASK_NONE;
+
+	if (!strcmp(soc_name, "ART") || !strcmp(soc_name, "ARTP") || !strcmp(soc_name, "ARTL")
+			|| !strcmp(soc_name, "ARTH") || !strcmp(soc_name, "PEBBLE")) {
+		ret = art_pipeline_config();
+		goto out;
+	}
+
+	if (!strcmp(soc_name, "CANOE") || !strcmp(soc_name, "ALOR_INTERPOSER") ||
+		!strcmp(soc_name, "ALOR") || !strcmp(soc_name, "WHALE") ||
+		!strcmp(soc_name, "WHALEP") || !strcmp(soc_name, "CANOEPSG") ||
+		!strcmp(soc_name, "CANOEP")) {
+
+		ret = two_pipeline_config(tmp);
+		goto out;
+	}
+
+	/* no match is single pipeline config */
+	ret = single_pipeline_config(tmp);
+
+out:
+	return ret;
 }
