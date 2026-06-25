@@ -174,13 +174,17 @@ static const struct kobj_type lmh_ktype = {
 static int lmh_stats_driver_probe(struct platform_device *pdev)
 {
 	struct lmh_cpufreq_thermal_domain *domain;
-	struct scmi_device *sdev = cpufreq_get_driver_data();
+	struct scmi_device *sdev;
 	struct cpufreq_policy *policy;
 	struct device *cpu_dev;
 	struct device *dev = &pdev->dev;
 	struct device_node *dev_phandle;
 	int ret = 0;
 	int cpu = 0;
+
+	sdev = cpufreq_get_driver_data();
+	if (!sdev)
+		return -EPROBE_DEFER;
 
 	domain = devm_kzalloc(dev, sizeof(*domain), GFP_KERNEL);
 	if (!domain)
@@ -191,6 +195,11 @@ static int lmh_stats_driver_probe(struct platform_device *pdev)
 		cpu_dev = get_cpu_device(cpu);
 		if (cpu_dev && cpu_dev->of_node == dev_phandle)
 			break;
+	}
+
+	if (!cpu_dev) {
+		pr_err("No matching CPU device found\n");
+		return -ENODEV;
 	}
 
 	policy = cpufreq_cpu_get(cpu);
@@ -241,7 +250,11 @@ err:
 static void lmh_stats_driver_remove(struct platform_device *pdev)
 {
 	struct lmh_cpufreq_thermal_domain *domain = platform_get_drvdata(pdev);
-	struct scmi_device *sdev = cpufreq_get_driver_data();
+	struct scmi_device *sdev;
+
+	sdev = cpufreq_get_driver_data();
+	if (!sdev)
+		return;
 
 	sdev->handle->notify_ops->event_notifier_unregister(sdev->handle, SCMI_PROTOCOL_PERF,
 						SCMI_EVENT_PERFORMANCE_LIMITS_CHANGED,
