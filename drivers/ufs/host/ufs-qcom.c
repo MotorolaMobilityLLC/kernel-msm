@@ -6283,8 +6283,6 @@ static int ufs_qcom_host_eom_config(struct ufs_hba *hba, int lane,
 static int ufs_qcom_host_eom_may_stop(struct ufs_hba *hba, int lane,
 				      u32 target_test_count, u32 *err_count)
 {
-	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
-	struct phy *phy = host->generic_phy;
 	u32 start, tested_count, error_count;
 	int ret;
 
@@ -6321,8 +6319,6 @@ static int ufs_qcom_host_eom_may_stop(struct ufs_hba *hba, int lane,
 	/* EOM can stop */
 	if ((tested_count >= target_test_count - 3) || error_count > 0) {
 		*err_count = error_count;
-
-		ufs_qcom_phy_eom_vstep_clear(phy, lane);
 
 		/* Disable EOM */
 		ret = ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(RX_EYEMON_ENABLE,
@@ -6391,7 +6387,9 @@ static int ufs_qcom_host_eom_scan(struct ufs_hba *hba, int num_lanes,
 				  u32 target_test_count, u32 *err_count)
 {
 	struct ufs_eom_coord eom_coord_per_lane[UFS_MAX_LANES] = {};
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	bool eom_stopped[UFS_MAX_LANES] = { 0 };
+	struct phy *phy = host->generic_phy;
 	int lane, ret;
 	u32 setting;
 
@@ -6419,7 +6417,7 @@ static int ufs_qcom_host_eom_scan(struct ufs_hba *hba, int num_lanes,
 					       target_test_count);
 		if (ret) {
 			dev_err(hba->dev, "Failed to config Host RX EOM: %d\n", ret);
-			return ret;
+			goto out;
 		}
 	}
 
@@ -6431,12 +6429,14 @@ static int ufs_qcom_host_eom_scan(struct ufs_hba *hba, int num_lanes,
 	if (ret) {
 		dev_err(hba->dev, "Failed to change power mode to kick start Host EOM: %d\n",
 			ret);
-		return ret;
+		goto out;
 	}
 
 more_burst:
 	/* Create burst on Host RX Lane. */
-	ufshcd_dme_peer_get(hba, UIC_ARG_MIB(PA_LOCALVERINFO), &setting);
+	ret = ufshcd_dme_peer_get(hba, UIC_ARG_MIB(PA_LOCALVERINFO), &setting);
+	if (ret)
+		goto out;
 
 	for (lane = 0; lane < num_lanes; lane++) {
 		if (eom_stopped[lane])
@@ -6451,7 +6451,7 @@ more_burst:
 			goto more_burst;
 		} else {
 			dev_err(hba->dev, "Failed to stop Host EOM: %d\n", ret);
-			return ret;
+			break;
 		}
 
 		dev_dbg(hba->dev, "Host RX Lane %d EOM, v_step %d, t_step %d, error count %u\n",
@@ -6459,7 +6459,11 @@ more_burst:
 			err_count[lane]);
 	}
 
-	return 0;
+out:
+	for (lane = 0; lane < num_lanes; lane++)
+		ufs_qcom_phy_eom_vstep_clear(phy, lane);
+
+	return ret;
 }
 
 static inline bool ufs_qcom_is_fatal_eom_ret(int ret)
@@ -6517,6 +6521,8 @@ static int ufs_qcom_host_eom_scan_lane(struct ufs_hba *hba, int lane,
 				       struct ufs_eom_coord *eom_coord,
 				       u32 target_test_count, u32 *err_count)
 {
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct phy *phy = host->generic_phy;
 	u32 setting;
 	int ret;
 
@@ -6532,7 +6538,7 @@ static int ufs_qcom_host_eom_scan_lane(struct ufs_hba *hba, int lane,
 	ret = ufs_qcom_host_eom_config(hba, lane, eom_coord, target_test_count);
 	if (ret) {
 		dev_err(hba->dev, "Failed to config Host RX EOM: %d\n", ret);
-		return ret;
+		goto out;
 	}
 
 	/*
@@ -6543,12 +6549,14 @@ static int ufs_qcom_host_eom_scan_lane(struct ufs_hba *hba, int lane,
 	if (ret) {
 		dev_err(hba->dev, "Failed to change power mode to kick start Host EOM: %d\n",
 			ret);
-		return ret;
+		goto out;
 	}
 
 more_burst:
 	/* Create burst on Host RX Lane. */
-	ufshcd_dme_peer_get(hba, UIC_ARG_MIB(PA_LOCALVERINFO), &setting);
+	ret = ufshcd_dme_peer_get(hba, UIC_ARG_MIB(PA_LOCALVERINFO), &setting);
+	if (ret)
+		goto out;
 
 	ret = ufs_qcom_host_eom_may_stop(hba, lane, target_test_count, err_count);
 	if (ret == -EAGAIN) {
@@ -6556,13 +6564,16 @@ more_burst:
 		goto more_burst;
 	} else if (ret) {
 		dev_err(hba->dev, "Failed to stop Host EOM: %d\n", ret);
-		return ret;
+		goto out;
 	}
 
 	dev_dbg(hba->dev, "Host RX Lane %d EOM, v_step %d, t_step %d, error count %u\n",
 		lane, eom_coord->v_step, eom_coord->t_step, *err_count);
 
-	return 0;
+out:
+	ufs_qcom_phy_eom_vstep_clear(phy, lane);
+
+	return ret;
 }
 
 static int
