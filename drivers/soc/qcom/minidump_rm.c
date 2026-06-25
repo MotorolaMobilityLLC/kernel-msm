@@ -471,53 +471,83 @@ static struct md_init_data md_rm_init_data = {
 	.ops = &md_rm_ops,
 };
 
-static int msm_minidump_svm_mem_map(struct platform_device *pdev)
+/*
+ * md_rm_svm_of_parse - find the "qcom,minidump-shm-gen" node whose
+ * qcom,label matches the label on the minidump driver node.
+ */
+static struct device_node *md_rm_svm_of_parse(struct platform_device *pdev)
 {
 	const char *compat = "qcom,minidump-shm-gen";
 	struct device_node *np = NULL;
-	struct reserved_mem *rmem;
-	phys_addr_t shm_start;
-	phys_addr_t shm_size;
+	u32 drv_label, label;
+	int ret;
 
-	np = of_find_compatible_node(NULL, NULL, compat);
+	ret = of_property_read_u32(pdev->dev.of_node, "qcom,label", &drv_label);
+	if (ret) {
+		dev_err(&pdev->dev, "Failed to read qcom,label: %d\n", ret);
+		return NULL;
+	}
+
+	while ((np = of_find_compatible_node(np, NULL, compat))) {
+		ret = of_property_read_u32(np, "qcom,label", &label);
+		if (ret) {
+			of_node_put(np);
+			continue;
+		}
+		if (label == drv_label)
+			break;
+		of_node_put(np);
+	}
+
+	return np;
+}
+
+static int msm_minidump_svm_mem_map(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct device_node *shm_np;
+	struct device_node *np;
+	struct resource res;
+	struct resource *req_res;
+	resource_size_t shm_size;
+	int ret;
+
+	np = md_rm_svm_of_parse(pdev);
 	if (!np) {
-		dev_err(&pdev->dev, "Unable to find %s node\n", compat);
+		dev_err(dev, "Unable to find qcom,minidump-shm-gen node\n");
 		return -EINVAL;
 	}
 
-	rmem = of_reserved_mem_lookup(np);
+	shm_np = of_parse_phandle(np, "memory-region", 0);
 	of_node_put(np);
-	if (!rmem) {
-		dev_err(&pdev->dev, "Failed to lookup reserved mem for %s\n",
-			compat);
+	if (!shm_np) {
+		dev_err(dev, "Unable to find memory-region in shm node\n");
 		return -EINVAL;
 	}
 
-	shm_start = rmem->base;
-	shm_size  = rmem->size;
-
-	if (!shm_start || !shm_size) {
-		dev_err(&pdev->dev,
-			"Invalid shm region: start=0x%llx size=0x%llx\n",
-			(u64)shm_start, (u64)shm_size);
-		return -EINVAL;
+	ret = of_address_to_resource(shm_np, 0, &res);
+	of_node_put(shm_np);
+	if (ret) {
+		dev_err(dev, "Failed to get shm resource: %d\n", ret);
+		return ret;
 	}
 
-	if (!pfn_valid(__phys_to_pfn(shm_start)) ||
-	    !pfn_valid(__phys_to_pfn(shm_start + shm_size - 1))) {
-		dev_err(&pdev->dev,
-			"shm region 0x%llx+0x%llx not in valid RAM, skip memremap\n",
-			(u64)shm_start, (u64)shm_size);
+	shm_size = resource_size(&res);
+
+	req_res = devm_request_mem_region(dev, res.start, shm_size, dev_name(dev));
+	if (!req_res) {
+		dev_err(dev, "request mem region fail\n");
 		return -ENXIO;
 	}
 
-	shm_base = memremap(shm_start, shm_size, MEMREMAP_WB);
+	shm_base = devm_ioremap_wc(dev, res.start, shm_size);
 	if (!shm_base) {
-		dev_err(&pdev->dev, "memremap fail\n");
+		dev_err(dev, "ioremap fail\n");
 		return -ENOMEM;
 	}
 
 	memset(shm_base, 0, shm_size);
+
 	return 0;
 }
 
@@ -527,15 +557,9 @@ static int minidump_rm_driver_probe(struct platform_device *pdev)
 
 	ret = msm_minidump_svm_mem_map(pdev);
 	if (ret)
-		dev_err(&pdev->dev, "Failed to init minidump shm\n");
+		dev_err(&pdev->dev, "Failed to init minidump shm: %d\n", ret);
 
-	ret = msm_minidump_driver_probe(&md_rm_init_data);
-	if (ret) {
-		dev_err(&pdev->dev, "Failed to msm_minidump_driver_probe ret=%d\n", ret);
-		return ret;
-	}
-
-	return ret;
+	return msm_minidump_driver_probe(&md_rm_init_data);
 }
 
 static const struct of_device_id msm_minidump_rm_of_match[] = {
