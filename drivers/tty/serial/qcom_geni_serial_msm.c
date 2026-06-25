@@ -92,6 +92,8 @@
 /* UART S_CMD OP codes */
 #define UART_START_READ			0x1
 #define UART_PARAM			0x1
+#define UART_PARAM_SKIP_FRAME_ERR_CHAR	BIT(5)
+#define UART_PARAM_SKIP_BREAK_CHAR	BIT(6)
 #define UART_PARAM_RFR_OPEN		BIT(7)
 
 #define UART_OVERSAMPLING		32
@@ -1036,7 +1038,9 @@ static void qcom_geni_serial_start_rx_dma(struct uart_port *uport)
 	if (qcom_geni_serial_secondary_active(uport))
 		qcom_geni_serial_stop_rx_dma(uport);
 
-	geni_se_setup_s_cmd(&port->se, UART_START_READ, UART_PARAM_RFR_OPEN);
+	geni_se_setup_s_cmd(&port->se, UART_START_READ,
+			    UART_PARAM_RFR_OPEN | UART_PARAM_SKIP_BREAK_CHAR |
+			    UART_PARAM_SKIP_FRAME_ERR_CHAR);
 
 	ret = geni_se_rx_dma_prep(&port->se, port->rx_buf,
 				  DMA_RX_BUF_SIZE,
