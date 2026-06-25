@@ -28,6 +28,8 @@ struct qcom_sg_buffer {
 	struct sg_table sg_table;
 	int vmap_cnt;
 	void *vaddr;
+	phys_addr_t phys;
+	bool is_memremap;
 	bool uncached;
 	struct mem_buf_vmperm *vmperm;
 	struct deferred_freelist_item deferred_free;
