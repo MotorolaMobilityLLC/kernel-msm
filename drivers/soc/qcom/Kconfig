@@ -712,6 +712,16 @@ config QCOM_MINIDUMP_RM
 	  say yes to enable minidump feature.
 	  If unsure, say no.
 
+config QCOM_MINIDUMP_RM_SHM
+	tristate "QCOM Minidump RM shared memory Support"
+	depends on GUNYAH_DRIVERS
+	help
+	  This enables the minidump RM shared memory driver.
+	  It allocates and shares a memory region via Gunyah RM
+	  so that minidump region table can be mirrored into the
+	  shared memory.
+	  If unsure, say no.
+
 config QCOM_MINIDUMP_VIRTIO
 	tristate "QCOM Minidump based on VIRTIO Support"
 	depends on QCOM_MINIDUMP && VIRTIO

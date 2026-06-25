@@ -587,6 +587,25 @@ def register_modules(registry):
     )
 
     registry.register(
+        name = "drivers/soc/qcom/minidump_rm_shm",
+        out = "minidump_rm_shm.ko",
+        config = "CONFIG_QCOM_MINIDUMP_RM_SHM",
+        srcs = [
+            # do not sort
+            "drivers/soc/qcom/minidump_rm_shm.c",
+        ],
+        deps = [
+            # do not sort
+            "drivers/soc/qcom/secure_buffer",
+            "drivers/firmware/qcom/qcom-scm",
+            "drivers/virt/gunyah/gh_rm_drv",
+            "drivers/virt/gunyah/gh_msgq",
+            "drivers/virt/gunyah/gh_dbl",
+            "arch/arm64/gunyah/gh_arm_drv",
+        ],
+    )
+
+    registry.register(
         name = "drivers/soc/qcom/msm_show_epoch",
         out = "msm_show_epoch.ko",
         config = "CONFIG_SHOW_SUSPEND_EPOCH",
