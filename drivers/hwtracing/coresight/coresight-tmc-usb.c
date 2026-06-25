@@ -26,7 +26,6 @@
 
 static int usb_bypass_start(struct byte_cntr *byte_cntr_data)
 {
-	long offset;
 	struct tmc_drvdata *tmcdrvdata;
 
 	if (!byte_cntr_data)
@@ -35,25 +34,12 @@ static int usb_bypass_start(struct byte_cntr *byte_cntr_data)
 	tmcdrvdata = byte_cntr_data->tmcdrvdata;
 	mutex_lock(&byte_cntr_data->usb_bypass_lock);
 
-
 	dev_info(&tmcdrvdata->csdev->dev,
 			"%s: Start usb bypass\n", __func__);
 	if (coresight_get_mode(tmcdrvdata->csdev) != CS_MODE_SYSFS) {
 		mutex_unlock(&byte_cntr_data->usb_bypass_lock);
 		return -EINVAL;
 	}
-
-	offset = tmc_get_rwp_offset(tmcdrvdata);
-	if (offset < 0) {
-		dev_err(&tmcdrvdata->csdev->dev,
-			"%s: invalid rwp offset value\n", __func__);
-		mutex_unlock(&byte_cntr_data->usb_bypass_lock);
-		return offset;
-	}
-	byte_cntr_data->offset = offset;
-	byte_cntr_data->total_irq = 0;
-	tmcdrvdata->usb_data->drop_data_size = 0;
-	tmcdrvdata->usb_data->data_overwritten = false;
 
 	/*Ensure usbch is ready*/
 	if (!tmcdrvdata->usb_data->usbch) {
@@ -76,17 +62,7 @@ static int usb_bypass_start(struct byte_cntr *byte_cntr_data)
 	atomic_set(&byte_cntr_data->usb_free_buf, USB_BUF_NUM);
 
 	byte_cntr_data->read_active = true;
-	/*
-	 * IRQ is a '8- byte' counter and to observe interrupt at
-	 * 'block_size' bytes of data
-	 */
-	coresight_csr_set_byte_cntr(byte_cntr_data->csr,
-			byte_cntr_data->irqctrl_offset,
-			USB_BLK_SIZE / 8);
-
-	coresight_csr_set_hbeat(tmcdrvdata->swao_csr);
-	atomic_set(&byte_cntr_data->irq_cnt, 0);
-	byte_cntr_data->total_size = 0;
+	tmcdrvdata->usb_data->etr_enabled_usb_dis = false;
 	mutex_unlock(&byte_cntr_data->usb_bypass_lock);
 
 	return 0;
@@ -447,6 +423,9 @@ static void usb_notifier(void *priv, unsigned int event, struct qdss_request *d_
 			return;
 		}
 
+		if (drvdata->usb_data->etr_enabled_usb_dis)
+			tmc_usb_pre_enable(drvdata->usb_data);
+
 		if (drvdata->usb_data->usb_mode == TMC_ETR_USB_SW) {
 			ret = usb_bypass_start(drvdata->byte_cntr);
 			if (ret < 0)
@@ -468,6 +447,7 @@ static void usb_notifier(void *priv, unsigned int event, struct qdss_request *d_
 			usb_bypass_stop(drvdata->byte_cntr);
 			flush_work(&((drvdata->byte_cntr->read_work)));
 			usb_qdss_free_req(drvdata->usb_data->usbch);
+			drvdata->usb_data->etr_enabled_usb_dis = true;
 		}
 		break;
 
@@ -485,6 +465,52 @@ static void usb_notifier(void *priv, unsigned int event, struct qdss_request *d_
 static bool tmc_etr_support_usb_bypass(struct device *dev)
 {
 	return fwnode_property_present(dev->fwnode, "qcom,sw-usb");
+}
+
+int tmc_usb_pre_enable(struct tmc_usb_data *usb_data)
+{
+	struct tmc_drvdata *tmcdrvdata;
+	struct byte_cntr *byte_cntr_data;
+	long offset;
+
+	if (!usb_data)
+		return -ENOMEM;
+
+	tmcdrvdata = usb_data->tmcdrvdata;
+	byte_cntr_data = tmcdrvdata->byte_cntr;
+	mutex_lock(&byte_cntr_data->usb_bypass_lock);
+
+	if (usb_data->etr_enabled_usb_dis) {
+		offset = tmc_get_rwp_offset(tmcdrvdata);
+		if (offset < 0) {
+			dev_err(&tmcdrvdata->csdev->dev,
+				"%s: invalid rwp offset value\n", __func__);
+			mutex_unlock(&byte_cntr_data->usb_bypass_lock);
+			return offset;
+		}
+		byte_cntr_data->offset = offset;
+	} else
+		byte_cntr_data->offset = 0;
+
+	byte_cntr_data->total_irq = 0;
+	usb_data->drop_data_size = 0;
+	usb_data->data_overwritten = false;
+
+	atomic_set(&byte_cntr_data->irq_cnt, 0);
+	byte_cntr_data->total_size = 0;
+
+	/*
+	 * IRQ is a '8- byte' counter and to observe interrupt at
+	 * 'block_size' bytes of data
+	 */
+	coresight_csr_set_byte_cntr(byte_cntr_data->csr,
+			byte_cntr_data->irqctrl_offset,
+			USB_BLK_SIZE / 8);
+	coresight_csr_set_hbeat(tmcdrvdata->swao_csr);
+
+	mutex_unlock(&byte_cntr_data->usb_bypass_lock);
+
+	return 0;
 }
 
 int tmc_usb_enable(struct tmc_usb_data *usb_data)
