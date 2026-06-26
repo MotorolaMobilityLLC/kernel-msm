@@ -110,7 +110,7 @@ union mon_values {
 	struct mon_info be_stats;
 	struct slc_mon_stats mon_stats;
 	struct mon_info ref;
-}; __packed;
+} __packed;
 
 struct slc_mon_value {
 	struct slc_mon_stats *prev;
@@ -1017,7 +1017,7 @@ static bool client_input_aggregation(struct cache_allocation *pdev,
 					int *gear_lvl, uint64_t sum_fe)
 {
 	int i;
-	int new_input[CLIENT_MAX];
+	int new_input[CLIENT_MAX] = {0};
 	bool config_changed = false;
 
 	for (i = 0; i < CLIENT_MAX; i++)
@@ -1059,10 +1059,10 @@ static bool client_input_aggregation(struct cache_allocation *pdev,
 
 static void fe_be_weight_gov(struct cache_allocation *pdev)
 {
-	uint64_t client_bw_wgt[CLIENT_MAX];
-	uint64_t client_cur_wgt[CLIENT_MAX];
-	uint64_t client_cal_size_kb[CLIENT_MAX];
-	int gear_lvl[CLIENT_MAX];
+	uint64_t client_bw_wgt[CLIENT_MAX] = {0};
+	uint64_t client_cur_wgt[CLIENT_MAX] = {0};
+	uint64_t client_cal_size_kb[CLIENT_MAX] = {0};
+	int gear_lvl[CLIENT_MAX] = {0};
 	uint64_t sum_fe = 0, sum_be = 0, sum_bw = 0, client_total_bw = 0;
 	int i, ret;
 
@@ -1161,7 +1161,7 @@ static ssize_t current_governor_store(struct device *dev,
 {
 	struct cache_allocation *pd = dev_get_drvdata(dev);
 	int ret, i;
-	char gov_name[GOV_NAME_LEN + 1];
+	char gov_name[GOV_NAME_LEN + 1] = {};
 
 	ret = sscanf(buf, "%s", gov_name);
 	if (ret != 1)
@@ -1556,30 +1556,30 @@ static void cache_allocation_monitor_work(struct work_struct *work)
 }
 
 static int cache_allocation_alloc_buffers(struct platform_device *pdev,
-					  struct cache_allocation *pd)
+					struct cache_allocation *pd)
 {
 	pd->config = devm_kcalloc(&pdev->dev, pd->cluster_num,
-				  sizeof(*pd->config), GFP_KERNEL);
+					sizeof(*pd->config), GFP_KERNEL);
 	if (!pd->config)
 		return -ENOMEM;
 
 	pd->config->freq_cfg = devm_kcalloc(&pdev->dev, pd->cluster_num,
-					    sizeof(struct freq_mon_config), GFP_KERNEL);
+					sizeof(struct freq_mon_config), GFP_KERNEL);
 	if (!pd->config->freq_cfg)
 		return -ENOMEM;
 
 	pd->config->bw_ratio_cfg = devm_kzalloc(&pdev->dev,
-						 sizeof(struct bw_ratio_config), GFP_KERNEL);
+					sizeof(struct bw_ratio_config), GFP_KERNEL);
 	if (!pd->config->bw_ratio_cfg)
 		return -ENOMEM;
 
 	pd->cpu_freq_prev = devm_kcalloc(&pdev->dev, pd->cluster_num,
-					 sizeof(u32), GFP_KERNEL);
+					sizeof(u32), GFP_KERNEL);
 	if (!pd->cpu_freq_prev)
 		return -ENOMEM;
 
 	pd->cpu_freq_curr = devm_kcalloc(&pdev->dev, pd->cluster_num,
-					 sizeof(u32), GFP_KERNEL);
+					sizeof(u32), GFP_KERNEL);
 	if (!pd->cpu_freq_curr)
 		return -ENOMEM;
 
@@ -1589,12 +1589,12 @@ static int cache_allocation_alloc_buffers(struct platform_device *pdev,
 		return -ENOMEM;
 
 	pd->client_input_ext = devm_kcalloc(&pdev->dev, ARRAY_SIZE(msc_queries),
-					    sizeof(*pd->client_input_ext), GFP_KERNEL);
+					sizeof(*pd->client_input_ext), GFP_KERNEL);
 	if (!pd->client_input_ext)
 		return -ENOMEM;
 
 	pd->thread_mpam_input = devm_kcalloc(&pdev->dev, 2,
-					     sizeof(*pd->thread_mpam_input), GFP_KERNEL);
+					sizeof(*pd->thread_mpam_input), GFP_KERNEL);
 	if (!pd->thread_mpam_input)
 		return -ENOMEM;
 
@@ -1602,17 +1602,17 @@ static int cache_allocation_alloc_buffers(struct platform_device *pdev,
 }
 
 static int cache_allocation_alloc_mon_buffers(struct platform_device *pdev,
-					      struct cache_allocation *pd)
+					struct cache_allocation *pd)
 {
 	int i, j;
 
 	pd->bw_monitor_data = devm_kcalloc(&pdev->dev, ARRAY_SIZE(slc_config),
-					   sizeof(*pd->bw_monitor_data), GFP_KERNEL);
+					sizeof(*pd->bw_monitor_data), GFP_KERNEL);
 	if (!pd->bw_monitor_data)
 		return -ENOMEM;
 
 	pd->slc_mon_value = devm_kcalloc(&pdev->dev, ARRAY_SIZE(msc_queries),
-					 sizeof(*pd->slc_mon_value), GFP_KERNEL);
+					sizeof(*pd->slc_mon_value), GFP_KERNEL);
 	if (!pd->slc_mon_value)
 		return -ENOMEM;
 
@@ -1624,7 +1624,7 @@ static int cache_allocation_alloc_mon_buffers(struct platform_device *pdev,
 	}
 
 	pd->cpu_mon_value = devm_kcalloc(&pdev->dev, pd->cluster_num,
-					 sizeof(*pd->cpu_mon_value), GFP_KERNEL);
+					sizeof(*pd->cpu_mon_value), GFP_KERNEL);
 	if (!pd->cpu_mon_value)
 		return -ENOMEM;
 
@@ -1656,7 +1656,7 @@ static int cache_allocation_alloc_mon_buffers(struct platform_device *pdev,
 }
 
 static int cache_allocation_init_hw(struct platform_device *pdev,
-				    struct cache_allocation *pd)
+				struct cache_allocation *pd)
 {
 	struct resource *res;
 	int ret;
@@ -1668,6 +1668,11 @@ static int cache_allocation_init_hw(struct platform_device *pdev,
 	}
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "mon-base");
+	if (!res) {
+		dev_err(&pdev->dev, "Error getting mon-base resource\n");
+		return -ENODEV;
+	}
+
 	pd->mon_base = devm_ioremap(&pdev->dev, res->start, resource_size(res));
 	if (IS_ERR_OR_NULL(pd->mon_base)) {
 		dev_err(&pdev->dev, "Error ioremap mpam_mon_base\n");
@@ -1675,6 +1680,11 @@ static int cache_allocation_init_hw(struct platform_device *pdev,
 	}
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "cpu-mon-base");
+	if (!res) {
+		dev_err(&pdev->dev, "Error getting cpu-mon-base resource\n");
+		return -ENODEV;
+	}
+
 	pd->cpu_mon_base = devm_ioremap(&pdev->dev, res->start, resource_size(res));
 	if (IS_ERR_OR_NULL(pd->cpu_mon_base)) {
 		dev_err(&pdev->dev, "Error ioremap cpu mon base\n");
