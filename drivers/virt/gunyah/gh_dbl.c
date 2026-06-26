@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/slab.h>
@@ -56,13 +56,16 @@ static int gh_dbl_validate_params(struct gh_dbl_desc *client_desc,
 			enum gh_dbl_dir dir, const unsigned long flags)
 {
 	struct gh_dbl_cap_table *cap_table_entry;
-	int ret;
+	int ret = 0;
 
 	if (IS_ERR_OR_NULL(client_desc))
 		return -EINVAL;
 
 	/* Check if the client has manipulated the label */
 	if (client_desc->label < GH_DBL_TUI_LABEL || client_desc->label >= GH_DBL_LABEL_MAX)
+		return -EINVAL;
+
+	if (get_cap_table_index(client_desc->label) >= GH_MAX_DBL_ENTRIES)
 		return -EINVAL;
 
 	cap_table_entry = &gh_dbl_cap_table[get_cap_table_index(client_desc->label)];
@@ -152,6 +155,8 @@ int gh_dbl_read_and_clean(void *dbl_client_desc, gh_dbl_flags_t *clear_flags,
 	if (ret)
 		return ret;
 
+	if (get_cap_table_index(client_desc->label) >= GH_MAX_DBL_ENTRIES)
+		return -EINVAL;
 	cap_table_entry = &gh_dbl_cap_table[get_cap_table_index(client_desc->label)];
 
 	gh_ret = gh_hcall_dbl_recv(cap_table_entry->rx_cap_id,
@@ -195,6 +200,8 @@ int gh_dbl_set_mask(void *dbl_client_desc, gh_dbl_flags_t enable_mask,
 	if (ret)
 		return ret;
 
+	if (get_cap_table_index(client_desc->label) >= GH_MAX_DBL_ENTRIES)
+		return -EINVAL;
 	cap_table_entry = &gh_dbl_cap_table[get_cap_table_index(client_desc->label)];
 
 	gh_ret = gh_hcall_dbl_mask(cap_table_entry->rx_cap_id,
@@ -239,6 +246,8 @@ int gh_dbl_send(void *dbl_client_desc, gh_dbl_flags_t *newflags,
 	if (ret)
 		return ret;
 
+	if (get_cap_table_index(client_desc->label) >= GH_MAX_DBL_ENTRIES)
+		return -EINVAL;
 	cap_table_entry = &gh_dbl_cap_table[get_cap_table_index(client_desc->label)];
 
 	gh_ret = gh_hcall_dbl_send(cap_table_entry->tx_cap_id, *newflags,
@@ -277,6 +286,8 @@ int gh_dbl_reset(void *dbl_client_desc, const unsigned long flags)
 	if (ret)
 		return ret;
 
+	if (get_cap_table_index(client_desc->label) >= GH_MAX_DBL_ENTRIES)
+		return -EINVAL;
 	cap_table_entry = &gh_dbl_cap_table[get_cap_table_index(client_desc->label)];
 
 	gh_ret = gh_hcall_dbl_reset(cap_table_entry->rx_cap_id);
