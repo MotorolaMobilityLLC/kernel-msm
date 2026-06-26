@@ -22,33 +22,45 @@
 #define REPORT_UNITS_OFFSET      4
 #define LIMITS_CAPABILITY_OFFSET 32
 #define ENABLE_SPEL_OFFSET       0x84
+
 #define ENABLE_SPEL_BIT_MASK     0x80000000
+#define ENABLE_SYS_BIT_MASK      0x00000001
+#define ENABLE_SOC_BIT_MASK      0x00000002
+#define ENABLE_CL0_BIT_MASK      0x00000004
+#define ENABLE_CL1_BIT_MASK      0x00000008
+#define ENABLE_CL2_BIT_MASK      0x00000010
+#define ENABLE_IGPU_BIT_MASK     0x00000020
+#define ENABLE_NSP_BIT_MASK      0x00000040
+#define ENABLE_MMCX_BIT_MASK     0x00000080
+#define ENABLE_INFRA_BIT_MASK    0x00000100
+#define ENABLE_DRAM_BIT_MASK     0x00000200
+#define ENABLE_MODEM_BIT_MASK    0x00000400
+
+#define ENABLE_SPEL_TRIGGER_NAME CHILD_NODE_SOC_NAME
+#define ENABLE_SPEL_INIT_NAME    CHILD_NODE_SYS_NAME
+
+static u32 global_enable_mask;
 
 struct child_spec {
 	enum CHILD_NODE	index;
 	char		*name;
 	uintptr_t	offset;
 	int		nr_constraints;
+	u32		enable_mask;
 };
 
 static struct child_spec children_nodes[] = {
-	{ CHILD_NODE_SYS,       CHILD_NODE_SYS_NAME,       0x40, 4 },
-	{ CHILD_NODE_SOC,       CHILD_NODE_SOC_NAME,       0x00, 4 },
-	{ CHILD_NODE_SOC_CL0,   CHILD_NODE_SOC_CL0_NAME,   0x5C, 0 },
-	{ CHILD_NODE_SOC_CL1,   CHILD_NODE_SOC_CL1_NAME,   0x60, 0 },
-	{ CHILD_NODE_SOC_CL2,   CHILD_NODE_SOC_CL2_NAME,   0x64, 0 },
-	{ CHILD_NODE_SOC_IGPU,  CHILD_NODE_SOC_IGPU_NAME,  0x08, 0 },
-	{ CHILD_NODE_SOC_DGPU,  CHILD_NODE_SOC_DGPU_NAME,  0x44, 0 },
-	{ CHILD_NODE_SOC_NSP,   CHILD_NODE_SOC_NSP_NAME,   0x0C, 0 },
-	{ CHILD_NODE_SOC_MMCX,  CHILD_NODE_SOC_MMCX_NAME,  0x10, 0 },
-	{ CHILD_NODE_SOC_INFRA, CHILD_NODE_SOC_INFRA_NAME, 0x18, 0 },
-	{ CHILD_NODE_SOC_DRAM,  CHILD_NODE_SOC_DRAM_NAME,  0x1C, 0 },
-	{ CHILD_NODE_SOC_MDM,   CHILD_NODE_SOC_MDM_NAME,   0x48, 0 },
-	{ CHILD_NODE_SOC_WLAN,  CHILD_NODE_SOC_WLAN_NAME,  0x4C, 0 },
-	{ CHILD_NODE_SOC_USB1,  CHILD_NODE_SOC_USB1_NAME,  0x50, 0 },
-	{ CHILD_NODE_SOC_USB2,  CHILD_NODE_SOC_USB2_NAME,  0x54, 0 },
-	{ CHILD_NODE_SOC_USB3,  CHILD_NODE_SOC_USB3_NAME,  0x58, 0 },
-	{ CHILD_NODE_SOC_MODEM, CHILD_NODE_SOC_MODEM_NAME, 0x68, 0 },
+	{ CHILD_NODE_SYS,       CHILD_NODE_SYS_NAME,       0x40, 4, ENABLE_SYS_BIT_MASK   },
+	{ CHILD_NODE_SOC,       CHILD_NODE_SOC_NAME,       0x00, 4, ENABLE_SOC_BIT_MASK   },
+	{ CHILD_NODE_SOC_CL0,   CHILD_NODE_SOC_CL0_NAME,   0x5C, 0, ENABLE_CL0_BIT_MASK   },
+	{ CHILD_NODE_SOC_CL1,   CHILD_NODE_SOC_CL1_NAME,   0x60, 0, ENABLE_CL1_BIT_MASK   },
+	{ CHILD_NODE_SOC_CL2,   CHILD_NODE_SOC_CL2_NAME,   0x64, 0, ENABLE_CL2_BIT_MASK   },
+	{ CHILD_NODE_SOC_IGPU,  CHILD_NODE_SOC_IGPU_NAME,  0x08, 0, ENABLE_IGPU_BIT_MASK  },
+	{ CHILD_NODE_SOC_NSP,   CHILD_NODE_SOC_NSP_NAME,   0x0C, 0, ENABLE_NSP_BIT_MASK   },
+	{ CHILD_NODE_SOC_MMCX,  CHILD_NODE_SOC_MMCX_NAME,  0x10, 0, ENABLE_MMCX_BIT_MASK  },
+	{ CHILD_NODE_SOC_INFRA, CHILD_NODE_SOC_INFRA_NAME, 0x18, 0, ENABLE_INFRA_BIT_MASK },
+	{ CHILD_NODE_SOC_DRAM,  CHILD_NODE_SOC_DRAM_NAME,  0x1C, 0, ENABLE_DRAM_BIT_MASK  },
+	{ CHILD_NODE_SOC_MODEM, CHILD_NODE_SOC_MODEM_NAME, 0x68, 0, ENABLE_MODEM_BIT_MASK },
 };
 
 struct constraint_spec {
@@ -214,30 +226,82 @@ static void spel_init_constraints(void __iomem *address)
 			update_constraints(&children_nodes[i]);
 }
 
-static int hw_set_enable(struct spel *spel, bool enable)
+static int hw_spel_set_enable(bool enable)
 {
-	void __iomem *address = (void __iomem *)base_address.constraints;
-	u32 val = spel_readl(MMIO_OFFSET(address, ENABLE_SPEL_OFFSET));
-
 	if (enable)
-		val |= ENABLE_SPEL_BIT_MASK;
+		global_enable_mask |= ENABLE_SPEL_BIT_MASK;
 	else
-		val &= ~ENABLE_SPEL_BIT_MASK;
+		global_enable_mask &= ~ENABLE_SPEL_BIT_MASK;
 
-	spel_writel(val,
+	spel_writel(global_enable_mask,
 		MMIO_OFFSET(base_address.constraints, ENABLE_SPEL_OFFSET));
+
+	pr_debug("setting SPEL to %s\n",
+		enable ? "enabled" : "disabled");
 
 	return 0;
 }
 
-static int hw_get_enable(struct spel *spel, bool *enable)
+static int hw_spel_get_enable(bool *enable)
 {
-	void __iomem *address = (void __iomem *)base_address.constraints;
-	u32 val = 0;
+	u32 val;
 
-	val = spel_readl(MMIO_OFFSET(address, ENABLE_SPEL_OFFSET));
+	val = spel_readl(MMIO_OFFSET(base_address.constraints, ENABLE_SPEL_OFFSET));
 
 	*enable = (bool)((val & ENABLE_SPEL_BIT_MASK) != 0);
+
+	pr_debug("enabled state for SPEL is %s\n",
+		*enable ? "enabled" : "disabled");
+
+	return 0;
+}
+
+static int hw_zone_set_enable(struct spel *spel, bool enable)
+{
+	u32 val;
+
+	if (enable)
+		global_enable_mask |= spel->enable_bitmask;
+	else
+		global_enable_mask &= ~spel->enable_bitmask;
+
+	if (!strcmp(spel->name, ENABLE_SPEL_TRIGGER_NAME)) {
+		if (enable) {
+			spel_writel(global_enable_mask,
+				MMIO_OFFSET(base_address.constraints,
+					ENABLE_SPEL_OFFSET));
+		} else {
+			val = spel_readl(MMIO_OFFSET(base_address.constraints,
+					ENABLE_SPEL_OFFSET));
+			val &= ~ENABLE_SOC_BIT_MASK;
+			spel_writel(val, MMIO_OFFSET(base_address.constraints,
+					ENABLE_SPEL_OFFSET));
+		}
+	} else if (!strcmp(spel->name, ENABLE_SPEL_INIT_NAME)) {
+		if (enable)
+			global_enable_mask |= ~ENABLE_SPEL_BIT_MASK;
+		else
+			global_enable_mask &= ENABLE_SPEL_BIT_MASK;
+	}
+
+	pr_debug("setting %s to %s\n",
+		spel->name,
+		enable ? "enabled" : "disabled");
+
+	return 0;
+}
+
+static int hw_zone_get_enable(struct spel *spel, bool *enable)
+{
+	u32 val;
+
+	val = spel_readl(MMIO_OFFSET(base_address.constraints, ENABLE_SPEL_OFFSET));
+
+	*enable = (bool)((val & spel->enable_bitmask) != 0);
+
+	pr_debug("enabled state for %s is %s\n",
+		spel->name,
+		*enable ? "enabled" : "disabled");
 
 	return 0;
 }
@@ -280,6 +344,10 @@ static int get_time_window_us(struct powercap_zone *pcz, int cid, u64 *time_wind
 			if (ret)
 				return ret;
 			*time_window = (u64)window;
+			pr_debug("time_window for %s.%s is %d us\n",
+				pcz->name,
+				constraints[i].zone_name,
+				window);
 			return 0;
 		}
 
@@ -324,6 +392,10 @@ static int set_time_window_us(struct powercap_zone *pcz, int cid, u64 time_windo
 			spel_writel(window,
 				MMIO_OFFSET(base_address.constraints,
 				constraints[i].time_window_offset));
+			pr_debug("setting time_window for %s.%s to %d ms\n",
+				pcz->name,
+				constraints[i].zone_name,
+				window);
 			return 0;
 		}
 
@@ -356,6 +428,10 @@ static int get_power_limit_uw(struct powercap_zone *pcz,
 			if (ret)
 				return ret;
 			*power_limit_uw = limit;
+			pr_debug("power limit for %s.%s is %llu uw\n",
+				pcz->name,
+				constraints[i].zone_name,
+				limit);
 			return 0;
 		}
 
@@ -397,6 +473,10 @@ static int set_power_limit_uw(struct powercap_zone *pcz,
 			spel_writel(limit,
 				MMIO_OFFSET(base_address.constraints,
 				constraints[i].limit_offset));
+			pr_debug("setting power_limit for %s.%s to %d uw\n",
+				pcz->name,
+				constraints[i].zone_name,
+				limit);
 			return 0;
 		}
 
@@ -415,6 +495,38 @@ static const char *get_constraint_name(struct powercap_zone *pcz, int cid)
 
 static int get_max_power_uw(struct powercap_zone *pcz, int id, u64 *max_power)
 {
+	return -EOPNOTSUPP;
+}
+
+static int spel_zone_set_enable(struct powercap_zone *pcz, bool mode)
+{
+	struct spel *spel = to_spel(pcz);
+
+	pr_debug("setting %s to %s\n",
+		spel->name,
+		mode ? "enabled" : "disabled");
+
+	if (spel->ops && spel->ops->set_enable)
+		return spel->ops->set_enable(spel, mode);
+
+	pr_err("failed to set %s to %s\n",
+		spel->name,
+		mode ? "enabled" : "disabled");
+
+	return -EOPNOTSUPP;
+}
+
+static int spel_zone_get_enable(struct powercap_zone *pcz, bool *mode)
+{
+	struct spel *spel = to_spel(pcz);
+
+	pr_debug("getting enabled state for %s\n", spel->name);
+
+	if (spel->ops && spel->ops->get_enable)
+		return spel->ops->get_enable(spel, mode);
+
+	pr_err("failed to get enabled state for %s\n", spel->name);
+
 	return -EOPNOTSUPP;
 }
 
@@ -474,13 +586,13 @@ static int spel_release_zone(struct powercap_zone *pcz)
 
 	if (spel->ops) {
 		spel->ops->release(spel);
-	} else {
-		mutex_lock(&spel_list_lock);
-		list_del(&spel->node);
-		mutex_unlock(&spel_list_lock);
-		spel_clean_up_constraints(spel);
-		kfree(spel);
 	}
+
+	mutex_lock(&spel_list_lock);
+	list_del(&spel->node);
+	mutex_unlock(&spel_list_lock);
+	spel_clean_up_constraints(spel);
+	kfree(spel);
 
 	return 0;
 }
@@ -495,13 +607,15 @@ static struct powercap_zone_constraint_ops constraint_ops = {
 };
 
 static struct powercap_zone_ops zone_ops = {
+	.set_enable = spel_zone_set_enable,
+	.get_enable = spel_zone_get_enable,
 	.get_energy_uj = get_energy_uj,
 	.release = spel_release_zone,
 };
 
 static struct spel_ops hw_ops = {
-	.set_enable = hw_set_enable,
-	.get_enable = hw_get_enable,
+	.set_enable = hw_zone_set_enable,
+	.get_enable = hw_zone_get_enable,
 	.get_spel_energy_uj = hw_get_spel_energy_uj,
 	.release = hw_release,
 };
@@ -627,7 +741,9 @@ static struct spel *spel_setup_virtual(struct spel_node *hierarchy,
 		return ERR_PTR(-ENOMEM);
 
 	strscpy(spel->name, hierarchy->name, SPEL_NAME_MAX);
+	spel->zone.name = spel->name;
 	spel->np = hierarchy->np;
+	spel->enable_bitmask = hierarchy->enable_bitmask;
 	spel->address = hierarchy->address;
 	spel->nr_constraints = hierarchy->nr_constraints;
 	mutex_init(&spel->lock);
@@ -687,42 +803,30 @@ static int for_spel_each_child(struct spel_node *hierarchy,
 
 static int spel_pct_set_enable(struct powercap_control_type *pct, bool mode)
 {
-	int ret = 0;
-	struct spel *pos;
+	int ret;
 
 	if (sh->pct != pct)
 		return -EINVAL;
 
-	list_for_each_entry(pos, &spel_list, node) {
-		if (pos->ops && pos->ops->set_enable) {
-			ret = pos->ops->set_enable(pos, mode);
-			break;
-		}
-	}
+	ret = hw_spel_set_enable(mode);
 
 	if (ret)
-		pr_err("Failed to %s power zones\n", mode ? "enable" : "disable");
+		pr_err("Failed to %s SPEL\n", mode ? "enable" : "disable");
 
 	return ret;
 }
 
 static int spel_pct_get_enable(struct powercap_control_type *pct, bool *mode)
 {
-	int ret = 0;
-	struct spel *pos;
+	int ret;
 
 	if (sh->pct != pct)
 		return -EINVAL;
 
-	list_for_each_entry(pos, &spel_list, node) {
-		if (pos->ops && pos->ops->get_enable) {
-			ret = pos->ops->get_enable(pos, mode);
-			break;
-		}
-	}
+	ret = hw_spel_get_enable(mode);
 
 	if (ret)
-		pr_err("Failed to get power zones modes\n");
+		pr_err("Failed to get SPEL mode\n");
 
 	return ret;
 }
@@ -744,6 +848,7 @@ static int spel_create_root_node(void)
 		return -ENOMEM;
 
 	strscpy(sh->root->name, ROOT_NODE, SPEL_NAME_MAX);
+	sh->root->zone.name = sh->root->name;
 	sh->root->np = NULL;
 	mutex_init(&sh->root->lock);
 	INIT_LIST_HEAD(&sh->root->pz_list);
@@ -801,7 +906,10 @@ static void __spel_destroy_hierarchy(struct spel *spel)
 	 */
 	if (spel != sh->root) {
 		spel_unregister(spel);
-	} else {
+	}
+
+	/* Root freed manually */
+	if (spel == sh->root) {
 		mutex_lock(&spel_list_lock);
 		list_del(&spel->node);
 		mutex_unlock(&spel_list_lock);
@@ -834,6 +942,8 @@ static int of_each_spel_child(void)
 			children_nodes[i].name, SPEL_NAME_MAX);
 		sh->hierarchy[sh->cur_index].type =
 			SPEL_NODE_VIRTUAL;
+		sh->hierarchy[sh->cur_index].enable_bitmask =
+			children_nodes[i].enable_mask;
 		sh->hierarchy[sh->cur_index].address = MMIO_OFFSET(
 			base_address.nodes, children_nodes[i].offset);
 		sh->hierarchy[sh->cur_index].nr_constraints =
@@ -851,16 +961,10 @@ static int of_each_spel_child(void)
 		case CHILD_NODE_SOC_CL1:
 		case CHILD_NODE_SOC_CL2:
 		case CHILD_NODE_SOC_IGPU:
-		case CHILD_NODE_SOC_DGPU:
 		case CHILD_NODE_SOC_NSP:
 		case CHILD_NODE_SOC_MMCX:
 		case CHILD_NODE_SOC_INFRA:
 		case CHILD_NODE_SOC_DRAM:
-		case CHILD_NODE_SOC_MDM:
-		case CHILD_NODE_SOC_WLAN:
-		case CHILD_NODE_SOC_USB1:
-		case CHILD_NODE_SOC_USB2:
-		case CHILD_NODE_SOC_USB3:
 		case CHILD_NODE_SOC_MODEM:
 			sh->hierarchy[sh->cur_index].parent = soc;
 			break;
@@ -918,6 +1022,8 @@ static int spel_get_mem_resource(struct platform_device *pdev)
 static int spel_init(struct platform_device *pdev)
 {
 	int ret;
+
+	global_enable_mask = 0;
 
 	ret = spel_get_mem_resource(pdev);
 	if (ret)
