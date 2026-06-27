@@ -7600,6 +7600,16 @@ static int ufs_qcom_tx_eqtr_notify(struct ufs_hba *hba,
 			ufshcd_writel(hba, hba->ahit, REG_AUTO_HIBERNATE_IDLE_TIMER);
 
 		ret = ufs_qcom_tx_eqtr_notify_hw_ver_7(hba, status, pwr_mode);
+		/* Do a DME_PEER_GET to check whether the link is good or not. */
+		if (!ret)
+			ret = ufshcd_dme_peer_get(hba, UIC_ARG_MIB(PA_CONNECTEDTXDATALANES), &val);
+
+		if (ret) {
+			ret = ufs_qcom_link_recovery(hba);
+			if (ret)
+				dev_err(hba->dev, "%s: Failed to recover link: %d\n",
+					__func__, ret);
+		}
 	}
 
 	return ret;
