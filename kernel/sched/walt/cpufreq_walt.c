@@ -227,6 +227,24 @@ static inline unsigned int get_adaptive_high_freq(struct waltgov_policy *wg_poli
 		   wg_policy->tunables->adaptive_high_freq_kernel));
 }
 
+static unsigned int get_cluster_ipc_level_fmin(int curr_cpu)
+{
+	struct walt_sched_cluster *cluster = cpu_cluster(curr_cpu);
+	struct smart_freq_cluster_info *smart_freq_info = cluster->smart_freq_info;
+
+	if (!smart_freq_init_done)
+		return 0;
+
+	if (!cpu_has_amu_support)
+		return 0;
+
+	if (!smart_freq_info->smart_freq_ipc_participation_mask)
+		return 0;
+
+	return smart_freq_info->ipc_reason_config[smart_freq_info->cluster_ipc_level].fmin_freq;
+}
+
+
 static unsigned int get_smart_freq_limit(unsigned int freq, struct waltgov_policy *wg_policy,
 		struct waltgov_cpu *wg_driv_cpu)
 {
@@ -243,19 +261,20 @@ static unsigned int get_smart_freq_limit(unsigned int freq, struct waltgov_polic
 	 * if both ipc and legacy are disabled we don't need to update freq with smart_freq.
 	 */
 	if (cluster->smart_freq_info->smart_freq_ipc_participation_mask) {
-		if (freq_cap[SMART_FREQ][cluster->id] > wg_policy->ipc_smart_freq) {
-			smart_freq = freq_cap[SMART_FREQ][cluster->id];
+		if (freq_cap[SMART_FREQ_FMAX][cluster->id] > wg_policy->ipc_smart_freq_fmax) {
+			smart_freq = freq_cap[SMART_FREQ_FMAX][cluster->id];
 			smart_reason = CPUFREQ_REASON_SMART_FREQ_BIT;
-		} else if (freq_cap[SMART_FREQ][cluster->id] < wg_policy->ipc_smart_freq) {
-			smart_freq = wg_policy->ipc_smart_freq;
+		} else if (freq_cap[SMART_FREQ_FMAX][cluster->id]
+			< wg_policy->ipc_smart_freq_fmax) {
+			smart_freq = wg_policy->ipc_smart_freq_fmax;
 			smart_reason = CPUFREQ_REASON_IPC_SMART_FREQ_BIT;
 		} else {
-			smart_freq = wg_policy->ipc_smart_freq;
+			smart_freq = wg_policy->ipc_smart_freq_fmax;
 			smart_reason = CPUFREQ_REASON_SMART_FREQ_BIT |
 				CPUFREQ_REASON_IPC_SMART_FREQ_BIT;
 		}
 	} else {
-		smart_freq = freq_cap[SMART_FREQ][cluster->id];
+		smart_freq = freq_cap[SMART_FREQ_FMAX][cluster->id];
 		smart_reason = CPUFREQ_REASON_SMART_FREQ_BIT;
 	}
 
@@ -405,6 +424,20 @@ static unsigned int get_next_freq(struct waltgov_policy *wg_policy,
 	if (!wg_policy->gfr_boost_freq)
 		freq = get_smart_freq_limit(freq, wg_policy, wg_driv_cpu);
 
+	/*
+	 * Apply the scheduler-requested smart-freq floor before global caps.
+	 * Take the higher of the legacy floor (freq_cap[SMART_FREQ_FMIN]) and
+	 * the IPC-level floor (ipc_smart_freq_fmin) as the effective floor.
+	 * Later cap stages remain authoritative, so the final frequency may
+	 * still resolve below this floor when higher-priority caps are active.
+	 */
+	unsigned int fmin = max(freq_cap[SMART_FREQ_FMIN][cluster->id],
+				wg_policy->ipc_smart_freq_fmin);
+	if (freq < fmin) {
+		freq = fmin;
+		wg_driv_cpu->reasons |= CPUFREQ_REASON_SMART_FREQ_FMIN_BIT;
+	}
+
 	if (freq > freq_cap[HIGH_PERF_CAP][cluster->id]) {
 		freq = freq_cap[HIGH_PERF_CAP][cluster->id];
 		wg_driv_cpu->reasons |= CPUFREQ_REASON_HIGH_PERF_CAP_BIT;
@@ -442,7 +475,7 @@ out:
 				wg_policy->cached_raw_freq, wg_policy->need_freq_update,
 				wg_policy->thermal_isolated,
 				wg_driv_cpu->cpu, wg_driv_cpu->reasons,
-				wg_policy->ipc_smart_freq,
+				wg_policy->ipc_smart_freq_fmax,
 				final_freq);
 
 	assign_reasons_counter(wg_policy);
@@ -602,12 +635,14 @@ static void waltgov_update_smart_freq(struct waltgov_callback *cb, u64 time,
 {
 	struct waltgov_cpu *wg_cpu = container_of(cb, struct waltgov_cpu, cb);
 	struct waltgov_policy *wg_policy = wg_cpu->wg_policy;
+	struct walt_sched_cluster *cluster = cpu_cluster(wg_cpu->cpu);
 	unsigned int next_f;
 
 	raw_spin_lock(&wg_policy->update_lock);
 
-	wg_policy->ipc_smart_freq = get_cluster_ipc_level_freq(wg_cpu->cpu, time);
-	update_smart_freq_capacities_one_cluster(cpu_cluster(wg_cpu->cpu));
+	wg_policy->ipc_smart_freq_fmax = get_cluster_ipc_level_freq(wg_cpu->cpu, time);
+	wg_policy->ipc_smart_freq_fmin = get_cluster_ipc_level_fmin(wg_cpu->cpu);
+	update_smart_freq_capacities_one_cluster(cluster);
 
 	next_f = waltgov_next_freq_shared(wg_cpu, time);
 

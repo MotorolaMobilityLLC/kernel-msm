@@ -175,6 +175,7 @@ struct walt_task_struct {
 	atomic_t			event_windows;
 	u8				lib_app_state;
 	u64				mark_start_lrpb;
+	bool				has_adaptive_features;
 };
 
 #define wts_to_ts(wts) ({ \

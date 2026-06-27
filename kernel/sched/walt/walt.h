@@ -48,6 +48,29 @@
 
 /* MAX_MARGIN_LEVELS should be one less than MAX_CLUSTERS */
 #define MAX_MARGIN_LEVELS (MAX_CLUSTERS - 1)
+#define NUM_UPDOWN_SETTINGS 2
+
+/* Adaptive cgroups related declarations */
+#define  MAX_ADAPTIVE_CGRP_NODES 5
+
+struct walt_adaptive_cgroup {
+	struct ctl_table_header *header;
+	struct ctl_table table[MAX_ADAPTIVE_CGRP_NODES];
+	int features;
+	unsigned int capacity_up_margin[MAX_CLUSTERS];
+	unsigned int capacity_down_margin[MAX_CLUSTERS];
+	unsigned int cluster0_updownmigrate_pct[NUM_UPDOWN_SETTINGS];
+	unsigned int cluster1_updownmigrate_pct[NUM_UPDOWN_SETTINGS];
+	unsigned int cluster2_updownmigrate_pct[NUM_UPDOWN_SETTINGS];
+	unsigned int cluster3_updownmigrate_pct[NUM_UPDOWN_SETTINGS];
+	atomic_t state;
+	/* work function which register sysctl nodes */
+	struct work_struct cgroup_free_work;
+	/* work function which unregister sysctl nodes */
+	struct work_struct cgroup_create_work;
+	struct rcu_head rcu;
+	struct cgroup_subsys_state *css;
+};
 
 extern bool walt_disabled;
 extern bool waltgov_disabled;
@@ -77,8 +100,9 @@ enum pipeline_types {
 
 enum freq_caps {
 	PARTIAL_HALT_CAP,
-	SMART_FREQ,
+	SMART_FREQ_FMAX,
 	HIGH_PERF_CAP,
+	SMART_FREQ_FMIN,
 	MAX_FREQ_CAP,
 };
 
@@ -97,6 +121,7 @@ enum freq_caps {
 #define SOC_ENABLE_SINGLE_THREAD_PIPELINE_PINNING	BIT(11)
 #define SOC_ENABLE_LIMIT_PRIME_USAGE			BIT(12)
 #define SOC_ENABLE_SPREADING_BIT			BIT(13)
+#define SOC_ENABLE_RTG_MVP_BOOST_BIT			BIT(14)
 
 extern int soc_sched_lib_name_capacity;
 
@@ -205,12 +230,14 @@ struct smart_freq_legacy_reason_status {
 
 struct smart_freq_legacy_reason_config {
 	unsigned long freq_allowed;
+	unsigned int fmin_freq;
 	u64 hyst_ns;
 };
 
 struct smart_freq_ipc_reason_config {
 	unsigned long ipc;
 	unsigned long freq_allowed;
+	unsigned int fmin_freq;
 	u64 hyst_ns;
 };
 
@@ -362,7 +389,8 @@ struct waltgov_policy {
 	unsigned int		next_freq;
 	unsigned int		cached_raw_freq;
 	unsigned int		driving_cpu;
-	unsigned int		ipc_smart_freq;
+	unsigned int		ipc_smart_freq_fmax;
+	unsigned int		ipc_smart_freq_fmin;
 
 	/* The next fields are only needed if fast switch cannot be used: */
 	struct	irq_work	irq_work;
@@ -393,7 +421,6 @@ extern int walt_cpufreq_cycle_cntr_driver_register(void);
 extern int walt_gclk_cycle_counter_driver_register(void);
 
 extern int num_sched_clusters;
-#define NUM_UPDOWN_SETTINGS 2
 enum sched_cgroup_type {
 	ANDROID_CGROUP_OTHER,
 	ANDROID_CGROUP_TOPAPP,
@@ -671,6 +698,7 @@ extern cpumask_t pipeline_config[MAX_PIPELINE_CONFIG][NR_MAX];
 #define CPUFREQ_REASON_SYNC_CLUST1		BIT(23)
 #define CPUFREQ_REASON_SYNC_CLUST2		BIT(24)
 #define CPUFREQ_REASON_SYNC_CLUST3		BIT(25)
+#define CPUFREQ_REASON_SMART_FREQ_FMIN_BIT	BIT(26)
 
 enum sched_boost_policy {
 	SCHED_BOOST_NONE,
@@ -690,6 +718,10 @@ struct walt_task_group {
 	 */
 	bool sched_boost_enable[MAX_NUM_BOOST_TYPE];
 	enum sched_cgroup_type group_type;
+	/*
+	 * If this cgroup is created in /dev/cpuctl/walt/
+	 */
+	struct walt_adaptive_cgroup *adaptive_cgrp;
 };
 
 struct sched_avg_stats {
@@ -1175,8 +1207,9 @@ static inline bool task_fits_capacity(struct task_struct *p,
 {
 	struct cgroup_subsys_state *css;
 	struct task_group *tg;
-	struct walt_task_group *wtg;
-	unsigned int margin;
+	struct walt_task_group *wtg = NULL;
+	struct walt_adaptive_cgroup *wacg = NULL;
+	unsigned int margin = 0;
 	unsigned long capacity = capacity_orig_of(dst_cpu);
 	bool down = check_for_higher_capacity(task_cpu(p), dst_cpu);
 	int id, cgroup_type = 0;
@@ -1187,6 +1220,16 @@ static inline bool task_fits_capacity(struct task_struct *p,
 		goto finish;
 	tg = container_of(css, struct task_group, css);
 	wtg = (struct walt_task_group *) tg->android_vendor_data1;
+	wacg = rcu_dereference(wtg->adaptive_cgrp);
+	if (wtg && wacg) {
+		if (down) {
+			id = cpu_cluster(dst_cpu)->id;
+			margin = wacg->capacity_down_margin[id];
+		} else {
+			id = cpu_cluster(task_cpu(p))->id;
+			margin = wacg->capacity_up_margin[id];
+		}
+	}
 	cgroup_type = wtg->group_type;
 
 finish:
@@ -1199,13 +1242,15 @@ finish:
 	 */
 	if (down) {
 		id = cpu_cluster(dst_cpu)->id;
-		margin = sched_capacity_margin_down[cgroup_type][id];
+		if (!margin)
+			margin = sched_capacity_margin_down[cgroup_type][id];
 		if (task_in_related_thread_group(p))
 			margin = max(margin, sched_capacity_margin_down[ANDROID_CGROUP_TOPAPP][id]);
 
 	} else {
 		id = cpu_cluster(task_cpu(p))->id;
-		margin = sched_capacity_margin_up[cgroup_type][id];
+		if (!margin)
+			margin = sched_capacity_margin_up[cgroup_type][id];
 		if (task_in_related_thread_group(p))
 			margin = max(margin, sched_capacity_margin_up[ANDROID_CGROUP_TOPAPP][id]);
 	}
@@ -1298,6 +1343,8 @@ static inline unsigned int task_load(struct task_struct *p)
 
 static inline bool task_rtg_high_prio(struct task_struct *p)
 {
+	if (!soc_feat(SOC_ENABLE_RTG_MVP_BOOST_BIT))
+		return false;
 	return task_in_related_thread_group(p) &&
 		(p->prio <= sysctl_walt_rtg_cfs_boost_prio);
 }
@@ -1693,7 +1740,13 @@ extern char reason_dump[1024];
 extern void update_smart_freq_capacities_one_cluster(struct walt_sched_cluster *cluster);
 extern int sched_smart_freq_legacy_dump_handler(const struct ctl_table *table, int write,
 					      void __user *buffer, size_t *lenp, loff_t *ppos);
+
+extern int sched_smart_freq_legacy_fmin_dump_handler(const struct ctl_table *table, int write,
+					      void __user *buffer, size_t *lenp, loff_t *ppos);
+
 extern int sched_smart_freq_ipc_dump_handler(const struct ctl_table *table, int write,
+					   void __user *buffer, size_t *lenp, loff_t *ppos);
+extern int sched_smart_freq_ipc_fmin_dump_handler(const struct ctl_table *table, int write,
 					   void __user *buffer, size_t *lenp, loff_t *ppos);
 extern unsigned int sysctl_ipc_freq_levels_cluster0[SMART_FMAX_IPC_MAX];
 extern unsigned int sysctl_ipc_freq_levels_cluster1[SMART_FMAX_IPC_MAX];
@@ -1703,17 +1756,16 @@ extern unsigned int sysctl_ipc_levels_cluster0[SMART_FMAX_IPC_MAX];
 extern unsigned int sysctl_ipc_levels_cluster1[SMART_FMAX_IPC_MAX];
 extern unsigned int sysctl_ipc_levels_cluster2[SMART_FMAX_IPC_MAX];
 extern unsigned int sysctl_ipc_levels_cluster3[SMART_FMAX_IPC_MAX];
-extern unsigned int sysctl_legacy_freq_levels_cluster0[LEGACY_SMART_FREQ*2];
-extern unsigned int sysctl_legacy_freq_levels_cluster1[LEGACY_SMART_FREQ*2];
-extern unsigned int sysctl_legacy_freq_levels_cluster2[LEGACY_SMART_FREQ*2];
-extern unsigned int sysctl_legacy_freq_levels_cluster3[LEGACY_SMART_FREQ*2];
+extern unsigned int sysctl_legacy_freq_levels_cluster0[LEGACY_SMART_FREQ * 2];
+extern unsigned int sysctl_legacy_freq_levels_cluster1[LEGACY_SMART_FREQ * 2];
+extern unsigned int sysctl_legacy_freq_levels_cluster2[LEGACY_SMART_FREQ * 2];
+extern unsigned int sysctl_legacy_freq_levels_cluster3[LEGACY_SMART_FREQ * 2];
 extern int sched_smart_freq_ipc_handler(const struct ctl_table *table, int write,
 				      void __user *buffer, size_t *lenp,
 				      loff_t *ppos);
 extern int sched_smart_freq_ipc_levels_handler(const struct ctl_table *table, int write,
 				      void __user *buffer, size_t *lenp,
 				      loff_t *ppos);
-
 extern int sched_smart_freq_legacy_freq_handler(const struct ctl_table *table, int write,
 				void __user *buffer, size_t *lenp,
 				loff_t *ppos);
