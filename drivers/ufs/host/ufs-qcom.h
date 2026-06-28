@@ -632,6 +632,8 @@ struct ufs_qcom_host {
 
 	struct phy *generic_phy;
 	struct ufs_hba *hba;
+	struct kobject *tx_eq_kobj;
+	struct kobject *tx_eq_gear_kobj[UFS_HS_GEAR_MAX];
 	struct ufs_qcom_bus_vote bus_vote;
 	struct ufs_pa_layer_attr dev_req_params;
 	struct clk *rx_l0_sync_clk;
