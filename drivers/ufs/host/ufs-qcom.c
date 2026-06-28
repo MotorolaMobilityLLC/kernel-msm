@@ -7351,10 +7351,11 @@ link_recover_and_restore:
 	return 0;
 }
 
-static int ufs_qcom_apply_tx_eqtr_settings(struct ufs_hba *hba,
-					   struct ufs_pa_layer_attr *pwr_mode,
-					   struct tx_eqtr_iter *h_iter,
-					   struct tx_eqtr_iter *d_iter)
+static int
+ufs_qcom_apply_tx_eqtr_settings_hw_ver_7(struct ufs_hba *hba,
+					 struct ufs_pa_layer_attr *pwr_mode,
+					 struct tx_eqtr_iter *h_iter,
+					 struct tx_eqtr_iter *d_iter)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	u32 setting = 0;
@@ -7369,6 +7370,14 @@ static int ufs_qcom_apply_tx_eqtr_settings(struct ufs_hba *hba,
 	}
 
 	return ufshcd_dme_set(hba, UIC_ARG_MIB(PA_TXEQG1SETTING), setting);
+}
+
+static int ufs_qcom_apply_tx_eqtr_settings(struct ufs_hba *hba,
+					   struct ufs_pa_layer_attr *pwr_mode,
+					   struct tx_eqtr_iter *h_iter,
+					   struct tx_eqtr_iter *d_iter)
+{
+	return ufs_qcom_apply_tx_eqtr_settings_hw_ver_7(hba, pwr_mode, h_iter, d_iter);
 }
 
 static int
