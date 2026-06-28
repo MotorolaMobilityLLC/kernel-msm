@@ -7371,9 +7371,10 @@ static int ufs_qcom_apply_tx_eqtr_settings(struct ufs_hba *hba,
 	return ufshcd_dme_set(hba, UIC_ARG_MIB(PA_TXEQG1SETTING), setting);
 }
 
-static int ufs_qcom_tx_eqtr_notify(struct ufs_hba *hba,
-				   enum ufs_notify_change_status status,
-				   struct ufs_pa_layer_attr *pwr_mode)
+static int
+ufs_qcom_tx_eqtr_notify_hw_ver_7(struct ufs_hba *hba,
+				 enum ufs_notify_change_status status,
+				 struct ufs_pa_layer_attr *pwr_mode)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	struct ufs_pa_layer_attr pwr_mode_hs_g1 = {
@@ -7419,6 +7420,13 @@ static int ufs_qcom_tx_eqtr_notify(struct ufs_hba *hba,
 	}
 
 	return ret;
+}
+
+static int ufs_qcom_tx_eqtr_notify(struct ufs_hba *hba,
+				   enum ufs_notify_change_status status,
+				   struct ufs_pa_layer_attr *pwr_mode)
+{
+	return ufs_qcom_tx_eqtr_notify_hw_ver_7(hba, status, pwr_mode);
 }
 
 /*
