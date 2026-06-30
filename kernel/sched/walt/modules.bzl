@@ -57,6 +57,11 @@ def register_modules(registry):
                     "kernel/sched/walt/sysctl_walt_stats.c",
                 ],
             },
+            "CONFIG_QCOM_SME_BOOST": {
+                True: [
+                    "kernel/sched/walt/sme_boost.c",
+                ],
+            },
         },
         copts = ["-DWALT_UNMET_DEPENDENCY"],
         deps = [

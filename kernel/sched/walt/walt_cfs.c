@@ -148,6 +148,7 @@ struct find_best_target_env {
 	int	order_index;
 	int	end_index;
 	bool	strict_max;
+	bool	sme_max;
 	int	skip_cpu;
 	u64	prs[WALT_NR_CPUS];
 };
@@ -228,6 +229,7 @@ static void walt_get_indicies(struct task_struct *p, int *order_index,
 		return;
 
 	if ((per_task_boost > TASK_BOOST_ON_MID) ||
+		walt_sme_task_boost(p) ||
 		(sbt_active_win &&
 		 is_new_task(p) &&
 		 task_in_related_thread_group(p) &&
@@ -585,7 +587,7 @@ static void walt_find_best_target(struct sched_domain *sd,
 		most_spare_wake_cap = LONG_MIN;
 	}
 
-	if (fbt_env->strict_max) {
+	if (fbt_env->strict_max || fbt_env->sme_max) {
 		stop_index = 0;
 		most_spare_wake_cap = LONG_MIN;
 	}
@@ -1210,6 +1212,7 @@ int walt_find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 	fbt_env.end_index = end_index;
 	fbt_env.strict_max = is_rtg &&
 		(task_boost == TASK_BOOST_STRICT_MAX);
+	fbt_env.sme_max = walt_sme_task_boost(p);
 	fbt_env.skip_cpu = walt_is_many_wakeup(sibling_count_hint) ?
 			   cpu : -1;
 
