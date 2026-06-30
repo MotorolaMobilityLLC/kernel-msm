@@ -355,6 +355,7 @@ art_perf_config = {
     "CONFIG_RTC_DRV_PM8XXX": "m",
     "CONFIG_SCHED_WALT": "m",
     "CONFIG_SCSI_UFS_QCOM": "m",
+    "CONFIG_SENSORS_QTI_AMOLED_ECM": "m",
     "CONFIG_SENSORS_QTI_BTL": "m",
     "CONFIG_SERIAL_QCOM_GENI_MSM": "m",
     "CONFIG_SHOW_SUSPEND_EPOCH": "m",
