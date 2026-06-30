@@ -3,14 +3,18 @@
  * Copyright (c) 2015, Sony Mobile Communications Inc.
  * Copyright (c) 2013, The Linux Foundation. All rights reserved.
  * Copyright (c) 2020, Linaro Ltd.
- * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #define pr_fmt(fmt) "qrtr: %s(): " fmt, __func__
 
 #include <linux/ipc_logging.h>
 #include <linux/module.h>
+#ifdef KBUILD_EXT_PREFIX
+#include <uapi/linux/qrtr.h>
+#else
 #include <linux/qrtr.h>
+#endif
 #include <linux/workqueue.h>
 #include <linux/xarray.h>
 #include <net/sock.h>

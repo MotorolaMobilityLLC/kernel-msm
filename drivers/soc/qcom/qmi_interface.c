@@ -5,7 +5,11 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/device.h>
+#ifdef KBUILD_EXT_PREFIX
+#include <uapi/linux/qrtr.h>
+#else
 #include <linux/qrtr.h>
+#endif
 #include <linux/net.h>
 #include <linux/completion.h>
 #include <linux/idr.h>

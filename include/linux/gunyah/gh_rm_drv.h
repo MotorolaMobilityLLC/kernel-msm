@@ -13,7 +13,11 @@
 #include <linux/fwnode.h>
 #include <linux/gunyah.h>
 #include <linux/range.h>
+#ifdef KBUILD_EXT_PREFIX
+#include "../firmware/qcom/qcom_scm.h"
+#else
 #include <linux/firmware/qcom/qcom_scm.h>
+#endif
 
 #include "gh_common.h"
 

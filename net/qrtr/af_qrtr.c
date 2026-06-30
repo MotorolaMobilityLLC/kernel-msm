@@ -7,7 +7,11 @@
 #include <linux/kthread.h>
 #include <linux/module.h>
 #include <linux/netlink.h>
+#ifdef KBUILD_EXT_PREFIX
+#include <uapi/linux/qrtr.h>
+#else
 #include <linux/qrtr.h>
+#endif
 #include <linux/termios.h>	/* For TIOCINQ/OUTQ */
 #include <linux/spinlock.h>
 #include <linux/wait.h>

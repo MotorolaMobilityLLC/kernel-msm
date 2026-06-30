@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0
+# In-tree Kbuild extension for soc-repo.
+# Included by common/Kbuild when KBUILD_EXT_PREFIX is set.
+# Mirrors the role of Kconfig.msm for the Kbuild system.
+#
+# Descends into soc-repo-ext/ as a single entry so that soc-repo/Kbuild
+# (= soc-repo-ext/Kbuild) can set subdir-ccflags-y scoped to soc-repo only.
+# kbuild uses Kbuild over Makefile, so soc-repo-ext/Makefile (full kernel
+# Makefile) is safely ignored.
+#
+obj-y += $(KBUILD_EXT_PREFIX)
+
