@@ -2113,6 +2113,15 @@ static int gpi_resume(struct dma_chan *chan)
 		if (ret) {
 			GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
 				    "Error starting chan, ret:%d\n", ret);
+			/*
+			 * Re-balance the IRQ depth: enable_irq() was called
+			 * above but CH_START failed so pm_state remains
+			 * PAUSE_STATE. Without this disable_irq() the next
+			 * gpi_resume() call would call enable_irq() again,
+			 * decrementing the depth below zero and triggering
+			 * an "Unbalanced enable for IRQ" kernel warning.
+			 */
+			disable_irq(gpii->irq);
 			mutex_unlock(&gpii->ctrl_lock);
 			return ret;
 		}
