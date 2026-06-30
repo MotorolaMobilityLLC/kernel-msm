@@ -167,7 +167,7 @@ struct sched_avg_stats *sched_get_nr_running_avg(void)
 	}
 
 	if (trailblazer_boost_cpu)
-		trailblazer_boost_state_ns = curr_time;
+		walt_set_trailblazer_boost_state(curr_time);
 
 	if (trailblazer_sync_cluster_a != trailblazer_sync_cluster_b &&
 	    trailblazer_sync_cluster_a < num_sched_clusters &&

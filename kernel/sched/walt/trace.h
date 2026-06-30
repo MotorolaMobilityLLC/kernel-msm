@@ -2090,21 +2090,21 @@ TRACE_EVENT(sched_client_vote,
 	TP_ARGS(votable_name, client_id, enabled, val),
 
 	TP_STRUCT__entry(
-		__array(char,		votable_name, TASK_COMM_LEN)
+		__string(votable_name,	votable_name)
 		__field(int,		client_id)
 		__field(bool,		enabled)
 		__field(int,		val)
 		),
 
 	TP_fast_assign(
-		memcpy(__entry->votable_name, votable_name, TASK_COMM_LEN);
+		__assign_str(votable_name);
 		__entry->client_id	= client_id;
 		__entry->enabled	= enabled;
 		__entry->val		= val;
 		),
 
 	TP_printk("votable_name=%s client=%d enable=%d val=%d",
-			__entry->votable_name, __entry->client_id, __entry->enabled, __entry->val)
+			__get_str(votable_name), __entry->client_id, __entry->enabled, __entry->val)
 );
 
 TRACE_EVENT(sched_votable_result,
@@ -2114,7 +2114,7 @@ TRACE_EVENT(sched_votable_result,
 	TP_ARGS(votable),
 
 	TP_STRUCT__entry(
-		__array(char,		votable_name, TASK_COMM_LEN)
+		__string(votable_name,	votable->name)
 		__field(int,		effective_client_id)
 		__field(int,		effective_result)
 		__array(int,		enable, NUM_MAX_CLIENTS)
@@ -2122,7 +2122,7 @@ TRACE_EVENT(sched_votable_result,
 		),
 
 	TP_fast_assign(
-		memcpy(__entry->votable_name, votable->name, TASK_COMM_LEN);
+		__assign_str(votable_name);
 		__entry->effective_client_id	= votable->effective_client_id;
 		__entry->effective_result	= votable->effective_result;
 		__entry->enable[0]		= votable->votes[0].enabled;
@@ -2144,7 +2144,7 @@ TRACE_EVENT(sched_votable_result,
 		),
 
 	TP_printk("votable_name=%s eff_client=%d eff_result=%d (client's vote: %d:%d,  %d:%d %d:%d %d:%d %d:%d %d:%d %d:%d %d:%d)",
-			__entry->votable_name, __entry->effective_client_id,
+			__get_str(votable_name), __entry->effective_client_id,
 			__entry->effective_result,
 			__entry->enable[0], __entry->vote[0],
 			__entry->enable[1], __entry->vote[1],

@@ -60,6 +60,8 @@ DEFINE_PER_CPU(int, enforce_high_irq_cpus_refcount);
 cpumask_t nonpreferred_cpu_mask = { CPU_BITS_NONE };
 
 DEFINE_PER_CPU(struct walt_rq, walt_rq);
+struct walt_trailblazer_change_cb __rcu *walt_trailblazer_change_cb_data;
+EXPORT_SYMBOL_GPL(walt_trailblazer_change_cb_data);
 unsigned int sysctl_sched_user_hint;
 static u64 sched_clock_last;
 static bool walt_clock_suspended;
@@ -2520,6 +2522,22 @@ static inline u32 scale_util_to_time(u16 util)
 	return util * walt_scale_demand_divisor;
 }
 
+void walt_set_trailblazer_boost_state(u64 ns)
+{
+	bool was = !!trailblazer_boost_state_ns;
+	bool now = !!ns;
+
+	trailblazer_boost_state_ns = ns;
+
+	if (was != now) {
+		struct walt_trailblazer_change_cb *cb;
+
+		cb = rcu_dereference_sched(walt_trailblazer_change_cb_data);
+		if (cb)
+			cb->func(cb, now);
+	}
+}
+
 #define PIPELINE_IDLE_NS 3000000000
 static void update_trailblazer_accounting(struct task_struct *p, struct rq *rq,
 		u32 runtime, u16 runtime_scaled, u32 *demand, u16 *trailblazer_demand)
@@ -4970,7 +4988,7 @@ static void walt_irq_work(struct irq_work *irq_work)
 			update_smart_freq_legacy_reason_hyst_time(cluster);
 		}
 		if (trailblazer_boost_state_ns + TRAILBLAZER_BOOST_THRESH_NS < wrq->window_start)
-			trailblazer_boost_state_ns = 0;
+			walt_set_trailblazer_boost_state(0);
 
 		if (now_is_sbt) {
 			sbt_boost_ns = wrq->window_start;
@@ -5279,6 +5297,16 @@ static void android_rvh_set_task_cpu(void *unused, struct task_struct *p, unsign
 		return;
 
 	get_entry_instr(SET_TASK_CPU);
+
+	/*
+	 * If the task is migrating to a different cluster, reset sf_misfit_time.
+	 * The pending state was for the previous cluster and is no longer
+	 * meaningful; task_fits_capacity() will re-arm the timer if needed.
+	 */
+	if (wts->sf_misfit_time &&
+	    !same_cluster(task_cpu(p), new_cpu))
+		wts->sf_misfit_time = 0;
+
 	migrate_busy_time_subtraction(p, (int) new_cpu);
 
 	/* a blocked task can move to owner's cpu(which may not be in it's affinity mask) */

@@ -7,9 +7,12 @@
 #include <linux/sched/isolation.h>
 #include <trace/hooks/sched.h>
 
+#include <linux/stringify.h>
 #include <voter.h>
 #include <walt.h>
 #include "trace.h"
+
+#define UNHALT_VOTABLE_NAME_LEN  sizeof("unhalt_votable-" __stringify(NR_CPUS))
 
 #ifdef CONFIG_HOTPLUG_CPU
 
@@ -114,6 +117,9 @@ static void migrate_tasks(struct rq *dead_rq, struct rq_flags *rf)
 			break;
 
 		next = pick_task(rq, rf);
+
+		if (unlikely(next == RETRY_TASK))
+			continue;
 
 		if (walt_is_idle_task(next))
 			break;
@@ -551,9 +557,9 @@ int walt_init_unhalt_voter(void)
 	 * each CPU has one halt votable that can unpaus/pause/part_pause it.
 	 */
 	for_each_possible_cpu(cpu) {
-		char str[24] = "";
+		char str[UNHALT_VOTABLE_NAME_LEN] = "";
 
-		scnprintf(str, 24, "unhalt_votable-%d", cpu);
+		scnprintf(str, sizeof(str), "unhalt_votable-%d", cpu);
 		unhalt_vote_data[cpu].cpu = cpu;
 		unhalt_vote_data[cpu].current_result = UNHALT;
 		unhalt_votable[cpu] = create_votable(str, VOTE_MIN,

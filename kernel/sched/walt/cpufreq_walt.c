@@ -1142,14 +1142,14 @@ exit:
  */
 void cpufreq_walt_gfr_boost(unsigned int cpufreq, unsigned int gfr_cluster_id)
 {
-	struct rq *rq;
+	int cpu;
 	struct cpumask mask;
 	struct waltgov_cpu *wg_cpu;
 	struct waltgov_policy *wg_policy;
 	struct walt_sched_cluster *cluster;
 	unsigned int target_cpufreq;
 
-	if (unlikely(walt_disabled))
+	if (unlikely(walt_disabled || waltgov_disabled))
 		return;
 
 	if (cpufreq != 0)
@@ -1165,13 +1165,13 @@ void cpufreq_walt_gfr_boost(unsigned int cpufreq, unsigned int gfr_cluster_id)
 		else
 			target_cpufreq = cpufreq * 1000;
 
-		rq = cpu_rq(cpumask_first(&cluster->cpus));
-		if (!rq) {
-			pr_err("%s: invalid rq for cluster %d\n", __func__, cluster->id);
+		cpu = cpumask_first_and(&cluster->cpus, cpu_online_mask);
+		if (cpu >= nr_cpu_ids) {
+			pr_err("%s: invalid cpu for cluster %d\n", __func__, cluster->id);
 			continue;
 		}
 
-		wg_cpu = &per_cpu(waltgov_cpu, cpu_of(rq));
+		wg_cpu = &per_cpu(waltgov_cpu, cpu);
 		if (!wg_cpu) {
 			pr_err("%s: wg_cpu is NULL for cluster %d\n", __func__, cluster->id);
 			continue;
@@ -1194,9 +1194,9 @@ void cpufreq_walt_gfr_boost(unsigned int cpufreq, unsigned int gfr_cluster_id)
 		wg_policy->gfr_boost_freq = target_cpufreq;
 		raw_spin_unlock_irqrestore(&wg_policy->update_lock, flags);
 
-		raw_spin_lock_irqsave(&rq->__lock, flags);
-		waltgov_run_callback(rq, WALT_CPUFREQ_GFR_BOOST_BIT, NULL);
-		raw_spin_unlock_irqrestore(&rq->__lock, flags);
+		raw_spin_lock_irqsave(&cpu_rq(cpu)->__lock, flags);
+		waltgov_run_callback(cpu_rq(cpu), WALT_CPUFREQ_GFR_BOOST_BIT, NULL);
+		raw_spin_unlock_irqrestore(&cpu_rq(cpu)->__lock, flags);
 	}
 }
 EXPORT_SYMBOL_GPL(cpufreq_walt_gfr_boost);
