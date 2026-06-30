@@ -1067,8 +1067,14 @@ skip_dma:
 		gi2c_gpi_xfer->buf_idx = (msg_idx + 1) % QCOM_I2C_GPI_MAX_NUM_MSGS;
 
 		if ((msg_idx == (gi2c->num_msgs - 1)) ||
-		    (msg_idx && (((msg_idx + 1) % QCOM_I2C_GPI_NUM_MSGS_PER_IRQ) == 0)))
+		    (msg_idx && (((msg_idx + 1) % QCOM_I2C_GPI_NUM_MSGS_PER_IRQ) == 0))) {
 			reinit_completion(&gi2c->done);
+			/*
+			 * Ensure done->done = 0 is visible to all CPUs before
+			 * wait_for_completion_timeout() reads it.
+			 */
+			smp_mb();
+		}
 
 		dma_async_issue_pending(gi2c->tx_c);
 		if ((msg_idx == (gi2c->num_msgs - 1)) ||
@@ -1332,6 +1338,12 @@ static int geni_i2c_xfer(struct i2c_adapter *adap,
 	gi2c->err = 0;
 	gi2c->cnt = 0;
 	reinit_completion(&gi2c->done);
+	/*
+	 * Ensure done->done = 0 is visible to all CPUs before
+	 * wait_for_completion_timeout() reads it.
+	 */
+	smp_mb();
+
 	if (!gi2c->is_le_vm || !gi2c->pm_ctrl_client) {
 		/* Ensure device is powered for transfer */
 		ret = pm_runtime_get_sync(gi2c->se.dev);
