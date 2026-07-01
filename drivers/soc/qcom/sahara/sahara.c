@@ -517,8 +517,7 @@ static void sahara_memory_debug64(struct sahara_context *context)
 		SAHARA_ERR(context,
 			   "Memory dump table length %llu exceeds supported size. Discarding dump\n",
 			context->dump_table_length);
-		sahara_send_reset(context);
-		return;
+		goto error;
 	}
 
 	context->tx[0]->cmd = cpu_to_le32(SAHARA_MEM_READ64_CMD);
@@ -532,6 +531,10 @@ static void sahara_memory_debug64(struct sahara_context *context)
 			    SAHARA_MEM_READ64_LENGTH, MHI_EOT);
 	if (ret)
 		SAHARA_ERR(context, "Unable to send read for dump table %d\n", ret);
+	return;
+
+error:
+	sahara_send_reset(context);
 }
 
 static void sahara_processing(struct work_struct *work)
@@ -570,6 +573,17 @@ static void sahara_processing(struct work_struct *work)
 		SAHARA_ERR(context, "Unable to requeue rx buf %d\n", ret);
 }
 
+static void sahara_discard_reset(struct sahara_context *context)
+{
+	SAHARA_WARN(context, "Canceling sahara coredump collection and issuing reset on device\n");
+	vfree(context->mem_dump);
+	context->mem_dump = NULL;
+	context->mem_dump_sz = 0;
+	context->dump_image = NULL;
+	context->mem_dump_freespace = NULL;
+	sahara_send_reset(context);
+}
+
 static void sahara_parse_dump_table(struct sahara_context *context)
 {
 	struct sahara_dump_table_entry *image_out_table;
@@ -596,8 +610,7 @@ static void sahara_parse_dump_table(struct sahara_context *context)
 				       &dump_length)) {
 			SAHARA_ERR(context,
 				"Dump length overflow at entry %llu, discarding\n", i);
-			sahara_send_reset(context);
-			return;
+			goto error;
 		}
 
 		SAHARA_DBG(context,
@@ -614,22 +627,19 @@ static void sahara_parse_dump_table(struct sahara_context *context)
 		SAHARA_ERR(context,
 			"Dump metadata overhead overflow (table_nents=%llu), discarding\n",
 			table_nents);
-		sahara_send_reset(context);
-		return;
+		goto error;
 	}
 	if (check_mul_overflow((u64)sizeof(*image_out_table), table_nents, &mul_bytes)) {
 		SAHARA_ERR(context,
 			"Dump image table size overflow (table_nents=%llu), discarding\n",
 			table_nents);
-		sahara_send_reset(context);
-		return;
+		goto error;
 	}
 	if (check_add_overflow(dump_length, mul_bytes, &dump_length)) {
 		SAHARA_ERR(context,
 			"Dump total length overflow (table_nents=%llu), discarding\n",
 			table_nents);
-		sahara_send_reset(context);
-		return;
+		goto error;
 	}
 
 	/*
@@ -640,8 +650,7 @@ static void sahara_parse_dump_table(struct sahara_context *context)
 	if (dump_length > SIZE_MAX) {
 		SAHARA_ERR(context,
 			"Dump length %llu exceeds SIZE_MAX, discarding\n", dump_length);
-		sahara_send_reset(context);
-		return;
+		goto error;
 	}
 
 	context->mem_dump_sz = dump_length;
@@ -650,8 +659,7 @@ static void sahara_parse_dump_table(struct sahara_context *context)
 		/* vzalloc() already warns, so just note the discarded dump */
 		SAHARA_WARN(context,
 			 "Discarding coredump of %llu bytes, out of memory\n", dump_length);
-		sahara_send_reset(context);
-		return;
+		goto error;
 	}
 
 	/* Populate the dump metadata and table for userspace */
@@ -698,6 +706,10 @@ static void sahara_parse_dump_table(struct sahara_context *context)
 			    SAHARA_MEM_READ64_LENGTH, MHI_EOT);
 	if (ret)
 		SAHARA_ERR(context, "Unable to send read for dump content %d\n", ret);
+	return;
+
+error:
+	sahara_discard_reset(context);
 }
 
 static ssize_t sahara_coredump_read(char *buffer, loff_t offset, size_t count, void *data,
@@ -838,9 +850,7 @@ static void sahara_dump_processing(struct work_struct *work)
 	return;
 
 error:
-	vfree(context->mem_dump);
-	context->mem_dump = NULL;
-	sahara_send_reset(context);
+	sahara_discard_reset(context);
 }
 
 
