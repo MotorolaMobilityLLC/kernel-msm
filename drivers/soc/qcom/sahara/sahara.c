@@ -592,7 +592,8 @@ static void sahara_parse_dump_table(struct sahara_context *context)
 		if (check_add_overflow(dump_length,
 				       le64_to_cpu(dev_table[i].length),
 				       &dump_length)) {
-			/* Discard the dump */
+			SAHARA_ERR(context,
+				"Dump length overflow at entry %llu, discarding\n", i);
 			sahara_send_reset(context);
 			return;
 		}
@@ -608,17 +609,23 @@ static void sahara_parse_dump_table(struct sahara_context *context)
 	}
 
 	if (check_add_overflow(dump_length, (u64)sizeof(*dump_meta), &dump_length)) {
-		/* Discard the dump */
+		SAHARA_ERR(context,
+			"Dump metadata overhead overflow (table_nents=%llu), discarding\n",
+			table_nents);
 		sahara_send_reset(context);
 		return;
 	}
 	if (check_mul_overflow((u64)sizeof(*image_out_table), table_nents, &mul_bytes)) {
-		/* Discard the dump */
+		SAHARA_ERR(context,
+			"Dump image table size overflow (table_nents=%llu), discarding\n",
+			table_nents);
 		sahara_send_reset(context);
 		return;
 	}
 	if (check_add_overflow(dump_length, mul_bytes, &dump_length)) {
-		/* Discard the dump */
+		SAHARA_ERR(context,
+			"Dump total length overflow (table_nents=%llu), discarding\n",
+			table_nents);
 		sahara_send_reset(context);
 		return;
 	}
@@ -638,7 +645,9 @@ static void sahara_parse_dump_table(struct sahara_context *context)
 	context->mem_dump_sz = dump_length;
 	context->mem_dump = vzalloc(dump_length);
 	if (!context->mem_dump) {
-		/* Discard the dump */
+		/* vzalloc() already warns, so just note the discarded dump */
+		SAHARA_WARN(context,
+			 "Discarding coredump of %llu bytes, out of memory\n", dump_length);
 		sahara_send_reset(context);
 		return;
 	}
