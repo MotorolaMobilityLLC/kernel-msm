@@ -64,7 +64,6 @@ qcom_logbuf_vendor_hooks.ko
 qcom_logbuf_boot_log.ko
 pinctrl-msm.ko
 pinctrl-art.ko
-pinctrl-coast.ko
 pinctrl-pebble.ko
 qcom_tsens.ko
 qcom-ipcc.ko
@@ -87,6 +86,7 @@ mem_buf_dev.ko
 mem_buf_msgq.ko
 msm_dma_iommu_mapping.ko
 msm_sharedmem.ko
+sc_tcm.ko
 qcom_dma_heaps.ko
 ufshcd-crypto-qti.ko
 qcom_ice.ko
@@ -111,6 +111,7 @@ cqhci.ko
 sdhci-msm.ko
 bcl_pmic5.ko
 arm_smmu_pmu.ko
+arm_spe_pmu.ko
 deferred-free-helper.ko
 wcd_usbss_i2c.ko
 arm_ffa.ko
