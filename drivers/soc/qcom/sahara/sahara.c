@@ -236,11 +236,11 @@ static void sahara_send_reset(struct sahara_context *context)
 {
 	int ret;
 
-	context->is_mem_dump_mode = false;
+	WRITE_ONCE(context->is_mem_dump_mode, false);
 	context->tx[0]->cmd = cpu_to_le32(SAHARA_RESET_CMD);
 	context->tx[0]->length = cpu_to_le32(SAHARA_RESET_LENGTH);
 	context->read_data_offset = 0;
-	context->read_data_length = 0;
+	WRITE_ONCE(context->read_data_length, 0);
 
 	ret = mhi_queue_buf(context->mhi_dev, DMA_TO_DEVICE, context->tx[0],
 			    SAHARA_RESET_LENGTH, MHI_EOT);
@@ -298,16 +298,16 @@ static int read_data_helper(struct sahara_context *context, int buf_index)
 	u32 pkt_data_len;
 	int ret;
 
-	pkt_data_len = min(context->read_data_length, SAHARA_PACKET_MAX_SIZE);
+	pkt_data_len = min(READ_ONCE(context->read_data_length), SAHARA_PACKET_MAX_SIZE);
 
 	memcpy(context->tx[buf_index],
 	       &context->firmware->data[context->read_data_offset],
 	       pkt_data_len);
 
 	context->read_data_offset += pkt_data_len;
-	context->read_data_length -= pkt_data_len;
+	WRITE_ONCE(context->read_data_length, READ_ONCE(context->read_data_length) - pkt_data_len);
 
-	if (is_streaming(context) || !context->read_data_length)
+	if (is_streaming(context) || !READ_ONCE(context->read_data_length))
 		mhi_flag = MHI_EOT;
 	else
 		mhi_flag = MHI_CHAIN;
@@ -382,14 +382,14 @@ static void sahara_read_data(struct sahara_context *context)
 	}
 
 	context->read_data_offset = data_offset;
-	context->read_data_length = data_len;
+	WRITE_ONCE(context->read_data_length, data_len);
 
 	if (is_streaming(context)) {
 		schedule_work(&context->read_data_work);
 		return;
 	}
 
-	for (i = 0; i < SAHARA_NUM_TX_BUF && context->read_data_length; ++i) {
+	for (i = 0; i < SAHARA_NUM_TX_BUF && READ_ONCE(context->read_data_length); ++i) {
 		ret = read_data_helper(context, i);
 		if (ret)
 			break;
@@ -467,7 +467,7 @@ static void sahara_memory_debug64(struct sahara_context *context)
 	 * of the dump are that we can consume.
 	 */
 
-	context->is_mem_dump_mode = true;
+	WRITE_ONCE(context->is_mem_dump_mode, true);
 
 	/*
 	 * Assume that the table is smaller than our MTU so that we can read it
@@ -908,7 +908,8 @@ static void sahara_mhi_ul_xfer_cb(struct mhi_device *mhi_dev, struct mhi_result 
 {
 	struct sahara_context *context = dev_get_drvdata(&mhi_dev->dev);
 
-	if (!mhi_result->transaction_status && context->read_data_length && is_streaming(context))
+	if (!mhi_result->transaction_status && READ_ONCE(context->read_data_length) &&
+	    is_streaming(context))
 		schedule_work(&context->read_data_work);
 }
 
@@ -918,7 +919,7 @@ static void sahara_mhi_dl_xfer_cb(struct mhi_device *mhi_dev, struct mhi_result 
 
 	if (!mhi_result->transaction_status) {
 		context->rx_size = mhi_result->bytes_xferd;
-		if (context->is_mem_dump_mode)
+		if (READ_ONCE(context->is_mem_dump_mode))
 			schedule_work(&context->dump_work);
 		else
 			schedule_work(&context->fw_work);
