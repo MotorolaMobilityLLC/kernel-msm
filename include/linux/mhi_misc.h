@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved. */
+/* Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries. */
 
 #ifndef _MHI_MISC_H_
 #define _MHI_MISC_H_
@@ -321,6 +321,42 @@ int mhi_get_soc_info(struct mhi_controller *mhi_cntrl);
  * @mhi_cntrl: MHI controller
  */
 int mhi_host_notify_db_disable_trace(struct mhi_controller *mhi_cntrl);
+
+/**
+ * mhi_debug_cap_en_sfr - Map and register the SFR buffer.
+ * @mhi_cntrl: MHI controller
+ * @buf: 4K-aligned, caller-allocated buffer
+ * @size: buffer size in bytes
+ *
+ * Context: Process context only. Not concurrency-safe. Caller must serialize
+ *          all calls before mhi_prepare_for_power_up().
+ *
+ * Register @buf as the SFR buffer, which the endpoint device populates on
+ * SYS_ERROR. Must be called before mhi_prepare_for_power_up(). @buf must
+ * remain valid until mhi_unregister_controller().
+ *
+ * Returns:
+ * 0 on success, negative error code on failure.
+ */
+int mhi_debug_cap_en_sfr(struct mhi_controller *mhi_cntrl, void *buf, u32 size);
+
+/**
+ * mhi_debug_cap_en_data - Map and register the DATA buffer.
+ * @mhi_cntrl: MHI controller
+ * @buf: 4K-aligned, caller-allocated buffer
+ * @size: buffer size in bytes
+ *
+ * Context: Process context only. Not concurrency-safe. Caller must serialize
+ *          all calls before mhi_prepare_for_power_up().
+ *
+ * Register @buf as the DATA buffer, which the endpoint device populates on
+ * SYS_ERROR. Must be called before mhi_prepare_for_power_up(). @buf must
+ * remain valid until mhi_unregister_controller().
+ *
+ * Returns:
+ * 0 on success, negative error code on failure.
+ */
+int mhi_debug_cap_en_data(struct mhi_controller *mhi_cntrl, void *buf, u32 size);
 
 #else
 
@@ -677,6 +713,18 @@ int mhi_get_soc_info(struct mhi_controller *mhi_cntrl)
  * @mhi_cntrl: MHI controller
  */
 int mhi_host_notify_db_disable_trace(struct mhi_controller *mhi_cntrl)
+{
+	return -EPERM;
+}
+
+static inline int mhi_debug_cap_en_sfr(struct mhi_controller *mhi_cntrl,
+				       void *buf, u32 size)
+{
+	return -EPERM;
+}
+
+static inline int mhi_debug_cap_en_data(struct mhi_controller *mhi_cntrl,
+					void *buf, u32 size)
 {
 	return -EPERM;
 }

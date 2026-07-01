@@ -214,6 +214,8 @@ static int mhi_fw_load_bhie(struct mhi_controller *mhi_cntrl,
 	}
 
 	mhi_cntrl->sequence_id = MHI_RANDOM_U32_NONZERO(BHIE_TXVECSTATUS_SEQNUM_BMSK);
+	/* populate session_id for DEBUG_CAP programming at READY state */
+	mhi_cntrl->session_id = mhi_cntrl->sequence_id;
 	MHI_VERB(dev, "Starting image download via BHIe. Sequence ID: %u\n",
 			mhi_cntrl->sequence_id);
 	mhi_write_reg(mhi_cntrl, base, BHIE_TXVECADDR_HIGH_OFFS,
