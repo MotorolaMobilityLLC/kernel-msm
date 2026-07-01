@@ -5,11 +5,11 @@ def register_modules(registry):
         config = "CONFIG_ZSMALLOC",
         srcs = [
             # do not sort
-            "mm/qti_zsmalloc.c",
+            "mm/zsmalloc.c",
             "mm/zpdesc.h",
         ],
         hdrs = [
-            "include/linux/zsmalloc_qti.h",
+            "include/linux/zsmalloc.h",
         ],
         includes = ["include"],
     )
