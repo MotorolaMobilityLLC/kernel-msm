@@ -1,6 +1,9 @@
 load("//build/kernel/kleaf:kernel.bzl", "ddk_module")
 load("//build/bazel_common_rules/dist:dist.bzl", "copy_to_dist_dir")
 load(":moto_product.bzl", "build_target", "build_variant")
+load("@rules_pkg//pkg:install.bzl", "pkg_install")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
+
 
 def split_lable(lable):
     parts = lable.split(":")
@@ -55,13 +58,16 @@ def moto_ddk_module(
         visibility = ["//visibility:public"]
     )
 
-    copy_to_dist_dir(
+    pkg_files(
+        name =  "{}_{}_{}".format(build_target, build_variant, name) + "_dist_files",
+        srcs = [ module_dist_data, ],
+        visibility = ["//visibility:private"],
+        strip_prefix = strip_prefix.files_only(),
+    )
+
+    pkg_install(
         name = "{}_{}_{}_dist".format(build_target, build_variant, name),
-        data = [ module_dist_data, ],
-        dist_dir = "out/target/product/{}/dlkm/lib/modules/".format(build_target),
-        flat = True,
-        wipe_dist_dir = False,
-        allow_duplicate_filenames = False,
-        mode_overrides = {"**/*": "644"},
+        srcs = [":{}_{}_{}_dist_files".format(build_target, build_variant, name)],
+        destdir = "out/target/product/{}/dlkm/lib/modules/".format(build_target),
     )
 
