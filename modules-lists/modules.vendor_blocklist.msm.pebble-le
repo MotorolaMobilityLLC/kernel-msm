@@ -59,3 +59,4 @@ blocklist vsock
 blocklist vsock_diag
 blocklist xc4000
 blocklist xc5000
+blocklist qcom_q6v5_pas
