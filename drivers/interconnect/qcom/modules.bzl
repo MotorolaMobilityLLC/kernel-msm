@@ -388,3 +388,28 @@ def register_modules(registry):
             "kernel/trace/qcom_ipc_logging",
         ],
     )
+
+    registry.register(
+        name = "drivers/interconnect/qcom/qnoc-coast",
+        out = "qnoc-coast.ko",
+        config = "CONFIG_INTERCONNECT_QCOM_COAST",
+        srcs = [
+            # do not sort
+            "drivers/interconnect/qcom/coast.c",
+            "drivers/interconnect/qcom/icc-rpmh.h",
+            "drivers/interconnect/qcom/qnoc-qos.h",
+        ],
+        deps = [
+            # do not sort
+            "drivers/interconnect/qcom/qnoc-qos",
+            "drivers/interconnect/qcom/icc-rpmh",
+            "drivers/soc/qcom/socinfo",
+            "drivers/interconnect/qcom/icc-debug",
+            "drivers/interconnect/qcom/icc-bcm-voter",
+            "drivers/soc/qcom/qcom_rpmh",
+            "drivers/soc/qcom/cmd-db",
+            "drivers/soc/qcom/smem",
+            "drivers/soc/qcom/crm-v2",
+            "kernel/trace/qcom_ipc_logging",
+        ],
+    )

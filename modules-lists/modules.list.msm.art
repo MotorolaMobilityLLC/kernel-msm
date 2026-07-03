@@ -76,6 +76,7 @@ msm_qmp.ko
 qnoc-qos.ko
 qnoc-art.ko
 qnoc-pebble.ko
+qnoc-coast.ko
 qcom_iommu_debug.ko
 qcom_ipc_logging.ko
 iommu-logger.ko
