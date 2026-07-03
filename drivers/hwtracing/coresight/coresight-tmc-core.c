@@ -865,18 +865,6 @@ static int tmc_add_coresight_dev(struct device *dev, struct resource *res)
 		}
 	}
 
-	ret = of_get_coresight_swao_csr_name(dev->of_node, &drvdata->swao_csr_name);
-	if (ret) {
-		dev_dbg(dev, "No csr data\n");
-	} else {
-		drvdata->swao_csr = coresight_csr_get(drvdata->swao_csr_name);
-		if (IS_ERR(drvdata->swao_csr)) {
-			dev_dbg(dev, "failed to get csr, defer probe\n");
-			ret = -EPROBE_DEFER;
-			goto out;
-		}
-	}
-
 	desc.dev = dev;
 	drvdata->stop_on_flush = false;
 
@@ -1094,7 +1082,7 @@ static int tmc_probe(struct amba_device *adev, const struct amba_id *id)
 	struct generic_pm_domain *pd;
 	struct delay_probe_arg *init_arg;
 	struct tmc_drvdata *drvdata;
-	int ret;
+	int cpu, ret;
 	struct cpumask *cpumask;
 	struct pm_config *pm_config;
 
@@ -1109,9 +1097,12 @@ static int tmc_probe(struct amba_device *adev, const struct amba_id *id)
 		pd = pd_to_genpd(dev->pm_domain);
 		cpumask = pd->cpus;
 
-		if (!cpumask_empty(cpumask)) {
-			cpus_read_lock();
-			if (cpumask_intersects(cpumask, cpu_online_mask)) {
+		if (cpumask_empty(cpumask))
+			goto add_csdev;
+
+		cpus_read_lock();
+		for_each_online_cpu(cpu) {
+			if (cpumask_test_cpu(cpu, cpumask)) {
 				ret = tmc_add_coresight_dev(dev, &adev->res);
 				if (ret)
 					dev_dbg(dev, "add coresight_dev fail:%d\n", ret);
@@ -1126,29 +1117,32 @@ static int tmc_probe(struct amba_device *adev, const struct amba_id *id)
 					list_add(&drvdata->link, &cpu_pm_list);
 					spin_unlock(&delay_lock);
 				}
-			} else {
-				init_arg = devm_kzalloc(dev, sizeof(*init_arg), GFP_KERNEL);
-				if (init_arg) {
-					spin_lock(&delay_lock);
-					init_arg->adev = adev;
-					init_arg->cpumask = pd->cpus;
-					list_add(&init_arg->link, &delay_probe_list);
-					drvdata->delayed = init_arg;
-					spin_unlock(&delay_lock);
-				}
+				cpus_read_unlock();
+
+				if (!ret)
+					pm_runtime_put_sync(dev);
+
+				return ret;
 			}
-			cpus_read_unlock();
-		} else {
-			/* cpumask is empty: platform-managed pm_domain, probe now */
-			ret = __tmc_probe(dev, &adev->res);
-			if (ret)
-				dev_dbg(dev, "add coresight_dev fail:%d\n", ret);
 		}
 
+		init_arg = devm_kzalloc(dev, sizeof(*init_arg), GFP_KERNEL);
+		if (!init_arg) {
+			cpus_read_unlock();
+			return -ENOMEM;
+		}
+		spin_lock(&delay_lock);
+		init_arg->adev = adev;
+		init_arg->cpumask = pd->cpus;
+		list_add(&init_arg->link, &delay_probe_list);
+		drvdata->delayed = init_arg;
+		spin_unlock(&delay_lock);
+		cpus_read_unlock();
 		pm_runtime_put_sync(dev);
 		return 0;
 	}
 
+add_csdev:
 	ret = __tmc_probe(dev, &adev->res);
 	if (!ret)
 		pm_runtime_put_sync(dev);

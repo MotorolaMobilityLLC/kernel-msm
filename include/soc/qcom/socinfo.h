@@ -164,46 +164,46 @@ static inline const char *socinfo_get_id_string(void)
 {
 	return "N/A";
 }
-static inline int socinfo_get_feature_code(void)
+int socinfo_get_feature_code(void)
 {
 	return -EINVAL;
 }
-static inline int socinfo_get_pcode(void)
+int socinfo_get_pcode(void)
 {
 	return -EINVAL;
 }
-static inline const char *socinfo_get_partinfo_part_name(unsigned int part_id)
+const char *socinfo_get_partinfo_part_name(unsigned int part_id)
 {
 	return NULL;
 }
-static inline uint32_t socinfo_get_partinfo_chip_id(unsigned int part_id)
+uint32_t socinfo_get_partinfo_chip_id(unsigned int part_id)
 {
 	return 0;
 }
-static inline uint32_t socinfo_get_partinfo_vulkan_id(unsigned int part_id)
+uint32_t socinfo_get_partinfo_vulkan_id(unsigned int part_id)
 {
 	return 0;
 }
-static inline uint32_t socinfo_get_cluster_info(void)
+uint32_t socinfo_get_cluster_info(void)
 {
 	return 0;
 }
-static inline bool socinfo_get_part_info(enum subset_part_type part)
+bool socinfo_get_part_info(enum subset_part_type part)
 {
 	return false;
 }
-static inline int socinfo_get_part_count(enum subset_part_type part)
+int socinfo_get_part_count(enum subset_part_type part)
 {
 	return -EINVAL;
 }
-static inline int socinfo_get_subpart_info(enum subset_part_type part,
+int socinfo_get_subpart_info(enum subset_part_type part,
 		u32 *part_info,
 		u32 num_parts)
 {
 	return -EINVAL;
 }
 
-static inline uint32_t socinfo_get_package_type(void)
+uint32_t socinfo_get_package_type(void)
 {
 	return 0;
 }
