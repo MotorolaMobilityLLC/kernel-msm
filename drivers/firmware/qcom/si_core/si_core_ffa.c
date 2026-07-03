@@ -11,6 +11,7 @@
 #include <linux/genalloc.h>
 
 #include "si_core.h"
+#include "trace_si_core.h"
 
 #define DEFAULT_FFA_SHM_SIZE    SZ_4M   /*4M*/
 
@@ -59,6 +60,7 @@ static uint64_t ffa_mem_share_dma_addr_query(dma_addr_t dma_addr)
 			pr_info("DMA memory %llx already shared over FFA handle %llx.\n",
 				 entry->dma_addr, entry->ffa_handle);
 			handle = entry->ffa_handle;
+			trace_si_core_ffa_mem_xfer_ret(false, 0, 0, handle, true, 0);
 			break;
 		}
 
@@ -76,6 +78,7 @@ static uint64_t ffa_mem_share_phys_addr_query(phys_addr_t paddr)
 			pr_info("PHY memory %llx already shared over FFA handle %llx.\n",
 				 entry->paddr, entry->ffa_handle);
 			handle = entry->ffa_handle;
+			trace_si_core_ffa_mem_xfer_ret(false, 0, 0, handle, true, 0);
 			break;
 		}
 
@@ -173,12 +176,14 @@ int qtee_ffa_mem_share(struct sg_table *sgt, uint64_t tag, u8 attrs, uint64_t *f
 	rc = qtee_ffa_dev->ops->mem_ops->memory_share(&mem_args);
 	if (rc) {
 		pr_err("memory_share failed: %d, attrs: %x, tag: %llx\n", rc, attrs, tag);
+		trace_si_core_ffa_mem_xfer_ret(false, tag, attrs, 0, false, rc);
 		goto exit;
 	}
 
 	rc = ffa_mem_share_list_add(mem_args.g_handle, sgt->sgl);
 	if (rc) {
 		pr_err("ffa_mem_share_list_add failed: %d\n", rc);
+		trace_si_core_ffa_mem_xfer_ret(false, tag, attrs, mem_args.g_handle, false, rc);
 		goto exit;
 	}
 
@@ -186,6 +191,7 @@ int qtee_ffa_mem_share(struct sg_table *sgt, uint64_t tag, u8 attrs, uint64_t *f
 
 	pr_debug("mem_share success, ffa_handle: 0x%llx\n", *ffa_handle);
 
+	trace_si_core_ffa_mem_xfer_ret(false, tag, attrs, *ffa_handle, false, 0);
 
 exit:
 	mutex_unlock(&ffa_mem_share_lst.lock);
@@ -217,6 +223,7 @@ int qtee_ffa_mem_lend(struct sg_table *sgt, uint64_t tag, u8 attrs, uint64_t *ff
 	rc = qtee_ffa_dev->ops->mem_ops->memory_lend(&mem_args);
 	if (rc) {
 		pr_err("memory_lend failed: %d, attrs: %x, tag: %llx\n", rc, attrs, tag);
+		trace_si_core_ffa_mem_xfer_ret(true, tag, attrs, 0, false, rc);
 		return rc;
 	}
 
@@ -224,6 +231,7 @@ int qtee_ffa_mem_lend(struct sg_table *sgt, uint64_t tag, u8 attrs, uint64_t *ff
 
 	pr_debug("mem_lend success, ffa_handle: 0x%llx\n", *ffa_handle);
 
+	trace_si_core_ffa_mem_xfer_ret(true, tag, attrs, *ffa_handle, false, 0);
 
 	return 0;
 }
@@ -256,6 +264,7 @@ int qtee_ffa_mem_reclaim(uint64_t ffa_handle)
 	pr_debug("mem_reclaim success, ffa_handle: 0x%llx\n", ffa_handle);
 
 exit:
+	trace_si_core_ffa_mem_reclaim_ret(ffa_handle, rc);
 	mutex_unlock(&ffa_mem_share_lst.lock);
 	return rc;
 }
@@ -269,21 +278,25 @@ int qtee_ffa_shm_alloc(size_t in_size, size_t out_size,
 
 	if (!ffa_pool.genpool) {
 		pr_err("ffa_pool not available!\n");
+		trace_si_core_ffa_shm_alloc_ret(in_size, out_size, 0, -ENOMEM);
 		return -ENOMEM;
 	}
 
 	if (in_size != ALIGN(in_size, PAGE_SIZE)) {
 		pr_err("in_size = %zu is not page aligned\n", in_size);
+		trace_si_core_ffa_shm_alloc_ret(in_size, out_size, 0, -EINVAL);
 		return -EINVAL;
 	}
 
 	if (out_size != ALIGN(out_size, PAGE_SIZE)) {
 		pr_err("out_size = %zu is not page aligned\n", out_size);
+		trace_si_core_ffa_shm_alloc_ret(in_size, out_size, 0, -EINVAL);
 		return -EINVAL;
 	}
 
 	if (out_size > SIZE_MAX - in_size) {
 		pr_err("overflow detected for allocation size\n");
+		trace_si_core_ffa_shm_alloc_ret(in_size, out_size, 0, -EINVAL);
 		return -EINVAL;
 	}
 
@@ -291,6 +304,7 @@ int qtee_ffa_shm_alloc(size_t in_size, size_t out_size,
 	if (total_size > ffa_pool.size) {
 		pr_err("requested size %zu is larger than pool size %zu\n",
 			total_size, ffa_pool.size);
+		trace_si_core_ffa_shm_alloc_ret(in_size, out_size, 0, -EINVAL);
 		return -EINVAL;
 	}
 
@@ -298,6 +312,7 @@ int qtee_ffa_shm_alloc(size_t in_size, size_t out_size,
 	if (!va) {
 		pr_err("failed to sub-allocate %zu bytes from pool\n",
 			total_size);
+		trace_si_core_ffa_shm_alloc_ret(in_size, out_size, 0, -ENOMEM);
 		return -ENOMEM;
 	}
 
@@ -315,6 +330,8 @@ int qtee_ffa_shm_alloc(size_t in_size, size_t out_size,
 	pr_debug("in_vaddr: %p, in_size: %zu, out_vaddr: %p, out_size: %zu,\n",
 		 shm->in_vaddr, shm->in_size, shm->out_vaddr, shm->out_size);
 	pr_debug("offset: %zu\n", shm->offset);
+
+	trace_si_core_ffa_shm_alloc_ret(in_size, out_size, shm->offset, 0);
 
 	return 0;
 }

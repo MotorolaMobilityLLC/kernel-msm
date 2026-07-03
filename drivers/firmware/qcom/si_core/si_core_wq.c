@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/workqueue.h>
 
 #include "si_core.h"
+#include "trace_si_core.h"
 
 static struct workqueue_struct *si_core_wq;
 
@@ -29,6 +30,8 @@ void release_user_object(struct si_object *object)
 
 	atomic_inc(&pending_releases);
 
+	trace_si_core_wq_release_queued(si_object_name(object), atomic_read(&pending_releases));
+
 	/* QUEUE a release work. */
 	queue_work(si_core_wq, &object->work);
 }
@@ -36,6 +39,7 @@ void release_user_object(struct si_object *object)
 static void si_object_do_release(struct si_object *object)
 {
 	int ret, result;
+	bool rescheduled = false;
 
 	/* We are on ordered workqueue; it's safe to do this! */
 	static struct si_object_invoke_ctx oic;
@@ -48,6 +52,11 @@ static void si_object_do_release(struct si_object *object)
 		/* On faioure, failure no callback response is in progress. */
 
 		pr_debug("%s rescheduled for release.\n", si_object_name(object));
+
+		rescheduled = true;
+
+		trace_si_core_wq_release_ret(si_object_name(object), ret, result, rescheduled,
+			release_failed);
 
 		queue_work(si_core_wq, &object->work);
 	} else {
@@ -64,6 +73,9 @@ static void si_object_do_release(struct si_object *object)
 			pr_err("release failed for %s (%d result = %x); %d objects remain zombie.\n",
 				si_object_name(object), ret, result, release_failed);
 		}
+
+		trace_si_core_wq_release_ret(si_object_name(object), ret, result, rescheduled,
+			release_failed);
 
 		atomic_dec(&pending_releases);
 

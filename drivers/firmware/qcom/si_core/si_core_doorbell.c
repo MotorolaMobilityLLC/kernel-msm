@@ -11,6 +11,7 @@
 
 #include "si_core.h"
 #include "si_core_doorbell.h"
+#include "trace_si_core.h"
 
 #define SI_OBJECT_OP_CALLRUNNABLE 0
 #define SI_DOORBELL_UID	439
@@ -407,6 +408,7 @@ static void ack_doorbell(void)
 	int ret;
 
 	ret = qcom_scm_invoke_ack_doorbell(0, 0);
+	trace_si_core_doorbell_ack_ret(ret);
 	if (ret)
 		pr_err("doorbell_ack scm call failed with %d!\n", ret);
 }
@@ -473,6 +475,9 @@ static void task_runner_irq_do_work(struct work_struct *work)
 	int ret;
 
 	for (;;) {
+		u32 cxt = 0, op = 0;
+		int errno = 0;
+
 		ret = worker_oic_init(worker, db->mo_info.vaddr);
 		/* Ack. Continue process this msg. */
 		ack_doorbell();
@@ -491,6 +496,10 @@ static void task_runner_irq_do_work(struct work_struct *work)
 				worker->oic.out.msg.addr;
 			/* Process callback request: */
 			si_object_invoke(&worker->oic, msg);
+
+			cxt = msg->cxt;
+			op = msg->op;
+			errno = worker->oic.errno;
 
 			if (worker->oic.errno) {
 				pr_err("doorbell_cb failed (errno = %d).\n",
@@ -511,6 +520,8 @@ static void task_runner_irq_do_work(struct work_struct *work)
 		/* Always, picked pending irq. */
 		db->pending = false;
 		spin_unlock_irqrestore(&db->lock, flags);
+
+		trace_si_core_doorbell_cb_dispatch_ret(ret, cxt, op, errno, pending);
 
 		/*
 		 * worker has been returned to idle_workers.
@@ -536,6 +547,8 @@ static irqreturn_t doorbell_irq_handler(int irq, void *data)
 	if (!worker)
 		doorbell->pending = true;
 	spin_unlock_irqrestore(&doorbell->lock, flags);
+
+	trace_si_core_doorbell_irq_recv(irq, !!worker, !worker);
 
 	if (worker)
 		queue_work(doorbell->wq, &worker->work);

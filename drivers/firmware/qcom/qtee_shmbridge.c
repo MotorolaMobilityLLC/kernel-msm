@@ -15,6 +15,7 @@
 
 #include "qtee_shmbridge_internal.h"
 #include "qcom_tzmem.h"
+#include "trace_qcom_tzmem.h"
 
 struct qcom_tzmem_pool *shmbridge_pool;
 
@@ -187,6 +188,7 @@ int32_t qtee_shmbridge_register(phys_addr_t paddr, size_t size, uint32_t *ns_vmi
 
 	if (!handle || !ns_vmid_list || !ns_vm_perm_list) {
 		pr_err("invalid input parameters\n");
+		trace_qcom_tzmem_shmbridge_create_ret(paddr, size, ns_vmid_num, 0, -EINVAL);
 		return -EINVAL;
 	}
 
@@ -210,6 +212,8 @@ bridge_exist:
 	ret = qtee_shmbridge_list_inc_refcount_locked(paddr, handle);
 exit:
 	mutex_unlock(&bridge_list_head.lock);
+	trace_qcom_tzmem_shmbridge_create_ret(paddr, size, ns_vmid_num,
+					       ret ? 0 : *handle, ret);
 	return ret;
 }
 EXPORT_SYMBOL(qtee_shmbridge_register);
@@ -217,9 +221,12 @@ EXPORT_SYMBOL(qtee_shmbridge_register);
 /* Deregister bridge */
 int32_t qtee_shmbridge_deregister(uint64_t handle)
 {
+	int32_t ret;
+
 	mutex_lock(&bridge_list_head.lock);
-	qtee_shmbridge_list_dec_refcount_locked(handle);
+	ret = qtee_shmbridge_list_dec_refcount_locked(handle);
 	mutex_unlock(&bridge_list_head.lock);
+	trace_qcom_tzmem_shmbridge_delete_ret(handle, ret);
 	return 0;
 }
 EXPORT_SYMBOL(qtee_shmbridge_deregister);
@@ -232,6 +239,7 @@ int32_t qtee_shmbridge_allocate_shm(size_t size, struct qtee_shm *shm)
 	shm->vaddr = qcom_tzmem_alloc(shmbridge_pool, shm->size, GFP_KERNEL);
 	if (!shm->vaddr) {
 		pr_err("Failed to alloc memory from shmbridge pool, size: %#zx\n", shm->size);
+		trace_qtee_shmbridge_alloc_shm_ret(shm->size, 0, -ENOMEM);
 		return -ENOMEM;
 	}
 
@@ -239,6 +247,7 @@ int32_t qtee_shmbridge_allocate_shm(size_t size, struct qtee_shm *shm)
 
 	pr_debug("shm->paddr: 0x%llx, size: %zu\n", (uint64_t)shm->paddr, shm->size);
 
+	trace_qtee_shmbridge_alloc_shm_ret(shm->size, shm->paddr, 0);
 	return 0;
 }
 EXPORT_SYMBOL(qtee_shmbridge_allocate_shm);
@@ -249,6 +258,7 @@ void qtee_shmbridge_free_shm(struct qtee_shm *shm)
 {
 	if (IS_ERR_OR_NULL(shm) || !shm->vaddr)
 		return;
+	trace_qtee_shmbridge_free_shm_ret(shm->paddr, shm->size);
 	qcom_tzmem_free(shm->vaddr);
 }
 EXPORT_SYMBOL(qtee_shmbridge_free_shm);
