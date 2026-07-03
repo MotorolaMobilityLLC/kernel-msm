@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) 2021, 2024 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _CORESIGHT_TMC_USB_H
@@ -23,7 +23,6 @@ struct tmc_usb_data {
 	struct tmc_drvdata	*tmcdrvdata;
 	bool			data_overwritten;
 	u64			drop_data_size;
-	u32			usb_buf_size;
 };
 
 extern int tmc_usb_enable(struct tmc_usb_data *usb_data);
