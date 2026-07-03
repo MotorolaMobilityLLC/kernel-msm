@@ -602,24 +602,6 @@ static void mem_buf_lend_notify(struct mem_buf_vmperm *vmperm)
 	kfree(vmid_desc);
 }
 
-/*
- * Although it would be preferable to require clients to decide whether they
- * require cache maintenance prior to calling this function, for backwards
- * compatibility with ion we will always do CMO.
- */
-static void mem_buf_lend_cmo(struct dma_buf *dmabuf)
-{
-	struct dma_buf_attachment *attachment;
-
-	attachment = dma_buf_attach(dmabuf, mem_buf_dev);
-	if (IS_ERR(attachment))
-		return;
-
-	dma_buf_begin_cpu_access(dmabuf, DMA_TO_DEVICE);
-	dma_buf_end_cpu_access(dmabuf, DMA_TO_DEVICE);
-	dma_buf_detach(dmabuf, attachment);
-}
-
 static int mem_buf_lend_internal(struct dma_buf *dmabuf,
 			struct mem_buf_lend_kernel_arg *arg,
 			u32 op)
@@ -647,8 +629,6 @@ static int mem_buf_lend_internal(struct dma_buf *dmabuf,
 	ret = validate_lend_vmids(arg, op);
 	if (ret)
 		return ret;
-
-	mem_buf_lend_cmo(dmabuf);
 
 	mutex_lock(&vmperm->lock);
 	if (vmperm->flags & MEM_BUF_WRAPPER_FLAG_ERR) {
@@ -679,6 +659,14 @@ static int mem_buf_lend_internal(struct dma_buf *dmabuf,
 		mutex_unlock(&vmperm->lock);
 		return -EINVAL;
 	}
+
+	/*
+	 * Although it would be preferrable to require clients to decide
+	 * whether they require cache maintenance prior to caling this function
+	 * for backwards compatibility with ion we will always do CMO.
+	 */
+	dma_map_sgtable(mem_buf_dev, vmperm->sgt, DMA_TO_DEVICE, 0);
+	dma_unmap_sgtable(mem_buf_dev, vmperm->sgt, DMA_TO_DEVICE, 0);
 
 	ret = mem_buf_vmperm_resize(vmperm, arg->nr_acl_entries);
 	if (ret)

@@ -154,30 +154,6 @@ struct sg_table *qcom_sg_map_dma_buf(struct dma_buf_attachment *attachment,
 	if (buffer->uncached || !mem_buf_vmperm_can_cmo(vmperm))
 		attrs |= DMA_ATTR_SKIP_CPU_SYNC;
 
-	/* Handle non-page-backed (memremap) buffers */
-	if (buffer->is_memremap) {
-		dma_addr_t dma;
-
-		if (a->mapped) {
-			dev_err(attachment->dev, "Error: dma-buf is already mapped\n");
-			table = ERR_PTR(-EBUSY);
-			goto err_map_sgtable;
-		}
-
-		attrs |= DMA_ATTR_SKIP_CPU_SYNC;
-		dma = dma_map_phys(attachment->dev, buffer->phys,
-				   buffer->len, direction, attrs);
-		if (dma_mapping_error(attachment->dev, dma)) {
-			table = ERR_PTR(-ENOMEM);
-			goto err_map_sgtable;
-		}
-
-		sg_dma_address(table->sgl) = dma;
-		sg_dma_len(table->sgl) = buffer->len;
-		table->nents = 1;
-		goto success;
-	}
-
 	if (attrs & DMA_ATTR_DELAYED_UNMAP) {
 		ret = msm_dma_map_sgtable(attachment->dev, table, direction,
 					  attachment->dmabuf, attrs);
@@ -193,7 +169,6 @@ struct sg_table *qcom_sg_map_dma_buf(struct dma_buf_attachment *attachment,
 		goto err_map_sgtable;
 	}
 
-success:
 	a->mapped = true;
 	mutex_unlock(&buffer->lock);
 	return table;
@@ -232,17 +207,6 @@ void qcom_sg_unmap_dma_buf(struct dma_buf_attachment *attachment,
 
 	a->mapped = false;
 
-	/* Handle non-page-backed (memremap) buffers */
-	if (buffer->is_memremap) {
-		dma_unmap_phys(attachment->dev, sg_dma_address(table->sgl),
-			       buffer->len, direction,
-			       attrs | DMA_ATTR_SKIP_CPU_SYNC);
-		table->nents = 0;
-		mem_buf_vmperm_unpin(vmperm);
-		mutex_unlock(&buffer->lock);
-		return;
-	}
-
 	if (attrs & DMA_ATTR_DELAYED_UNMAP) {
 		msm_dma_unmap_sgtable(attachment->dev, table, direction,
 				      attachment->dmabuf, attrs);
@@ -277,8 +241,6 @@ int qcom_sg_dma_buf_begin_cpu_access(struct dma_buf *dmabuf,
 	list_for_each_entry(a, &buffer->attachments, list) {
 		if (!a->mapped)
 			continue;
-		if (buffer->is_memremap)
-			continue;
 		dma_sync_sgtable_for_cpu(a->dev, a->table, direction);
 	}
 
@@ -310,8 +272,6 @@ int qcom_sg_dma_buf_end_cpu_access(struct dma_buf *dmabuf,
 
 	list_for_each_entry(a, &buffer->attachments, list) {
 		if (!a->mapped)
-			continue;
-		if (buffer->is_memremap)
 			continue;
 		dma_sync_sgtable_for_device(a->dev, a->table, direction);
 	}
@@ -406,8 +366,6 @@ int qcom_sg_dma_buf_begin_cpu_access_partial(struct dma_buf *dmabuf,
 	list_for_each_entry(a, &buffer->attachments, list) {
 		if (!a->mapped)
 			continue;
-		if (buffer->is_memremap)
-			continue;
 
 		ret = sgl_sync_range(a->dev, a->table->sgl, a->table->orig_nents,
 				     offset, len, dir, true);
@@ -443,8 +401,6 @@ int qcom_sg_dma_buf_end_cpu_access_partial(struct dma_buf *dmabuf,
 
 	list_for_each_entry(a, &buffer->attachments, list) {
 		if (!a->mapped)
-			continue;
-		if (buffer->is_memremap)
 			continue;
 
 		ret = sgl_sync_range(a->dev, a->table->sgl, a->table->orig_nents,
@@ -573,21 +529,6 @@ int qcom_sg_vmap(struct dma_buf *dmabuf, struct iosys_map *map)
 		goto out;
 	}
 
-	/*
-	 * For is_memremap buffers, vmap uses the pre-established kernel virtual
-	 * address in buffer->vaddr (set at allocation time via memremap).
-	 */
-	if (buffer->is_memremap) {
-		if (WARN_ON(!buffer->vaddr)) {
-			ret = -EINVAL;
-			mem_buf_vmperm_unpin(buffer->vmperm);
-			goto out;
-		}
-		buffer->vmap_cnt++;
-		iosys_map_set_vaddr(map, buffer->vaddr);
-		goto out;
-	}
-
 	vaddr = qcom_sg_do_vmap(buffer);
 	if (IS_ERR(vaddr)) {
 		ret = PTR_ERR(vaddr);
@@ -610,7 +551,7 @@ void qcom_sg_vunmap(struct dma_buf *dmabuf, struct iosys_map *map)
 	struct qcom_sg_buffer *buffer = dmabuf->priv;
 
 	mutex_lock(&buffer->lock);
-	if (!--buffer->vmap_cnt && !buffer->is_memremap) {
+	if (!--buffer->vmap_cnt) {
 		vunmap(buffer->vaddr);
 		buffer->vaddr = NULL;
 	}
