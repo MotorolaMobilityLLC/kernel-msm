@@ -79,9 +79,6 @@ enum scmi_memlat_protocol_cmd {
 	MEMLAT_ENABLE_FREQ_STATS,
 	MEMLAT_GET_FREQ_STATS,
 	MEMLAT_RESET_FREQ_STATS,
-	MEMLAT_SET_SS_MAX_FREQ,
-	MEMLAT_SET_SS_MIN_FREQ,
-	MEMLAT_SET_SS_SCALE_FACTOR,
 	MEMLAT_MAX_MSG
 };
 
@@ -217,9 +214,6 @@ struct memlat_group {
 	u32				adaptive_high_freq;
 	u32				adaptive_low_freq;
 	u32				adaptive_level_1;
-	u32				ss_max_freq;
-	u32				ss_min_freq;
-	u32				ss_scale_factor;
 	bool				fp_voting_enabled;
 	u32				fp_freq;
 	u32				*fp_votes;
@@ -398,15 +392,15 @@ static ssize_t store_min_freq(struct kobject *kobj,
 	unsigned int freq;
 	struct memlat_mon *mon = to_memlat_mon(kobj);
 	struct memlat_group *grp = mon->memlat_grp;
-	struct scalar_param_msg msg = { 0 };
+	struct scalar_param_msg msg;
 	const struct qcom_scmi_vendor_ops *ops =  memlat_data->ops;
 
 	ret = kstrtouint(buf, 10, &freq);
 	if (ret < 0)
 		return ret;
-	mutex_lock(&mon->sysfs_lock);
 	freq = max(freq, grp->hw_min_freq);
 	freq = min(freq, mon->max_freq);
+	mutex_lock(&mon->sysfs_lock);
 	if ((mon->type & CPUCP_MON) && ops) {
 		msg.hw_type = grp->hw_type;
 		msg.mon_idx = mon->index;
@@ -432,15 +426,15 @@ static ssize_t store_max_freq(struct kobject *kobj,
 	unsigned int freq;
 	struct memlat_mon *mon = to_memlat_mon(kobj);
 	struct memlat_group *grp = mon->memlat_grp;
-	struct scalar_param_msg msg = { 0 };
+	struct scalar_param_msg msg;
 	const struct qcom_scmi_vendor_ops *ops =  memlat_data->ops;
 
 	ret = kstrtouint(buf, 10, &freq);
 	if (ret < 0)
 		return ret;
-	mutex_lock(&mon->sysfs_lock);
 	freq = max(freq, mon->min_freq);
 	freq = min(freq, grp->hw_max_freq);
+	mutex_lock(&mon->sysfs_lock);
 	if ((mon->type & CPUCP_MON) && ops) {
 		msg.hw_type = grp->hw_type;
 		msg.mon_idx = mon->index;
@@ -455,70 +449,6 @@ static ssize_t store_max_freq(struct kobject *kobj,
 	}
 	mon->max_freq = freq;
 	mutex_unlock(&mon->sysfs_lock);
-	return count;
-}
-
-static ssize_t store_ss_min_freq(struct kobject *kobj,
-			struct attribute *attr, const char *buf,
-			size_t count)
-{
-	int ret;
-	unsigned int freq;
-	struct scalar_param_msg msg = { 0 };
-	struct memlat_group *grp = to_memlat_grp(kobj);
-	const struct qcom_scmi_vendor_ops *ops = memlat_data->ops;
-
-	ret = kstrtouint(buf, 10, &freq);
-	if (ret < 0)
-		return ret;
-	mutex_lock(&grp->sysfs_lock);
-	freq = max(freq, grp->hw_min_freq);
-	freq = min(freq, grp->ss_max_freq);
-	if (grp->cpucp_enabled && ops) {
-		msg.hw_type = grp->hw_type;
-		msg.val = freq;
-		ret = ops->set_param(memlat_data->ph, &msg, MEMLAT_ALGO_STR,
-				MEMLAT_SET_SS_MIN_FREQ, sizeof(msg));
-		if (ret < 0) {
-			pr_err("failed to set ss_min_freq :%d\n", ret);
-			mutex_unlock(&grp->sysfs_lock);
-			return ret;
-		}
-	}
-	grp->ss_min_freq = freq;
-	mutex_unlock(&grp->sysfs_lock);
-	return count;
-}
-
-static ssize_t store_ss_max_freq(struct kobject *kobj,
-			struct attribute *attr, const char *buf,
-			size_t count)
-{
-	int ret;
-	unsigned int freq;
-	struct scalar_param_msg msg = { 0 };
-	struct memlat_group *grp = to_memlat_grp(kobj);
-	const struct qcom_scmi_vendor_ops *ops = memlat_data->ops;
-
-	ret = kstrtouint(buf, 10, &freq);
-	if (ret < 0)
-		return ret;
-	mutex_lock(&grp->sysfs_lock);
-	freq = max(freq, grp->ss_min_freq);
-	freq = min(freq, grp->hw_max_freq);
-	if (grp->cpucp_enabled && ops) {
-		msg.hw_type = grp->hw_type;
-		msg.val = freq;
-		ret = ops->set_param(memlat_data->ph, &msg, MEMLAT_ALGO_STR,
-				MEMLAT_SET_SS_MAX_FREQ, sizeof(msg));
-		if (ret < 0) {
-			pr_err("failed to set ss_max_freq :%d\n", ret);
-			mutex_unlock(&grp->sysfs_lock);
-			return ret;
-		}
-	}
-	grp->ss_max_freq = freq;
-	mutex_unlock(&grp->sysfs_lock);
 	return count;
 }
 
@@ -1045,10 +975,6 @@ show_attr(freq_scale_ceil_mhz);
 store_attr(freq_scale_ceil_mhz, 0U, 5000U, MEMLAT_FREQ_SCALE_CEIL_MHZ);
 show_attr(freq_scale_floor_mhz);
 store_attr(freq_scale_floor_mhz, 0U, 5000U, MEMLAT_FREQ_SCALE_FLOOR_MHZ);
-show_grp_attr(ss_max_freq);
-show_grp_attr(ss_min_freq);
-show_grp_attr(ss_scale_factor);
-store_grp_attr(ss_scale_factor, 0U, 1000U, MEMLAT_SET_SS_SCALE_FACTOR);
 
 MEMLAT_ATTR_RW(sample_ms);
 MEMLAT_ATTR_RW(cpucp_log_level);
@@ -1079,9 +1005,6 @@ MEMLAT_ATTR_RW(wb_pct_thres);
 MEMLAT_ATTR_RW(wb_filter_ipm);
 MEMLAT_ATTR_RW(freq_scale_ceil_mhz);
 MEMLAT_ATTR_RW(freq_scale_floor_mhz);
-MEMLAT_ATTR_RW(ss_max_freq);
-MEMLAT_ATTR_RW(ss_min_freq);
-MEMLAT_ATTR_RW(ss_scale_factor);
 
 static struct attribute *memlat_settings_attrs[] = {
 	&sample_ms.attr,
@@ -1101,9 +1024,6 @@ static struct attribute *memlat_grp_attrs[] = {
 	&adaptive_high_freq.attr,
 	&adaptive_low_freq.attr,
 	&adaptive_level_1.attr,
-	&ss_max_freq.attr,
-	&ss_min_freq.attr,
-	&ss_scale_factor.attr,
 	&freq_stats.attr,
 	&enable_freq_stats.attr,
 	&reset_freq_stats.attr,
@@ -2260,10 +2180,6 @@ static int memlat_grp_probe(struct platform_device *pdev)
 						&memlat_grp->hw_max_freq);
 	if (ret < 0)
 		return dev_err_probe(dev, ret, "error getting minmax from qcom_dcvs\n");
-
-	memlat_grp->ss_min_freq = memlat_grp->hw_min_freq;
-	memlat_grp->ss_max_freq = memlat_grp->hw_max_freq;
-	memlat_grp->ss_scale_factor = 100;
 
 	of_node = of_parse_phandle(dev->of_node, "qcom,sampling-path", 0);
 	if (of_node) {
