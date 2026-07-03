@@ -127,7 +127,6 @@ static const struct clk_parent_data gpu_cc_parent_data_1[] = {
 
 static const struct freq_tbl ftbl_gpu_cc_gmu_clk_src[] = {
 	F(19200000, P_BI_TCXO, 1, 0, 0),
-	F(556000000, P_GPU_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	F(788000000, P_GPU_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	F(825000000, P_GPU_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	F(880000000, P_GPU_CC_PLL0_OUT_MAIN, 1, 0, 0),
@@ -567,8 +566,6 @@ MODULE_DEVICE_TABLE(of, gpu_cc_art_match_table);
 static void gpu_cc_art_fixup_artv2(struct regmap *regmap)
 {
 	clk_taycan_eha_t_pll_configure(&gpu_cc_pll0, regmap, &gpu_cc_pll0_config_art_v2);
-	gpu_cc_gmu_clk_src.clkr.vdd_data.rate_max[VDD_LOWER_D3] = 556000000;
-	gpu_cc_gmu_clk_src.clkr.vdd_data.rate_max[VDD_LOWER] = 788000000;
 }
 
 static int gpu_cc_art_fixup(struct platform_device *pdev, struct regmap *regmap)
@@ -585,8 +582,6 @@ static int gpu_cc_art_fixup(struct platform_device *pdev, struct regmap *regmap)
 		gpu_cc_pll0_config.config_ctl_hi1_val = 0xf51dea20;
 		gpu_cc_pll0_config.config_ctl_hi_val = 0x0a806160;
 		gpu_cc_pll0.clkr.vdd_data.rate_max[VDD_LOWER_D2] = 1600000000;
-		gpu_cc_gmu_clk_src.clkr.vdd_data.rate_max[VDD_LOWER_D3] = 556000000;
-		gpu_cc_gmu_clk_src.clkr.vdd_data.rate_max[VDD_LOWER] = 788000000;
 	}
 
 	if (!strcmp(compat, "qcom,art-gpucc-v2"))

@@ -1800,7 +1800,7 @@ static int spi_geni_probe(struct platform_device *pdev)
 	spin_lock_init(&mas->data_dump_lock);
 
 	if (!mas->is_le_vm) {
-		ret = geni_icc_get(&mas->se, "qup-memory");
+		ret = geni_icc_get(&mas->se, NULL);
 		if (ret)
 			return ret;
 
@@ -1816,9 +1816,8 @@ static int spi_geni_probe(struct platform_device *pdev)
 		spi->target = true;
 
 	/* Set the bus quota to a reasonable value for register access */
-	mas->se.icc_paths[GENI_TO_CORE].avg_bw = SPI_CORE2X_VOTE;
-	mas->se.icc_paths[CPU_TO_GENI].avg_bw = APPS_PROC_TO_QUP_VOTE;
-	mas->se.icc_paths[GENI_TO_DDR].avg_bw = (DEFAULT_SE_CLK * DEFAULT_BUS_WIDTH);
+	mas->se.icc_paths[GENI_TO_CORE].avg_bw = 200000;
+	mas->se.icc_paths[CPU_TO_GENI].avg_bw = 140000;
 
 	ret = geni_icc_set_bw(&mas->se);
 	if (ret)
