@@ -12,6 +12,7 @@
 #include <linux/anon_inodes.h>
 #include <linux/kref.h>
 #include <linux/qcom_tvm_heap.h>
+#include <linux/memremap.h>
 #include <linux/memory.h>
 #include <linux/math.h>
 #include <linux/mem-buf-altmap.h>
@@ -22,12 +23,11 @@ struct tvm_heap;
 struct tvm_pool {
 	struct tvm_heap *heap;
 	void *membuf;
+	struct dev_pagemap pgmap;
 	struct kref kref;
 	struct gen_pool *pool;
 	struct file *filp;
-	void *vaddr;
-	phys_addr_t base;
-	size_t size;
+	struct mem_buf_dmabuf_obj *mem_buf_dmabuf_obj;
 };
 
 struct tvm_heap_obj {
@@ -48,10 +48,14 @@ static struct dmabuf_membuf_helper *membuf_helper;
 static struct tvm_pool *tvm_pool_create(struct mem_buf_allocation_data *alloc_data)
 {
 	struct tvm_pool *pool;
-	struct gh_sgl_desc *mempool_sgl = NULL;
-	phys_addr_t base;
-	size_t size;
+	struct gh_sgl_desc *altmap_sgl = NULL, *mempool_sgl = NULL;
+	struct dev_pagemap *pgmap;
+	phys_addr_t base, memmap_base;
+	size_t size, dmabuf_size;
+	uint64_t memmap_size;
+	struct mem_buf_dmabuf_obj *obj;
 	int ret;
+	void *kva;
 
 	if (!membuf_helper) {
 		pr_err("mem_buf API helper is NOT registered!\n");
@@ -62,31 +66,70 @@ static struct tvm_pool *tvm_pool_create(struct mem_buf_allocation_data *alloc_da
 	if (!pool)
 		return ERR_PTR(-ENOMEM);
 
+	obj = kzalloc(sizeof(*obj), GFP_KERNEL);
+	if (!obj) {
+		ret = -ENOMEM;
+		goto err_obj_alloc;
+	}
+	pool->mem_buf_dmabuf_obj = obj;
+
+	/* check if its large dmabuf and would require alternate memory for memmap. */
+	dmabuf_size = alloc_data->size;
+	memmap_size = membuf_helper->dmabuf_membuf_determine_memmap_size(dmabuf_size);
+
+	/*
+	 * if dmabuf is large or default memmap allocation would likely fail,
+	 * request for extra memory from Primary VM for hosting the memmap data
+	 * for this large dmabuf.
+	 */
+	if (dmabuf_size >= SZ_128M && dmabuf_mem_pool) {
+		ret = membuf_helper->dmabuf_membuf_prepare_altmap(obj, &altmap_sgl, dmabuf_size);
+		if (ret)
+			goto err_altmap;
+		memmap_base = PFN_PHYS(obj->pgmap.altmap.base_pfn);
+	}
+
+	if (altmap_sgl)
+		alloc_data->sgl_desc = altmap_sgl;
 	pool->membuf = membuf_helper->dmabuf_membuf_alloc(alloc_data);
 	if (IS_ERR(pool->membuf)) {
 		ret = PTR_ERR(pool->membuf);
 		goto err_mem_buf_alloc;
 	}
+	kfree(altmap_sgl);
+	altmap_sgl = NULL;
 
 	mempool_sgl = membuf_helper->dmabuf_membuf_get_sgl(pool->membuf);
 	if (mempool_sgl->n_sgl_entries != 1) {
 		pr_err("Memory not contiguous!\n");
-		ret = -EINVAL;
-		goto err_sgl_check;
-	}
-
-	base = mempool_sgl->sgl_entries[0].ipa_base;
-	size = mempool_sgl->sgl_entries[0].size;
-
-	pool->vaddr = memremap(base, size, MEMREMAP_WB);
-	if (!pool->vaddr) {
-		pr_err("memremap failed\n");
-		ret = -ENOMEM;
+		ret = EINVAL;
 		goto err_memremap;
 	}
 
-	pool->base = base;
-	pool->size = size;
+	/*
+	 * memremap_pages() creates the 'struct page array'/vmemmap.
+	 * as well as the linear kernel mapping. Pages are added
+	 * to ZONE_DEVICE.
+	 */
+	pgmap = &pool->pgmap;
+	base = mempool_sgl->sgl_entries[0].ipa_base;
+	size = mempool_sgl->sgl_entries[0].size;
+	memset(pgmap, 0, sizeof(*pgmap));
+	if (obj->memmap) {
+		memcpy(pgmap, (const void *)&obj->pgmap, sizeof(*pgmap));
+		pgmap->range.start = memmap_base;
+	} else
+		pgmap->range.start = base;
+
+	pgmap->type = MEMORY_DEVICE_GENERIC;
+	pgmap->nr_range = 1;
+	pgmap->range.end = base + size - 1;
+	kva = memremap_pages(pgmap, 0);
+	if (IS_ERR(kva)) {
+		pr_err("memremap_pages failed with %ld\n", PTR_ERR(kva));
+		ret = PTR_ERR(kva);
+		goto err_memremap;
+	}
 
 	kref_init(&pool->kref);
 	pool->pool = gen_pool_create(PAGE_SHIFT, -1);
@@ -104,11 +147,18 @@ static struct tvm_pool *tvm_pool_create(struct mem_buf_allocation_data *alloc_da
 err_gen_pool_add:
 	gen_pool_destroy(pool->pool);
 err_gen_pool_create:
-	memunmap(pool->vaddr);
+	memunmap_pages(pgmap);
 err_memremap:
-err_sgl_check:
 	membuf_helper->dmabuf_membuf_free(pool->membuf);
 err_mem_buf_alloc:
+	kfree(altmap_sgl);
+	if (obj->memmap)
+		membuf_helper->dmabuf_membuf_free(obj->memmap);
+	if (obj->memmap_base)
+		gen_pool_free(dmabuf_mem_pool, obj->memmap_base, obj->memmap_size);
+err_altmap:
+	kfree(obj);
+err_obj_alloc:
 	kfree(pool);
 	return ERR_PTR(ret);
 }
@@ -116,6 +166,8 @@ err_mem_buf_alloc:
 static void tvm_pool_release(struct kref *kref)
 {
 	struct tvm_pool *pool;
+	struct gh_sgl_desc *sgl_desc;
+	struct mem_buf_dmabuf_obj *obj;
 
 	if (!membuf_helper) {
 		pr_err("mem_buf API helper is NOT registered!\n");
@@ -125,8 +177,15 @@ static void tvm_pool_release(struct kref *kref)
 	pool = container_of(kref, struct tvm_pool, kref);
 
 	gen_pool_destroy(pool->pool);
-	memunmap(pool->vaddr);
+	sgl_desc = membuf_helper->dmabuf_membuf_get_sgl(pool->membuf);
+	memunmap_pages(&pool->pgmap);
 	membuf_helper->dmabuf_membuf_free(pool->membuf);
+	obj = pool->mem_buf_dmabuf_obj;
+	if (obj->memmap)
+		membuf_helper->dmabuf_membuf_free(obj->memmap);
+	if (obj->memmap_base)
+		gen_pool_free(dmabuf_mem_pool, obj->memmap_base, obj->memmap_size);
+	kfree(obj);
 	kfree(pool);
 }
 
@@ -274,13 +333,10 @@ static void tvm_heap_obj_release(struct qcom_sg_buffer *buffer)
 {
 	struct tvm_heap_obj *obj = container_of(buffer, struct tvm_heap_obj, buffer);
 	struct sg_table *table = &buffer->sg_table;
-	void *vaddr;
 
-	/* Use the pool's memremap'd region to zero the buffer */
-	vaddr = obj->pool->vaddr + (buffer->phys - obj->pool->base);
-	memset(vaddr, 0, buffer->len);
-
-	gen_pool_free(obj->pool->pool, buffer->phys, buffer->len);
+	/* Prevent data from previous user from leaking to next user */
+	memset(sg_virt(table->sgl), 0, buffer->len);
+	gen_pool_free(obj->pool->pool, sg_phys(table->sgl), buffer->len);
 	kref_put(&obj->pool->kref, tvm_pool_release);
 	sg_free_table(table);
 	kfree(obj);
@@ -296,7 +352,7 @@ static struct dma_buf *tvm_heap_allocate(struct dma_heap *dma_heap,
 	struct sg_table *table;
 	struct tvm_heap_obj *obj;
 	struct qcom_sg_buffer *buffer;
-	phys_addr_t paddr;
+	u64 paddr;
 	int ret;
 	DEFINE_DMA_BUF_EXPORT_INFO(exp_info);
 	struct dma_buf *dmabuf;
@@ -333,9 +389,6 @@ static struct dma_buf *tvm_heap_allocate(struct dma_heap *dma_heap,
 	buffer->len = len;
 	buffer->free = tvm_heap_obj_release;
 	buffer->uncached = false;
-	buffer->is_memremap = true;
-	buffer->phys = paddr;
-	buffer->vaddr = pool->vaddr + (paddr - pool->base);
 
 	table = &buffer->sg_table;
 	ret = sg_alloc_table(table, 1, GFP_KERNEL);
