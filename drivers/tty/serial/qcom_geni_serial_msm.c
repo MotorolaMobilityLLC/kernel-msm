@@ -2259,17 +2259,6 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 	if (ret)
 		goto error;
 
-	if (port->wakeup_irq > 0) {
-		device_init_wakeup(&pdev->dev, true);
-		ret = dev_pm_set_dedicated_wake_irq(&pdev->dev, port->wakeup_irq);
-		if (ret) {
-			device_init_wakeup(&pdev->dev, false);
-			ida_free(&port_ida, uport->line);
-			uart_remove_one_port(drv, uport);
-			goto error;
-		}
-	}
-
 	ret = device_create_file(&pdev->dev, &dev_attr_uart_log_level);
 	if (ret)
 		UART_ERR_LOG(LOG_LVL_ERROR, &pdev->dev,
@@ -2285,8 +2274,8 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 	}
 
 	UART_INFO_LOG(LOG_LVL_INFO, &pdev->dev,
-		      "Probe complete - line=%d, irq=%d, wakeup_irq=%d, mode=%d, console=%d\n",
-		      uport->line, uport->irq, port->wakeup_irq,
+		      "Probe complete - line=%d, irq=%d, mode=%d, console=%d\n",
+		      uport->line, uport->irq,
 		      port->dev_data->mode, port->dev_data->console);
 
 	return 0;
@@ -2315,10 +2304,6 @@ static void qcom_geni_serial_remove(struct platform_device *pdev)
 
 	if (!port->dev_data->skip_pm_runtime)
 		pm_runtime_disable(port->se.dev);
-	if (port->wakeup_irq > 0) {
-		dev_pm_clear_wake_irq(&pdev->dev);
-		device_init_wakeup(&pdev->dev, false);
-	}
 	ida_free(&port_ida, uport->line);
 	uart_remove_one_port(drv, &port->uport);
 	dev_pm_domain_detach_list(port->pd_list);
