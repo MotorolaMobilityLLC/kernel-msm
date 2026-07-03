@@ -20,9 +20,11 @@
 #include <linux/phy/phy-qcom-ufs.h>
 #include <linux/clk/qcom.h>
 #include <linux/devfreq.h>
+#include <linux/pm_opp.h>
 #include <linux/cpu.h>
 #include <linux/blk-mq.h>
 #include <linux/blk_types.h>
+#include <linux/kobject.h>
 #include <linux/thermal.h>
 #include <linux/cpufreq.h>
 #include <linux/debugfs.h>
@@ -234,6 +236,7 @@ static void ufs_qcom_parse_wb(struct ufs_qcom_host *host);
 static void ufs_qcom_parse_ber_monitor(struct ufs_qcom_host *host);
 static int ufs_qcom_set_dme_vs_core_clk_ctrl_max_freq_mode(struct ufs_hba *hba);
 static int ufs_qcom_init_sysfs(struct ufs_hba *hba);
+static int ufs_qcom_scale_clks(struct ufs_hba *hba, unsigned long freq, bool scale_up);
 static int ufs_qcom_update_qos_constraints(struct qos_cpu_group *qcg,
 					   enum constraint type);
 static int ufs_qcom_unvote_qos_all(struct ufs_hba *hba);
@@ -6694,6 +6697,9 @@ static const struct ufs_hba_variant_ops ufs_hba_qcom_vops = {
 /**
  * QCOM specific sysfs group and nodes
  */
+static int ufs_qcom_create_tx_eq_sysfs(struct ufs_hba *hba);
+static void ufs_qcom_remove_tx_eq_sysfs(struct ufs_qcom_host *host);
+
 static ssize_t err_state_show(struct device *dev,
 			struct device_attribute *attr, char *buf)
 {
@@ -7440,7 +7446,409 @@ static int ufs_qcom_init_sysfs(struct ufs_hba *hba)
 		dev_err(hba->dev, "%s: Failed to create qcom sysfs group (err = %d)\n",
 				 __func__, ret);
 
+	if (ret)
+		return ret;
+
+	ret = ufs_qcom_create_tx_eq_sysfs(hba);
+	if (ret)
+		dev_err(hba->dev, "%s: Failed to create tx_eq sysfs tree (err = %d)\n",
+			__func__, ret);
+
 	return ret;
+}
+
+#define UFS_QCOM_TX_EQ_DIR_NAME "tx_eq"
+#define UFS_QCOM_TX_EQ_GEAR_DIR_PREFIX "tx_eq_hs_gear"
+
+static struct ufs_hba *ufs_qcom_tx_eq_get_hba(struct kobject *kobj)
+{
+	struct kobject *dev_kobj;
+	struct device *dev;
+
+	if (!kobj || !kobj->parent || !kobj->parent->parent)
+		return NULL;
+
+	dev_kobj = kobj->parent->parent;
+	dev = container_of(dev_kobj, struct device, kobj);
+
+	return dev_get_drvdata(dev);
+}
+
+static int ufs_qcom_tx_eq_get_gear(struct kobject *kobj, u32 *gear)
+{
+	const char *name = kobject_name(kobj);
+	u32 value;
+	char gear_name[32];
+
+	if (!name)
+		return -EINVAL;
+
+	for (value = UFS_HS_G1; value <= UFS_HS_GEAR_MAX; value++) {
+		scnprintf(gear_name, sizeof(gear_name), "%s%u",
+			  UFS_QCOM_TX_EQ_GEAR_DIR_PREFIX, value);
+		if (!strcmp(name, gear_name))
+			break;
+	}
+	if (value > UFS_HS_GEAR_MAX)
+		return -EINVAL;
+
+	*gear = value;
+
+	return 0;
+}
+
+static int ufs_qcom_tx_eq_value_sanity_check(struct ufs_hba *hba, u32 value,
+					     u32 lanes, bool override_host)
+{
+	unsigned long preshoot_bitmap, deemphasis_bitmap;
+	u8 preshoot, deemphasis;
+	int lane, ret;
+	u32 cap;
+
+	if (override_host) {
+		if (!hba->host_preshoot_cap) {
+			ret = ufshcd_dme_get(hba, UIC_ARG_MIB(TX_HS_PRESHOOT_SETTING_CAP),
+					     &cap);
+			if (ret)
+				return ret;
+
+			hba->host_preshoot_cap = cap & TX_EQTR_CAP_MASK;
+		}
+
+		if (!hba->host_deemphasis_cap) {
+			ret = ufshcd_dme_get(hba, UIC_ARG_MIB(TX_HS_DEEMPHASIS_SETTING_CAP),
+					     &cap);
+			if (ret)
+				return ret;
+
+			hba->host_deemphasis_cap = cap & TX_EQTR_CAP_MASK;
+		}
+
+		preshoot_bitmap = ((unsigned long)hba->host_preshoot_cap << 1) | 0x1;
+		deemphasis_bitmap = ((unsigned long)hba->host_deemphasis_cap << 1) | 0x1;
+	} else {
+		if (!hba->device_preshoot_cap) {
+			ret = ufshcd_dme_peer_get(hba, UIC_ARG_MIB(TX_HS_PRESHOOT_SETTING_CAP),
+						  &cap);
+			if (ret)
+				return ret;
+
+			hba->device_preshoot_cap = cap & TX_EQTR_CAP_MASK;
+		}
+
+		if (!hba->device_deemphasis_cap) {
+			ret = ufshcd_dme_peer_get(hba, UIC_ARG_MIB(TX_HS_DEEMPHASIS_SETTING_CAP),
+						  &cap);
+			if (ret)
+				return ret;
+
+			hba->device_deemphasis_cap = cap & TX_EQTR_CAP_MASK;
+		}
+
+		preshoot_bitmap = ((unsigned long)hba->device_preshoot_cap << 1) | 0x1;
+		deemphasis_bitmap = ((unsigned long)hba->device_deemphasis_cap << 1) | 0x1;
+	}
+
+	for (lane = 0; lane < lanes; lane++) {
+		preshoot = (value >> (lane * 4)) & 0xF;
+		deemphasis = (value >> (16 + lane * 4)) & 0xF;
+
+		if (preshoot >= TX_HS_NUM_PRESHOOT ||
+		    deemphasis >= TX_HS_NUM_DEEMPHASIS) {
+			dev_err(hba->dev,
+				"%s: Invalid TX EQ input [lane=%d preshoot=%u deemphasis=%u]\n",
+				__func__, lane, preshoot, deemphasis);
+			return -EINVAL;
+		}
+
+		if (!test_bit(preshoot, &preshoot_bitmap) ||
+		    !test_bit(deemphasis, &deemphasis_bitmap)) {
+			dev_err(hba->dev,
+				"%s: Unsupported TX EQ input by %s cap [lane=%d preshoot=%u deemphasis=%u]\n",
+				__func__, override_host ? "host" : "device",
+				lane, preshoot, deemphasis);
+			return -EINVAL;
+		}
+	}
+
+	return 0;
+}
+
+static void ufs_qcom_pm_qos_update(struct ufs_hba *hba, bool on)
+{
+	mutex_lock(&hba->pm_qos_mutex);
+	if (hba->pm_qos_enabled)
+		cpu_latency_qos_update_request(&hba->pm_qos_req,
+					       on ? 0 : PM_QOS_DEFAULT_VALUE);
+	mutex_unlock(&hba->pm_qos_mutex);
+}
+
+static int ufs_qcom_opp_set_rate(struct ufs_hba *hba, unsigned long freq)
+{
+	struct dev_pm_opp *opp;
+	int ret;
+
+	opp = dev_pm_opp_find_freq_floor_indexed(hba->dev, &freq, 0);
+	if (IS_ERR(opp))
+		return PTR_ERR(opp);
+
+	ret = dev_pm_opp_set_opp(hba->dev, opp);
+	dev_pm_opp_put(opp);
+
+	return ret;
+}
+
+static int ufs_qcom_scale_clks(struct ufs_hba *hba, unsigned long freq, bool scale_up)
+{
+	int ret;
+
+	ret = ufs_qcom_clk_scale_notify(hba, scale_up, freq, PRE_CHANGE);
+	if (ret)
+		return ret;
+
+	if (hba->use_pm_opp)
+		ret = ufs_qcom_opp_set_rate(hba, freq);
+	else
+		ret = ufs_qcom_set_clk_freq(hba, scale_up);
+	if (ret)
+		return ret;
+
+	ret = ufs_qcom_clk_scale_notify(hba, scale_up, freq, POST_CHANGE);
+	if (ret) {
+		if (hba->use_pm_opp) {
+			if (hba->devfreq)
+				ufs_qcom_opp_set_rate(hba,
+						      hba->devfreq->previous_freq);
+			else
+				ufs_qcom_set_clk_freq(hba, !scale_up);
+		} else {
+			ufs_qcom_set_clk_freq(hba, !scale_up);
+		}
+		return ret;
+	}
+
+	ufs_qcom_pm_qos_update(hba, scale_up);
+	return 0;
+}
+
+static int ufs_qcom_override_tx_eq_params(struct ufs_hba *hba, u32 gear,
+					  u32 value, bool override_host)
+{
+	struct ufs_pa_layer_attr new_pwr_info, final_params = {};
+	u32 lanes = override_host ? hba->pwr_info.lane_tx :
+				    hba->pwr_info.lane_rx;
+	struct ufshcd_tx_eq_params *params;
+	u8 preshoot, deemphasis;
+	int lane, ret;
+
+	if (hba->ufshcd_state != UFSHCD_STATE_OPERATIONAL ||
+	    !hba->max_pwr_info.is_valid)
+		return -EBUSY;
+
+	if (!hba->ufs_device_wlun)
+		return -ENODEV;
+
+	down(&hba->host_sem);
+	ufshcd_rpm_get_sync(hba);
+	ufshcd_hold(hba);
+	down_write(&hba->clk_scaling_lock);
+
+	/*
+	 * Input value shall follow bit assignment of PA_TxEQGnSetting:
+	 *
+	 * Bits    Description
+	 * 31:28   Logical LANE 3 DeEmphasis
+	 * 27:24   Logical LANE 2 DeEmphasis
+	 * 23:20   Logical LANE 1 DeEmphasis
+	 * 19:16   Logical LANE 0 DeEmphasis
+	 * 15:12   Logical LANE 3 PreShoot
+	 * 11:8    Logical LANE 2 PreShoot
+	 * 7:4     Logical LANE 1 PreShoot
+	 * 3:0     Logical LANE 0 PreShoot
+	 */
+	ret = ufs_qcom_tx_eq_value_sanity_check(hba, value, lanes, override_host);
+	if (ret)
+		goto out;
+
+	/* Override TX Equalization params. */
+	params = &hba->tx_eq_params[gear - 1];
+	for (lane = 0; lane < lanes; lane++) {
+		preshoot = (value >> (lane * 4)) & 0xF;
+		deemphasis = (value >> (16 + lane * 4)) & 0xF;
+
+		if (override_host) {
+			params->host[lane].preshoot = preshoot;
+			params->host[lane].deemphasis = deemphasis;
+		} else {
+			params->device[lane].preshoot = preshoot;
+			params->device[lane].deemphasis = deemphasis;
+		}
+	}
+	params->is_valid = true;
+
+	/* Apply TX Equalization settings. */
+	ret = ufshcd_apply_tx_eq_settings(hba, params, gear);
+	if (ret) {
+		dev_err(hba->dev, "%s: Failed to apply TX EQ settings for HS-G%u: %d\n",
+			__func__, gear, ret);
+		goto out;
+	}
+	params->is_applied = true;
+
+	if (ufshcd_is_clkscaling_supported(hba))
+		ufs_qcom_scale_clks(hba, ULONG_MAX, true);
+
+	new_pwr_info = hba->pwr_info;
+	new_pwr_info.gear_tx = gear;
+	new_pwr_info.gear_rx = gear;
+
+	ret = ufs_qcom_negotiate_pwr_mode(hba, &new_pwr_info, &final_params);
+	if (ret)
+		memcpy(&final_params, &new_pwr_info, sizeof(final_params));
+
+	if (final_params.gear_tx != gear) {
+		dev_err(hba->dev, "%s: Negotiated Gear (%u) does not match target Gear (%u)\n",
+			__func__, final_params.gear_tx, gear);
+		ret = -EINVAL;
+		goto out;
+	}
+
+	/* Change Power Mode to apply the new TX EQ settings. */
+	ret = ufshcd_change_power_mode(hba, &final_params,
+				       UFSHCD_PMC_POLICY_FORCE);
+	if (ret)
+		dev_err(hba->dev, "%s: Failed to change Power Mode to HS-G%u, Rate-%s: %d\n",
+			__func__, final_params.gear_tx,
+			ufs_hs_rate_to_str(final_params.hs_rate), ret);
+
+out:
+	up_write(&hba->clk_scaling_lock);
+	ufshcd_release(hba);
+	ufshcd_rpm_put_sync(hba);
+	up(&hba->host_sem);
+
+	return ret;
+}
+
+static ssize_t host_tx_eq_override_store(struct kobject *kobj,
+					 struct kobj_attribute *attr,
+					 const char *buf, size_t count)
+{
+	struct ufs_hba *hba;
+	u32 value, gear;
+	int ret;
+
+	if (kstrtou32(buf, 0, &value))
+		return -EINVAL;
+
+	hba = ufs_qcom_tx_eq_get_hba(kobj);
+	if (!hba)
+		return -ENODEV;
+
+	if (ufs_qcom_tx_eq_get_gear(kobj, &gear))
+		return -EINVAL;
+
+	ret = ufs_qcom_override_tx_eq_params(hba, gear, value, true);
+
+	return ret ? ret : count;
+}
+
+static ssize_t device_tx_eq_override_store(struct kobject *kobj,
+					   struct kobj_attribute *attr,
+					   const char *buf, size_t count)
+{
+	struct ufs_hba *hba;
+	u32 value, gear;
+	int ret;
+
+	if (kstrtou32(buf, 0, &value))
+		return -EINVAL;
+
+	hba = ufs_qcom_tx_eq_get_hba(kobj);
+	if (!hba)
+		return -ENODEV;
+
+	if (ufs_qcom_tx_eq_get_gear(kobj, &gear))
+		return -EINVAL;
+
+	ret = ufs_qcom_override_tx_eq_params(hba, gear, value, false);
+
+	return ret ? ret : count;
+}
+
+static struct kobj_attribute host_tx_eq_override_attr =
+	__ATTR_WO(host_tx_eq_override);
+static struct kobj_attribute device_tx_eq_override_attr =
+	__ATTR_WO(device_tx_eq_override);
+
+static struct attribute *ufs_qcom_tx_eq_gear_attrs[] = {
+	&host_tx_eq_override_attr.attr,
+	&device_tx_eq_override_attr.attr,
+	NULL,
+};
+
+static const struct attribute_group ufs_qcom_tx_eq_gear_attr_group = {
+	.attrs = ufs_qcom_tx_eq_gear_attrs,
+};
+
+static int ufs_qcom_create_tx_eq_sysfs(struct ufs_hba *hba)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	char name[32];
+	int ret, gear;
+
+	if (!(hba->caps & UFSHCD_CAP_TX_EQUALIZATION) || host->tx_eq_kobj)
+		return 0;
+
+	host->tx_eq_kobj = kobject_create_and_add(UFS_QCOM_TX_EQ_DIR_NAME,
+						  &hba->dev->kobj);
+	if (!host->tx_eq_kobj)
+		return -ENOMEM;
+
+	for (gear = UFS_HS_G1; gear <= UFS_HS_GEAR_MAX; gear++) {
+		scnprintf(name, sizeof(name), "tx_eq_hs_gear%d", gear);
+		host->tx_eq_gear_kobj[gear - 1] = kobject_create_and_add(name,
+							  host->tx_eq_kobj);
+		if (!host->tx_eq_gear_kobj[gear - 1]) {
+			ret = -ENOMEM;
+			goto err_remove_gear_dirs;
+		}
+		ret = sysfs_create_group(host->tx_eq_gear_kobj[gear - 1],
+					 &ufs_qcom_tx_eq_gear_attr_group);
+		if (ret)
+			goto err_remove_gear_dirs;
+	}
+
+	return 0;
+
+err_remove_gear_dirs:
+	dev_err(hba->dev, "%s: Failed to create %s (err = %d)\n",
+		__func__, name, ret);
+	kobject_put(host->tx_eq_gear_kobj[gear - 1]);
+	host->tx_eq_gear_kobj[gear - 1] = NULL;
+	while (gear-- > UFS_HS_G1) {
+		kobject_put(host->tx_eq_gear_kobj[gear - 1]);
+		host->tx_eq_gear_kobj[gear - 1] = NULL;
+	}
+	kobject_put(host->tx_eq_kobj);
+	host->tx_eq_kobj = NULL;
+
+	return ret;
+}
+
+static void ufs_qcom_remove_tx_eq_sysfs(struct ufs_qcom_host *host)
+{
+	int gear;
+
+	if (!host->tx_eq_kobj)
+		return;
+
+	for (gear = UFS_HS_G1; gear <= UFS_HS_GEAR_MAX; gear++) {
+		kobject_put(host->tx_eq_gear_kobj[gear - 1]);
+		host->tx_eq_gear_kobj[gear - 1] = NULL;
+	}
+	kobject_put(host->tx_eq_kobj);
+	host->tx_eq_kobj = NULL;
 }
 
 static void ufs_qcom_hook_send_command(void *param, struct ufs_hba *hba,
@@ -7791,6 +8199,7 @@ static void ufs_qcom_remove(struct platform_device *pdev)
 		atomic_notifier_chain_unregister(&panic_notifier_list,
 				&host->ufs_qcom_panic_nb);
 
+	ufs_qcom_remove_tx_eq_sysfs(host);
 	ufshcd_remove(hba);
 	if (host->esi_irq_configured)
 		platform_device_msi_free_irqs_all(hba->dev);
