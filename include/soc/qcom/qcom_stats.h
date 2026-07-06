@@ -66,6 +66,10 @@ void subsystem_sleep_debug_enable(bool enable);
 int cx_stats_get_ss_vote_info(int ss_count,
 			       struct qcom_stats_cx_vote_info *vote_info);
 
+#ifdef CONFIG_SUSPEND_DEBUG_MODULE
+ssize_t show_subsystem_sleep_stats(void);
+#endif
+
 #else
 
 static inline int ddr_stats_get_ss_count(void)

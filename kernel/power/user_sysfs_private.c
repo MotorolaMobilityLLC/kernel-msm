@@ -133,7 +133,7 @@ static int tlmm_dump_header(char *buf, int size)
 	return p - buf;
 }
 
-int tlmm_dump_info(char *buf, int size, int tlmm_num, int tlmm_count)
+static int tlmm_dump_info(char *buf, int size, int tlmm_num, int tlmm_count)
 {
 	unsigned i;
 	char *p = buf;
@@ -219,7 +219,7 @@ void tlmm_before_sleep_save_configs(void)
 }
 EXPORT_SYMBOL_GPL(tlmm_before_sleep_save_configs);
 
-int tlmm_before_sleep_dump_info(char *buf, int size)
+static int tlmm_before_sleep_dump_info(char *buf, int size)
 {
 	unsigned i;
 	char *p = buf;
@@ -296,7 +296,7 @@ void tlmm_before_sleep_set_configs(void)
 EXPORT_SYMBOL_GPL(tlmm_before_sleep_set_configs);
 
 #ifdef CONFIG_GPIO_VALID_ARRAY
-int tlmm_tz_dump_info(char *buf, int size)
+static int tlmm_tz_dump_info(char *buf, int size)
 {
 	unsigned i;
 	char *p = buf;
@@ -315,7 +315,7 @@ int tlmm_tz_dump_info(char *buf, int size)
 }
 #endif
 
-int tlmm_before_sleep_table_set_cfg(unsigned gpio, unsigned cfg)
+static int tlmm_before_sleep_table_set_cfg(unsigned gpio, unsigned cfg)
 {
 	if (gpio >= TLMM_NUM_GPIO && gpio != 255 && gpio != 256) {
 		pr_debug("gpio >= TLMM_NUM_GPIO && gpio != 255 && gpio != 256!\n");
@@ -333,7 +333,7 @@ int tlmm_before_sleep_table_set_cfg(unsigned gpio, unsigned cfg)
 	return 0;
 }
 
-int tlmm_before_sleep_table_dump_info(char *buf, int size)
+static int tlmm_before_sleep_table_dump_info(char *buf, int size)
 {
 	unsigned i;
 	char *p = buf;

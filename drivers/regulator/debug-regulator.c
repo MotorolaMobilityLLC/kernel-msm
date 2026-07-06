@@ -601,7 +601,7 @@ struct regulator_dump {
 	int id;
 };
 
-int _vreg_dump_info(struct regulator_dev *rdev, void *data)
+static int _vreg_dump_info(struct regulator_dev *rdev, void *data)
 {
 	struct regulator_dump *dump = data;
 	const struct regulator_ops *ops = rdev->desc->ops;
@@ -645,7 +645,7 @@ EXPORT_SYMBOL_GPL(vreg_dump_info);
 /* save vreg config before sleep */
 static unsigned before_sleep_fetched;
 static unsigned before_sleep_configs[VREG_NUM_MAX];
-int _vreg_before_sleep_save_configs(struct regulator_dev *rdev, void *data)
+static int _vreg_before_sleep_save_configs(struct regulator_dev *rdev, void *data)
 {
 	struct regulator_dump *dump = data;
 	const struct regulator_ops *ops = rdev->desc->ops;
@@ -688,7 +688,7 @@ void vreg_before_sleep_save_configs(void)
 }
 EXPORT_SYMBOL_GPL(vreg_before_sleep_save_configs);
 
-int _vreg_before_sleep_dump_info(struct regulator_dev *rdev, void *data)
+static int _vreg_before_sleep_dump_info(struct regulator_dev *rdev, void *data)
 {
 	struct regulator_dump *dump = data;
 	char *p = dump->buf + dump->pos;

@@ -17,6 +17,12 @@ int devm_regulator_debug_register(struct device *dev,
 				  struct regulator_dev *rdev);
 void devm_regulator_debug_unregister(struct regulator_dev *rdev);
 
+#ifdef CONFIG_SUSPEND_DEBUG_MODULE
+int vreg_dump_info(char *buf);
+void vreg_before_sleep_save_configs(void);
+int vreg_before_sleep_dump_info(char *buf);
+#endif
+
 #else
 
 static inline int regulator_debug_register(struct device *dev,

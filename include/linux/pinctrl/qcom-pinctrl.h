@@ -22,5 +22,12 @@ bool msm_gpio_get_pin_address(unsigned int gpio, struct resource *res);
 int msm_spare_write(int spare_reg, u32 val);
 int msm_spare_read(int spare_reg);
 
+#ifdef CONFIG_SUSPEND_DEBUG_MODULE
+int tlmm_get_inout(unsigned gpio);
+int tlmm_set_inout(unsigned gpio, unsigned value);
+int tlmm_get_config(unsigned gpio, unsigned *cfg);
+int tlmm_set_config(unsigned config);
+#endif
+
 #endif /* __LINUX_PINCTRL_MSM_H__ */
 
