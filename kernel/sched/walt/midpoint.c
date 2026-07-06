@@ -12,6 +12,8 @@
 #include <linux/delay.h>
 #include <linux/cpumask.h>
 
+#include "walt.h"
+
 #define NO_TIMEOUT -1U
 #define MIDPOINT_DEFAULT_QOS_TIMEOUT_MS 100000U
 static int midpoint_freq = 0;
