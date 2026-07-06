@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2019, The Linaro Limited. All rights reserved.
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 #include <linux/coresight.h>
 #include <linux/device.h>
@@ -257,8 +257,10 @@ static int cti_plat_read_trig_group(struct cti_trig_grp *tgrp,
 
 	if (!err) {
 		/* set the signal usage mask */
-		for (idx = 0; idx < tgrp->nr_sigs; idx++)
-			set_bit(values[idx], tgrp->used_mask);
+		for (idx = 0; idx < tgrp->nr_sigs; idx++) {
+			if (values[idx] < CTIINOUTEN_MAX && (int)values[idx] >= 0)
+				set_bit(values[idx], tgrp->used_mask);
+		}
 	}
 
 	kfree(values);
@@ -334,7 +336,8 @@ static int cti_plat_process_filter_sigs(struct cti_drvdata *drvdata,
 	if (!err)
 		bitmap_or(drvdata->config.trig_out_filter,
 				drvdata->config.trig_out_filter,
-				tg->used_mask, drvdata->config.nr_trig_max);
+				tg->used_mask,
+				min_t(int, drvdata->config.nr_trig_max, CTIINOUTEN_MAX));
 
 	kfree(tg);
 	return err;

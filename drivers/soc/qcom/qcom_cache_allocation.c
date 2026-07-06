@@ -40,6 +40,7 @@ enum {
 	GPU,
 	NSP,
 	CAMERA,
+	VIDEO,
 	CLIENT_MAX,
 };
 
@@ -109,7 +110,7 @@ union mon_values {
 	struct mon_info be_stats;
 	struct slc_mon_stats mon_stats;
 	struct mon_info ref;
-}; __packed;
+} __packed;
 
 struct slc_mon_value {
 	struct slc_mon_stats *prev;
@@ -249,6 +250,7 @@ static char *client[] = {
 	"gpu",
 	"nsp",
 	"camera",
+	"video",
 };
 
 static struct msc_query msc_queries[] = {
@@ -271,6 +273,11 @@ static struct msc_query msc_queries[] = {
 		.qcom_msc_id = {0, 0, 2},
 		.part_id = 0,
 		.client_id = 3,
+	},
+	[VIDEO] = {
+		.qcom_msc_id = {0, 0, 2},
+		.part_id = 0,
+		.client_id = 5,
 	},
 };
 
@@ -945,9 +952,11 @@ static void slc_get_monitor_data(struct cache_allocation *pdev)
 		msc_system_mon_stats_read(SLC, &msc_queries[i], &monitor_data);
 		pdev->slc_mon_value[i].curr->last_capture_time =
 					monitor_data.mon_stats.last_capture_time;
-		if (i != CAMERA) {
+		if (i != CAMERA)
 			pdev->slc_mon_value[i].curr->num_cache_lines =
 					monitor_data.mon_stats.num_cache_lines;
+
+		if (i < CAMERA) {
 			pdev->slc_mon_value[i].curr->slc_fe_bytes =
 						monitor_data.mon_stats.slc_fe_bytes;
 			pdev->slc_mon_value[i].curr->slc_be_bytes =
@@ -1008,7 +1017,7 @@ static bool client_input_aggregation(struct cache_allocation *pdev,
 					int *gear_lvl, uint64_t sum_fe)
 {
 	int i;
-	int new_input[CLIENT_MAX];
+	int new_input[CLIENT_MAX] = {0};
 	bool config_changed = false;
 
 	for (i = 0; i < CLIENT_MAX; i++)
@@ -1050,10 +1059,10 @@ static bool client_input_aggregation(struct cache_allocation *pdev,
 
 static void fe_be_weight_gov(struct cache_allocation *pdev)
 {
-	uint64_t client_bw_wgt[CLIENT_MAX];
-	uint64_t client_cur_wgt[CLIENT_MAX];
-	uint64_t client_cal_size_kb[CLIENT_MAX];
-	int gear_lvl[CLIENT_MAX];
+	uint64_t client_bw_wgt[CLIENT_MAX] = {0};
+	uint64_t client_cur_wgt[CLIENT_MAX] = {0};
+	uint64_t client_cal_size_kb[CLIENT_MAX] = {0};
+	int gear_lvl[CLIENT_MAX] = {0};
 	uint64_t sum_fe = 0, sum_be = 0, sum_bw = 0, client_total_bw = 0;
 	int i, ret;
 
@@ -1152,7 +1161,7 @@ static ssize_t current_governor_store(struct device *dev,
 {
 	struct cache_allocation *pd = dev_get_drvdata(dev);
 	int ret, i;
-	char gov_name[GOV_NAME_LEN + 1];
+	char gov_name[GOV_NAME_LEN + 1] = {};
 
 	ret = sscanf(buf, "%s", gov_name);
 	if (ret != 1)
@@ -1546,53 +1555,31 @@ static void cache_allocation_monitor_work(struct work_struct *work)
 	schedule_delayed_work(&pdev->work, msecs_to_jiffies(pdev->sampling_time_ms));
 }
 
-static int cache_allocation_probe(struct platform_device *pdev)
+static int cache_allocation_alloc_buffers(struct platform_device *pdev,
+					struct cache_allocation *pd)
 {
-	struct cache_allocation *pd;
-	struct soc_config *config;
-	int ret = 0, i, j;
-	struct resource *res;
-
-	config = (struct soc_config *)of_device_get_match_data(&pdev->dev);
-	if (!config)
-		return -ENODEV;
-
-	pd = devm_kzalloc(&pdev->dev, sizeof(*pd), GFP_KERNEL);
-	if (!pd)
-		return -ENOMEM;
-
-	ret = of_property_read_u32(pdev->dev.of_node,
-				"qcom,cluster-num", &pd->cluster_num);
-	if (ret)
-		return -EINVAL;
-
-	ret = of_property_read_u32(pdev->dev.of_node,
-				"qcom,slc-size-kb", &pd->slc_size_kb);
-	if (ret)
-		return -EINVAL;
-
 	pd->config = devm_kcalloc(&pdev->dev, pd->cluster_num,
 					sizeof(*pd->config), GFP_KERNEL);
 	if (!pd->config)
 		return -ENOMEM;
 
 	pd->config->freq_cfg = devm_kcalloc(&pdev->dev, pd->cluster_num,
-						sizeof(struct freq_mon_config), GFP_KERNEL);
+					sizeof(struct freq_mon_config), GFP_KERNEL);
 	if (!pd->config->freq_cfg)
 		return -ENOMEM;
 
 	pd->config->bw_ratio_cfg = devm_kzalloc(&pdev->dev,
-						sizeof(struct bw_ratio_config), GFP_KERNEL);
+					sizeof(struct bw_ratio_config), GFP_KERNEL);
 	if (!pd->config->bw_ratio_cfg)
 		return -ENOMEM;
 
 	pd->cpu_freq_prev = devm_kcalloc(&pdev->dev, pd->cluster_num,
-						sizeof(u32), GFP_KERNEL);
+					sizeof(u32), GFP_KERNEL);
 	if (!pd->cpu_freq_prev)
 		return -ENOMEM;
 
 	pd->cpu_freq_curr = devm_kcalloc(&pdev->dev, pd->cluster_num,
-						sizeof(u32), GFP_KERNEL);
+					sizeof(u32), GFP_KERNEL);
 	if (!pd->cpu_freq_curr)
 		return -ENOMEM;
 
@@ -1611,67 +1598,13 @@ static int cache_allocation_probe(struct platform_device *pdev)
 	if (!pd->thread_mpam_input)
 		return -ENOMEM;
 
-#if IS_ENABLED(CONFIG_QTI_GPU_RESOURCE_ENABLED)
-	struct platform_device *gpu_pdev;
-	struct device_link *link;
+	return 0;
+}
 
-	pd->gpu_np = of_parse_phandle(pdev->dev.of_node, "qcom,devfreq", 0);
-	if (IS_ERR(pd->gpu_np))
-		return PTR_ERR(pd->gpu_np);
-
-	gpu_pdev = of_find_device_by_node(pd->gpu_np);
-	if (!gpu_pdev) {
-		pr_err("Cannot find device node %s\n",
-			pd->gpu_np->name);
-		of_node_put(pd->gpu_np);
-		return -ENODEV;
-	}
-
-	link = device_link_add(&pdev->dev, &gpu_pdev->dev,
-		DL_FLAG_AUTOPROBE_CONSUMER);
-
-	put_device(&gpu_pdev->dev);
-
-	if (!link) {
-		pr_err("add gpu device_link fail\n");
-		return -ENODEV;
-	}
-
-	if (link->status == DL_STATE_DORMANT) {
-		pr_warn("kgsl not probed yet\n");
-		device_link_del(link);
-		return -EPROBE_DEFER;
-	}
-
-	device_link_del(link);
-	pd->df = devfreq_get_devfreq_by_node(pd->gpu_np);
-	if (IS_ERR(pd->df)) {
-		of_node_put(pd->gpu_np);
-		return PTR_ERR(pd->df);
-	}
-
-	of_node_put(pd->gpu_np);
-#endif
-
-	ret = qcom_mpam_get_version(&mpam_version);
-	if (ret || mpam_version.version < 0x10000) {
-		dev_err(&pdev->dev, "Platform MPAM is not available\n");
-		return -ENODEV;
-	}
-
-	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "mon-base");
-	pd->mon_base = devm_ioremap(&pdev->dev, res->start, resource_size(res));
-	if (IS_ERR_OR_NULL(pd->mon_base)) {
-		dev_err(&pdev->dev, "Error ioremap mpam_mon_base\n");
-		return -ENODEV;
-	}
-
-	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "cpu-mon-base");
-	pd->cpu_mon_base = devm_ioremap(&pdev->dev, res->start, resource_size(res));
-	if (IS_ERR_OR_NULL(pd->cpu_mon_base)) {
-		dev_err(&pdev->dev, "Error ioremap cpu mon base\n");
-		return -ENODEV;
-	}
+static int cache_allocation_alloc_mon_buffers(struct platform_device *pdev,
+					struct cache_allocation *pd)
+{
+	int i, j;
 
 	pd->bw_monitor_data = devm_kcalloc(&pdev->dev, ARRAY_SIZE(slc_config),
 					sizeof(*pd->bw_monitor_data), GFP_KERNEL);
@@ -1718,6 +1651,126 @@ static int cache_allocation_probe(struct platform_device *pdev)
 			cpu_mpam_value[i].mpam_val[j].dspri = 0;
 		}
 	}
+
+	return 0;
+}
+
+static int cache_allocation_init_hw(struct platform_device *pdev,
+				struct cache_allocation *pd)
+{
+	struct resource *res;
+	int ret;
+
+	ret = qcom_mpam_get_version(&mpam_version);
+	if (ret || mpam_version.version < 0x10000) {
+		dev_err(&pdev->dev, "Platform MPAM is not available\n");
+		return -ENODEV;
+	}
+
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "mon-base");
+	if (!res) {
+		dev_err(&pdev->dev, "Error getting mon-base resource\n");
+		return -ENODEV;
+	}
+
+	pd->mon_base = devm_ioremap(&pdev->dev, res->start, resource_size(res));
+	if (IS_ERR_OR_NULL(pd->mon_base)) {
+		dev_err(&pdev->dev, "Error ioremap mpam_mon_base\n");
+		return -ENODEV;
+	}
+
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "cpu-mon-base");
+	if (!res) {
+		dev_err(&pdev->dev, "Error getting cpu-mon-base resource\n");
+		return -ENODEV;
+	}
+
+	pd->cpu_mon_base = devm_ioremap(&pdev->dev, res->start, resource_size(res));
+	if (IS_ERR_OR_NULL(pd->cpu_mon_base)) {
+		dev_err(&pdev->dev, "Error ioremap cpu mon base\n");
+		return -ENODEV;
+	}
+
+	return 0;
+}
+
+static int cache_allocation_probe(struct platform_device *pdev)
+{
+	struct cache_allocation *pd;
+	struct soc_config *config;
+	int ret = 0;
+
+	config = (struct soc_config *)of_device_get_match_data(&pdev->dev);
+	if (!config)
+		return -ENODEV;
+
+	pd = devm_kzalloc(&pdev->dev, sizeof(*pd), GFP_KERNEL);
+	if (!pd)
+		return -ENOMEM;
+
+	ret = of_property_read_u32(pdev->dev.of_node, "qcom,cluster-num",
+				   &pd->cluster_num);
+	if (ret)
+		return -EINVAL;
+
+	ret = of_property_read_u32(pdev->dev.of_node, "qcom,slc-size-kb",
+				   &pd->slc_size_kb);
+	if (ret)
+		return -EINVAL;
+
+	ret = cache_allocation_alloc_buffers(pdev, pd);
+	if (ret)
+		return ret;
+
+	ret = cache_allocation_alloc_mon_buffers(pdev, pd);
+	if (ret)
+		return ret;
+
+#if IS_ENABLED(CONFIG_QTI_GPU_RESOURCE_ENABLED)
+	struct platform_device *gpu_pdev;
+	struct device_link *link;
+
+	pd->gpu_np = of_parse_phandle(pdev->dev.of_node, "qcom,devfreq", 0);
+	if (IS_ERR(pd->gpu_np))
+		return PTR_ERR(pd->gpu_np);
+
+	gpu_pdev = of_find_device_by_node(pd->gpu_np);
+	if (!gpu_pdev) {
+		pr_err("Cannot find device node %s\n",
+			pd->gpu_np->name);
+		of_node_put(pd->gpu_np);
+		return -ENODEV;
+	}
+
+	link = device_link_add(&pdev->dev, &gpu_pdev->dev,
+		DL_FLAG_AUTOPROBE_CONSUMER);
+
+	put_device(&gpu_pdev->dev);
+
+	if (!link) {
+		pr_err("add gpu device_link fail\n");
+		return -ENODEV;
+	}
+
+	if (link->status == DL_STATE_DORMANT) {
+		pr_warn("kgsl not probed yet\n");
+		device_link_del(link);
+		return -EPROBE_DEFER;
+	}
+
+	device_link_del(link);
+	pd->df = devfreq_get_devfreq_by_node(pd->gpu_np);
+	if (IS_ERR(pd->df)) {
+		of_node_put(pd->gpu_np);
+		return PTR_ERR(pd->df);
+	}
+
+	of_node_put(pd->gpu_np);
+#endif
+
+	ret = cache_allocation_init_hw(pdev, pd);
+	if (ret)
+		return ret;
 
 	memcpy(pd->config->freq_cfg, config->freq_cfg,
 				pd->cluster_num * sizeof(struct freq_mon_config));
@@ -1803,6 +1856,16 @@ static struct freq_mon_config art_cpu_gpu_freq_cfg[] = {
 	},
 };
 
+static struct freq_mon_config pebble_cpu_gpu_freq_cfg[] = {
+	[0] = {
+		.cluster_id = 0,
+		.cpu_boost_thresh = 1500000,
+		.cpu_restore_thresh = 1000000,
+		.cpu_instant_thresh = { 115200, 1996800 },
+		.gpu_instant_thresh = 443,
+	},
+};
+
 static int canoe_bw_mon_ratio_thresh[] = { 10, 50, 150, 1000};
 static struct client_ratio_gear canoe_bw_gear[] = {
 		{GEAR_BYPASS, GEAR_LVL_11},
@@ -1866,6 +1929,27 @@ static struct cpu_mpam_config art_cpu_mpam_cfg = {
 	.mbwu = 30,
 };
 
+static int pebble_bw_mon_ratio_thresh[] = { 10, 50, 150, 1000};
+static struct client_ratio_gear pebble_bw_gear[] = {
+		{GEAR_BYPASS, GEAR_LVL_11},
+		{GEAR_LVL_5, GEAR_LVL_11},
+		{GEAR_LVL_10, GEAR_LVL_11},
+		{GEAR_LVL_10, GEAR_LVL_6},
+		{GEAR_LVL_10, GEAR_BYPASS},
+};
+
+static struct bw_ratio_config pebble_bw_ratio_cfg = {
+	.bw_mon_ratio_thresh = pebble_bw_mon_ratio_thresh,
+	.bw_mon_ratio_thresh_size = ARRAY_SIZE(pebble_bw_mon_ratio_thresh),
+	.bw_gear = pebble_bw_gear,
+	.bw_gear_size = ARRAY_SIZE(pebble_bw_gear),
+};
+
+static struct cpu_mpam_config pebble_cpu_mpam_cfg = {
+	.tp = 600,
+	.mbwu = 30,
+};
+
 struct soc_config canoe_config = {
 	.freq_cfg = canoe_cpu_gpu_freq_cfg,
 	.bw_ratio_cfg = &canoe_bw_ratio_cfg,
@@ -1884,10 +1968,17 @@ struct soc_config art_config = {
 	.cpu_mpam_cfg = &art_cpu_mpam_cfg,
 };
 
+struct soc_config pebble_config = {
+	.freq_cfg = pebble_cpu_gpu_freq_cfg,
+	.bw_ratio_cfg = &pebble_bw_ratio_cfg,
+	.cpu_mpam_cfg = &pebble_cpu_mpam_cfg,
+};
+
 static const struct of_device_id cache_allocation_table[] = {
 	{ .compatible = "qcom,cache-allocation-canoe", .data = &canoe_config },
 	{ .compatible = "qcom,cache-allocation-alor", .data = &alor_config },
 	{ .compatible = "qcom,cache-allocation-art", .data = &art_config },
+	{ .compatible = "qcom,cache-allocation-pebble", .data = &pebble_config },
 	{ },
 };
 MODULE_DEVICE_TABLE(of, cache_allocation_table);

@@ -284,6 +284,11 @@ enum CNTXT_OFFS {
 #define GPII_n_CH_k_SCRATCH_2_OFFS(n, k)	(0x20068 + (0x4000 * (n)) + (0x80 * (k)))
 #define GPII_n_CH_k_SCRATCH_3_OFFS(n, k)	(0x2006C + (0x4000 * (n)) + (0x80 * (k)))
 
+#define NOOP_TRE_MASK(link_rx, bei, ieot, ieob, ch) \
+	((0x0 << 20) | (0x0 << 16) | (link_rx << 11) | (bei << 10) | \
+	(ieot << 9) | (ieob << 8) | ch)
+#define NOOP_TRE (0x0 << 20 | 0x1 << 16)
+
 struct __packed gpi_tre {
 	u32 dword[4];
 };
@@ -600,7 +605,7 @@ struct gpii {
 	bool unlock_tre_set;
 };
 
-#define MAX_TRE 5
+#define MAX_TRE 6
 
 struct gpi_desc {
 	struct virt_dma_desc vd;
@@ -1460,11 +1465,16 @@ static void gpi_process_xfer_compl_event(struct gchan *gchan,
 
 	if (compl_event->code == MSM_GPI_TCE_UNEXP_ERR) {
 		GPI_DBG_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev, "Error in Transaction\n");
+		result.residue = FIELD_PREP(GPI_RESULT_RESIDUE,
+					    gpi_desc->len - compl_event->length) |
+				 FIELD_PREP(GPI_RESULT_STATUS,
+					    FIELD_GET(GPI_COMPL_STATUS_BITS, compl_event->status));
 		result.result = DMA_TRANS_ABORTED;
 	} else {
 		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Transaction Success\n");
 		result.result = DMA_TRANS_NOERROR;
 	}
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Residue %d\n", result.residue);
 
 	dma_cookie_complete(&vd->tx);
 	dmaengine_desc_get_callback_invoke(&vd->tx, &result);
@@ -1984,12 +1994,52 @@ terminate_exit:
 	return ret;
 }
 
+static void gpi_noop_tre(struct gchan *gchan)
+{
+	struct gpii *gpii = gchan->gpii;
+	struct gpi_ring *ch_ring = &gchan->ch_ring;
+	phys_addr_t local_rp, local_wp;
+	void *cntxt_rp;
+	u32 noop_mask, noop_tre;
+	struct gpi_tre *tre;
+
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "NOOP TREs\n");
+
+	local_rp = to_physical(ch_ring, ch_ring->rp);
+	local_wp = to_physical(ch_ring, ch_ring->wp);
+	cntxt_rp = ch_ring->rp;
+
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+		    "local_rp:0x%0llx local_wp:0x%0llx\n", local_rp, local_wp);
+
+	noop_mask = NOOP_TRE_MASK(1, 0, 0, 0, 1);
+	noop_tre = NOOP_TRE;
+
+	while (local_rp != local_wp) {
+		/* dump the channel ring at the time of error */
+		tre = (struct gpi_tre *)cntxt_rp;
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+			    "local_rp:%llu TRE: %08x %08x %08x %08x\n",
+			    local_rp, tre->dword[0], tre->dword[1], tre->dword[2], tre->dword[3]);
+		tre->dword[3] &= noop_mask;
+		tre->dword[3] |= noop_tre;
+		local_rp += ch_ring->el_size;
+		cntxt_rp += ch_ring->el_size;
+		if (cntxt_rp >= (ch_ring->base + ch_ring->len)) {
+			cntxt_rp = ch_ring->base;
+			local_rp = to_physical(ch_ring, ch_ring->base);
+		}
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "local_rp:0x%0llx\n", local_rp);
+	}
+}
+
 /* pause dma transfer for all channels */
 static int gpi_pause(struct dma_chan *chan)
 {
 	struct gchan *gchan = to_gchan(chan);
 	struct gpii *gpii = gchan->gpii;
-	int i, ret;
+	int i, ret, schid, echid;
+	bool stop_cmd_failed = false;
 
 	mutex_lock(&gpii->ctrl_lock);
 
@@ -2003,12 +2053,28 @@ static int gpi_pause(struct dma_chan *chan)
 		return 0;
 	}
 
+	schid = (gchan->protocol == QCOM_GPI_UART) ? gchan->chid : 0;
+	echid = (gchan->protocol == QCOM_GPI_UART) ? schid + 1 : MAX_CHANNELS_PER_GPII;
+
 	/* send stop command to stop the channels */
-	for (i = 0; i < MAX_CHANNELS_PER_GPII; i++) {
+	for (i = schid; i < echid; i++) {
 		ret = gpi_stop_chan(&gpii->gchan[i]);
-		if (ret) {
-			mutex_unlock(&gpii->ctrl_lock);
-			return ret;
+		if (ret)
+			stop_cmd_failed = true;
+		else
+			gpi_noop_tre(&gpii->gchan[i]);
+	}
+
+	/* Reset channels if stop command fails */
+	if (stop_cmd_failed) {
+		for (i = schid; i < echid; i++) {
+			ret = gpi_reset_chan(&gpii->gchan[i], GPI_CH_CMD_RESET);
+			if (ret) {
+				GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+					    "Error resetting channel: %d\n", ret);
+				mutex_unlock(&gpii->ctrl_lock);
+				return ret;
+			}
 		}
 	}
 
@@ -2047,6 +2113,15 @@ static int gpi_resume(struct dma_chan *chan)
 		if (ret) {
 			GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
 				    "Error starting chan, ret:%d\n", ret);
+			/*
+			 * Re-balance the IRQ depth: enable_irq() was called
+			 * above but CH_START failed so pm_state remains
+			 * PAUSE_STATE. Without this disable_irq() the next
+			 * gpi_resume() call would call enable_irq() again,
+			 * decrementing the depth below zero and triggering
+			 * an "Unbalanced enable for IRQ" kernel warning.
+			 */
+			disable_irq(gpii->irq);
 			mutex_unlock(&gpii->ctrl_lock);
 			return ret;
 		}
@@ -2344,7 +2419,7 @@ static int gpi_create_i2c_tre(struct gchan *chan, struct gpi_desc *desc,
 	}
 
 	/* Unlock tre for last transfer */
-	if (i2c->shared_se && i2c->op != I2C_READ && i2c->last_msg) {
+	if ((i2c->shared_se || i2c->is_le_vm) && i2c->op != I2C_READ && i2c->last_msg) {
 		tre = &desc->tre[tre_idx];
 		tre_idx++;
 
@@ -2355,8 +2430,7 @@ static int gpi_create_i2c_tre(struct gchan *chan, struct gpi_desc *desc,
 		tre->dword[3] |= u32_encode_bits(1, TRE_MINOR_TYPE);
 		tre->dword[3] |= u32_encode_bits(3, TRE_MAJOR_TYPE);
 
-		if (!i2c->is_le_vm)
-			chan->gpii->unlock_tre_set = true;
+		chan->gpii->unlock_tre_set = true;
 	}
 
 	for (i = 0; i < tre_idx; i++)
@@ -2520,12 +2594,6 @@ gpi_prep_slave_sg(struct dma_chan *chan, struct scatterlist *sgl,
 	if (!is_slave_direction(direction)) {
 		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
 			    "invalid dma direction: %d\n", direction);
-		return NULL;
-	}
-
-	if (sg_len > 1) {
-		GPI_ERR_LOG(LOG_LVL_ERROR, dev,
-			    "Multi sg sent, we support only one atm: %d\n", sg_len);
 		return NULL;
 	}
 

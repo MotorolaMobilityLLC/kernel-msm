@@ -101,30 +101,25 @@ static bool drm_dp_mst_port_downstream_of_branch(struct drm_dp_mst_port *port,
 
 static const char *drm_dp_mst_req_type_str(u8 req_type)
 {
-	static const char * const req_type_str[] = {
-		DP_STR(GET_MSG_TRANSACTION_VERSION),
-		DP_STR(LINK_ADDRESS),
-		DP_STR(CONNECTION_STATUS_NOTIFY),
-		DP_STR(ENUM_PATH_RESOURCES),
-		DP_STR(ALLOCATE_PAYLOAD),
-		DP_STR(QUERY_PAYLOAD),
-		DP_STR(RESOURCE_STATUS_NOTIFY),
-		DP_STR(CLEAR_PAYLOAD_ID_TABLE),
-		DP_STR(REMOTE_DPCD_READ),
-		DP_STR(REMOTE_DPCD_WRITE),
-		DP_STR(REMOTE_I2C_READ),
-		DP_STR(REMOTE_I2C_WRITE),
-		DP_STR(POWER_UP_PHY),
-		DP_STR(POWER_DOWN_PHY),
-		DP_STR(SINK_EVENT_NOTIFY),
-		DP_STR(QUERY_STREAM_ENC_STATUS),
-	};
-
-	if (req_type >= ARRAY_SIZE(req_type_str) ||
-	    !req_type_str[req_type])
-		return "unknown";
-
-	return req_type_str[req_type];
+	switch (req_type) {
+	case DP_GET_MSG_TRANSACTION_VERSION: return "GET_MSG_TRANSACTION_VERSION";
+	case DP_LINK_ADDRESS:                return "LINK_ADDRESS";
+	case DP_CONNECTION_STATUS_NOTIFY:    return "CONNECTION_STATUS_NOTIFY";
+	case DP_ENUM_PATH_RESOURCES:         return "ENUM_PATH_RESOURCES";
+	case DP_ALLOCATE_PAYLOAD:            return "ALLOCATE_PAYLOAD";
+	case DP_QUERY_PAYLOAD:               return "QUERY_PAYLOAD";
+	case DP_RESOURCE_STATUS_NOTIFY:      return "RESOURCE_STATUS_NOTIFY";
+	case DP_CLEAR_PAYLOAD_ID_TABLE:      return "CLEAR_PAYLOAD_ID_TABLE";
+	case DP_REMOTE_DPCD_READ:            return "REMOTE_DPCD_READ";
+	case DP_REMOTE_DPCD_WRITE:           return "REMOTE_DPCD_WRITE";
+	case DP_REMOTE_I2C_READ:             return "REMOTE_I2C_READ";
+	case DP_REMOTE_I2C_WRITE:            return "REMOTE_I2C_WRITE";
+	case DP_POWER_UP_PHY:                return "POWER_UP_PHY";
+	case DP_POWER_DOWN_PHY:              return "POWER_DOWN_PHY";
+	case DP_SINK_EVENT_NOTIFY:           return "SINK_EVENT_NOTIFY";
+	case DP_QUERY_STREAM_ENC_STATUS:     return "QUERY_STREAM_ENC_STATUS";
+	default:                             return "unknown";
+	}
 }
 
 #undef DP_STR
@@ -132,24 +127,19 @@ static const char *drm_dp_mst_req_type_str(u8 req_type)
 
 static const char *drm_dp_mst_nak_reason_str(u8 nak_reason)
 {
-	static const char * const nak_reason_str[] = {
-		DP_STR(WRITE_FAILURE),
-		DP_STR(INVALID_READ),
-		DP_STR(CRC_FAILURE),
-		DP_STR(BAD_PARAM),
-		DP_STR(DEFER),
-		DP_STR(LINK_FAILURE),
-		DP_STR(NO_RESOURCES),
-		DP_STR(DPCD_FAIL),
-		DP_STR(I2C_NAK),
-		DP_STR(ALLOCATE_FAIL),
-	};
-
-	if (nak_reason >= ARRAY_SIZE(nak_reason_str) ||
-	    !nak_reason_str[nak_reason])
-		return "unknown";
-
-	return nak_reason_str[nak_reason];
+	switch (nak_reason) {
+	case DP_NAK_WRITE_FAILURE:  return "WRITE_FAILURE";
+	case DP_NAK_INVALID_READ:   return "INVALID_READ";
+	case DP_NAK_CRC_FAILURE:    return "CRC_FAILURE";
+	case DP_NAK_BAD_PARAM:      return "BAD_PARAM";
+	case DP_NAK_DEFER:          return "DEFER";
+	case DP_NAK_LINK_FAILURE:   return "LINK_FAILURE";
+	case DP_NAK_NO_RESOURCES:   return "NO_RESOURCES";
+	case DP_NAK_DPCD_FAIL:      return "DPCD_FAIL";
+	case DP_NAK_I2C_NAK:        return "I2C_NAK";
+	case DP_NAK_ALLOCATE_FAIL:  return "ALLOCATE_FAIL";
+	default:                    return "unknown";
+	}
 }
 
 #undef DP_STR
@@ -157,19 +147,14 @@ static const char *drm_dp_mst_nak_reason_str(u8 nak_reason)
 
 static const char *drm_dp_mst_sideband_tx_state_str(int state)
 {
-	static const char * const sideband_reason_str[] = {
-		DP_STR(QUEUED),
-		DP_STR(START_SEND),
-		DP_STR(SENT),
-		DP_STR(RX),
-		DP_STR(TIMEOUT),
-	};
-
-	if (state >= ARRAY_SIZE(sideband_reason_str) ||
-	    !sideband_reason_str[state])
-		return "unknown";
-
-	return sideband_reason_str[state];
+	switch (state) {
+	case DRM_DP_SIDEBAND_TX_QUEUED:     return "QUEUED";
+	case DRM_DP_SIDEBAND_TX_START_SEND: return "START_SEND";
+	case DRM_DP_SIDEBAND_TX_SENT:       return "SENT";
+	case DRM_DP_SIDEBAND_TX_RX:         return "RX";
+	case DRM_DP_SIDEBAND_TX_TIMEOUT:    return "TIMEOUT";
+	default:                            return "unknown";
+	}
 }
 
 static int
@@ -428,18 +413,15 @@ drm_dp_encode_sideband_req(const struct drm_dp_sideband_msg_req_body *req,
 		idx += req->u.i2c_write.num_bytes;
 		break;
 	case DP_QUERY_STREAM_ENC_STATUS: {
-		const struct drm_dp_query_stream_enc_status *msg;
-
-		msg = &req->u.enc_status;
-		buf[idx] = msg->stream_id;
+		buf[idx] = req->u.enc_status.stream_id;
 		idx++;
-		memcpy(&buf[idx], msg->client_id, sizeof(msg->client_id));
-		idx += sizeof(msg->client_id);
+		memcpy(&buf[idx], req->u.enc_status.client_id, sizeof(req->u.enc_status.client_id));
+		idx += sizeof(req->u.enc_status.client_id);
 		buf[idx] = 0;
-		buf[idx] |= FIELD_PREP(GENMASK(1, 0), msg->stream_event);
-		buf[idx] |= msg->valid_stream_event ? BIT(2) : 0;
-		buf[idx] |= FIELD_PREP(GENMASK(4, 3), msg->stream_behavior);
-		buf[idx] |= msg->valid_stream_behavior ? BIT(5) : 0;
+		buf[idx] |= FIELD_PREP(GENMASK(1, 0), req->u.enc_status.stream_event);
+		buf[idx] |= req->u.enc_status.valid_stream_event ? BIT(2) : 0;
+		buf[idx] |= FIELD_PREP(GENMASK(4, 3), req->u.enc_status.stream_behavior);
+		buf[idx] |= req->u.enc_status.valid_stream_behavior ? BIT(5) : 0;
 		idx++;
 		}
 		break;
@@ -802,7 +784,7 @@ static bool drm_dp_sideband_parse_link_address(const struct drm_dp_mst_topology_
 	idx += 16;
 	repmsg->u.link_addr.nports = raw->msg[idx] & 0xf;
 	idx++;
-	if (idx > raw->curlen)
+	if (idx >= raw->curlen)
 		goto fail_len;
 	for (i = 0; i < repmsg->u.link_addr.nports; i++) {
 		if (raw->msg[idx] & 0x80)
@@ -812,30 +794,30 @@ static bool drm_dp_sideband_parse_link_address(const struct drm_dp_mst_topology_
 		repmsg->u.link_addr.ports[i].port_number = (raw->msg[idx] & 0xf);
 
 		idx++;
-		if (idx > raw->curlen)
+		if (idx >= raw->curlen)
 			goto fail_len;
 		repmsg->u.link_addr.ports[i].mcs = (raw->msg[idx] >> 7) & 0x1;
 		repmsg->u.link_addr.ports[i].ddps = (raw->msg[idx] >> 6) & 0x1;
 		if (repmsg->u.link_addr.ports[i].input_port == 0)
 			repmsg->u.link_addr.ports[i].legacy_device_plug_status = (raw->msg[idx] >> 5) & 0x1;
 		idx++;
-		if (idx > raw->curlen)
+		if (idx >= raw->curlen)
 			goto fail_len;
 		if (repmsg->u.link_addr.ports[i].input_port == 0) {
 			repmsg->u.link_addr.ports[i].dpcd_revision = (raw->msg[idx]);
 			idx++;
-			if (idx > raw->curlen)
+			if (idx >= raw->curlen)
 				goto fail_len;
 			import_guid(&repmsg->u.link_addr.ports[i].peer_guid, &raw->msg[idx]);
 			idx += 16;
-			if (idx > raw->curlen)
+			if (idx >= raw->curlen)
 				goto fail_len;
 			repmsg->u.link_addr.ports[i].num_sdp_streams = (raw->msg[idx] >> 4) & 0xf;
 			repmsg->u.link_addr.ports[i].num_sdp_stream_sinks = (raw->msg[idx] & 0xf);
 			idx++;
 
 		}
-		if (idx > raw->curlen)
+		if (idx >= raw->curlen)
 			goto fail_len;
 	}
 
@@ -3121,7 +3103,7 @@ static int drm_dp_payload_send_msg(struct drm_dp_mst_topology_mgr *mgr,
 	struct drm_dp_sideband_msg_tx *txmsg;
 	struct drm_dp_mst_branch *mstb;
 	int ret, port_num;
-	u8 sinks[DRM_DP_MAX_SDP_STREAMS];
+	u8 sinks[DRM_DP_MAX_SDP_STREAMS] = {0};
 	int i;
 
 	port_num = port->port_num;

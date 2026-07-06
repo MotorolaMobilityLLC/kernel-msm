@@ -48,6 +48,29 @@
 
 /* MAX_MARGIN_LEVELS should be one less than MAX_CLUSTERS */
 #define MAX_MARGIN_LEVELS (MAX_CLUSTERS - 1)
+#define NUM_UPDOWN_SETTINGS 2
+
+/* Adaptive cgroups related declarations */
+#define  MAX_ADAPTIVE_CGRP_NODES 5
+
+struct walt_adaptive_cgroup {
+	struct ctl_table_header *header;
+	struct ctl_table table[MAX_ADAPTIVE_CGRP_NODES];
+	int features;
+	unsigned int capacity_up_margin[MAX_CLUSTERS];
+	unsigned int capacity_down_margin[MAX_CLUSTERS];
+	unsigned int cluster0_updownmigrate_pct[NUM_UPDOWN_SETTINGS];
+	unsigned int cluster1_updownmigrate_pct[NUM_UPDOWN_SETTINGS];
+	unsigned int cluster2_updownmigrate_pct[NUM_UPDOWN_SETTINGS];
+	unsigned int cluster3_updownmigrate_pct[NUM_UPDOWN_SETTINGS];
+	atomic_t state;
+	/* work function which register sysctl nodes */
+	struct work_struct cgroup_free_work;
+	/* work function which unregister sysctl nodes */
+	struct work_struct cgroup_create_work;
+	struct rcu_head rcu;
+	struct cgroup_subsys_state *css;
+};
 
 extern bool walt_disabled;
 extern bool waltgov_disabled;
@@ -73,11 +96,13 @@ enum pipeline_types {
 	AUTO_PIPELINE,
 	MAX_PIPELINE_TYPES,
 };
+#define MAX_PIPELINE_CONFIG	10
 
 enum freq_caps {
 	PARTIAL_HALT_CAP,
-	SMART_FREQ,
+	SMART_FREQ_FMAX,
 	HIGH_PERF_CAP,
+	SMART_FREQ_FMIN,
 	MAX_FREQ_CAP,
 };
 
@@ -95,6 +120,8 @@ enum freq_caps {
 #define SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT		BIT(10)
 #define SOC_ENABLE_SINGLE_THREAD_PIPELINE_PINNING	BIT(11)
 #define SOC_ENABLE_LIMIT_PRIME_USAGE			BIT(12)
+#define SOC_ENABLE_SPREADING_BIT			BIT(13)
+#define SOC_ENABLE_RTG_MVP_BOOST_BIT			BIT(14)
 
 extern int soc_sched_lib_name_capacity;
 
@@ -112,6 +139,25 @@ extern unsigned int trailblazer_floor_freq[MAX_CLUSTERS];
 #define WALT_IDLE_TASK_BIT		BIT(2)
 #define WALT_LRB_PIPELINE_BIT		BIT(3)
 #define WALT_GIANT_BIT			BIT(4)
+#define WALT_SME_BOOST_BIT		BIT(5)
+
+static inline bool walt_flag_test(struct task_struct *p, unsigned int feature)
+{
+	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
+
+	return wts->flags & feature;
+}
+
+#ifdef CONFIG_QCOM_SME_BOOST
+void sme_boost_init(void);
+static inline bool walt_sme_task_boost(struct task_struct *p)
+{
+	return walt_flag_test(p, WALT_SME_BOOST_BIT);
+}
+#else
+static inline void sme_boost_init(void) { }
+static inline bool walt_sme_task_boost(struct task_struct *p) { return false; }
+#endif
 
 #define WALT_LOW_LATENCY_PROCFS_BIT	BIT(0)
 #define WALT_LOW_LATENCY_BINDER_BIT	BIT(1)
@@ -203,12 +249,14 @@ struct smart_freq_legacy_reason_status {
 
 struct smart_freq_legacy_reason_config {
 	unsigned long freq_allowed;
+	unsigned int fmin_freq;
 	u64 hyst_ns;
 };
 
 struct smart_freq_ipc_reason_config {
 	unsigned long ipc;
 	unsigned long freq_allowed;
+	unsigned int fmin_freq;
 	u64 hyst_ns;
 };
 
@@ -253,6 +301,8 @@ struct walt_sched_cluster {
 	bool			cal_freq_flag[2];
 };
 
+#define task_cluster(wts)	((struct walt_sched_cluster *) \
+					(cpu_cluster(task_cpu(wts_to_ts(wts))))->id)
 struct walt_rq {
 	struct task_struct	*push_task;
 	struct walt_sched_cluster *cluster;
@@ -303,7 +353,6 @@ struct walt_rq {
 	bool			skip_mvp;
 
 	u64			latest_clock;
-	u32			enqueue_counter;
 	unsigned long	cpu_capacity_orig;
 	/* UCLAMP tracking */
 	unsigned long		uclamp_limit[UCLAMP_CNT];
@@ -359,7 +408,8 @@ struct waltgov_policy {
 	unsigned int		next_freq;
 	unsigned int		cached_raw_freq;
 	unsigned int		driving_cpu;
-	unsigned int		ipc_smart_freq;
+	unsigned int		ipc_smart_freq_fmax;
+	unsigned int		ipc_smart_freq_fmin;
 
 	/* The next fields are only needed if fast switch cannot be used: */
 	struct	irq_work	irq_work;
@@ -390,7 +440,6 @@ extern int walt_cpufreq_cycle_cntr_driver_register(void);
 extern int walt_gclk_cycle_counter_driver_register(void);
 
 extern int num_sched_clusters;
-#define NUM_UPDOWN_SETTINGS 2
 enum sched_cgroup_type {
 	ANDROID_CGROUP_OTHER,
 	ANDROID_CGROUP_TOPAPP,
@@ -467,6 +516,10 @@ extern unsigned int sysctl_sched_idle_enough;
 extern unsigned int sysctl_sched_cluster_util_thres_pct;
 extern unsigned int sysctl_sched_idle_enough_clust[MAX_CLUSTERS];
 extern unsigned int sysctl_sched_cluster_util_thres_pct_clust[MAX_CLUSTERS];
+extern unsigned int sf_misfit_delay_low_cap[MAX_CLUSTERS];
+extern unsigned int sf_misfit_delay_high_cap[MAX_CLUSTERS];
+/* deep-throttle boundary: cap_orig at/below this % of pre_cap is "deep" */
+#define SF_MISFIT_DEEP_CAP_PCT 40
 
 /* 1ms default for 20ms window size scaled to 1024 */
 extern unsigned int sysctl_sched_min_task_util_for_boost;
@@ -607,10 +660,19 @@ extern u8 lib_update_cnt;
 extern unsigned int sysctl_sched_sbt_enable;
 extern unsigned int sysctl_sched_sbt_delay_windows;
 
-extern cpumask_t cpus_for_pipeline;
+extern cpumask_t cpus_for_pipeline, config1_cpus, config2_cpus, current_pipeline_cpus;
+extern int max_pipeline_configs;
 extern cpumask_t nonpreferred_cpu_mask;
 extern unsigned int pipeline_swap_util_th;
-extern bool single_cluster_pipeline;
+extern int walt_configure_pipeline_configs(cpumask_t *tmp);
+extern void walt_update_pipeline_force_config(int val);
+enum num_pipeline_task {
+	NR_2,
+	NR_3,
+	NR_4,
+	NR_MAX
+};
+extern cpumask_t pipeline_config[MAX_PIPELINE_CONFIG][NR_MAX];
 
 /* WALT cpufreq interface */
 #define WALT_CPUFREQ_ROLLOVER_BIT		BIT(0)
@@ -659,6 +721,7 @@ extern bool single_cluster_pipeline;
 #define CPUFREQ_REASON_SYNC_CLUST1		BIT(23)
 #define CPUFREQ_REASON_SYNC_CLUST2		BIT(24)
 #define CPUFREQ_REASON_SYNC_CLUST3		BIT(25)
+#define CPUFREQ_REASON_SMART_FREQ_FMIN_BIT	BIT(26)
 
 enum sched_boost_policy {
 	SCHED_BOOST_NONE,
@@ -678,6 +741,10 @@ struct walt_task_group {
 	 */
 	bool sched_boost_enable[MAX_NUM_BOOST_TYPE];
 	enum sched_cgroup_type group_type;
+	/*
+	 * If this cgroup is created in /dev/cpuctl/walt/
+	 */
+	struct walt_adaptive_cgroup *adaptive_cgrp;
 };
 
 struct sched_avg_stats {
@@ -731,6 +798,31 @@ static inline void waltgov_remove_callback(int cpu)
 }
 
 extern void waltgov_run_callback(struct rq *rq, unsigned int flags, struct cpumask *cpus);
+
+struct walt_trailblazer_change_cb {
+	void (*func)(struct walt_trailblazer_change_cb *cb, bool boosted);
+};
+
+extern struct walt_trailblazer_change_cb __rcu *walt_trailblazer_change_cb_data;
+
+static inline void walt_trailblazer_change_register_cb(
+		struct walt_trailblazer_change_cb *cb,
+		void (*func)(struct walt_trailblazer_change_cb *cb, bool boosted))
+{
+	if (WARN_ON(!cb || !func))
+		return;
+
+	if (WARN_ON(rcu_access_pointer(walt_trailblazer_change_cb_data)))
+		return;
+
+	cb->func = func;
+	rcu_assign_pointer(walt_trailblazer_change_cb_data, cb);
+}
+
+static inline void walt_trailblazer_change_unregister_cb(void)
+{
+	rcu_assign_pointer(walt_trailblazer_change_cb_data, NULL);
+}
 
 extern unsigned long cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load,
 		unsigned int *reason);
@@ -1158,14 +1250,15 @@ static bool check_for_higher_capacity(int cpu1, int cpu2)
 	return capacity_orig_of(cpu1) > capacity_orig_of(cpu2);
 }
 
-static inline bool task_fits_capacity(struct task_struct *p,
-					int dst_cpu)
+static inline bool __task_fits_capacity(struct task_struct *p,
+					int dst_cpu,
+					unsigned long capacity)
 {
 	struct cgroup_subsys_state *css;
 	struct task_group *tg;
-	struct walt_task_group *wtg;
-	unsigned int margin;
-	unsigned long capacity = capacity_orig_of(dst_cpu);
+	struct walt_task_group *wtg = NULL;
+	struct walt_adaptive_cgroup *wacg = NULL;
+	unsigned int margin = 0;
 	bool down = check_for_higher_capacity(task_cpu(p), dst_cpu);
 	int id, cgroup_type = 0;
 
@@ -1175,6 +1268,16 @@ static inline bool task_fits_capacity(struct task_struct *p,
 		goto finish;
 	tg = container_of(css, struct task_group, css);
 	wtg = (struct walt_task_group *) tg->android_vendor_data1;
+	wacg = rcu_dereference(wtg->adaptive_cgrp);
+	if (wtg && wacg) {
+		if (down) {
+			id = cpu_cluster(dst_cpu)->id;
+			margin = wacg->capacity_down_margin[id];
+		} else {
+			id = cpu_cluster(task_cpu(p))->id;
+			margin = wacg->capacity_up_margin[id];
+		}
+	}
 	cgroup_type = wtg->group_type;
 
 finish:
@@ -1187,18 +1290,152 @@ finish:
 	 */
 	if (down) {
 		id = cpu_cluster(dst_cpu)->id;
-		margin = sched_capacity_margin_down[cgroup_type][id];
+		if (!margin)
+			margin = sched_capacity_margin_down[cgroup_type][id];
 		if (task_in_related_thread_group(p))
 			margin = max(margin, sched_capacity_margin_down[ANDROID_CGROUP_TOPAPP][id]);
 
 	} else {
 		id = cpu_cluster(task_cpu(p))->id;
-		margin = sched_capacity_margin_up[cgroup_type][id];
+		if (!margin)
+			margin = sched_capacity_margin_up[cgroup_type][id];
 		if (task_in_related_thread_group(p))
 			margin = max(margin, sched_capacity_margin_up[ANDROID_CGROUP_TOPAPP][id]);
 	}
 
 	return capacity * 1024 > uclamp_task_util(p) * margin;
+}
+
+/*
+ * is_smart_freq_limiting - check if smart_freq is the marginal capacity limiter
+ * for the cluster that contains @cpu.
+ *
+ * Returns true when the CPU's current effective capacity (cpu_capacity_orig,
+ * in arch_scale units) differs from pre_smart_freq_capacity (also in
+ * arch_scale units), meaning smart_freq has further reduced the cluster's
+ * effective capacity beyond what thermal/other limiters already imposed.
+ * Covers both Legacy and IPC paths.
+ */
+static inline bool is_smart_freq_limiting(int cpu)
+{
+	struct walt_sched_cluster *cluster = cpu_cluster(cpu);
+
+	return capacity_orig_of(cpu) != cluster->pre_smart_freq_capacity;
+}
+
+extern bool should_spread_task_placements(int from_cluster, int to_cluster);
+/*
+ * task_fits_capacity - check if task fits on dst_cpu, incorporating
+ * the smart_freq misfit delay mechanism.
+ *
+ * The sf_misfit delay suppresses spurious migration away from the cluster
+ * the task is currently running on while smart_freq is throttling the
+ * cluster frequency. The delay is therefore only meaningful when dst_cpu
+ * belongs to the same cluster as task_cpu(p): the task has accumulated
+ * run-time there and the delay context is valid.
+ *
+ * Cross-cluster candidates have no accumulated run-time in dst_cpu's
+ * cluster, making the delay semantically meaningless; those checks
+ * bypass the delay logic entirely.
+ *
+ * NOTE: task_fits_max() and task_demand_fits() both tail-call this
+ * function and automatically inherit the delay behavior.
+ */
+static inline bool task_fits_capacity(struct task_struct *p,
+				       int dst_cpu)
+{
+	struct walt_task_struct *wts =
+		(struct walt_task_struct *)android_task_vendor_data(p);
+	struct walt_sched_cluster *cluster = cpu_cluster(dst_cpu);
+	unsigned long cap_orig = capacity_orig_of(dst_cpu);
+	unsigned long pre_cap  = cluster->pre_smart_freq_capacity;
+	bool fits;
+	u64 now;
+	u32 dw;
+
+	fits = __task_fits_capacity(p, dst_cpu, cap_orig);
+
+	/*
+	 * The smart_freq delay is a per-cluster mechanism: sf_misfit_time
+	 * records a smart_freq-induced misfit in the context of the task's
+	 * current cluster. For a cross-cluster dst_cpu, skip the delay and
+	 * return the raw capacity fit result -- the destination cluster may
+	 * have a completely different smart_freq state.
+	 *
+	 * sf_misfit_time may also be stale (set on a prior cluster, cleared
+	 * lazily by android_rvh_set_task_cpu). Honoring it for a cross-cluster
+	 * check could make the task appear to fit a smaller cluster and
+	 * trigger a wrong down-migration.
+	 */
+	if (!same_cluster(task_cpu(p), dst_cpu)) {
+		int src_id = cpu_cluster(task_cpu(p))->id;
+		int dst_id = cpu_cluster(dst_cpu)->id;
+
+		/*
+		 * If spreading is enabled between the task's current cluster and
+		 * dst_cpu's cluster, force-fit so the task is allowed to spread
+		 * across the cluster pair instead of being blocked by capacity.
+		 */
+		if (should_spread_task_placements(src_id, dst_id))
+			return true;
+
+		return fits;
+	}
+
+	/* mart_freq not limiting, or task already fits: no delay needed. */
+	if (!is_smart_freq_limiting(dst_cpu) || fits) {
+		wts->sf_misfit_time = 0;
+		return fits;
+	}
+
+	/*
+	 * Task is a smart_freq misfit on its cluster which is under smart_freq
+	 * cap. Do check with pre_smart_freq_capacity which is either the max
+	 * physically possible capacity or it is the capacity lowered due to
+	 * thermals. If the task doesn't fit, it won't fit even when smart_freq
+	 * limits are removed; return false immediately.
+	 */
+	fits = __task_fits_capacity(p, dst_cpu, pre_cap);
+	if (!fits)
+		return false;
+
+	/* rq->clock is sufficiently current; avoids walt_sched_clock() overhead. */
+	now = cpu_rq(dst_cpu)->clock;
+
+	/* First detection: arm the timer and suppress migration. */
+	if (!wts->sf_misfit_time) {
+		wts->sf_misfit_time = now;
+		return true;
+	}
+
+	/*
+	 * Two-tier delay window based on throttle depth:
+	 *   cap_orig <= 40% of pre_cap  (low remaining cap)  -> sf_misfit_delay_low_cap
+	 *   cap_orig >  40% of pre_cap  (high remaining cap) -> sf_misfit_delay_high_cap
+	 *
+	 * Values are stored in nanoseconds and are independent of the window
+	 * size. A value of 0 disables the delay entirely (non-ART default).
+	 * The tier is re-evaluated on every call so transitions are handled
+	 * automatically without extra per-task state.
+	 */
+	dw = (cap_orig * 100 <= pre_cap * SF_MISFIT_DEEP_CAP_PCT)
+	     ? sf_misfit_delay_low_cap[cluster->id]
+	     : sf_misfit_delay_high_cap[cluster->id];
+
+	if (now - wts->sf_misfit_time < dw)
+		return true;
+
+	/*
+	 * Delay expired: keep reporting as misfit until the task actually
+	 * migrates to a new cluster.  Do NOT reset sf_misfit_time here;
+	 * it will be cleared by android_rvh_set_task_cpu() on a
+	 * cross-cluster migration, or by the sf_fits branch above when
+	 * the task fits again.  Resetting here would re-arm the delay
+	 * window on every failed migration attempt, preventing the task
+	 * from ever being upmigrated while large CPUs are busy or isolated.
+	 */
+
+	return false;
 }
 
 extern int pipeline_fits_smaller_cpus(struct task_struct *p);
@@ -1232,7 +1469,7 @@ static inline bool task_fits_max(struct task_struct *p, int dst_cpu)
 				walt_should_kick_upmigrate(p, dst_cpu))
 			return false;
 	} else { /* mid cap cpu */
-		if (task_boost > TASK_BOOST_ON_MID)
+		if (task_boost > TASK_BOOST_ON_MID || walt_sme_task_boost(p))
 			return false;
 	}
 
@@ -1260,6 +1497,9 @@ extern int walt_find_cluster_packing_cpu(int start_cpu);
 extern bool walt_choose_packing_cpu(int packing_cpu, struct task_struct *p);
 extern void walt_cycle_counter_init(void);
 extern u64 walt_cpu_cycle_counter(int cpu, u64 wc);
+void walt_cgroup_init(void);
+void walt_init_tg_pointers(void);
+int __sched_set_group_id(struct task_struct *p, unsigned int group_id);
 
 static inline unsigned int cpu_max_possible_freq(int cpu)
 {
@@ -1283,6 +1523,8 @@ static inline unsigned int task_load(struct task_struct *p)
 
 static inline bool task_rtg_high_prio(struct task_struct *p)
 {
+	if (!soc_feat(SOC_ENABLE_RTG_MVP_BOOST_BIT))
+		return false;
 	return task_in_related_thread_group(p) &&
 		(p->prio <= sysctl_walt_rtg_cfs_boost_prio);
 }
@@ -1368,13 +1610,6 @@ static inline void walt_flag_set(struct task_struct *p, unsigned int feature, bo
 		wts->flags |= feature;
 	else
 		wts->flags &= ~feature;
-}
-
-static inline bool walt_flag_test(struct task_struct *p, unsigned int feature)
-{
-	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
-
-	return wts->flags & feature;
 }
 
 #define WALT_MVP_SLICE		3000000U
@@ -1653,7 +1888,6 @@ static inline void walt_lockdep_assert(int cond, int cpu, struct task_struct *p)
 	walt_lockdep_assert_held(&rq->__lock, cpu_of(rq), p)
 
 extern int pipeline_check(struct walt_rq *wrq);
-extern void pipeline_rearrange(struct walt_rq *wrq, int need_assign_heavy);
 extern void walt_configure_single_thread_pipeline(unsigned int val);
 extern struct walt_related_thread_group *lookup_related_thread_group(unsigned int group_id);
 extern bool prev_is_sbt;
@@ -1669,7 +1903,8 @@ extern void walt_attach_task(struct task_struct *p, struct rq *rq);
 
 extern void remove_heavy(struct walt_task_struct *wts);
 
-#define MAX_NR_PIPELINE 3
+#define MAX_NR_PIPELINE 4
+#define PIPELINE_SYNC_NR 3
 /* smart freq */
 #define SMART_FREQ_LEGACY_TUPLE_SIZE		3
 #define SMART_FREQ_IPC_TUPLE_SIZE		3
@@ -1678,7 +1913,13 @@ extern char reason_dump[1024];
 extern void update_smart_freq_capacities_one_cluster(struct walt_sched_cluster *cluster);
 extern int sched_smart_freq_legacy_dump_handler(const struct ctl_table *table, int write,
 					      void __user *buffer, size_t *lenp, loff_t *ppos);
+
+extern int sched_smart_freq_legacy_fmin_dump_handler(const struct ctl_table *table, int write,
+					      void __user *buffer, size_t *lenp, loff_t *ppos);
+
 extern int sched_smart_freq_ipc_dump_handler(const struct ctl_table *table, int write,
+					   void __user *buffer, size_t *lenp, loff_t *ppos);
+extern int sched_smart_freq_ipc_fmin_dump_handler(const struct ctl_table *table, int write,
 					   void __user *buffer, size_t *lenp, loff_t *ppos);
 extern unsigned int sysctl_ipc_freq_levels_cluster0[SMART_FMAX_IPC_MAX];
 extern unsigned int sysctl_ipc_freq_levels_cluster1[SMART_FMAX_IPC_MAX];
@@ -1688,17 +1929,16 @@ extern unsigned int sysctl_ipc_levels_cluster0[SMART_FMAX_IPC_MAX];
 extern unsigned int sysctl_ipc_levels_cluster1[SMART_FMAX_IPC_MAX];
 extern unsigned int sysctl_ipc_levels_cluster2[SMART_FMAX_IPC_MAX];
 extern unsigned int sysctl_ipc_levels_cluster3[SMART_FMAX_IPC_MAX];
-extern unsigned int sysctl_legacy_freq_levels_cluster0[LEGACY_SMART_FREQ*2];
-extern unsigned int sysctl_legacy_freq_levels_cluster1[LEGACY_SMART_FREQ*2];
-extern unsigned int sysctl_legacy_freq_levels_cluster2[LEGACY_SMART_FREQ*2];
-extern unsigned int sysctl_legacy_freq_levels_cluster3[LEGACY_SMART_FREQ*2];
+extern unsigned int sysctl_legacy_freq_levels_cluster0[LEGACY_SMART_FREQ * 2];
+extern unsigned int sysctl_legacy_freq_levels_cluster1[LEGACY_SMART_FREQ * 2];
+extern unsigned int sysctl_legacy_freq_levels_cluster2[LEGACY_SMART_FREQ * 2];
+extern unsigned int sysctl_legacy_freq_levels_cluster3[LEGACY_SMART_FREQ * 2];
 extern int sched_smart_freq_ipc_handler(const struct ctl_table *table, int write,
 				      void __user *buffer, size_t *lenp,
 				      loff_t *ppos);
 extern int sched_smart_freq_ipc_levels_handler(const struct ctl_table *table, int write,
 				      void __user *buffer, size_t *lenp,
 				      loff_t *ppos);
-
 extern int sched_smart_freq_legacy_freq_handler(const struct ctl_table *table, int write,
 				void __user *buffer, size_t *lenp,
 				loff_t *ppos);
@@ -1762,26 +2002,35 @@ enum load_sync_client {
 	TRAILBLAZER_SYNC,
 };
 extern struct votable *load_sync[MAX_CLUSTERS][MAX_CLUSTERS];
+/* spread_tasks[i][j]: SET_ANY votable indicating whether tasks should be spread
+ * across cluster i and cluster j.
+ */
+enum spread_tasks_client {
+	PIPELINE_SPREAD,
+	TRAILBLAZER_SPREAD,
+};
+extern struct votable *spread_tasks[MAX_CLUSTERS][MAX_CLUSTERS];
 extern unsigned int load_sync_util_thres[MAX_CLUSTERS][MAX_CLUSTERS];
 extern unsigned int load_sync_util_thres_60fps[MAX_CLUSTERS][MAX_CLUSTERS];
 extern unsigned int load_sync_low_pct[MAX_CLUSTERS][MAX_CLUSTERS];
 extern unsigned int load_sync_low_pct_60fps[MAX_CLUSTERS][MAX_CLUSTERS];
 extern unsigned int load_sync_high_pct[MAX_CLUSTERS][MAX_CLUSTERS];
 extern unsigned int load_sync_high_pct_60fps[MAX_CLUSTERS][MAX_CLUSTERS];
+bool should_spread_task_placements(int from_cluster, int to_cluster);
 extern unsigned int sysctl_pipeline_special_task_util_thres;
 extern unsigned int sysctl_single_thread_pipeline;
 extern unsigned int sysctl_pipeline_non_special_task_util_thres;
 extern unsigned int sysctl_pipeline_pin_thres_low_pct;
 extern unsigned int sysctl_pipeline_pin_thres_high_pct;
 extern unsigned int sysctl_pipeline_rearrange_delay_ms[2];
-extern unsigned int demand_scaling_factor;
+extern int pipeline_demand_scaling_factor[MAX_CLUSTERS];
+extern bool pipeline_demand_scaling;
 extern unsigned int min_demand_for_activity_cnt;
 DECLARE_PER_CPU(unsigned int, walt_yield_to_sleep);
 extern unsigned int walt_sched_yield_counter;
 extern unsigned int sysctl_force_frequent_yielder;
 void account_yields(u64 window_start);
-extern void pipeline_demand(struct walt_task_struct *wts, u64 *scaled_gold_demand,
-		     u64 *scaled_prime_demand);
+extern u32 pipeline_demand(struct walt_task_struct *wts);
 extern unsigned int sysctl_pipeline_force_config;
 extern unsigned long walt_cpu_energy(int cpu,
 				     unsigned long max_util, unsigned long sum_util);
@@ -1794,10 +2043,13 @@ extern unsigned long walt_map_util_freq(unsigned long util,
 extern void early_walt_config(void);
 extern unsigned int sysctl_topapp_weight_pct;
 extern u64 trailblazer_boost_state_ns;
+extern void walt_set_trailblazer_boost_state(u64 ns);
 extern unsigned int trailblazer_boost_thresh_ipc;
 extern u64 oscillate_ts_ns;
 extern u8 trailblazer_sync_cluster_a;
 extern u8 trailblazer_sync_cluster_b;
+extern u8 trailblazer_spread_cluster_a;
+extern u8 trailblazer_spread_cluster_b;
 
 /*
  * Multiply the pct value by 10 so that division by 100 can be converted

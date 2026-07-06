@@ -99,7 +99,8 @@
 
 #define DATA_BYTES_PER_LINE	(32)
 #define SPI_DATA_DUMP_SIZE	(16)
-#define SPI_XFER_TIMEOUT_MS	(250)
+#define SPI_XFER_TIMEOUT_OFFSET			(250)
+#define SPI_SLAVE_SYNC_XFER_TIMEOUT_OFFSET	(50)
 
 #define SPI_SUPPORTED_MODES	(SPI_CPOL | SPI_CPHA | SPI_LOOP | SPI_CS_HIGH)
 #define QSPI_SUPPORTED_MODES	(SPI_CPOL | SPI_CPHA | SPI_CS_HIGH | \
@@ -594,7 +595,24 @@ spi_gsi_callback_result(void *cb, const struct dmaengine_result *result)
 
 	spi->cur_msg->status = -EIO;
 	if (result->result != DMA_TRANS_NOERROR) {
-		SPI_ERR_LOG(LOG_LVL_ERROR, &spi->dev, "DMA txn failed: %d\n", result->result);
+		struct dmaengine_result local_result = *result;
+		u32 status;
+
+		/*
+		 * The residue field encodes both the completion status and the
+		 * number of bytes not transferred:
+		 *   bits[31:24] = GPI_RESULT_STATUS: completion status
+		 *   bits[23:0]  = GPI_RESULT_RESIDUE: bytes not transferred
+		 *
+		 * Reconstruct the M_GP_IRQ register format by shifting the
+		 * extracted status left by GPI_GP_IRQ_BIT for consistent
+		 * interpretation across drivers.
+		 */
+		status = FIELD_GET(GPI_RESULT_STATUS, local_result.residue) << GPI_GP_IRQ_BIT;
+		local_result.residue = FIELD_GET(GPI_RESULT_RESIDUE, local_result.residue);
+		SPI_ERR_LOG(LOG_LVL_ERROR, &spi->dev,
+				    "DMA txn failed: %d status:0x%x residue:%d\n",
+				    result->result, status, local_result.residue);
 		return;
 	}
 
@@ -1510,7 +1528,7 @@ static int spi_geni_transfer_one_message(struct spi_controller *spi, struct spi_
 {
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
 	struct spi_transfer *xfer, *next_xfer, *tx_rx_xfer = NULL;
-	unsigned long time_left;
+	unsigned long time_left, xfer_timeout;
 	int ret = 0;
 
 	list_for_each_entry(xfer, &msg->transfers, transfer_list) {
@@ -1576,11 +1594,20 @@ static int spi_geni_transfer_one_message(struct spi_controller *spi, struct spi_
 			continue;
 		}
 
+		xfer_timeout = div_u64(1000ULL * xfer->len * BITS_PER_BYTE, xfer->speed_hz);
+		if (spi->target)
+			xfer_timeout += SPI_SLAVE_SYNC_XFER_TIMEOUT_OFFSET;
+		else
+			xfer_timeout += SPI_XFER_TIMEOUT_OFFSET;
+		SPI_DBG_LOG(LOG_LVL_DEBUG, mas->dev, "SPI len:%d, speed:%dhz timeout:%lumsecs\n",
+			    xfer->len, xfer->speed_hz, xfer_timeout);
+
 		time_left = wait_for_completion_timeout(&mas->xfer_done,
-							msecs_to_jiffies(SPI_XFER_TIMEOUT_MS));
+							msecs_to_jiffies(xfer_timeout));
 		if (!time_left) {
 			SPI_ERR_LOG(LOG_LVL_ERROR, mas->dev, "Transfer timed out\n");
 			ret = -ETIMEDOUT;
+			spi_geni_handle_err(spi, msg);
 			goto out_err;
 		}
 
@@ -1800,7 +1827,7 @@ static int spi_geni_probe(struct platform_device *pdev)
 	spin_lock_init(&mas->data_dump_lock);
 
 	if (!mas->is_le_vm) {
-		ret = geni_icc_get(&mas->se, NULL);
+		ret = geni_icc_get(&mas->se, "qup-memory");
 		if (ret)
 			return ret;
 
@@ -1816,8 +1843,9 @@ static int spi_geni_probe(struct platform_device *pdev)
 		spi->target = true;
 
 	/* Set the bus quota to a reasonable value for register access */
-	mas->se.icc_paths[GENI_TO_CORE].avg_bw = 200000;
-	mas->se.icc_paths[CPU_TO_GENI].avg_bw = 140000;
+	mas->se.icc_paths[GENI_TO_CORE].avg_bw = SPI_CORE2X_VOTE;
+	mas->se.icc_paths[CPU_TO_GENI].avg_bw = APPS_PROC_TO_QUP_VOTE;
+	mas->se.icc_paths[GENI_TO_DDR].avg_bw = (DEFAULT_SE_CLK * DEFAULT_BUS_WIDTH);
 
 	ret = geni_icc_set_bw(&mas->se);
 	if (ret)

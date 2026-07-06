@@ -101,12 +101,19 @@ static int lvs_rh_set_port_feature(struct usb_device *hdev,
 static ssize_t u3_entry_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t count)
 {
-	struct usb_interface *intf = to_usb_interface(dev);
-	struct usb_device *hdev = interface_to_usbdev(intf);
-	struct lvs_rh *lvs = usb_get_intfdata(intf);
+	struct usb_interface *intf = NULL;
+	struct usb_device *hdev;
+	struct lvs_rh *lvs;
 	struct usb_device *udev;
 	int port;
 	int ret;
+
+	intf = to_usb_interface(dev);
+	if (!intf)
+		return -ENODEV;
+
+	hdev = interface_to_usbdev(intf);
+	lvs = usb_get_intfdata(intf);
 
 	if (!kstrtoint(buf, 0, &port) && port >= 1 && port <= 255) {
 		lvs->portnum = port;
@@ -136,12 +143,19 @@ static DEVICE_ATTR_WO(u3_entry);
 static ssize_t u3_exit_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t count)
 {
-	struct usb_interface *intf = to_usb_interface(dev);
-	struct usb_device *hdev = interface_to_usbdev(intf);
-	struct lvs_rh *lvs = usb_get_intfdata(intf);
+	struct usb_interface *intf = NULL;
+	struct usb_device *hdev;
+	struct lvs_rh *lvs;
 	struct usb_device *udev;
 	int port;
 	int ret;
+
+	intf = to_usb_interface(dev);
+	if (!intf)
+		return -ENODEV;
+
+	hdev = interface_to_usbdev(intf);
+	lvs = usb_get_intfdata(intf);
 
 	if (!kstrtoint(buf, 0, &port) && port >= 1 && port <= 255) {
 		lvs->portnum = port;
@@ -171,11 +185,18 @@ static DEVICE_ATTR_WO(u3_exit);
 static ssize_t hot_reset_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t count)
 {
-	struct usb_interface *intf = to_usb_interface(dev);
-	struct usb_device *hdev = interface_to_usbdev(intf);
-	struct lvs_rh *lvs = usb_get_intfdata(intf);
+	struct usb_interface *intf = NULL;
+	struct usb_device *hdev;
+	struct lvs_rh *lvs;
 	int port;
 	int ret;
+
+	intf = to_usb_interface(dev);
+	if (!intf)
+		return -ENODEV;
+
+	hdev = interface_to_usbdev(intf);
+	lvs = usb_get_intfdata(intf);
 
 	if (kstrtoint(buf, 0, &port) || port < 1 || port > 255)
 		port = lvs->portnum;
@@ -194,11 +215,18 @@ static DEVICE_ATTR_WO(hot_reset);
 static ssize_t warm_reset_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t count)
 {
-	struct usb_interface *intf = to_usb_interface(dev);
-	struct usb_device *hdev = interface_to_usbdev(intf);
-	struct lvs_rh *lvs = usb_get_intfdata(intf);
+	struct usb_interface *intf = NULL;
+	struct usb_device *hdev;
+	struct lvs_rh *lvs;
 	int port;
 	int ret;
+
+	intf = to_usb_interface(dev);
+	if (!intf)
+		return -ENODEV;
+
+	hdev = interface_to_usbdev(intf);
+	lvs = usb_get_intfdata(intf);
 
 	if (kstrtoint(buf, 0, &port) || port < 1 || port > 255)
 		port = lvs->portnum;
@@ -216,11 +244,18 @@ static DEVICE_ATTR_WO(warm_reset);
 static ssize_t u2_timeout_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t count)
 {
-	struct usb_interface *intf = to_usb_interface(dev);
-	struct usb_device *hdev = interface_to_usbdev(intf);
-	struct lvs_rh *lvs = usb_get_intfdata(intf);
+	struct usb_interface *intf = NULL;
+	struct usb_device *hdev;
+	struct lvs_rh *lvs;
 	unsigned long val;
 	int ret;
+
+	intf = to_usb_interface(dev);
+	if (!intf)
+		return -ENODEV;
+
+	hdev = interface_to_usbdev(intf);
+	lvs = usb_get_intfdata(intf);
 
 	ret = kstrtoul(buf, 10, &val);
 	if (ret < 0) {
@@ -245,11 +280,18 @@ static DEVICE_ATTR_WO(u2_timeout);
 static ssize_t u1_timeout_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t count)
 {
-	struct usb_interface *intf = to_usb_interface(dev);
-	struct usb_device *hdev = interface_to_usbdev(intf);
-	struct lvs_rh *lvs = usb_get_intfdata(intf);
+	struct usb_interface *intf = NULL;
+	struct usb_device *hdev;
+	struct lvs_rh *lvs;
 	unsigned long val;
 	int ret;
+
+	intf = to_usb_interface(dev);
+	if (!intf)
+		return -ENODEV;
+
+	hdev = interface_to_usbdev(intf);
+	lvs = usb_get_intfdata(intf);
 
 	ret = kstrtoul(buf, 10, &val);
 	if (ret < 0) {
@@ -274,11 +316,17 @@ static DEVICE_ATTR_WO(u1_timeout);
 static ssize_t get_dev_desc_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t count)
 {
-	struct usb_interface *intf = to_usb_interface(dev);
-	struct lvs_rh *lvs = usb_get_intfdata(intf);
+	struct usb_interface *intf = NULL;
+	struct lvs_rh *lvs;
 	struct usb_device *udev;
 	struct usb_device_descriptor *descriptor;
 	int ret, port;
+
+	intf = to_usb_interface(dev);
+	if (!intf)
+		return -ENODEV;
+
+	lvs = usb_get_intfdata(intf);
 
 	if (!kstrtoint(buf, 0, &port) && port >= 1 && port <= 255) {
 		lvs->portnum = port;
@@ -317,11 +365,18 @@ static DEVICE_ATTR_WO(get_dev_desc);
 static ssize_t enable_compliance_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t count)
 {
-	struct usb_interface *intf = to_usb_interface(dev);
-	struct usb_device *hdev = interface_to_usbdev(intf);
-	struct lvs_rh *lvs = usb_get_intfdata(intf);
+	struct usb_interface *intf = NULL;
+	struct usb_device *hdev;
+	struct lvs_rh *lvs;
 	int port;
 	int ret;
+
+	intf = to_usb_interface(dev);
+	if (!intf)
+		return -ENODEV;
+
+	hdev = interface_to_usbdev(intf);
+	lvs = usb_get_intfdata(intf);
 
 	if (kstrtoint(buf, 0, &port) || port < 1 || port > 255)
 		port = lvs->portnum;
@@ -355,12 +410,18 @@ static void lvs_rh_work(struct work_struct *work)
 {
 	struct lvs_rh *lvs = container_of(work, struct lvs_rh, rh_work);
 	struct usb_interface *intf = lvs->intf;
-	struct usb_device *hdev = interface_to_usbdev(intf);
-	struct usb_hcd *hcd = bus_to_hcd(hdev->bus);
+	struct usb_device *hdev  = NULL;
+	struct usb_hcd *hcd = NULL;
 	struct usb_hub_descriptor *descriptor = &lvs->descriptor;
 	struct usb_port_status *port_status = &lvs->port_status;
 	int i, ret = 0;
 	u16 portchange;
+
+	if (!intf)
+		return;
+
+	hdev = interface_to_usbdev(intf);
+	hcd = bus_to_hcd(hdev->bus);
 
 	/* Examine each root port */
 	for (i = 1; i <= descriptor->bNbrPorts; i++) {

@@ -32,20 +32,14 @@
 
 #define CHILD_NODE_SYS_NAME "sys"
 #define CHILD_NODE_SOC_NAME "soc"
-#define CHILD_NODE_SOC_CL0_NAME "cl0"
-#define CHILD_NODE_SOC_CL1_NAME "cl1"
-#define CHILD_NODE_SOC_CL2_NAME "cl2"
-#define CHILD_NODE_SOC_IGPU_NAME "igpu"
-#define CHILD_NODE_SOC_DGPU_NAME "dgpu"
-#define CHILD_NODE_SOC_NSP_NAME "nsp"
-#define CHILD_NODE_SOC_MMCX_NAME "mmcx"
+#define CHILD_NODE_SOC_CL0_NAME "cg0"
+#define CHILD_NODE_SOC_CL1_NAME "cg1"
+#define CHILD_NODE_SOC_CL2_NAME "cg2"
+#define CHILD_NODE_SOC_IGPU_NAME "gpu"
+#define CHILD_NODE_SOC_NSP_NAME "npu"
+#define CHILD_NODE_SOC_MMCX_NAME "mm"
 #define CHILD_NODE_SOC_INFRA_NAME "infra"
 #define CHILD_NODE_SOC_DRAM_NAME "dram"
-#define CHILD_NODE_SOC_MDM_NAME "mdm"
-#define CHILD_NODE_SOC_WLAN_NAME "wlan"
-#define CHILD_NODE_SOC_USB1_NAME "usb1"
-#define CHILD_NODE_SOC_USB2_NAME "usb2"
-#define CHILD_NODE_SOC_USB3_NAME "usb3"
 #define CHILD_NODE_SOC_MODEM_NAME "modem"
 
 #define CONSTRAINT_NAME_SYS_PL1 "sys_pl1"
@@ -65,16 +59,10 @@ enum CHILD_NODE {
 	CHILD_NODE_SOC_CL1,
 	CHILD_NODE_SOC_CL2,
 	CHILD_NODE_SOC_IGPU,
-	CHILD_NODE_SOC_DGPU,
 	CHILD_NODE_SOC_NSP,
 	CHILD_NODE_SOC_MMCX,
 	CHILD_NODE_SOC_INFRA,
 	CHILD_NODE_SOC_DRAM,
-	CHILD_NODE_SOC_MDM,
-	CHILD_NODE_SOC_WLAN,
-	CHILD_NODE_SOC_USB1,
-	CHILD_NODE_SOC_USB2,
-	CHILD_NODE_SOC_USB3,
 	CHILD_NODE_SOC_MODEM,
 };
 
@@ -105,6 +93,7 @@ struct spel {
 	struct device_node *np;
 	int count;
 	bool enabled;
+	u32 enable_bitmask;
 	void __iomem *address;
 	int nr_constraints;
 	struct list_head pz_list;
@@ -127,6 +116,7 @@ struct spel_node {
 	struct spel_node *parent;
 	struct spel *spel;
 	struct device_node *np;
+	u32 enable_bitmask;
 	void __iomem *address;
 	int nr_constraints;
 };

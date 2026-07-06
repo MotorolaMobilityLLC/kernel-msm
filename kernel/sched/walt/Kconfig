@@ -67,4 +67,14 @@ config SCHED_WALT_BOOT_FREQ_SUPPRESSOR
 	  The CPU frequency is capped based on the configured boot_freq
 	  parameter, and the QoS request remains active for the duration
 	  specified by qos_timeout_ms.
+
+config QCOM_SME_BOOST
+	bool "Qualcomm SME scheduling boost"
+	depends on SCHED_WALT && ARM64_SME
+	help
+	  Manages per-task scheduling boost for SME (Scalable Matrix Extension)
+	  instructions on Qualcomm SoCs. Sets a flag to keep SME-active tasks
+	  on high-capacity CPUs and prevent migration to lower clusters.
+	  Compiled into sched-walt.ko.
+
 endmenu

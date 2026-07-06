@@ -2,7 +2,7 @@
 /*
  * Simple kernel console driver for STM devices
  * Copyright (c) 2014, Intel Corporation.
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  *
  * STM console will send kernel messages over STM devices to a trace host.
  */
@@ -41,7 +41,7 @@ static int stm_console_link(struct stm_source_data *data)
 {
 	struct stm_console *sc = container_of(data, struct stm_console, data);
 
-	strcpy(sc->console.name, "stm_console");
+	strscpy(sc->console.name, "stm_console", sizeof(sc->console.name));
 	sc->console.write = stm_console_write;
 	sc->console.flags = CON_ENABLED | CON_PRINTBUFFER;
 	register_console(&sc->console);

@@ -369,7 +369,7 @@ static ssize_t gunyah_set_event_write(struct file *file,
 	u64 set_flags = 0, enabled_flags;
 	int i, ret;
 
-	if (count > sizeof(buf))
+	if (count >= sizeof(buf))
 		return -EINVAL;
 
 	if (copy_from_user(buf, user_buf, count))

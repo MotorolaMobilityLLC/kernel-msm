@@ -407,9 +407,13 @@ static int __arm_smmu_alloc_cb(unsigned long *map, int start, int end,
 {
 	struct iommu_fwspec *fwspec = dev_iommu_fwspec_get(dev);
 	struct arm_smmu_master_cfg *cfg = dev_iommu_priv_get(dev);
-	struct arm_smmu_device *smmu = cfg->smmu;
+	struct arm_smmu_device *smmu;
 	int idx;
 	int i;
+
+	if (!cfg || !fwspec)
+		return -EINVAL;
+	smmu = cfg->smmu;
 
 	for_each_cfg_sme(cfg, fwspec, i, idx) {
 		if (smmu->s2crs[idx].pinned)
@@ -666,8 +670,6 @@ static void print_fault_regs(struct arm_smmu_domain *smmu_domain,
 		dev_name(smmu_domain->dev));
 	dev_err(smmu->dev, "FAR    = 0x%016lx\n",
 		iova);
-	dev_err(smmu->dev, "PAR    = 0x%pK\n",
-		(void *) arm_smmu_cb_readq(smmu, idx, ARM_SMMU_CB_PAR));
 
 	dev_err(smmu->dev,
 		"FSR    = 0x%08x [%s%s%s%s%s%s%s%s%s%s]\n",
@@ -690,20 +692,16 @@ static void print_fault_regs(struct arm_smmu_domain *smmu_domain,
 	dev_err(smmu->dev, "context bank#    = 0x%x\n", idx);
 
 	if (cfg->fmt == ARM_SMMU_CTX_FMT_AARCH32_S) {
-		dev_err(smmu->dev, "TTBR0  = 0x%pK\n",
-			(void *) (unsigned long)
+		dev_err(smmu->dev, "TTBR0  = 0x%x\n",
 			arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_TTBR0));
-		dev_err(smmu->dev, "TTBR1  = 0x%pK\n",
-			(void *) (unsigned long)
+		dev_err(smmu->dev, "TTBR1  = 0x%x\n",
 			arm_smmu_cb_read(smmu, idx, ARM_SMMU_CB_TTBR1));
 	} else {
-		dev_err(smmu->dev, "TTBR0  = 0x%pK\n",
-			(void *) arm_smmu_cb_readq(smmu, idx,
-						   ARM_SMMU_CB_TTBR0));
+		dev_err(smmu->dev, "TTBR0  = 0x%llx\n",
+			arm_smmu_cb_readq(smmu, idx, ARM_SMMU_CB_TTBR0));
 		if (stage1)
-			dev_err(smmu->dev, "TTBR1  = 0x%pK\n",
-				(void *) arm_smmu_cb_readq(smmu, idx,
-							   ARM_SMMU_CB_TTBR1));
+			dev_err(smmu->dev, "TTBR1  = 0x%llx\n",
+				arm_smmu_cb_readq(smmu, idx, ARM_SMMU_CB_TTBR1));
 	}
 
 	dev_err(smmu->dev, "SCTLR  = 0x%08x ACTLR  = 0x%08x\n",
@@ -877,9 +875,6 @@ static int report_iommu_fault_helper(struct arm_smmu_domain *smmu_domain,
 
 		return handler(domain, smmu->dev, iova, flags, token);
 	}
-
-	/* no client fault helper, print the default report. */
-	return -ENOSYS;
 #endif
 
 	return report_iommu_fault(domain, smmu->dev, iova, flags);
@@ -1664,7 +1659,11 @@ static struct iommu_domain *arm_smmu_domain_alloc_paging(struct device *dev)
 {
 	struct arm_smmu_domain *smmu_domain;
 	struct arm_smmu_master_cfg *cfg = dev_iommu_priv_get(dev);
-	struct arm_smmu_device *smmu = cfg->smmu;
+	struct arm_smmu_device *smmu;
+
+	if (!cfg)
+		return NULL;
+	smmu = cfg->smmu;
 
 	/*
 	 * Allocate the domain and initialise some of its data structures.
@@ -1862,7 +1861,11 @@ static int arm_smmu_master_alloc_smes(struct device *dev)
 {
 	struct iommu_fwspec *fwspec = dev_iommu_fwspec_get(dev);
 	struct arm_smmu_master_cfg *cfg = dev_iommu_priv_get(dev);
-	struct arm_smmu_device *smmu = cfg->smmu;
+	struct arm_smmu_device *smmu;
+
+	if (!cfg || !fwspec)
+		return -EINVAL;
+	smmu = cfg->smmu;
 	struct arm_smmu_smr *smrs = smmu->smrs;
 	bool config_smrs = !dev_defer_smr_configuration(dev);
 	int i, idx, ret;
@@ -2093,6 +2096,9 @@ static int arm_smmu_attach_dev(struct iommu_domain *domain, struct device *dev)
 	struct arm_smmu_master_cfg *cfg;
 	struct arm_smmu_device *smmu;
 	int ret;
+
+	if (!fwspec)
+		return -ENODEV;
 
 	/*
 	 * FIXME: The arch/arm DMA API code tries to attach devices to its own
@@ -2426,6 +2432,9 @@ static bool arm_smmu_capable(struct device *dev, enum iommu_cap cap)
 {
 	struct arm_smmu_master_cfg *cfg = dev_iommu_priv_get(dev);
 
+	if (!cfg)
+		return false;
+
 	switch (cap) {
 	case IOMMU_CAP_CACHE_COHERENCY:
 		/*
@@ -2458,7 +2467,7 @@ static struct iommu_device *arm_smmu_probe_device(struct device *dev)
 	struct arm_smmu_device *smmu = NULL;
 	struct arm_smmu_master_cfg *cfg;
 	struct iommu_fwspec *fwspec = dev_iommu_fwspec_get(dev);
-	int i, ret;
+	int i, ret = -ENODEV;
 
 	if (using_legacy_binding) {
 		ret = arm_smmu_register_legacy_master(dev, &smmu);
@@ -2472,7 +2481,14 @@ static struct iommu_device *arm_smmu_probe_device(struct device *dev)
 		if (ret)
 			goto out_free;
 	} else {
+		if (!fwspec)
+			goto out_free;
 		smmu = arm_smmu_get_by_fwnode(fwspec->iommu_fwnode);
+	}
+
+	if (!smmu || !fwspec) {
+		ret = -ENODEV;
+		goto out_free;
 	}
 
 	ret = -EINVAL;
@@ -2530,6 +2546,9 @@ static void arm_smmu_release_device(struct device *dev)
 	struct arm_smmu_master_cfg *cfg = dev_iommu_priv_get(dev);
 	int ret;
 
+	if (!cfg)
+		return;
+
 	ret = arm_smmu_rpm_get(cfg->smmu);
 
 	if (ret < 0)
@@ -2550,6 +2569,8 @@ static void arm_smmu_probe_finalize(struct device *dev)
 	struct arm_smmu_device *smmu;
 
 	cfg = dev_iommu_priv_get(dev);
+	if (!cfg)
+		return;
 	smmu = cfg->smmu;
 
 	if (smmu->impl && smmu->impl->probe_finalize)
@@ -2560,9 +2581,13 @@ static struct iommu_group *arm_smmu_device_group(struct device *dev)
 {
 	struct arm_smmu_master_cfg *cfg = dev_iommu_priv_get(dev);
 	struct iommu_fwspec *fwspec = dev_iommu_fwspec_get(dev);
-	struct arm_smmu_device *smmu = cfg->smmu;
+	struct arm_smmu_device *smmu;
 	struct iommu_group *group = NULL;
 	int i, idx;
+
+	if (!cfg || !fwspec)
+		return ERR_PTR(-EINVAL);
+	smmu = cfg->smmu;
 
 	mutex_lock(&smmu->stream_map_mutex);
 	group = of_get_device_group(dev);
@@ -3036,7 +3061,7 @@ static int arm_smmu_handoff_cbs(struct arm_smmu_device *smmu)
 {
 	u32 i, smr, s2cr;
 	u32 index;
-	struct arm_smmu_smr	smrs;
+	struct arm_smmu_smr	smrs = {};
 	struct arm_smmu_smr	*handoff_smrs;
 	int num_handoff_smrs;
 	const __be32 *cell;
@@ -3068,6 +3093,7 @@ static int arm_smmu_handoff_cbs(struct arm_smmu_device *smmu)
 
 		smr = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_SMR(i));
 
+		smrs.pinned = false;
 		if (smmu->features & ARM_SMMU_FEAT_EXIDS) {
 			s2cr = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_S2CR(i));
 			smrs.valid = FIELD_GET(ARM_SMMU_S2CR_EXIDVALID, s2cr);
@@ -3146,7 +3172,7 @@ static int arm_smmu_device_cfg_probe(struct arm_smmu_device *smmu)
 	unsigned int size;
 	u32 id;
 	bool cttw_reg, cttw_fw = smmu->features & ARM_SMMU_FEAT_COHERENT_WALK;
-	int i, ret;
+	int i, ret = -ENODEV;
 
 	dev_notice(smmu->dev, "probing hardware configuration...\n");
 	dev_notice(smmu->dev, "SMMUv%d with:\n",
@@ -3454,6 +3480,8 @@ static int arm_smmu_device_dt_probe(struct arm_smmu_device *smmu,
 	*pmu_irqs = 0;
 
 	data = of_device_get_match_data(dev);
+	if (!data)
+		return -ENODEV;
 	smmu->version = data->version;
 	smmu->model = data->model;
 
@@ -3558,6 +3586,8 @@ static int arm_smmu_device_probe(struct platform_device *pdev)
 	smmu->base = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
 	if (IS_ERR(smmu->base))
 		return PTR_ERR(smmu->base);
+	if (!res)
+		return -EINVAL;
 	smmu->ioaddr = res->start;
 
 	/*

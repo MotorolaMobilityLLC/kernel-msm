@@ -52,12 +52,15 @@ int iommu_debug_check_mapping_flags(struct device *dev, dma_addr_t iova, size_t 
 	struct qcom_iommu_atos_txn txn;
 	struct iommu_fwspec *fwspec;
 	struct iommu_domain *domain;
+	int tgsz;
 
 	domain = iommu_get_domain_for_dev(dev);
 	if (!domain) {
 		dev_err(dev, "iommu_get_domain_for_dev() failed\n");
 		return -EINVAL;
 	}
+
+	tgsz = get_tg_size(dev);
 
 	fwspec = dev_iommu_fwspec_get(dev);
 	if (!fwspec) {
@@ -69,7 +72,7 @@ int iommu_debug_check_mapping_flags(struct device *dev, dma_addr_t iova, size_t 
 	txn.id = FIELD_GET(ARM_SMMU_SMR_ID, (fwspec->ids[0]));
 	txn.flags = flags;
 
-	size = IO_PAGE_ALIGN(size);
+	size = ALIGN(size, tgsz);
 	while (size) {
 		phys_addr_t walk_pa, atos_pa;
 
@@ -83,9 +86,9 @@ int iommu_debug_check_mapping_flags(struct device *dev, dma_addr_t iova, size_t 
 			return -EINVAL;
 		}
 
-		size -= IO_PAGE_SIZE;
-		iova += IO_PAGE_SIZE;
-		expected_pa += IO_PAGE_SIZE;
+		size -= tgsz;
+		iova += tgsz;
+		expected_pa += tgsz;
 	}
 
 	return 0;
@@ -96,8 +99,11 @@ int iommu_debug_check_mapping_sg_flags(struct device *dev, struct scatterlist *s
 				       unsigned int nents, u32 flags)
 {
 	int ret;
+	int tgsz;
 	struct sg_page_iter piter;
 	struct sg_dma_page_iter diter;
+
+	tgsz = get_tg_size(dev);
 
 	for (__sg_page_iter_start(&piter, sgl, nents, pgoffset),
 	     __sg_page_iter_start(&diter.base, sgl, dma_nents, pgoffset);
@@ -107,11 +113,11 @@ int iommu_debug_check_mapping_sg_flags(struct device *dev, struct scatterlist *s
 		dma_addr_t dma_addr = sg_page_iter_dma_address(&diter);
 
 		/*
-		 * IO_PAGE_SIZE was used to build the phoney sg table so
+		 * tgsz was used to build the phoney sg table so
 		 * use the same for checking mappings also.
 		 */
 		ret = iommu_debug_check_mapping_flags(dev, dma_addr,
-						      IO_PAGE_SIZE,
+						      tgsz,
 						      page_to_phys(page), flags);
 		if (ret)
 			return ret;

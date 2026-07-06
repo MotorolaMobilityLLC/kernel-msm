@@ -186,7 +186,7 @@ static struct regmap *qcom_hwspinlock_probe_mmio(struct platform_device *pdev,
 	void __iomem *base;
 
 	data = of_device_get_match_data(dev);
-	if (!data->regmap_config)
+	if (!data || !data->regmap_config)
 		return ERR_PTR(-EINVAL);
 
 	*offset = data->offset;

@@ -248,8 +248,46 @@ static const struct file_operations instr_fops = {
 
 #endif
 
+/* ===== Smart freq fmin debugfs nodes ===== */
+
+static ssize_t legacy_fmin_dump_read(struct file *file, char __user *buf,
+				     size_t count, loff_t *ppos)
+{
+	int ret;
+
+	ret = sched_smart_freq_legacy_fmin_dump_handler(NULL, 0, NULL, NULL, NULL);
+	if (ret)
+		return ret;
+	return simple_read_from_buffer(buf, count, ppos, reason_dump,
+				       strlen(reason_dump));
+}
+
+static const struct file_operations legacy_fmin_dump_fops = {
+	.read  = legacy_fmin_dump_read,
+	.open  = simple_open,
+};
+
+static ssize_t ipc_fmin_dump_read(struct file *file, char __user *buf,
+				  size_t count, loff_t *ppos)
+{
+	int ret;
+
+	ret = sched_smart_freq_ipc_fmin_dump_handler(NULL, 0, NULL, NULL, NULL);
+	if (ret)
+		return ret;
+	return simple_read_from_buffer(buf, count, ppos, reason_dump,
+				       strlen(reason_dump));
+}
+
+static const struct file_operations ipc_fmin_dump_fops = {
+	.read  = ipc_fmin_dump_read,
+	.open  = simple_open,
+};
+
 void walt_register_debugfs(void)
 {
+	struct dentry *smart_freq_dir;
+
 	debugfs_walt = debugfs_create_dir("walt", NULL);
 	debugfs_create_u32("walt_features", 0644, debugfs_walt, &debugfs_walt_features);
 	debugfs_create_file("debug_counters", 0444, debugfs_walt, NULL, &counter_fops);
@@ -257,4 +295,10 @@ void walt_register_debugfs(void)
 #ifdef TRACEHOOK_INST_CNT
 	debugfs_create_file("trace_hook_instr_cnt", 0644, debugfs_walt, NULL, &instr_fops);
 #endif
+
+	smart_freq_dir = debugfs_create_dir("smart_freq", debugfs_walt);
+	debugfs_create_file("legacy_fmin_dump", 0444, smart_freq_dir,
+			    NULL, &legacy_fmin_dump_fops);
+	debugfs_create_file("ipc_fmin_dump", 0444, smart_freq_dir,
+			    NULL, &ipc_fmin_dump_fops);
 }

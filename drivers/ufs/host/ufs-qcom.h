@@ -698,6 +698,7 @@ struct ufs_qcom_host {
 	atomic_t num_reqs_threshold;
 	bool cur_freq_vote;
 	struct delayed_work fwork;
+	atomic_t fwork_queued;
 	bool cpufreq_dis;
 	struct cpu_freq_info *cpu_info;
 	/* number of CPUs to bump up */
@@ -723,9 +724,17 @@ struct ufs_qcom_host {
 	struct list_head regs_list_head;
 	bool ber_th_exceeded;
 	bool irq_affinity_support;
+	/* Indicates ESI is enabled from UFS Host Controller HW level */
 	bool esi_enabled;
+	/* Indicates IRQ of ESI is enabled from Linux level */
+	bool esi_irq_enabled;
+	/* Indicates IRQ of ESI is registered and configured from Linux level */
+	bool esi_irq_configured;
+	u32 esi_lba;
+	u32 esi_uba;
+
 	bool enforce_high_irq_cpus;
-	u32 cap_hs_gear_limit;
+	u32 cap_hs_gear_max;
 
 	bool bypass_pbl_rst_wa;
 	atomic_t cqhp_update_pending;

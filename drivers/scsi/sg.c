@@ -249,10 +249,21 @@ open_wait(Sg_device *sdp, int flags)
 
 	if (flags & O_EXCL) {
 		while (sdp->open_cnt > 0) {
+			DECLARE_WAITQUEUE(wq_entry, current);
+			int wret = 0;
+
 			mutex_unlock(&sdp->open_rel_lock);
-			retval = wait_event_interruptible(sdp->open_wait,
-					(atomic_read(&sdp->detaching) ||
-					 !sdp->open_cnt));
+			add_wait_queue(&sdp->open_wait, &wq_entry);
+			set_current_state(TASK_INTERRUPTIBLE);
+			if (atomic_read(&sdp->detaching) || !sdp->open_cnt)
+				wret = 0;
+			else if (signal_pending(current))
+				wret = -ERESTARTSYS;
+			else
+				schedule();
+			set_current_state(TASK_RUNNING);
+			remove_wait_queue(&sdp->open_wait, &wq_entry);
+			retval = wret;
 			mutex_lock(&sdp->open_rel_lock);
 
 			if (retval) /* -ERESTARTSYS */
@@ -262,10 +273,21 @@ open_wait(Sg_device *sdp, int flags)
 		}
 	} else {
 		while (sdp->exclude) {
+			DECLARE_WAITQUEUE(wq_entry, current);
+			int wret = 0;
+
 			mutex_unlock(&sdp->open_rel_lock);
-			retval = wait_event_interruptible(sdp->open_wait,
-					(atomic_read(&sdp->detaching) ||
-					 !sdp->exclude));
+			add_wait_queue(&sdp->open_wait, &wq_entry);
+			set_current_state(TASK_INTERRUPTIBLE);
+			if (atomic_read(&sdp->detaching) || !sdp->exclude)
+				wret = 0;
+			else if (signal_pending(current))
+				wret = -ERESTARTSYS;
+			else
+				schedule();
+			set_current_state(TASK_RUNNING);
+			remove_wait_queue(&sdp->open_wait, &wq_entry);
+			retval = wret;
 			mutex_lock(&sdp->open_rel_lock);
 
 			if (retval) /* -ERESTARTSYS */
@@ -1469,7 +1491,7 @@ sg_alloc(struct scsi_device *scsidp)
 
 	SCSI_LOG_TIMEOUT(3, sdev_printk(KERN_INFO, scsidp,
 					"sg_alloc: dev=%d \n", k));
-	sprintf(sdp->name, "sg%d", k);
+	scnprintf(sdp->name, sizeof(sdp->name), "sg%d", k);
 	sdp->device = scsidp;
 	mutex_init(&sdp->open_rel_lock);
 	INIT_LIST_HEAD(&sdp->sfds);

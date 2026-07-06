@@ -273,6 +273,8 @@ static inline bool _walt_can_migrate_task(struct task_struct *p, int dst_cpu,
 			return false;
 		if (!force && !task_fits_max(p, dst_cpu))
 			return false;
+		if (walt_sme_task_boost(p))
+			return false;
 	} else if (!to_higher) {
 		if (!task_fits_max(p, dst_cpu) &&
 			wrq->walt_stats.nr_big_tasks < 2)
@@ -899,6 +901,16 @@ static inline bool walt_should_skip_newidle_pre(struct rq *this_rq, int this_cpu
 
 	/* if cpu entering idle with high irq load skip pulling task */
 	if (sched_cpu_high_irqload(this_cpu))
+		return true;
+
+	/*
+	 * If a pipeline workload is active and this CPU is assigned as a
+	 * pipeline CPU, do not pull non-pipeline tasks via newidle balance.
+	 * Pulling foreign tasks would pollute the cache and could starve the
+	 * pipeline task that is about to be scheduled here.
+	 */
+	if (pipeline_in_progress() &&
+	    cpumask_test_cpu(this_cpu, &cpus_for_pipeline))
 		return true;
 
 	/* Decide if there is any system condition that warrants balancing */

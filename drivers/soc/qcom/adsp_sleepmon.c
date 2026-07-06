@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 /*
@@ -223,6 +223,9 @@ struct sleepmon_qdsppm_clients {
 struct sleepmon_usleep_npa_clients {
 	char clientname[67];
 	u32 request;
+	u32 version;            /*< Bit 0 -> Valid Active SCID data if set */
+	u32 active_scid_msb;    /*< MSB 32bit active SCIDs */
+	u32 active_scid_lsb;    /*< LSB 32bit active SCIDs */
 };
 
 struct sleepmon_rx_msg_t {
@@ -625,6 +628,13 @@ static int sleepmon_rpmsg_callback(struct rpmsg_device *dev, void *data,
 		pr_info("USleep_NPA_Client :%s, Client_request :%x\n",
 			msg->featureStruct.sleepmon_usleep_npa.clientname,
 				msg->featureStruct.sleepmon_usleep_npa.request);
+		/* If core llc mgr is preventing island print Active SCID info */
+		if ((msg->ver_info > 2) &&
+			(msg->featureStruct.sleepmon_usleep_npa.version & 0x1)) {
+			pr_info("Active SCIDs : 0x%08X%08X\n",
+					msg->featureStruct.sleepmon_usleep_npa.active_scid_msb,
+					msg->featureStruct.sleepmon_usleep_npa.active_scid_lsb);
+		}
 	}
 
 	return 0;

@@ -193,9 +193,13 @@ static ssize_t tpdm_simple_dataset_store(struct device *dev,
 static umode_t tpdm_dsb_is_visible(struct kobject *kobj,
 				   struct attribute *attr, int n)
 {
-	struct device *dev = kobj_to_dev(kobj);
-	struct tpdm_drvdata *drvdata = dev_get_drvdata(dev->parent);
+	struct device *dev = NULL;
+	struct tpdm_drvdata *drvdata = NULL;
 
+	dev = kobj_to_dev(kobj);
+	if (!dev)
+		return 0;
+	drvdata = dev_get_drvdata(dev->parent);
 	if (drvdata && tpdm_has_dsb_dataset(drvdata))
 		return attr->mode;
 
@@ -205,9 +209,13 @@ static umode_t tpdm_dsb_is_visible(struct kobject *kobj,
 static umode_t tpdm_cmb_is_visible(struct kobject *kobj,
 				   struct attribute *attr, int n)
 {
-	struct device *dev = kobj_to_dev(kobj);
-	struct tpdm_drvdata *drvdata = dev_get_drvdata(dev->parent);
+	struct device *dev = NULL;
+	struct tpdm_drvdata *drvdata = NULL;
 
+	dev = kobj_to_dev(kobj);
+	if (!dev)
+		return 0;
+	drvdata = dev_get_drvdata(dev->parent);
 	if (drvdata && (tpdm_has_cmb_dataset(drvdata) ||
 			tpdm_has_mcmb_dataset(drvdata)))
 		return attr->mode;
@@ -218,13 +226,19 @@ static umode_t tpdm_cmb_is_visible(struct kobject *kobj,
 static umode_t tpdm_dsb_msr_is_visible(struct kobject *kobj,
 				       struct attribute *attr, int n)
 {
-	struct device *dev = kobj_to_dev(kobj);
-	struct tpdm_drvdata *drvdata = dev_get_drvdata(dev->parent);
+	struct device *dev = NULL;
+	struct tpdm_drvdata *drvdata = NULL;
 	struct device_attribute *dev_attr =
 		container_of(attr, struct device_attribute, attr);
 	struct tpdm_dataset_attribute *tpdm_attr =
 		container_of(dev_attr, struct tpdm_dataset_attribute, attr);
 
+	dev = kobj_to_dev(kobj);
+	if (!dev)
+		return 0;
+	drvdata = dev_get_drvdata(dev->parent);
+	if (!drvdata)
+		return 0;
 	if (tpdm_attr->idx < drvdata->dsb_msr_num)
 		return attr->mode;
 
@@ -234,14 +248,19 @@ static umode_t tpdm_dsb_msr_is_visible(struct kobject *kobj,
 static umode_t tpdm_cmb_msr_is_visible(struct kobject *kobj,
 				       struct attribute *attr, int n)
 {
-	struct device *dev = kobj_to_dev(kobj);
-	struct tpdm_drvdata *drvdata = dev_get_drvdata(dev->parent);
-
+	struct device *dev = NULL;
+	struct tpdm_drvdata *drvdata = NULL;
 	struct device_attribute *dev_attr =
 		container_of(attr, struct device_attribute, attr);
 	struct tpdm_dataset_attribute *tpdm_attr =
 		container_of(dev_attr, struct tpdm_dataset_attribute, attr);
 
+	dev = kobj_to_dev(kobj);
+	if (!dev)
+		return 0;
+	drvdata = dev_get_drvdata(dev->parent);
+	if (!drvdata)
+		return 0;
 	if (tpdm_attr->idx < drvdata->cmb_msr_num)
 		return attr->mode;
 
@@ -251,9 +270,13 @@ static umode_t tpdm_cmb_msr_is_visible(struct kobject *kobj,
 static umode_t tpdm_mcmb_is_visible(struct kobject *kobj,
 				    struct attribute *attr, int n)
 {
-	struct device *dev = kobj_to_dev(kobj);
-	struct tpdm_drvdata *drvdata = dev_get_drvdata(dev->parent);
+	struct device *dev = NULL;
+	struct tpdm_drvdata *drvdata = NULL;
 
+	dev = kobj_to_dev(kobj);
+	if (!dev)
+		return 0;
+	drvdata = dev_get_drvdata(dev->parent);
 	if (drvdata && tpdm_has_mcmb_dataset(drvdata))
 		return attr->mode;
 

@@ -85,47 +85,6 @@ def define_single_android_build(
 
     define_combined_config(stem = stem, base_kernel = base_kernel)
 
-    # GKI KUnit modules are built as module_implicit_outs of the consolidated
-    # kernel but intentionally omitted from system_dlkm by ACK design
-    # (gki_system_dlkm_modules_arm64 excludes them). Without an explicit
-    # vendor_dlkm blocklist they fall through into vendor_dlkm. This list
-    # mirrors _KUNIT_FRAMEWORK_MODULES + _KUNIT_COMMON_MODULES_LIST +
-    # _KUNIT_CLK_MODULES_LIST for arm64 from common/bazel/modules_private.bzl.
-    _KUNIT_BLOCKLIST_ENTRIES = [
-        "blocklist binder_alloc_kunit",
-        "blocklist clk-gate_test",
-        "blocklist clk-test",
-        "blocklist clk_kunit_helpers",
-        "blocklist dev_addr_lists_test",
-        "blocklist ext4-inode-test",
-        "blocklist fat_test",
-        "blocklist hid-uclogic-test",
-        "blocklist iio-test-format",
-        "blocklist input_test",
-        "blocklist kunit",
-        "blocklist kunit-example-test",
-        "blocklist kunit-test",
-        "blocklist of_kunit_helpers",
-        "blocklist platform-test",
-        "blocklist regmap-kunit",
-        "blocklist regmap-ram",
-        "blocklist regmap-raw-ram",
-        "blocklist soc-topology-test",
-        "blocklist soc-utils-test",
-        "blocklist test_rtc_lib",
-        "blocklist time_test",
-        "",
-    ]
-
-    hermetic_genrule(
-        name = "{}_vendor_dlkm_combined_blocklist".format(stem),
-        srcs = ["modules-lists/modules.vendor_blocklist.msm.{}".format(name)],
-        outs = ["{}_vendor_dlkm_combined_blocklist.txt".format(stem)],
-        cmd = "{{ cat $(SRCS); printf '%s\\n' {entries}; }} > $@".format(
-            entries = " ".join(["'{}'".format(e) for e in _KUNIT_BLOCKLIST_ENTRIES if e]),
-        ),
-    )
-
     system_dlkm_image(
         name = "{}_system_dlkm".format(stem),
         kernel_modules_install = ":{}_modules_install".format(stem),
@@ -138,7 +97,8 @@ def define_single_android_build(
     vendor_dlkm_image(
         name = "{}_vendor_dlkm".format(stem),
         kernel_modules_install = ":{}_modules_install".format(stem),
-        modules_blocklist = ":{}_vendor_dlkm_combined_blocklist".format(stem),
+        modules_blocklist = "modules-lists/modules.vendor_blocklist.msm.{}".format(name),
+        modules_list = ":{}_vendor_dlkm_modules_list_generated".format(stem),
         vendor_boot_modules_load = "{}_initramfs".format(stem),
         archive = True,
         build_flatten = False,
@@ -170,6 +130,42 @@ def define_single_android_build(
         kernel_vendor_cmdline = consolidate_kernel_cmdline if "consolidate" in stem else perf_kernel_cmdline,
         ramdisk_compression = "lz4",
         ramdisk_compression_args = "-12",
+    )
+
+    hermetic_genrule(
+        name = "{}_extra_cmdline".format(stem),
+        outs = ["board_extra_cmdline_{}".format(stem)],
+        cmd = """
+	    echo {cmdline} > "$@"
+	""".format(cmdline = consolidate_kernel_cmdline if "consolidate" in stem else perf_kernel_cmdline),
+    )
+
+    hermetic_genrule(
+        name = "{}_extra_bootconfig".format(stem),
+        outs = ["board_extra_bootconfig_{}".format(stem)],
+        cmd = """
+	    cat > "$@" << 'EOF'
+{bootconfig}
+EOF
+	""".format(bootconfig = "androidboot.serialconsole=1" if "consolidate" in stem else "androidboot.serialconsole=0"),
+    )
+
+    copy_file(
+        name = "{}_system_dlkm_blocklist".format(stem),
+        src = "modules-lists/modules.systemdlkm_blocklist.msm.{}".format(name),
+        out = "{}/system_dlkm.modules.blocklist".format(stem),
+    )
+
+    hermetic_genrule(
+        name = "{}_vendor_dlkm_modules_list_generated".format(stem),
+        srcs = [],
+        outs = ["modules.list.vendor_dlkm.{}".format(stem)],
+        cmd = """
+          touch "$@"
+          for module in {mod_list}; do
+            basename "$$module".ko >> "$@"
+          done
+        """.format(mod_list = " ".join(modules)),
     )
 
     avb_sign_boot_image(
@@ -267,6 +263,8 @@ def define_single_android_build(
         "{}_base_kernel".format(stem),
         "{}_combined_config".format(stem),
         "{}_modules_install".format(stem),
+        "{}_extra_bootconfig".format(stem),
+        "{}_extra_cmdline".format(stem),
     ]
 
     vendor_dlkm_module_unprotected_list = get_unprotected_vendor_modules_list(stem)
@@ -296,8 +294,7 @@ def define_single_android_build(
 
     define_dtc_dist(stem, name, variant)
 
-    if name != "art16k":
-        define_techpack_modules(stem, name, variant)
+    define_techpack_modules(stem, name, variant)
 
     define_extras(stem)
 

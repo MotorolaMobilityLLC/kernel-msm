@@ -668,6 +668,11 @@ static int prepare_qmi_response(struct snd_usb_substream *subs,
 	if (ret < 0)
 		goto err;
 
+	if (!subs->data_endpoint) {
+		uaudio_err("data endpoint not available\n");
+		ret = -ENODEV;
+		goto err;
+	}
 	ep = usb_pipe_endpoint(subs->dev, subs->data_endpoint->pipe);
 	if (!ep) {
 		uaudio_err("data ep # %d context is null\n",
@@ -1487,7 +1492,8 @@ static int check_valid_request(struct qmi_uaudio_stream_req_msg_v01 *req_msg,
 
 	if (req_msg->enable && (*info_idx < 0)) {
 		uaudio_err("interface# %d already in use card# %d\n",
-				subs->cur_audiofmt->iface, pcm_card_num);
+				subs->cur_audiofmt ? subs->cur_audiofmt->iface : -1,
+				pcm_card_num);
 		return -EBUSY;
 	}
 
@@ -1531,6 +1537,12 @@ static void handle_uaudio_stream_req(struct qmi_handle *handle,
 	pcm_card_num = (req_msg->usb_token & SND_PCM_CARD_NUM_MASK) >> 16;
 
 	subs = find_substream(pcm_card_num, pcm_dev_num, direction);
+	if (!subs) {
+		uaudio_err("invalid substream for card# %u dev# %u dir%u\n",
+				pcm_card_num, pcm_dev_num, direction);
+		ret = -EFAULT;
+		goto response;
+	}
 	chip = uadev[pcm_card_num].chip;
 
 	ret = check_valid_request(req_msg, &info_idx);

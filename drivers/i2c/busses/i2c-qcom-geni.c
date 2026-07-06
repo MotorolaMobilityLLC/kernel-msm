@@ -610,7 +610,7 @@ static void geni_i2c_rx_msg_cleanup(struct geni_i2c_dev *gi2c,
 		    cur ? cur->len : 0);
 
 	gi2c->cur_rd = 0;
-	if (gi2c->dma_buf) {
+	if (gi2c->dma_buf && cur) {
 		if (gi2c->err)
 			geni_i2c_rx_fsm_rst(gi2c);
 		geni_se_rx_dma_unprep(&gi2c->se, gi2c->dma_addr, gi2c->xfer_len);
@@ -628,7 +628,7 @@ static void geni_i2c_tx_msg_cleanup(struct geni_i2c_dev *gi2c,
 		    cur ? cur->len : 0);
 
 	gi2c->cur_wr = 0;
-	if (gi2c->dma_buf) {
+	if (gi2c->dma_buf && cur) {
 		if (gi2c->err)
 			geni_i2c_tx_fsm_rst(gi2c);
 		geni_se_tx_dma_unprep(&gi2c->se, gi2c->dma_addr, gi2c->xfer_len);
@@ -766,8 +766,32 @@ static void i2c_gpi_cb_result(void *cb, const struct dmaengine_result *result)
 		    result->result, result->residue);
 
 	if (result->result != DMA_TRANS_NOERROR) {
-		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev, "DMA txn failed:%d\n", result->result);
-		gi2c->err = -EIO;
+		struct dmaengine_result local_result = *result;
+		u32 status;
+
+		/*
+		 * The residue field encodes both the completion status and the
+		 * number of bytes not transferred:
+		 *   bits[31:24] = GPI_RESULT_STATUS: completion status
+		 *   bits[23:0]  = GPI_RESULT_RESIDUE: bytes not transferred
+		 *
+		 * Reconstruct the M_GP_IRQ register format by shifting the
+		 * extracted status left by GPI_GP_IRQ_BIT so that the error
+		 * bits align with M_GP_IRQ_x_EN definitions.
+		 */
+		status = FIELD_GET(GPI_RESULT_STATUS, local_result.residue) << GPI_GP_IRQ_BIT;
+		local_result.residue = FIELD_GET(GPI_RESULT_RESIDUE, local_result.residue);
+		if (status & M_GP_IRQ_1_EN)
+			geni_i2c_err(gi2c, NACK);
+		else if (status & M_GP_IRQ_3_EN)
+			geni_i2c_err(gi2c, BUS_PROTO);
+		else if (status & M_GP_IRQ_4_EN)
+			geni_i2c_err(gi2c, ARB_LOST);
+		else
+			gi2c->err = -EIO;
+		I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev,
+				    "DMA txn failed:%d status:0x%x residue:%d gi2c->err:%d\n",
+				    result->result, status, local_result.residue, gi2c->err);
 	} else if (result->residue) {
 		I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev,
 			    "DMA xfer has pending: %d\n", result->residue);
@@ -932,7 +956,7 @@ static int geni_i2c_gpi(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[],
 	struct gpi_i2c_config *peripheral;
 	void *dma_buf = NULL;
 	dma_addr_t addr = 0;
-	enum dma_data_direction map_dirn;
+	enum dma_data_direction map_dirn = DMA_TO_DEVICE;
 	enum dma_transfer_direction dma_dirn;
 	struct dma_async_tx_descriptor *desc;
 	int ret;
@@ -1043,8 +1067,14 @@ skip_dma:
 		gi2c_gpi_xfer->buf_idx = (msg_idx + 1) % QCOM_I2C_GPI_MAX_NUM_MSGS;
 
 		if ((msg_idx == (gi2c->num_msgs - 1)) ||
-		    (msg_idx && (((msg_idx + 1) % QCOM_I2C_GPI_NUM_MSGS_PER_IRQ) == 0)))
+		    (msg_idx && (((msg_idx + 1) % QCOM_I2C_GPI_NUM_MSGS_PER_IRQ) == 0))) {
 			reinit_completion(&gi2c->done);
+			/*
+			 * Ensure done->done = 0 is visible to all CPUs before
+			 * wait_for_completion_timeout() reads it.
+			 */
+			smp_mb();
+		}
 
 		dma_async_issue_pending(gi2c->tx_c);
 		if ((msg_idx == (gi2c->num_msgs - 1)) ||
@@ -1308,6 +1338,12 @@ static int geni_i2c_xfer(struct i2c_adapter *adap,
 	gi2c->err = 0;
 	gi2c->cnt = 0;
 	reinit_completion(&gi2c->done);
+	/*
+	 * Ensure done->done = 0 is visible to all CPUs before
+	 * wait_for_completion_timeout() reads it.
+	 */
+	smp_mb();
+
 	if (!gi2c->is_le_vm || !gi2c->pm_ctrl_client) {
 		/* Ensure device is powered for transfer */
 		ret = pm_runtime_get_sync(gi2c->se.dev);

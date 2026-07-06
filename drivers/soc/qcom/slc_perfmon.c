@@ -470,7 +470,7 @@ static ssize_t perfmon_counter_configure_store(struct device *dev, struct device
 					const char *buf, size_t count)
 {
 	char *token, *delim = DELIM_CHAR;
-	u8 fltr_idx, port, fltr_en = 0, j = 0, payload_size, size, curr_cntr_idx;
+	u8 fltr_idx, port, fltr_en = 0, j = 0, payload_size, size, curr_cntr_idx = 0;
 	u8 *cntr_payload = NULL;
 	u16 event;
 	int ret;
@@ -900,7 +900,7 @@ static ssize_t perfmon_counter_dump_show(struct device *dev, struct device_attri
 	ssize_t cnt = 0;
 	int retry_cnt = 0, match_seq_cnt = 0;
 	u32 port, event, match_seq, num_cntr;
-	u64 current_time, dump;
+	u64 current_time = 0, dump;
 	struct platform_device *pdev = container_of(dev, struct platform_device, dev);
 	struct slc_perfmon_private *slc_priv = platform_get_drvdata(pdev);
 

@@ -1147,6 +1147,10 @@ def register_modules(registry):
             # do not sort
             "drivers/soc/qcom/qcom_voltage_adj.c",
         ],
+        deps = [
+            # do not sort
+            "drivers/soc/qcom/qcom_aoss",
+        ],
     )
 
     registry.register(

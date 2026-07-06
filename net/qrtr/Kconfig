@@ -76,6 +76,7 @@ config QRTR_GUNYAH
 
 config QRTR_GENPOOL
 	tristate "Genpool FIFO IPC Router channels"
+	depends on QCOM_RPROC_COMMON
 	help
 	  Say Y here to support a fifo based ipcrouter channel with genpool and
 	  IPCC signaling. The genpool fifo transport layer enables IPC Router

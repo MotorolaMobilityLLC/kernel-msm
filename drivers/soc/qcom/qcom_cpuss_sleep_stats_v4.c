@@ -140,11 +140,16 @@ static void qcom_create_count_file(struct qcom_stats_prvdata *pdata)
 		for (i = 0; i < ARRAY_SIZE(config->count_regs); i++) {
 			pdata->offset->count_regs[i].base = pdata->base;
 			snprintf(reg_name, sizeof(reg_name), pdata->offset->count_regs[i].name);
-			if (!strcmp(reg_name, "CL"))
+			if (!strcmp(reg_name, "CL")) {
+				if (i >= MAX_POSSIBLE_CLUSTERS) {
+					pr_err("cluster_dir index %d out of bounds\n", i);
+					continue;
+				}
+
 				debugfs_create_file(pdata->offset->count_regs[i].name, 0400,
 				pdata->cluster_dir[i], (void *)&pdata->offset->count_regs[i],
 				&qcom_stats_count_fops);
-			else if (!strcmp(reg_name, "SS"))
+			} else if (!strcmp(reg_name, "SS"))
 				debugfs_create_file(pdata->offset->count_regs[i].name, 0400,
 				pdata->cpuss_dir, (void *)&pdata->offset->count_regs[i],
 				&qcom_stats_count_fops);
@@ -193,11 +198,16 @@ static void qcom_create_resindency_file(struct qcom_stats_prvdata *pdata)
 		for (i = 0; i < ARRAY_SIZE(config->residency_regs); i++) {
 			pdata->offset->residency_regs[i].base = pdata->base;
 			snprintf(reg_name, sizeof(reg_name), pdata->offset->residency_regs[i].name);
-			if (!strcmp(reg_name, "CL"))
+			if (!strcmp(reg_name, "CL")) {
+				if (i >= MAX_POSSIBLE_CLUSTERS) {
+					pr_err("cluster_dir index %d out of bounds\n", i);
+					continue;
+				}
+
 				debugfs_create_file(pdata->offset->residency_regs[i].name, 0400,
 				pdata->cluster_dir[i], (void *)&pdata->offset->residency_regs[i],
 				&qcom_stats_residency_fops);
-			else if (!strcmp(reg_name, "SS"))
+			} else if (!strcmp(reg_name, "SS"))
 				debugfs_create_file(pdata->offset->residency_regs[i].name, 0400,
 				pdata->cpuss_dir, (void *)&pdata->offset->residency_regs[i],
 				&qcom_stats_residency_fops);
@@ -246,7 +256,7 @@ static void qcom_create_cpuss_dir(struct qcom_stats_prvdata *pdata)
 		pdata->cpu_dir[i] = debugfs_create_dir(cpu_name, pdata->rootdir);
 	}
 
-	for (i = 0; i < pdata->ncluster; i++) {
+	for (i = 0; i < pdata->ncluster && i < MAX_POSSIBLE_CLUSTERS; i++) {
 		snprintf(cluster_name, sizeof(cluster_name), "cluster%u", i);
 		pdata->cluster_dir[i] = debugfs_create_dir(cluster_name, pdata->rootdir);
 	}
@@ -264,11 +274,18 @@ static const struct stats_id_offset qcom_cpuss_regs_offset_art = {
 	.residency_regs_offset = { 17, 33, 69, 77 },
 };
 
+static const struct stats_id_offset qcom_cpuss_regs_offset_pebble = {
+	.count_regs_offset = { 16, 32, 68, 76 },
+	.residency_regs_offset = { 17, 33, 69, 77 },
+};
+
 static const struct of_device_id qcom_cpuss_regs_offset_tlb[] = {
 	{ .compatible = "qcom,cpuss-sleep-stats-canoe",
 	  .data = &qcom_cpuss_regs_offset_canoe },
 	{ .compatible = "qcom,cpuss-sleep-stats-art",
 	  .data = &qcom_cpuss_regs_offset_art },
+	{ .compatible = "qcom,cpuss-sleep-stats-pebble",
+	  .data = &qcom_cpuss_regs_offset_pebble },
 	{ },
 };
 

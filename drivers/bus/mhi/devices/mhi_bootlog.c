@@ -71,9 +71,8 @@ static int mhi_bl_probe(struct mhi_device *mhi_dev,
 		return -ENODEV;
 	}
 
-	ipc_log_string(ctxt->boot_ipc_log, HLOG
-		       "Entered SBL, %s ID:0x%x\n", mhi_cntrl->session_id ? "Session" : "Sequence",
-		       mhi_cntrl->session_id ? mhi_cntrl->session_id : mhi_cntrl->sequence_id);
+	ipc_log_string(ctxt->boot_ipc_log, HLOG "Entered SBL, Session ID:0x%x\n",
+		       mhi_cntrl->session_id);
 
 	ret = mhi_prepare_for_transfer(mhi_dev);
 	if (ret)

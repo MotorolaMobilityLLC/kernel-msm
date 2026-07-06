@@ -74,6 +74,8 @@ static ssize_t cscfg_cfg_values_show(struct config_item *item, char *page)
 	 */
 	for (i = 0; i < config_desc->nr_feat_refs; i++) {
 		feat_desc = cscfg_get_named_feat_desc(config_desc->feat_ref_names[i]);
+		if (!feat_desc)
+			continue;
 		for (j = 0; j < feat_desc->nr_params; j++) {
 			used += scnprintf(page + used, PAGE_SIZE - used,
 					  "%s.%s = 0x%llx ",

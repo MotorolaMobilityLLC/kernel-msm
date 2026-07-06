@@ -2096,6 +2096,12 @@ static int qrtr_sendmsg(struct socket *sock, struct msghdr *msg, size_t len)
 		qrtr_node_release(srv_node);
 	}
 
+	if (enqueue_fn == qrtr_node_enqueue && !node) {
+		kfree_skb(skb);
+		rc = -ECONNRESET;
+		goto out_node;
+	}
+
 	rc = enqueue_fn(node, skb, type, &ipc->us, addr, msg->msg_flags);
 
 	if (rc >= 0)

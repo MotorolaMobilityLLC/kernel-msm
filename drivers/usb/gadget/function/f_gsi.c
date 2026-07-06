@@ -2784,7 +2784,7 @@ static int gsi_handle_data_alt(struct f_gsi *gsi, struct usb_function *f,
 		gsi->d_port.cdc_filter = DEFAULT_FILTER;
 
 	if (gsi->prot_id == IPA_USB_NCM &&
-	    (!gsi->d_port.in_ep || !gsi->d_port.out_ep)) {
+	    gsi->d_port.in_ep && gsi->d_port.out_ep) {
 		if (config_ep_by_speed(cdev->gadget, f, gsi->d_port.in_ep) ||
 		    config_ep_by_speed(cdev->gadget, f, gsi->d_port.out_ep)) {
 			gsi->d_port.in_ep->desc = NULL;
@@ -3622,12 +3622,12 @@ static void gsi_unbind(struct usb_configuration *c, struct usb_function *f)
 
 	usb_free_all_descriptors(f);
 
-	if (gsi->c_port.notify) {
+	if (gsi->c_port.notify && gsi->c_port.notify_req) {
 		kfree(gsi->c_port.notify_req->buf);
 		usb_ep_free_request(gsi->c_port.notify, gsi->c_port.notify_req);
 	}
 
-	if (gsi->prot_id == IPA_USB_NCM) {
+	if (gsi->prot_id == IPA_USB_NCM && gsi->c_port.notify) {
 		kfree(gsi->ncm_notify_req->buf);
 		usb_ep_free_request(gsi->c_port.notify, gsi->ncm_notify_req);
 	}

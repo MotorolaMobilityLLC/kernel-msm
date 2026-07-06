@@ -1358,7 +1358,7 @@ struct dma_buf *mem_buf_retrieve(struct mem_buf_retrieve_kernel_arg *arg)
 	DEFINE_DMA_BUF_EXPORT_INFO(exp_info);
 	struct dma_buf *dmabuf;
 	struct sg_table *sgt;
-	phys_addr_t memmap_base, dmabuf_base;
+	phys_addr_t memmap_base = 0, dmabuf_base;
 	uint64_t memmap_size;
 	size_t dmabuf_size;
 	void *kva;
@@ -1479,7 +1479,7 @@ err_map_s2:
 		kvfree(sgl_desc);
 	if (obj->memmap)
 		mem_buf_free(obj->memmap);
-	if (obj->memmap_base)
+	if (obj->memmap_base && dmabuf_mem_pool)
 		gen_pool_free(dmabuf_mem_pool, obj->memmap_base, obj->memmap_size);
 err_altmap:
 	kfree(acl_desc);

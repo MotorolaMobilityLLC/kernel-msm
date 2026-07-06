@@ -29,6 +29,7 @@
 #define CREATE_TRACE_POINTS
 #include <trace/events/qup_buses_trace.h>
 #include <trace/events/qup_serial_trace.h>
+#include <linux/qcom-geni-se-common.h>
 #include <linux/qcom-geni-se-trace.h>
 
 /* UART specific GENI registers */
@@ -92,6 +93,8 @@
 /* UART S_CMD OP codes */
 #define UART_START_READ			0x1
 #define UART_PARAM			0x1
+#define UART_PARAM_SKIP_FRAME_ERR_CHAR	BIT(5)
+#define UART_PARAM_SKIP_BREAK_CHAR	BIT(6)
 #define UART_PARAM_RFR_OPEN		BIT(7)
 
 #define UART_OVERSAMPLING		32
@@ -143,6 +146,7 @@ static int uart_log_level = -1; /* Default: disabled */
 
 struct qcom_geni_device_data {
 	bool console;
+	bool skip_pm_runtime;
 	enum geni_se_xfer_mode mode;
 	struct dev_pm_domain_attach_data pd_data;
 	int (*geni_serial_pwr_rsc_init)(struct uart_port *uport);
@@ -1035,7 +1039,9 @@ static void qcom_geni_serial_start_rx_dma(struct uart_port *uport)
 	if (qcom_geni_serial_secondary_active(uport))
 		qcom_geni_serial_stop_rx_dma(uport);
 
-	geni_se_setup_s_cmd(&port->se, UART_START_READ, UART_PARAM_RFR_OPEN);
+	geni_se_setup_s_cmd(&port->se, UART_START_READ,
+			    UART_PARAM_RFR_OPEN | UART_PARAM_SKIP_BREAK_CHAR |
+			    UART_PARAM_SKIP_FRAME_ERR_CHAR);
 
 	ret = geni_se_rx_dma_prep(&port->se, port->rx_buf,
 				  DMA_RX_BUF_SIZE,
@@ -1602,6 +1608,10 @@ static int geni_serial_set_rate(struct uart_port *uport, unsigned long baud)
 						: GENI_DEFAULT_BW;
 	port->se.icc_paths[GENI_TO_CORE].avg_bw = avg_bw_core;
 	port->se.icc_paths[CPU_TO_GENI].avg_bw = Bps_to_icc(baud);
+	/* Add GENI_TO_DDR ICC voting only for non-console (DMA mode) */
+	if (!uart_console(uport))
+		port->se.icc_paths[GENI_TO_DDR].avg_bw = DEFAULT_SE_CLK * DEFAULT_BUS_WIDTH;
+
 	geni_icc_set_bw(&port->se);
 
 	writel(ser_clk_cfg, uport->membase + GENI_SER_M_CLK_CFG);
@@ -2000,6 +2010,7 @@ static int geni_serial_pwr_init(struct uart_port *uport)
 static int geni_serial_resource_init(struct uart_port *uport)
 {
 	struct qcom_geni_serial_port *port = to_dev_port(uport);
+	bool is_console = uart_console(uport);
 	int ret;
 
 	port->se.clk = devm_clk_get(port->se.dev, "se");
@@ -2009,12 +2020,15 @@ static int geni_serial_resource_init(struct uart_port *uport)
 		return ret;
 	}
 
-	ret = geni_icc_get(&port->se, NULL);
+	ret = geni_icc_get(&port->se, is_console ? NULL : "qup-memory");
 	if (ret)
 		return ret;
 
 	port->se.icc_paths[GENI_TO_CORE].avg_bw = GENI_DEFAULT_BW;
 	port->se.icc_paths[CPU_TO_GENI].avg_bw = GENI_DEFAULT_BW;
+	/* Add GENI_TO_DDR ICC voting only for non-console (DMA mode) */
+	if (!uart_console(uport))
+		port->se.icc_paths[GENI_TO_DDR].avg_bw = GENI_DEFAULT_BW;
 
 	/* Set BW for register access */
 	ret = geni_icc_set_bw(&port->se);
@@ -2037,16 +2051,43 @@ static int geni_serial_resource_init(struct uart_port *uport)
 static void qcom_geni_serial_pm(struct uart_port *uport,
 		unsigned int new_state, unsigned int old_state)
 {
+	struct qcom_geni_serial_port *port = to_dev_port(uport);
+	bool power_on, power_off;
+
 	/* If we've never been called, treat it as off */
 	if (old_state == UART_PM_STATE_UNDEFINED)
 		old_state = UART_PM_STATE_OFF;
 
-	if (new_state == UART_PM_STATE_ON && old_state == UART_PM_STATE_OFF)
-		pm_runtime_resume_and_get(uport->dev);
-	else if (new_state == UART_PM_STATE_OFF &&
-			old_state == UART_PM_STATE_ON)
-		pm_runtime_put_sync(uport->dev);
+	power_on  = (new_state == UART_PM_STATE_ON &&
+		     old_state == UART_PM_STATE_OFF);
+	power_off = (new_state == UART_PM_STATE_OFF &&
+		     old_state == UART_PM_STATE_ON);
 
+	if (port->dev_data->skip_pm_runtime) {
+		if (power_on) {
+			int ret = geni_serial_resources_on(uport);
+
+			if (ret)
+				dev_err(uport->dev, "resources_on failed: %d\n", ret);
+		} else if (power_off) {
+			int ret = geni_serial_resources_off(uport);
+
+			if (ret)
+				dev_err(uport->dev, "resources_off failed: %d\n", ret);
+		}
+		return;
+	}
+
+	if (power_on) {
+		int ret = pm_runtime_resume_and_get(uport->dev);
+
+		if (ret < 0) {
+			dev_err(uport->dev, "Failed to resume device in pm ops:%d\n", ret);
+			return;
+		}
+	} else if (power_off) {
+		pm_runtime_put_sync(uport->dev);
+	}
 }
 
 /**
@@ -2220,15 +2261,27 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 	uport->rs485_config = qcom_geni_rs485_config;
 	uport->rs485_supported = qcom_geni_rs485_supported;
 
-	pm_runtime_enable(port->se.dev);
+	if (!data->skip_pm_runtime)
+		pm_runtime_enable(port->se.dev);
 
 	ret = uart_get_rs485_mode(uport);
 	if (ret)
-		return ret;
+		goto error;
 
 	ret = uart_add_one_port(drv, uport);
 	if (ret)
 		goto error;
+
+	if (port->wakeup_irq > 0) {
+		device_init_wakeup(&pdev->dev, true);
+		ret = dev_pm_set_dedicated_wake_irq(&pdev->dev, port->wakeup_irq);
+		if (ret) {
+			device_init_wakeup(&pdev->dev, false);
+			ida_free(&port_ida, uport->line);
+			uart_remove_one_port(drv, uport);
+			goto error;
+		}
+	}
 
 	ret = device_create_file(&pdev->dev, &dev_attr_uart_log_level);
 	if (ret)
@@ -2245,15 +2298,17 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 	}
 
 	UART_INFO_LOG(LOG_LVL_INFO, &pdev->dev,
-		      "Probe complete - line=%d, irq=%d, mode=%d, console=%d\n",
-		      uport->line, uport->irq,
+		      "Probe complete - line=%d, irq=%d, wakeup_irq=%d, mode=%d, console=%d\n",
+		      uport->line, uport->irq, port->wakeup_irq,
 		      port->dev_data->mode, port->dev_data->console);
 
 	return 0;
 
 error:
-	pm_runtime_disable(port->se.dev);
-	dev_pm_domain_detach_list(port->pd_list);
+	if (!data->skip_pm_runtime)
+		pm_runtime_disable(port->se.dev);
+	if (port->pd_list)
+		dev_pm_domain_detach_list(port->pd_list);
 	return ret;
 }
 
@@ -2271,7 +2326,12 @@ static void qcom_geni_serial_remove(struct platform_device *pdev)
 	if (!port->dev_data->console)
 		device_remove_file(&pdev->dev, &dev_attr_uart_max_dump_size);
 
-	pm_runtime_disable(port->se.dev);
+	if (!port->dev_data->skip_pm_runtime)
+		pm_runtime_disable(port->se.dev);
+	if (port->wakeup_irq > 0) {
+		dev_pm_clear_wake_irq(&pdev->dev);
+		device_init_wakeup(&pdev->dev, false);
+	}
 	ida_free(&port_ida, uport->line);
 	uart_remove_one_port(drv, &port->uport);
 	dev_pm_domain_detach_list(port->pd_list);
@@ -2373,6 +2433,7 @@ static const struct qcom_geni_device_data qcom_geni_console_data = {
 
 static const struct qcom_geni_device_data qcom_geni_uart_data = {
 	.console = false,
+	.skip_pm_runtime = true,
 	.mode = GENI_SE_DMA,
 	.geni_serial_pwr_rsc_init = geni_serial_resource_init,
 	.geni_serial_set_rate = geni_serial_set_rate,

@@ -322,6 +322,7 @@ arch/arm64/kernel/vdso32/note.c
 arch/arm64/kernel/vdso32/vdso.lds.S
 arch/arm64/kernel/vdso32/vgettimeofday.c
 arch/arm64/kernel/vmlinux.lds.S
+arch/arm64/kernel/watchdog_hld.c
 arch/arm64/kvm/arch_timer.c
 arch/arm64/kvm/arm.c
 arch/arm64/kvm/at.c
@@ -668,6 +669,7 @@ drivers/android/binder/deferred_close.rs
 drivers/android/binder/defs.rs
 drivers/android/binder/error.rs
 drivers/android/binder/freeze.rs
+drivers/android/binder/netlink.rs
 drivers/android/binder/node.rs
 drivers/android/binder/node/wrapper.rs
 drivers/android/binder/page_range.rs
@@ -2292,6 +2294,7 @@ fs/drop_caches.c
 fs/erofs/compress.h
 fs/erofs/data.c
 fs/erofs/decompressor.c
+fs/erofs/decompressor_zstd.c
 fs/erofs/dir.c
 fs/erofs/erofs_fs.h
 fs/erofs/fileio.c
@@ -5939,6 +5942,7 @@ kernel/utsname.c
 kernel/utsname_sysctl.c
 kernel/vhost_task.c
 kernel/watchdog.c
+kernel/watchdog_perf.c
 kernel/workqueue.c
 kernel/workqueue_internal.h
 lib/alloc_tag.c
@@ -7124,6 +7128,7 @@ rust/helpers/maple_tree.c
 rust/helpers/mm.c
 rust/helpers/mman.c
 rust/helpers/mutex.c
+rust/helpers/net/genetlink.c
 rust/helpers/of.c
 rust/helpers/page.c
 rust/helpers/pci.c
@@ -7223,7 +7228,8 @@ rust/kernel/miscdevice.rs
 rust/kernel/mm.rs
 rust/kernel/mm/mmput_async.rs
 rust/kernel/mm/virt.rs
-rust/kernel/net.rs
+rust/kernel/net/mod.rs
+rust/kernel/net/netlink.rs
 rust/kernel/of.rs
 rust/kernel/opp.rs
 rust/kernel/page.rs

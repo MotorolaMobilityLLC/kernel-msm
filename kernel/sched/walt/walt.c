@@ -60,6 +60,8 @@ DEFINE_PER_CPU(int, enforce_high_irq_cpus_refcount);
 cpumask_t nonpreferred_cpu_mask = { CPU_BITS_NONE };
 
 DEFINE_PER_CPU(struct walt_rq, walt_rq);
+struct walt_trailblazer_change_cb __rcu *walt_trailblazer_change_cb_data;
+EXPORT_SYMBOL_GPL(walt_trailblazer_change_cb_data);
 unsigned int sysctl_sched_user_hint;
 static u64 sched_clock_last;
 static bool walt_clock_suspended;
@@ -73,13 +75,6 @@ struct irq_work walt_cpufreq_irq_work;
 struct irq_work walt_migration_irq_work;
 bool walt_rotation_enabled;
 bool plenty_giant_tasks;
-
-/*
- * These are to track following cgroups:
- * /dev/cpuctl/apps and /dev/cpuctl/apps/top-app
- */
-struct cgroup *apps_cgroup;
-struct cgroup *apps_topapp_cgroup;
 
 unsigned int __read_mostly sched_ravg_window = 20000000;
 int min_possible_cluster_id;
@@ -275,6 +270,9 @@ void walt_task_dump(struct task_struct *p)
 	SCHED_PRINT(wts->grp);
 	SCHED_PRINT(p->on_cpu);
 	SCHED_PRINT(p->on_rq);
+	SCHED_PRINT(task_on_scx(p));
+	printk_deferred("p->cpus_ptr=%*pbl\n", cpumask_pr_args(p->cpus_ptr));
+	SCHED_PRINT(task_is_blocked(p));
 	SCHED_PRINT(p->se.sched_delayed);
 }
 
@@ -329,6 +327,10 @@ void walt_dump(void)
 
 	printk_deferred("============ WALT RQ DUMP START ==============\n");
 	printk_deferred("Sched clock: %llu\n", walt_sched_clock());
+	SCHED_PRINT(scx_enabled());
+	printk_deferred("cpu_online_mask=%*pbl\n", cpumask_pr_args(cpu_online_mask));
+	printk_deferred("cpu_active_mask=%*pbl\n", cpumask_pr_args(cpu_active_mask));
+	printk_deferred("cpu_halt_mask=%*pbl\n", cpumask_pr_args(cpu_halt_mask));
 	printk_deferred("Time last window changed=%llu\n",
 			sched_ravg_window_change_time);
 	printk_deferred("global_ws=%llu\n",
@@ -820,6 +822,21 @@ unsigned long util;
 };
 
 struct cluster_sync_load max_wl[MAX_CLUSTERS];
+
+/*
+ * should_spread_task_placements - check if task placements should be spread
+ * across from_cluster and to_cluster.  Returns true if:
+ *   - SOC_ENABLE_SPREADING_BIT is set, AND
+ *   - the spread_tasks votable for this cluster pair has an active vote.
+ */
+bool should_spread_task_placements(int from_cluster, int to_cluster)
+{
+	if (!soc_feat(SOC_ENABLE_SPREADING_BIT))
+		return false;
+	if (!spread_tasks[from_cluster][to_cluster])
+		return false;
+	return get_effective_result_locked(spread_tasks[from_cluster][to_cluster]) > 0;
+}
 
 static void clear_sync_loads(void)
 {
@@ -2505,6 +2522,22 @@ static inline u32 scale_util_to_time(u16 util)
 	return util * walt_scale_demand_divisor;
 }
 
+void walt_set_trailblazer_boost_state(u64 ns)
+{
+	bool was = !!trailblazer_boost_state_ns;
+	bool now = !!ns;
+
+	trailblazer_boost_state_ns = ns;
+
+	if (was != now) {
+		struct walt_trailblazer_change_cb *cb;
+
+		cb = rcu_dereference_sched(walt_trailblazer_change_cb_data);
+		if (cb)
+			cb->func(cb, now);
+	}
+}
+
 #define PIPELINE_IDLE_NS 3000000000
 static void update_trailblazer_accounting(struct task_struct *p, struct rq *rq,
 		u32 runtime, u16 runtime_scaled, u32 *demand, u16 *trailblazer_demand)
@@ -3404,9 +3437,9 @@ static void init_new_task_load(struct task_struct *p)
 	walt_flag_set(p, WALT_INIT_BIT, 1);
 	walt_flag_set(p, WALT_TRAILBLAZER_BIT, 0);
 	walt_flag_set(p, WALT_GIANT_BIT, 0);
+	walt_flag_set(p, WALT_SME_BOOST_BIT, 0);
 }
 
-static int __sched_set_group_id(struct task_struct *p, unsigned int group_id);
 static void walt_task_dead(struct task_struct *p)
 {
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
@@ -4156,7 +4189,7 @@ static void add_new_task_to_grp(struct task_struct *new)
 	write_unlock_irqrestore(&related_thread_group_lock, flags);
 }
 
-static int __sched_set_group_id(struct task_struct *p, unsigned int group_id)
+int __sched_set_group_id(struct task_struct *p, unsigned int group_id)
 {
 	int rc = 0;
 	unsigned long flags;
@@ -4239,82 +4272,6 @@ static int create_default_coloc_group(void)
 	return 0;
 }
 
-static void android_rvh_cpu_cgroup_free(void *unused, struct cgroup_subsys_state *css)
-{
-	struct cgroup *cur_cg = css->cgroup;
-
-	get_entry_instr(CPU_CGROUP_FREE);
-	/*
-	 * We are only tracking whether /dev/cpuctl/apps or
-	 * /dev/cpuctl/apps/top-app cgroups are freed
-	 */
-	if (!strcmp(cur_cg->kn->name, "apps") && (cur_cg->level == 1))
-		apps_cgroup = NULL;
-	else if (!strcmp(cur_cg->kn->name, "top-app") && (cur_cg->level == 2))
-		apps_topapp_cgroup = NULL;
-	update_instruction_data(CPU_CGROUP_FREE);
-}
-
-static __always_inline bool is_top_app_cgroup_descendant(struct cgroup *cgroup)
-{
-	if (apps_topapp_cgroup &&
-			cgroup_is_descendant(cgroup, apps_topapp_cgroup) &&
-			(strcmp(cgroup->kn->name, "normal") == 0))
-		return true;
-
-	if (apps_topapp_cgroup &&
-			cgroup_is_descendant(cgroup, apps_topapp_cgroup) &&
-			(strcmp(cgroup->kn->name, "latency-sensitive") == 0))
-		return true;
-
-	return false;
-}
-
-static void walt_update_tg_pointer(struct cgroup_subsys_state *css)
-{
-	struct cgroup *cur_cg = css->cgroup;
-
-	if (!strcmp(cur_cg->kn->name, "apps") && (cur_cg->level == 1)) {
-		apps_cgroup = cur_cg;
-
-	} else if (!strcmp(cur_cg->kn->name, "top-app")) {
-
-		if (cur_cg->level == 1) {
-			/*
-			 * 'top-app' cgroup that is created at the root level is
-			 * considered as top-app group. Example: /dev/cpuctl/top-app
-			 */
-			walt_init_topapp_tg(css_tg(css));
-
-		} else if ((cur_cg->level == 2) && apps_cgroup &&
-				cgroup_is_descendant(cur_cg, apps_cgroup)) {
-			/*
-			 * 'top-app' cgroup that is created in 'apps' cgroup is
-			 * considered as top-app group. Example: /dev/cpuctl/apps/top-app
-			 */
-			apps_topapp_cgroup = cur_cg;
-			walt_init_topapp_tg(css_tg(css));
-
-		} else {
-			/*
-			 * Any other 'top-app' cgroup will not be considered as top-app group
-			 */
-			walt_init_tg(css_tg(css));
-		}
-	} else if (apps_cgroup && is_top_app_cgroup_descendant(cur_cg)) {
-		walt_init_topapp_tg(css_tg(css));
-
-	} else if (!strcmp(cur_cg->kn->name, "foreground")) {
-		walt_init_foreground_tg(css_tg(css));
-
-	} else if (!strcmp(css->cgroup->kn->name, "background")) {
-		walt_init_background_tg(css_tg(css));
-
-	} else {
-		walt_init_tg(css_tg(css));
-	}
-}
-
 void walt_kick_cpu(int cpu)
 {
 	unsigned int flags = NOHZ_KICK_MASK;
@@ -4336,47 +4293,6 @@ void walt_kick_cpu(int cpu)
 	 * will be run before returning from the IPI.
 	 */
 	smp_call_function_single_async(cpu, &cpu_rq(cpu)->nohz_csd);
-}
-
-
-static void android_rvh_cpu_cgroup_online(void *unused, struct cgroup_subsys_state *css)
-{
-	if (unlikely(walt_disabled))
-		return;
-
-	get_entry_instr(CPU_CGROUP_ONLINE);
-	walt_update_tg_pointer(css);
-	update_instruction_data(CPU_CGROUP_ONLINE);
-}
-
-static void android_rvh_cpu_cgroup_attach(void *unused,
-						struct cgroup_taskset *tset)
-{
-	struct task_struct *task;
-	struct cgroup_subsys_state *css;
-	struct task_group *tg;
-	struct walt_task_group *wtg;
-	unsigned int grp_id;
-	int ret;
-
-	if (unlikely(walt_disabled))
-		return;
-
-	get_entry_instr(CPU_CGROUP_ATTACH);
-	cgroup_taskset_first(tset, &css);
-	if (!css)
-		goto out;
-
-	tg = container_of(css, struct task_group, css);
-	wtg = (struct walt_task_group *) tg->android_vendor_data1;
-
-	cgroup_taskset_for_each(task, css, tset) {
-		grp_id = wtg->colocate ? DEFAULT_CGROUP_COLOC_ID : 0;
-		ret = __sched_set_group_id(task, grp_id);
-		trace_sched_cgroup_attach(task, grp_id, ret);
-	}
-out:
-	update_instruction_data(CPU_CGROUP_ATTACH);
 }
 
 static bool is_cluster_hosting_top_app(struct walt_sched_cluster *cluster)
@@ -4999,7 +4915,6 @@ static void walt_irq_work(struct irq_work *irq_work)
 	bool is_migration = false, is_asym_migration = false, is_pipeline_sync_migration = false;
 	u32 wakeup_ctr_sum = 0;
 	struct walt_sched_cluster *cluster;
-	int need_assign_heavy;
 
 #ifdef TRACEHOOK_INST_CNT
 	track_cpu = raw_smp_processor_id();
@@ -5066,15 +4981,14 @@ static void walt_irq_work(struct irq_work *irq_work)
 
 	if (!is_migration) {
 		wrq = &per_cpu(walt_rq, cpu_of(this_rq()));
-		need_assign_heavy = pipeline_check(wrq);
 		check_obet_set_boost();
+		pipeline_check(wrq);
 		core_ctl_check(wrq->window_start, wakeup_ctr_sum);
-		pipeline_rearrange(wrq, need_assign_heavy);
 		for_each_sched_cluster(cluster) {
 			update_smart_freq_legacy_reason_hyst_time(cluster);
 		}
 		if (trailblazer_boost_state_ns + TRAILBLAZER_BOOST_THRESH_NS < wrq->window_start)
-			trailblazer_boost_state_ns = 0;
+			walt_set_trailblazer_boost_state(0);
 
 		if (now_is_sbt) {
 			sbt_boost_ns = wrq->window_start;
@@ -5383,6 +5297,16 @@ static void android_rvh_set_task_cpu(void *unused, struct task_struct *p, unsign
 		return;
 
 	get_entry_instr(SET_TASK_CPU);
+
+	/*
+	 * If the task is migrating to a different cluster, reset sf_misfit_time.
+	 * The pending state was for the previous cluster and is no longer
+	 * meaningful; task_fits_capacity() will re-arm the timer if needed.
+	 */
+	if (wts->sf_misfit_time &&
+	    !same_cluster(task_cpu(p), new_cpu))
+		wts->sf_misfit_time = 0;
+
 	migrate_busy_time_subtraction(p, (int) new_cpu);
 
 	/* a blocked task can move to owner's cpu(which may not be in it's affinity mask) */
@@ -5496,9 +5420,6 @@ static void android_rvh_enqueue_task(void *unused, struct rq *rq,
 
 	if (flags & ENQUEUE_WAKEUP)
 		per_cpu(wakeup_ctr, cpu_of(rq)) += 1;
-
-	if (!is_per_cpu_kthread(p))
-		wrq->enqueue_counter++;
 
 	if (task_thread_info(p)->cpu != cpu_of(rq))
 		WALT_BUG(WALT_BUG_UPSTREAM, p, "enqueuing on rq %d when task->cpu is %d\n",
@@ -6263,9 +6184,6 @@ static void register_walt_hooks(void)
 	register_trace_android_rvh_tick_entry(android_rvh_tick_entry, NULL);
 	register_trace_android_vh_scheduler_tick(android_vh_scheduler_tick, NULL);
 	register_trace_android_rvh_schedule(android_rvh_schedule, NULL);
-	register_trace_android_rvh_cpu_cgroup_attach(android_rvh_cpu_cgroup_attach, NULL);
-	register_trace_android_vh_cpu_cgroup_css_free(android_rvh_cpu_cgroup_free, NULL);
-	register_trace_android_rvh_cpu_cgroup_online(android_rvh_cpu_cgroup_online, NULL);
 	register_trace_android_rvh_sched_fork_init(android_rvh_sched_fork_init, NULL);
 	register_trace_android_rvh_ttwu_cond(android_rvh_ttwu_cond, NULL);
 	register_trace_android_rvh_sched_exec(android_rvh_sched_exec, NULL);
@@ -6288,7 +6206,12 @@ bool cpu_has_amu_support;
 /* load_sync[i][j]: SET_ANY votable indicating whether clust i should sync its load from clust j. */
 struct votable *load_sync[MAX_CLUSTERS][MAX_CLUSTERS];
 
-static void walt_load_sync_init(void)
+/* spread_tasks[i][j]: SET_ANY votable indicating whether tasks should be spread
+ * across cluster i and cluster j.
+ */
+struct votable *spread_tasks[MAX_CLUSTERS][MAX_CLUSTERS];
+
+static void walt_votables_init(void)
 {
 	int i, j;
 	char name[32];
@@ -6307,6 +6230,23 @@ static void walt_load_sync_init(void)
 				/* initialize votes from clients */
 				vote(load_sync[i][j], PIPELINE_SYNC, 0, 0);
 				vote(load_sync[i][j], TRAILBLAZER_SYNC, 0, 0);
+			}
+		}
+	}
+
+	for (i = 0; i < num_sched_clusters; i++) {
+		for (j = 0; j < num_sched_clusters; j++) {
+			if (i == j)
+				continue;
+			snprintf(name, sizeof(name), "SPREAD_TASKS_%d_%d", i, j);
+			v = create_votable(name, VOTE_SET_ANY, NULL, NULL, NULL);
+			if (IS_ERR(v))
+				spread_tasks[i][j] = NULL;
+			else {
+				spread_tasks[i][j] = v;
+				/* initialize votes from clients */
+				vote(spread_tasks[i][j], PIPELINE_SPREAD, 0, 0);
+				vote(spread_tasks[i][j], TRAILBLAZER_SPREAD, 0, 0);
 			}
 		}
 	}
@@ -6366,17 +6306,6 @@ static int walt_init_stop_handler(void *data)
 	return 0;
 }
 
-static void walt_init_tg_pointers(void)
-{
-	struct cgroup_subsys_state *css = &root_task_group.css;
-	struct cgroup_subsys_state *top_css = css;
-
-	rcu_read_lock();
-	css_for_each_child(css, top_css)
-		walt_update_tg_pointer(css);
-	rcu_read_unlock();
-}
-
 static void walt_remove_cpufreq_efficiencies_available(void)
 {
 	struct cpufreq_policy *policy;
@@ -6413,6 +6342,7 @@ static void walt_init(struct work_struct *work)
 	walt_init_tg_pointers();
 
 	register_walt_hooks();
+	walt_cgroup_init();
 	walt_fixup_init();
 	walt_lb_init();
 	walt_rt_init();
@@ -6433,7 +6363,7 @@ static void walt_init(struct work_struct *work)
 	}
 
 	walt_update_cluster_topology();
-	walt_load_sync_init();
+	walt_votables_init();
 	walt_remove_cpufreq_efficiencies_available();
 	walt_config();
 	walt_init_cycle_counter();
@@ -6494,6 +6424,7 @@ static int walt_module_init(void)
 
 	walt_cpufreq_cycle_cntr_driver_register();
 	walt_gclk_cycle_counter_driver_register();
+	sme_boost_init();
 
 	return 0;
 }

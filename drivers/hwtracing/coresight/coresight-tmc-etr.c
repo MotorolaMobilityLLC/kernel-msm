@@ -1030,7 +1030,8 @@ static struct etr_buf *tmc_alloc_etr_buf(struct tmc_drvdata *drvdata,
 static void tmc_free_etr_buf(struct etr_buf *etr_buf)
 {
 	WARN_ON(!etr_buf->ops || !etr_buf->ops->free);
-	etr_buf->ops->free(etr_buf);
+	if (etr_buf->ops && etr_buf->ops->free)
+		etr_buf->ops->free(etr_buf);
 	kfree(etr_buf);
 }
 
@@ -1112,7 +1113,8 @@ static void tmc_sync_etr_buf(struct tmc_drvdata *drvdata)
 
 	WARN_ON(!etr_buf->ops || !etr_buf->ops->sync);
 
-	etr_buf->ops->sync(etr_buf, rrp, rwp);
+	if (etr_buf->ops && etr_buf->ops->sync)
+		etr_buf->ops->sync(etr_buf, rrp, rwp);
 }
 
 static int __tmc_etr_enable_hw(struct tmc_drvdata *drvdata)
@@ -1306,7 +1308,7 @@ tmc_etr_setup_sysfs_buf(struct tmc_drvdata *drvdata)
 {
 	if (drvdata->out_mode == TMC_ETR_OUT_MODE_USB &&
 		drvdata->usb_data->usb_mode == TMC_ETR_USB_SW)
-		return tmc_alloc_etr_buf(drvdata, TMC_ETR_SW_USB_BUF_SIZE,
+		return tmc_alloc_etr_buf(drvdata, drvdata->usb_data->usb_buf_size,
 				0, cpu_to_node(0), NULL);
 	else
 		return tmc_alloc_etr_buf(drvdata, drvdata->size,
@@ -1908,6 +1910,11 @@ static int tmc_enable_etr_sink_perf(struct coresight_device *csdev, void *data)
 
 	if (drvdata->out_mode == TMC_ETR_OUT_MODE_USB) {
 		rc = -EBUSY;
+		goto unlock_out;
+	}
+
+	if (drvdata->tmc_id) {
+		rc = -EINVAL;
 		goto unlock_out;
 	}
 

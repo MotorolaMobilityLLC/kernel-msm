@@ -128,7 +128,8 @@ static struct qcom_mpam_msc *slc_capability_check(struct device *dev, struct msc
 		return NULL;
 	}
 
-	if (partid_idx >= slc_client_cap->client_info.num_part_id) {
+	if (partid_idx >= slc_client_cap->client_info.num_part_id &&
+	    partid_idx != SLC_CLIENT_PARTID) {
 		dev_err(dev, "Invalid PART id %d\n", partid_idx);
 		return NULL;
 	}
@@ -307,18 +308,17 @@ static int slc_get_cache_partition_capability(struct device *dev, void *msc_part
 			PARAM_GET_CACHE_CAPABILITY_MSC);
 }
 
-static int mon_idx_lookup(void __iomem *mem, int client_id, int part_id,
+int mon_idx_lookup(void __iomem *mem, int client_id, int part_id,
 		struct qcom_slc_capability *slc_capability)
 {
-	int mon_idx;
 	union qcom_slc_monitor_memory *mon_mem = (union qcom_slc_monitor_memory *)mem;
-	struct slc_partid_info *part_info;
+	struct slc_partid_info *part_info = NULL;
 	struct qcom_slc_mon_data *data;
 	struct qcom_slc_mon_data_v1 *data_v1;
 	struct qcom_slc_mon_data_v2 *data_v2;
 	struct slc_client_capability *slc_client_cap;
 	union slc_partid_capability_def *slc_partid_cap;
-	int client_idx, part_idx;
+	int client_idx, part_idx, mon_idx;
 
 	mon_idx = 0;
 	slc_client_cap = slc_capability->slc_client_cap;
@@ -333,6 +333,7 @@ static int mon_idx_lookup(void __iomem *mem, int client_id, int part_id,
 		break;
 
 	case SLC_MPAM_VERSION_1_0:
+	case SLC_MPAM_VERSION_1_1:
 		data_v2 = &(mon_mem->mem_v2.data[0]);
 		break;
 
@@ -340,41 +341,63 @@ static int mon_idx_lookup(void __iomem *mem, int client_id, int part_id,
 		break;
 	}
 
-	for (client_idx = 0; client_idx < slc_capability->num_clients; client_idx++) {
-		slc_partid_cap = slc_client_cap->slc_partid_cap;
-		for (part_idx = 0; part_idx < slc_client_cap->client_info.num_part_id; part_idx++) {
-			if (slc_capability->firmware_ver.firmware_version == SLC_MPAM_VERSION_0) {
-				part_info = &(data->part_info);
-				data++;
-			} else {
-				if (slc_partid_cap->v1_cap.mon_support == 0) {
-					slc_partid_cap++;
-					continue;
+	if (slc_capability->firmware_ver.firmware_version ==
+	    SLC_MPAM_VERSION_1_1) {
+		for (; mon_idx < mon_mem->mem_v2.v1.slc_reserved_bwmon; mon_idx++) {
+			data_v2 = &mon_mem->mem_v2.data[mon_idx];
+			part_info = &(data_v2->part_info);
+			if (part_info && (client_id == part_info->client_id) &&
+			    (part_id == part_info->part_id))
+				return mon_idx;
+		}
+	} else {
+		for (client_idx = 0; client_idx < slc_capability->num_clients;
+		     client_idx++) {
+			slc_partid_cap = slc_client_cap->slc_partid_cap;
+			for (part_idx = 0;
+			     part_idx < slc_client_cap->client_info.num_part_id;
+			     part_idx++) {
+				if (slc_capability->firmware_ver
+					    .firmware_version ==
+				    SLC_MPAM_VERSION_0) {
+					part_info = &(data->part_info);
+					data++;
+				} else {
+					if (slc_partid_cap->v1_cap.mon_support ==
+					    0) {
+						slc_partid_cap++;
+						continue;
+					}
+					if (slc_capability->firmware_ver
+						    .firmware_version ==
+					    SLC_MPAM_VERSION_0_3) {
+						part_info =
+							&(data_v1->part_info);
+						data_v1++;
+					} else if (slc_capability->firmware_ver
+							   .firmware_version ==
+						   SLC_MPAM_VERSION_1_0) {
+						part_info =
+							&(data_v2->part_info);
+						data_v2++;
+					}
 				}
-				if (slc_capability->firmware_ver.firmware_version ==
-						SLC_MPAM_VERSION_0_3) {
-					part_info = &(data_v1->part_info);
-					data_v1++;
-				} else if (slc_capability->firmware_ver.firmware_version ==
-						SLC_MPAM_VERSION_1_0) {
-					part_info = &(data_v2->part_info);
-					data_v2++;
-				}
+
+				if (part_info && (client_id == part_info->client_id) &&
+				    (part_id == part_info->part_id))
+					return mon_idx;
+
+				mon_idx++;
+				slc_partid_cap++;
 			}
 
-			if ((client_id == part_info->client_id) &&
-					(part_id == part_info->part_id))
-				return mon_idx;
-
-			mon_idx++;
-			slc_partid_cap++;
+			slc_client_cap++;
 		}
-
-		slc_client_cap++;
 	}
 
 	return -EINVAL;
 }
+EXPORT_SYMBOL_GPL(mon_idx_lookup);
 
 static bool config_request_check_v1(struct device *dev, struct msc_query *query,
 		struct slc_mon_config_val *mon_cfg)
@@ -436,132 +459,119 @@ static bool config_request_check_v1(struct device *dev, struct msc_query *query,
 
 }
 
+static bool slc_config_enable_check(struct device *dev, struct msc_query *query,
+		struct qcom_slc_capability *slc_capability,
+		struct slc_mon_config_val *mon_cfg)
+{
+	const uint32_t fw_ver = slc_capability->firmware_ver.firmware_version;
+
+	switch (mon_cfg->slc_mon_function) {
+	case CACHE_CAPACITY_CONFIG:
+		return slc_capability->slc_mon_configured.capacity_configured <
+			slc_capability->slc_mon_list.capacity_config_available;
+	case CACHE_READ_MISS_CONFIG:
+		if (slc_capability->slc_mon_configured.read_miss_configured >=
+				slc_capability->slc_mon_list.read_miss_config_available) {
+			dev_err(dev, "Max available read_miss config used\n");
+			return false;
+		}
+		return true;
+	case CACHE_FE_MON_CONFIG:
+		if ((fw_ver == SLC_MPAM_VERSION_0_3) && (query->part_id != 0)) {
+			dev_err(dev, "Invalid Part ID %d\n", query->part_id);
+			return false;
+		}
+		if ((fw_ver == SLC_MPAM_VERSION_1_0) ||
+		    (fw_ver == SLC_MPAM_VERSION_1_1)) {
+			if (slc_capability->slc_mon_configured.fe_mon_configured >=
+					slc_capability->slc_mon_list.fe_mon_config_available) {
+				dev_err(dev, "Max available fe_mon config used\n");
+				return false;
+			}
+		}
+		return true;
+	case CACHE_BE_MON_CONFIG:
+		if ((fw_ver == SLC_MPAM_VERSION_0_3) && (query->part_id != 0)) {
+			dev_err(dev, "Invalid Part ID %d\n", query->part_id);
+			return false;
+		}
+		if ((fw_ver == SLC_MPAM_VERSION_1_0) ||
+		    (fw_ver == SLC_MPAM_VERSION_1_1)) {
+			if (slc_capability->slc_mon_configured.be_mon_configured >=
+					slc_capability->slc_mon_list.be_mon_config_available) {
+				dev_err(dev, "Max available be_mon config used\n");
+				return false;
+			}
+		}
+		return true;
+	case CACHE_TOTAL_FE_MON_CONFIG:
+	case CACHE_TOTAL_BE_MON_CONFIG:
+		if ((fw_ver == SLC_MPAM_VERSION_1_0) ||
+		    (fw_ver == SLC_MPAM_VERSION_1_1))
+			return config_request_check_v1(dev, query, mon_cfg);
+		return true;
+	default:
+		return true;
+	}
+}
+
+static bool slc_config_disable_check(struct device *dev, struct msc_query *query,
+		struct qcom_slc_capability *slc_capability,
+		struct slc_mon_config_val *mon_cfg)
+{
+	const uint32_t fw_ver = slc_capability->firmware_ver.firmware_version;
+
+	switch (mon_cfg->slc_mon_function) {
+	case CACHE_CAPACITY_CONFIG:
+		return slc_capability->slc_mon_configured.capacity_configured > 0;
+	case CACHE_READ_MISS_CONFIG:
+		return slc_capability->slc_mon_configured.read_miss_configured > 0;
+	case CACHE_FE_MON_CONFIG:
+		return slc_capability->slc_mon_configured.fe_mon_configured > 0;
+	case CACHE_BE_MON_CONFIG:
+		return slc_capability->slc_mon_configured.be_mon_configured > 0;
+	case CACHE_TOTAL_FE_MON_CONFIG:
+	case CACHE_TOTAL_BE_MON_CONFIG:
+		if ((fw_ver == SLC_MPAM_VERSION_1_0) ||
+		    (fw_ver == SLC_MPAM_VERSION_1_1))
+			return config_request_check_v1(dev, query, mon_cfg);
+		return true;
+	default:
+		return true;
+	}
+}
+
 static struct qcom_mpam_msc *slc_config_request_check(struct device *dev, struct msc_query *query,
 		struct slc_mon_config_val *mon_cfg)
 {
 	struct qcom_mpam_msc *qcom_msc;
 	struct qcom_slc_capability *slc_capability;
-	int mon_idx;
 
 	qcom_msc = slc_capability_check(dev, query);
 	if (qcom_msc == NULL)
 		return NULL;
 
 	slc_capability =  (struct qcom_slc_capability *)qcom_msc->msc_capability;
-	mon_idx = mon_idx_lookup(qcom_msc->mon_base, query->client_id, query->part_id,
-			slc_capability);
-	if (mon_idx < 0) {
-		pr_err("Failed to get monitor index\n");
-		return NULL;
+	if (!((mon_cfg->slc_mon_function == CACHE_TOTAL_FE_MON_CONFIG) ||
+	       (mon_cfg->slc_mon_function == CACHE_TOTAL_BE_MON_CONFIG))) {
+		const int mon_idx = mon_idx_lookup(qcom_msc->mon_base,
+				query->client_id, query->part_id,
+				slc_capability);
+		if (mon_idx < 0) {
+			pr_err("Failed to get monitor index\n");
+			return NULL;
+		}
 	}
 
-	switch (mon_cfg->slc_mon_function) {
-	default:
-		break;
-
-	case CACHE_CAPACITY_CONFIG:
-		switch (mon_cfg->enable) {
-		default:
-			break;
-
-		case 0:
-			if (slc_capability->slc_mon_configured.capacity_configured <= 0)
-				return NULL;
-			break;
-
-		case 1:
-			if (slc_capability->slc_mon_configured.capacity_configured >=
-					slc_capability->slc_mon_list.capacity_config_available)
-				return NULL;
-			break;
-		}
-		break;
-
-	case CACHE_READ_MISS_CONFIG:
-		switch (mon_cfg->enable) {
-		default:
-			break;
-
-		case 0:
-			if (slc_capability->slc_mon_configured.read_miss_configured <= 0)
-				return NULL;
-			break;
-
-		case 1:
-			if (slc_capability->slc_mon_configured.read_miss_configured >=
-				slc_capability->slc_mon_list.read_miss_config_available) {
-				dev_err(dev, "Max available read_miss config used\n");
-				return NULL;
-			}
-			break;
-		}
-		break;
-
-	case CACHE_FE_MON_CONFIG:
-		/* FE, BE Monitors enabled only for clients, not for Part Id basis */
-		if ((slc_capability->firmware_ver.firmware_version == SLC_MPAM_VERSION_0_3) &&
-				(query->part_id != 0)) {
-			dev_err(dev, "Invalid Part ID %d\n", query->part_id);
+	if (mon_cfg->enable) {
+		if (!slc_config_enable_check(dev, query, slc_capability, mon_cfg))
 			return NULL;
-		} else if (slc_capability->firmware_ver.firmware_version == SLC_MPAM_VERSION_1_0) {
-			switch (mon_cfg->enable) {
-			default:
-				break;
-
-			case 0:
-				if (slc_capability->slc_mon_configured.fe_mon_configured <= 0)
-					return NULL;
-				break;
-
-			case 1:
-				if (slc_capability->slc_mon_configured.fe_mon_configured >=
-					slc_capability->slc_mon_list.fe_mon_config_available) {
-					dev_err(dev, "Max available fe_mon config used\n");
-					return NULL;
-				}
-				break;
-			}
-		}
-		break;
-
-	case CACHE_BE_MON_CONFIG:
-		/* FE, BE Monitors enabled only for clients, not for Part Id basis */
-		if ((slc_capability->firmware_ver.firmware_version == SLC_MPAM_VERSION_0_3) &&
-				(query->part_id != 0)) {
-			dev_err(dev, "Invalid Part ID %d\n", query->part_id);
+	} else {
+		if (!slc_config_disable_check(dev, query, slc_capability, mon_cfg))
 			return NULL;
-		} else if (slc_capability->firmware_ver.firmware_version == SLC_MPAM_VERSION_1_0) {
-			switch (mon_cfg->enable) {
-			default:
-				break;
-
-			case 0:
-				if (slc_capability->slc_mon_configured.be_mon_configured <= 0)
-					return NULL;
-				break;
-
-			case 1:
-				if (slc_capability->slc_mon_configured.be_mon_configured >=
-					slc_capability->slc_mon_list.be_mon_config_available) {
-					dev_err(dev, "Max available be_mon config used\n");
-					return NULL;
-				}
-				break;
-			}
-		}
-		break;
-
-	case CACHE_TOTAL_FE_MON_CONFIG:
-	case CACHE_TOTAL_BE_MON_CONFIG:
-		if ((slc_capability->firmware_ver.firmware_version == SLC_MPAM_VERSION_1_0) &&
-				!(config_request_check_v1(dev, query, mon_cfg)))
-			return NULL;
-
-		break;
 	}
 
 	return qcom_msc;
-
 }
 
 static int update_mon_stats(struct device *dev, struct msc_query *query,
@@ -714,7 +724,7 @@ static int slc_mon_config(struct device *dev, void *msc_partid, void *msc_partco
 	struct slc_mon_config mon_cfg = {0};
 	int ret = -EINVAL;
 	uint32_t firmware_ver;
-	bool is_cache_mon, is_fe_be_mon = false;
+	bool is_fe_be_mon = false;
 
 	query = (struct msc_query *)msc_partid;
 	mon_cfg_val = (struct slc_mon_config_val *)msc_partconfig;
@@ -748,9 +758,6 @@ static int slc_mon_config(struct device *dev, void *msc_partid, void *msc_partco
 			break;
 
 		case CACHE_FE_MON_CONFIG:
-			if (firmware_ver == SLC_MPAM_VERSION_0)
-				return -EPERM;
-
 			if ((partid_cap.mon_support & (1 << fe_mon_support)) == 0)
 				return -EPERM;
 
@@ -758,9 +765,6 @@ static int slc_mon_config(struct device *dev, void *msc_partid, void *msc_partco
 			break;
 
 		case CACHE_BE_MON_CONFIG:
-			if (firmware_ver == SLC_MPAM_VERSION_0)
-				return -EPERM;
-
 			if ((partid_cap.mon_support & (1 << be_mon_support)) == 0)
 				return -EPERM;
 
@@ -769,7 +773,8 @@ static int slc_mon_config(struct device *dev, void *msc_partid, void *msc_partco
 
 		case CACHE_TOTAL_FE_MON_CONFIG:
 		case CACHE_TOTAL_BE_MON_CONFIG:
-			if (firmware_ver != SLC_MPAM_VERSION_1_0)
+			if ((firmware_ver != SLC_MPAM_VERSION_1_0) &&
+			    (firmware_ver != SLC_MPAM_VERSION_1_1))
 				return -EPERM;
 
 			break;
@@ -785,12 +790,12 @@ static int slc_mon_config(struct device *dev, void *msc_partid, void *msc_partco
 
 	memcpy(&mon_cfg.query, msc_partid, sizeof(struct msc_query));
 	memcpy(&mon_cfg.config, msc_partconfig, sizeof(struct slc_mon_config_val));
-	is_cache_mon = (mon_cfg_val->slc_mon_function == CACHE_FE_MON_CONFIG) ||
-				(mon_cfg_val->slc_mon_function == CACHE_BE_MON_CONFIG);
 	ret = mpam_msc_slc_set_params(dev, &mon_cfg, sizeof(struct  slc_mon_config),
 			PARAM_SET_CONFIG_MON_MSC);
 
-	if (is_cache_mon && slc_capability->firmware_ver.firmware_version == SLC_MPAM_VERSION_0_3) {
+	if (((mon_cfg_val->slc_mon_function == CACHE_FE_MON_CONFIG) ||
+		   (mon_cfg_val->slc_mon_function == CACHE_BE_MON_CONFIG)) &&
+		slc_capability->firmware_ver.firmware_version == SLC_MPAM_VERSION_0_3) {
 		if (ret) {
 			if (mon_cfg_val->enable && !perf_clk_enable)
 				llcc_perf_clk_enable(false,
@@ -901,7 +906,7 @@ static int slc_mon_stats_read(struct device *dev, void *msc_partid, void *data)
 	struct qcom_slc_mon_data *data_mem;
 	struct qcom_slc_mon_data_v1 *data_mem_v1;
 	struct qcom_slc_mon_data_v2 *data_mem_v2;
-	int mon_idx;
+	int mon_idx = -EINVAL;
 	uint32_t match_seq, retry_cnt, match_seq_cnt = 0;
 	volatile uint32_t *match_seq_ptr = NULL;
 	uint64_t *last_capture_time;
@@ -913,12 +918,37 @@ static int slc_mon_stats_read(struct device *dev, void *msc_partid, void *data)
 	query = (struct msc_query *)msc_partid;
 	mon_data = (union mon_values *)data;
 	slc_capability =  (struct qcom_slc_capability *)qcom_msc->msc_capability;
-	mon_idx = mon_idx_lookup(qcom_msc->mon_base, query->client_id, query->part_id,
-			slc_capability);
+	mon_mem = (union qcom_slc_monitor_memory *)qcom_msc->mon_base;
+
+	if (slc_capability->firmware_ver.firmware_version == SLC_MPAM_VERSION_1_1) {
+		if ((mon_data->ref.slc_mon_function == CACHE_TOTAL_MON_STATS_READ) ||
+				(mon_data->ref.slc_mon_function == CACHE_TOTAL_FE_MON_CONFIG) ||
+				(mon_data->ref.slc_mon_function == CACHE_TOTAL_BE_MON_CONFIG)) {
+			mon_idx = mon_idx_lookup(qcom_msc->mon_base,
+					SLC_CLIENT_TOTAL_MON_CLIENT, 0, slc_capability);
+		} else {
+			mon_idx = mon_idx_lookup(qcom_msc->mon_base,
+					query->client_id, query->part_id,
+					slc_capability);
+		}
+	} else if (slc_capability->firmware_ver.firmware_version == SLC_MPAM_VERSION_1_0) {
+		if ((mon_data->ref.slc_mon_function == CACHE_TOTAL_MON_STATS_READ) ||
+				(mon_data->ref.slc_mon_function == CACHE_TOTAL_FE_MON_CONFIG) ||
+				(mon_data->ref.slc_mon_function == CACHE_TOTAL_BE_MON_CONFIG)) {
+			mon_idx = slc_capability->num_partids;
+		} else {
+			mon_idx = mon_idx_lookup(qcom_msc->mon_base,
+					query->client_id, query->part_id,
+					slc_capability);
+		}
+	} else {
+		mon_idx = mon_idx_lookup(qcom_msc->mon_base,
+				query->client_id, query->part_id,
+				slc_capability);
+	}
+
 	if (mon_idx < 0)
 		return -EINVAL;
-
-	mon_mem = (union qcom_slc_monitor_memory *)qcom_msc->mon_base;
 
 	switch (slc_capability->firmware_ver.firmware_version) {
 	case SLC_MPAM_VERSION_0:
@@ -934,11 +964,7 @@ static int slc_mon_stats_read(struct device *dev, void *msc_partid, void *data)
 		break;
 
 	case SLC_MPAM_VERSION_1_0:
-		if ((mon_data->ref.slc_mon_function == CACHE_TOTAL_MON_STATS_READ) ||
-				(mon_data->ref.slc_mon_function == CACHE_TOTAL_FE_MON_CONFIG) ||
-				(mon_data->ref.slc_mon_function == CACHE_TOTAL_BE_MON_CONFIG)) {
-			mon_idx = slc_capability->num_partids;
-		}
+	case SLC_MPAM_VERSION_1_1:
 		data_mem_v2 = &(mon_mem->mem_v2.data[mon_idx]);
 		match_seq_ptr = &(mon_mem->mem_v2.match_seq);
 		last_capture_time = &(mon_mem->mem_v2.last_capture_time);
@@ -995,6 +1021,7 @@ static int slc_mon_stats_read(struct device *dev, void *msc_partid, void *data)
 			break;
 
 		case SLC_MPAM_VERSION_1_0:
+		case SLC_MPAM_VERSION_1_1:
 			slc_mon_populate_stats_v2(mon_data, data_mem_v2);
 
 			break;
@@ -1190,6 +1217,78 @@ static ssize_t slc_mon_stats_print_data_v2(void *buf, struct qcom_slc_capability
 	return len;
 }
 
+static ssize_t slc_mon_stats_print_data_v2_1(void *buf,
+			      struct qcom_slc_mon_mem_v2 *mem_v2,
+			      struct qcom_slc_capability *slc_capability,
+			      uint64_t last_capture_time)
+{
+	ssize_t len;
+	size_t mon_idx = 0;
+	int client_idx;
+	struct slc_client_capability *slc_client_cap = slc_capability->slc_client_cap;
+
+	len = scnprintf(buf, SZ_4K, "timestamp=%llu\n", last_capture_time);
+	for (; mon_idx < mem_v2->v1.slc_reserved_bwmon; mon_idx++) {
+		if (!mem_v2->data[mon_idx].mon_enabled)
+			continue;
+		client_idx = mem_v2->data[mon_idx].part_info.client_id;
+		if (client_idx == SLC_CLIENT_TOTAL_MON_CLIENT) {
+			if ((mem_v2->data[mon_idx].mon_enabled & (1 << fe_mon_support)) ||
+			    (mem_v2->data[mon_idx].mon_enabled & (1 << be_mon_support)))
+				len += scnprintf(buf + len, SZ_4K - len,
+						"total:\n");
+
+			if (mem_v2->data[mon_idx].mon_enabled & (1 << fe_mon_support))
+				len += scnprintf(buf + len, SZ_4K - len,
+						"fe_bytes=%llu,",
+						mem_v2->data[mon_idx].fe_bytes);
+
+			if (mem_v2->data[mon_idx].mon_enabled & (1 << be_mon_support))
+				len += scnprintf(buf + len, SZ_4K - len,
+						"be_bytes=%llu,",
+						mem_v2->data[mon_idx].be_bytes);
+
+			len -= 1;
+			len += scnprintf(buf + len, SZ_4K - len, "\n");
+		} else if (client_idx < slc_capability->num_clients) {
+			if (mem_v2->data[mon_idx].part_info.part_id == SLC_CLIENT_PARTID ||
+			    slc_client_cap[client_idx].client_info.num_part_id == 1) {
+				len += scnprintf(buf + len, SZ_4K - len, "%s:\n",
+						slc_client_cap[client_idx].client_name);
+			} else {
+				len += scnprintf(buf + len, SZ_4K - len, "%s part %d:\n",
+						slc_client_cap[client_idx].client_name,
+						mem_v2->data[mon_idx].part_info.part_id);
+			}
+
+			if (mem_v2->data[mon_idx].mon_enabled & (1 << cap_mon_support))
+				len += scnprintf(buf + len, SZ_4K - len, "cap_cnt=%d,",
+						mem_v2->data[mon_idx].num_cache_lines);
+
+			if (mem_v2->data[mon_idx].mon_enabled & (1 << read_miss_mon_support))
+				len += scnprintf(buf + len, SZ_4K - len,
+						"miss_cnt=%llu,", mem_v2->data[mon_idx].rd_misses);
+
+			if (mem_v2->data[mon_idx].mon_enabled & (1 << fe_mon_support))
+				len += scnprintf(buf + len, SZ_4K - len,
+						"fe_bytes=%llu,", mem_v2->data[mon_idx].fe_bytes);
+
+			if (mem_v2->data[mon_idx].mon_enabled & (1 << be_mon_support))
+				len += scnprintf(buf + len, SZ_4K - len,
+						"be_bytes=%llu,", mem_v2->data[mon_idx].be_bytes);
+
+			len -= 1;
+			len += scnprintf(buf + len, SZ_4K - len, "\n");
+		} else {
+			len += scnprintf(buf + len, SZ_4K - len,
+					"unknown client %d part_id %d\n",
+					client_idx,
+					mem_v2->data[mon_idx].part_info.part_id);
+		}
+	}
+	return len;
+}
+
 static ssize_t slc_mon_stats_print_data(void *buf, struct qcom_slc_capability *slc_capability,
 		volatile struct qcom_slc_mon_data *data,  uint64_t last_capture_time)
 {
@@ -1302,6 +1401,7 @@ static int slc_mon_stats_print(struct device *dev, void *msc_partid, void *buf)
 		break;
 
 	case SLC_MPAM_VERSION_1_0:
+	case SLC_MPAM_VERSION_1_1:
 		match_seq_ptr = &(mon_mem->mem_v2.match_seq);
 		last_capture_time = &(mon_mem->mem_v2.last_capture_time);
 		break;
@@ -1326,6 +1426,10 @@ static int slc_mon_stats_print(struct device *dev, void *msc_partid, void *buf)
 			break;
 
 		case SLC_MPAM_VERSION_1_0:
+			data_v2 = &(mon_mem->mem_v2.data[0]);
+			break;
+
+		case SLC_MPAM_VERSION_1_1:
 			data_v2 = &(mon_mem->mem_v2.data[0]);
 			break;
 
@@ -1358,6 +1462,11 @@ static int slc_mon_stats_print(struct device *dev, void *msc_partid, void *buf)
 					*last_capture_time);
 			break;
 
+		case SLC_MPAM_VERSION_1_1:
+			len = slc_mon_stats_print_data_v2_1(buf, &mon_mem->mem_v2,
+					slc_capability, *last_capture_time);
+			break;
+
 		default:
 			break;
 		}
@@ -1382,6 +1491,29 @@ static struct mpam_msc_ops slc_msc_ops = {
 	.adjust_all_clients_gear  = slc_execute_all_clients_gear_adjustment,
 };
 
+static struct slc_sct_client_info *slc_get_client_info_ptr(struct qcom_mpam_msc *qcom_msc,
+							   uint32_t firmware_version)
+{
+	struct qcom_slc_mon_mem_v1 *mon_mem;
+	struct qcom_slc_mon_mem_v2 *mon_mem_v2;
+
+	if (firmware_version == SLC_MPAM_VERSION_0_3) {
+		mon_mem = (struct qcom_slc_mon_mem_v1 *)qcom_msc->mon_base;
+		pr_info("SLC Monitor size %lld\n", mon_mem->slc_mpam_monitor_size);
+		return (struct slc_sct_client_info *)&(mon_mem->data);
+	} else if (firmware_version == SLC_MPAM_VERSION_1_0) {
+		mon_mem_v2 = (struct qcom_slc_mon_mem_v2 *)qcom_msc->mon_base;
+		pr_info("SLC Monitor size %llu\n", mon_mem_v2->v0.slc_mpam_monitor_size);
+		return (struct slc_sct_client_info *)&(mon_mem_v2->data);
+	} else if (firmware_version == SLC_MPAM_VERSION_1_1) {
+		mon_mem_v2 = (struct qcom_slc_mon_mem_v2 *)qcom_msc->mon_base;
+		pr_info("SLC Monitor size %u\n", mon_mem_v2->v1.slc_mpam_monitor_size);
+		return (struct slc_sct_client_info *)&(mon_mem_v2->data);
+	}
+
+	return NULL;
+}
+
 static int slc_client_info_read(struct device *dev, struct device_node *node)
 {
 	int client_idx, partid_idx, num_part_ids, ret = -EINVAL;
@@ -1389,10 +1521,9 @@ static int slc_client_info_read(struct device *dev, struct device_node *node)
 	struct qcom_mpam_msc *qcom_msc;
 	struct slc_client_capability *client_cap;
 	struct qcom_slc_capability *slc_capability;
-	struct qcom_slc_mon_mem_v1 *mon_mem;
-	struct qcom_slc_mon_mem_v2 *mon_mem_v2;
 	struct slc_sct_client_info *client_info = NULL;
 	struct slc_client_details *client_details;
+	union slc_partid_capability_def parent_client_cap;
 
 	qcom_msc = (struct qcom_mpam_msc *)dev_get_drvdata(dev);
 	if (qcom_msc->qcom_msc_id.qcom_msc_type != SLC)
@@ -1403,15 +1534,8 @@ static int slc_client_info_read(struct device *dev, struct device_node *node)
 	query.qcom_msc_id.qcom_msc_class = qcom_msc->qcom_msc_id.qcom_msc_class;
 	query.qcom_msc_id.idx = qcom_msc->qcom_msc_id.idx;
 	if (slc_capability->firmware_ver.firmware_version != SLC_MPAM_VERSION_0) {
-		if (slc_capability->firmware_ver.firmware_version == SLC_MPAM_VERSION_0_3) {
-			mon_mem = (struct qcom_slc_mon_mem_v1 *)qcom_msc->mon_base;
-			client_info = (struct slc_sct_client_info *)&(mon_mem->data);
-			pr_info("SLC Monitor size %lld\n", mon_mem->slc_mpam_monitor_size);
-		} else if (slc_capability->firmware_ver.firmware_version == SLC_MPAM_VERSION_1_0) {
-			mon_mem_v2 = (struct qcom_slc_mon_mem_v2 *)qcom_msc->mon_base;
-			client_info = (struct slc_sct_client_info *)&(mon_mem_v2->data);
-			pr_info("SLC Monitor size %lld\n", mon_mem_v2->slc_mpam_monitor_size);
-		}
+		client_info = slc_get_client_info_ptr(qcom_msc,
+					slc_capability->firmware_ver.firmware_version);
 
 		if (client_info == NULL)
 			return -EINVAL;
@@ -1421,7 +1545,8 @@ static int slc_client_info_read(struct device *dev, struct device_node *node)
 			client_info->slc_mon_info.num_cap_monitor;
 		slc_capability->slc_mon_list.read_miss_config_available =
 			client_info->slc_mon_info.num_miss_monitor;
-		if (slc_capability->firmware_ver.firmware_version == SLC_MPAM_VERSION_1_0) {
+		if (slc_capability->firmware_ver.firmware_version == SLC_MPAM_VERSION_1_0 ||
+		    slc_capability->firmware_ver.firmware_version == SLC_MPAM_VERSION_1_1) {
 			slc_capability->slc_mon_list.fe_mon_config_available =
 				client_info->slc_mon_info.num_slc_fe_bw_monitor;
 			slc_capability->slc_mon_list.be_mon_config_available =
@@ -1478,6 +1603,19 @@ static int slc_client_info_read(struct device *dev, struct device_node *node)
 					CLIENT_NAME_LEN);
 			client_cap->enabled = true;
 			slc_capability->num_partids += num_part_ids;
+
+			if (slc_capability->firmware_ver.firmware_version == SLC_MPAM_VERSION_1_1) {
+				query.part_id = SLC_CLIENT_PARTID;
+				ret = msc_system_get_device_capability(qcom_msc->msc_id,
+					&query, &parent_client_cap);
+				if (!ret) {
+					pr_info("Client Name:%-12s Idx:%d Monitor support %x\n",
+						client_details->client_name,
+						client_cap->client_info.client_id,
+						parent_client_cap.v1_cap.mon_support);
+				}
+			}
+
 			for (partid_idx = 0; partid_idx < num_part_ids; partid_idx++) {
 				query.part_id = partid_idx;
 				ret = msc_system_get_device_capability(qcom_msc->msc_id, &query,

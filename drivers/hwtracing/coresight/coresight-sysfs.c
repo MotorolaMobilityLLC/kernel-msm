@@ -434,7 +434,7 @@ static ssize_t nr_links_show(struct device *dev,
 {
 	struct coresight_device *csdev = to_coresight_device(dev);
 
-	return sprintf(buf, "%d\n", csdev->nr_links);
+	return scnprintf(buf, PAGE_SIZE, "%d\n", csdev->nr_links);
 }
 static DEVICE_ATTR_RO(nr_links);
 

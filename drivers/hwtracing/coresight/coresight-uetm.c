@@ -773,14 +773,18 @@ static const struct coresight_ops uetm_cs_ops = {
 
 static char *uetm_allocate_coresight_name(struct device *dev, struct uetm_instance *instance)
 {
-	char *name = NULL;
 	struct uetm_param *uetm_param = &instance->uetm_param;
-	const char *uetm_type = str_uetm_type[uetm_param->type];
+	const char *uetm_type;
 
-	name = devm_kasprintf(dev, GFP_KERNEL, "uetm_%s_%d_%d_%d", uetm_type,
+	if (uetm_param->type >= ARRAY_SIZE(str_uetm_type) ||
+	    !str_uetm_type[uetm_param->type]) {
+		dev_err(dev, "unknown uetm type: %d\n", uetm_param->type);
+		return NULL;
+	}
+	uetm_type = str_uetm_type[uetm_param->type];
+	return devm_kasprintf(dev, GFP_KERNEL, "uetm_%s_%d_%d_%d", uetm_type,
 			      uetm_param->cluster_id, uetm_param->core_id,
 			      uetm_param->core_group_id);
-	return name;
 }
 
 static int uetm_add_coresight_dev(struct device *dev, struct uetm_drvdata *drvdata)
@@ -887,13 +891,31 @@ static int uetm_add_coresight_dev_v2(struct device *dev, struct uetm_drvdata *dr
 	if (!drvdata->base)
 		return -ENOMEM;
 
-	pdata = coresight_get_platform_data(dev);
-
 	for (idx = 0; idx < drvdata->uetm_cnt; idx++) {
+		int i;
+
 		instance = drvdata->uetm_instances[idx];
 		desc.name = uetm_allocate_coresight_name(dev, instance);
 		if (!desc.name)
 			continue;
+		pdata = coresight_get_platform_data(dev);
+		if (IS_ERR(pdata))
+			continue;
+		/*
+		 * All UETM instances share the single ATB output port defined
+		 * in DT. Only the first instance creates the sysfs topology
+		 * link (in:0 on the funnel). Subsequent instances still need
+		 * a connection record so the coresight path builder can reach
+		 * the funnel, but must not create duplicate sysfs links.
+		 * Setting src_port/dest_port to -1 tells coresight_make_links
+		 * to skip sysfs link creation while keeping dest_dev valid.
+		 */
+		if (idx > 0) {
+			for (i = 0; i < pdata->nr_outconns; i++) {
+				pdata->out_conns[i]->src_port = -1;
+				pdata->out_conns[i]->dest_port = -1;
+			}
+		}
 		desc.dev = dev;
 		desc.pdata = pdata;
 		desc.ops = &uetm_cs_ops;

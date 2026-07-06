@@ -248,6 +248,8 @@ struct tmc_drvdata {
 	struct byte_cntr	*byte_cntr;
 	struct coresight_csr	*csr;
 	const char		*csr_name;
+	struct coresight_csr    *swao_csr;
+	const char              *swao_csr_name;
 	u32			atid_offset;
 	enum tmc_etr_out_mode	out_mode;
 	struct tmc_usb_data	*usb_data;

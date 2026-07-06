@@ -15,13 +15,12 @@
 #include <soc/qcom/mpam_notifier.h>
 #include <soc/qcom/slc_mpam_monitor.h>
 
-#define NO_PARTID		(-1)
 #define MAX_RETRY_CNT		500
 
 struct slc_mpam_item {
 	struct config_group group;
-	int part_id;
-	int client_id;
+	uint16_t part_id;
+	uint16_t client_id;
 	bool cap_mon_support;
 	bool cap_mon_enabled;
 	bool miss_mon_support;
@@ -504,9 +503,8 @@ static struct config_group *create_config_node(
 		new_item->total_be_mon_support = true;
 	} else if (item_type != &slc_mpam_empty_type) {
 		if (slc_firmware_ver != SLC_MPAM_VERSION_0) {
-			if (part_id != NO_PARTID) {
-				set_msc_query(&query, new_item);
-				msc_system_get_device_capability(SLC, &query, &partid_cap);
+			set_msc_query(&query, new_item);
+			if (!msc_system_get_device_capability(SLC, &query, &partid_cap)) {
 				if (partid_cap.v1_cap.mon_support & (1 << cap_mon_support))
 					new_item->cap_mon_support = true;
 				if (partid_cap.v1_cap.mon_support & (1 << read_miss_mon_support))
@@ -521,14 +519,18 @@ static struct config_group *create_config_node(
 			new_item->miss_mon_support = true;
 		}
 
-		if (item_type == &slc_mpam_client_monitor_type) {
-			new_item->part_id = 0;
-			new_item->fe_mon_support = true;
-			new_item->be_mon_support = true;
-		} else if (parent_group &&
-				parent_group->cg_item.ci_type == &slc_mpam_client_monitor_type) {
-			new_item->fe_mon_support = false;
-			new_item->be_mon_support = false;
+		if (slc_firmware_ver == SLC_MPAM_VERSION_0 ||
+				slc_firmware_ver == SLC_MPAM_VERSION_0_3) {
+			if (item_type == &slc_mpam_client_monitor_type) {
+				new_item->part_id = 0;
+				new_item->fe_mon_support = true;
+				new_item->be_mon_support = true;
+			} else if (parent_group &&
+					parent_group->cg_item.ci_type ==
+					&slc_mpam_client_monitor_type) {
+				new_item->fe_mon_support = false;
+				new_item->be_mon_support = false;
+			}
 		}
 	}
 
@@ -582,7 +584,7 @@ static int slc_config_fs_register(struct  device *dev)
 
 		if (slc_client_cap->client_info.num_part_id > 1) {
 			sub_group = create_config_node(slc_client_cap->client_name,
-				dev, clientid, NO_PARTID, root_group,
+				dev, clientid, SLC_CLIENT_PARTID, root_group,
 				of_property_read_bool(np, "qcom,client-level-mon") ?
 					&slc_mpam_client_monitor_type : &slc_mpam_empty_type);
 			if (IS_ERR(sub_group))
@@ -599,7 +601,7 @@ static int slc_config_fs_register(struct  device *dev)
 		}
 	}
 
-	if (slc_firmware_ver == SLC_MPAM_VERSION_1_0)
+	if (slc_firmware_ver == SLC_MPAM_VERSION_1_0 || slc_firmware_ver == SLC_MPAM_VERSION_1_1)
 		create_config_node("total", dev, 0, 0, root_group, &slc_mpam_total_type);
 
 	return 0;

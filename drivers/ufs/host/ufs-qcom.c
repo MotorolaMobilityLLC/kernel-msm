@@ -493,6 +493,20 @@ out:
 	return -ENOMEM;
 }
 
+static void ufs_qcom_queue_fwork(struct ufs_qcom_host *host,
+				 unsigned int delay_in_ms)
+{
+	if (host->cpufreq_dis || !host->ufs_qos ||
+	    atomic_read(&host->therm_mitigation) ||
+	    atomic_read(&host->fwork_queued))
+		return;
+
+	queue_delayed_work(host->ufs_qos->workq, &host->fwork,
+			   msecs_to_jiffies(delay_in_ms));
+
+	atomic_set(&host->fwork_queued, 1);
+}
+
 static inline void cancel_dwork_unvote_cpufreq(struct ufs_hba *hba)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
@@ -507,6 +521,7 @@ static inline void cancel_dwork_unvote_cpufreq(struct ufs_hba *hba)
 						true);
 
 	cancel_delayed_work_sync(&host->fwork);
+	atomic_set(&host->fwork_queued, 0);
 #if IS_ENABLED(CONFIG_SCHED_WALT)
 	if (host->esi_mask.bits[0] && host->enforce_high_irq_cpus)
 		walt_unset_enforce_high_irq_cpus(&host->esi_mask);
@@ -612,9 +627,9 @@ static int ufs_qcom_get_pwr_dev_param(struct ufs_qcom_dev_params *qcom_param,
 	else
 		agreed_pwr->gear_rx = agreed_pwr->gear_tx = min_qcom_gear;
 
-	if (host->cap_hs_gear_limit && is_qcom_max_hs)
+	if (host->cap_hs_gear_max && is_qcom_max_hs)
 		agreed_pwr->gear_rx = agreed_pwr->gear_tx = min_t(u32,
-						agreed_pwr->gear_rx, host->cap_hs_gear_limit);
+						agreed_pwr->gear_rx, host->cap_hs_gear_max);
 
 	agreed_pwr->hs_rate = qcom_param->hs_rate;
 	return 0;
@@ -1114,6 +1129,38 @@ static int ufs_qcom_phy_power_on(struct ufs_hba *hba)
 	return ret;
 }
 
+static void ufs_qcom_disable_esi_irq(struct ufs_qcom_host *host)
+{
+	struct ufs_hba *hba = host->hba;
+	struct msi_desc *desc;
+
+	if (!host->esi_irq_configured || !host->esi_irq_enabled)
+		return;
+
+	__msi_lock_descs(hba->dev);
+	msi_for_each_desc(desc, hba->dev, MSI_DESC_ALL)
+		disable_irq(desc->irq);
+	__msi_unlock_descs(hba->dev);
+
+	host->esi_irq_enabled = false;
+}
+
+static void ufs_qcom_enable_esi_irq(struct ufs_qcom_host *host)
+{
+	struct ufs_hba *hba = host->hba;
+	struct msi_desc *desc;
+
+	if (!host->esi_irq_configured || host->esi_irq_enabled)
+		return;
+
+	__msi_lock_descs(hba->dev);
+	msi_for_each_desc(desc, hba->dev, MSI_DESC_ALL)
+		enable_irq(desc->irq);
+	__msi_unlock_descs(hba->dev);
+
+	host->esi_irq_enabled = true;
+}
+
 /*
  * ufs_qcom_host_reset - reset host controller and PHY
  */
@@ -1128,6 +1175,10 @@ static int ufs_qcom_host_reset(struct ufs_hba *hba)
 	if (!host->core_reset) {
 		goto out;
 	}
+
+	ufs_qcom_disable_esi_irq(host);
+	/* Mark ESI disabled from UFS Host Controller HW level */
+	host->esi_enabled = false;
 
 	if (host->hw_ver.major >= 0x6) {
 		reenable_intr = hba->is_irq_enabled;
@@ -1195,6 +1246,7 @@ static int ufs_qcom_host_reset(struct ufs_hba *hba)
 
 	if (reenable_intr)
 		ufshcd_enable_irq(hba);
+	ufs_qcom_enable_esi_irq(host);
 
 out:
 	host->vdd_hba_pc = false;
@@ -1583,7 +1635,6 @@ static int ufs_qcom_link_startup_notify(struct ufs_hba *hba,
 {
 	int err = 0;
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
-	struct phy *phy = host->generic_phy;
 	struct device *dev = hba->dev;
 	struct device_node *np = dev->of_node;
 	u32 temp;
@@ -1601,8 +1652,6 @@ static int ufs_qcom_link_startup_notify(struct ufs_hba *hba,
 			err = -EINVAL;
 			goto out;
 		}
-
-		ufs_qcom_phy_ctrl_rx_linecfg(phy, true);
 
 		err = ufs_qcom_set_dme_vs_core_clk_ctrl_max_freq_mode(hba);
 		if (err)
@@ -1949,12 +1998,18 @@ static void ufs_qcom_cpufreq_dwork(struct work_struct *work)
 	struct ufs_qcom_host *host = container_of(to_delayed_work(work),
 							struct ufs_qcom_host,
 							fwork);
-	unsigned long cur_thres = atomic_read(&host->num_reqs_threshold);
+	struct ufs_hba *hba = host->hba;
 	unsigned int freq_val = -1;
+	unsigned long cur_thres;
 	int err = -1;
 	int scale_up;
 	int i;
 
+	if (hba->ufshcd_state != UFSHCD_STATE_OPERATIONAL ||
+	    !hba->ufs_device_wlun)
+		goto out;
+
+	cur_thres = atomic_read(&host->num_reqs_threshold);
 	atomic_set(&host->num_reqs_threshold, 0);
 
 	if (cur_thres > host->max_boost_thres && !host->cur_freq_vote) {
@@ -2101,6 +2156,16 @@ static int ufs_qcom_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
 	if (pm_op == UFS_SHUTDOWN_PM)
 		ufs_qcom_enable_vccq_proxy_vote(hba);
 
+	cancel_dwork_unvote_cpufreq(hba);
+	ufs_qcom_ice_suspend(host);
+
+	if (!err) {
+		ufs_qcom_disable_esi_irq(host);
+		/* Mark ESI disabled if link has gone off */
+		if (ufs_qcom_is_link_off(hba))
+			host->esi_enabled = false;
+	}
+
 	ufs_qcom_log_str(host, "&,%d,%d,%d,%d,%d,%d\n",
 			pm_op, hba->rpm_lvl, hba->spm_lvl, hba->uic_link_state,
 			hba->curr_dev_pwr_mode, err);
@@ -2108,9 +2173,6 @@ static int ufs_qcom_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
 		trace_ufs_qcom_suspend(dev_name(hba->dev), pm_op, hba->rpm_lvl,
 			hba->spm_lvl, hba->uic_link_state,
 			hba->curr_dev_pwr_mode, err);
-
-	cancel_dwork_unvote_cpufreq(hba);
-	ufs_qcom_ice_suspend(host);
 
 	return err;
 }
@@ -2189,6 +2251,12 @@ static int ufs_qcom_resume(struct ufs_hba *hba, enum ufs_pm_op pm_op)
 		if (err)
 			return err;
 	}
+
+	ufs_qcom_enable_esi_irq(host);
+
+	if (!ufshcd_is_clkscaling_supported(hba) ||
+	    atomic_read(&host->scale_up))
+		ufs_qcom_queue_fwork(host, host->boost_monitor_timer);
 
 	ufs_qcom_log_str(host, "$,%d,%d,%d,%d,%d,%d\n",
 			pm_op, hba->rpm_lvl, hba->spm_lvl, hba->uic_link_state,
@@ -2936,7 +3004,8 @@ limit_HS_G5:
 
 static int ufs_qcom_apply_dev_quirks(struct ufs_hba *hba)
 {
-	unsigned long flags;
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	unsigned long flags = 0;
 	int err = 0;
 
 	spin_lock_irqsave(hba->host->host_lock, flags);
@@ -2964,6 +3033,11 @@ static int ufs_qcom_apply_dev_quirks(struct ufs_hba *hba)
 
 	if (hba->dev_info.wmanufacturerid == UFS_VENDOR_MICRON)
 		hba->dev_quirks |= UFS_DEVICE_QUIRK_DELAY_BEFORE_LPM;
+
+	if (host->hw_ver.major >= 0x7)
+		hba->dev_quirks &= ~UFS_DEVICE_QUIRK_HOST_PA_TACTIVATE;
+
+	ufs_qcom_queue_fwork(host, host->boost_monitor_timer);
 
 	return err;
 }
@@ -3039,6 +3113,9 @@ static void ufs_qcom_advertise_quirks(struct ufs_hba *hba)
 
 	if (host->hw_ver.major == 0x2)
 		hba->quirks |= UFSHCD_QUIRK_BROKEN_UFS_HCI_VERSION;
+
+	if (host->hw_ver.major == 0x7 && host->hw_ver.minor == 0x1)
+		hba->quirks |= UFSHCD_QUIRK_EXTENDED_TX_EQTR_ADAPT_LENGTH_L0L1L2L3;
 
 	if (host->disable_lpm || host->broken_ahit_wa)
 		hba->quirks |= UFSHCD_QUIRK_BROKEN_AUTO_HIBERN8;
@@ -3226,11 +3303,9 @@ static int ufs_qcom_setup_clocks(struct ufs_hba *hba, bool on,
 				idle_time[mode] += ktime_to_ms(ktime_sub(ktime_get(),
 									idle_start));
 
-			if (!host->cpufreq_dis && !atomic_read(&host->therm_mitigation) &&
-			    host->ufs_qos) {
-				queue_delayed_work(host->ufs_qos->workq, &host->fwork,
-						   msecs_to_jiffies(host->boost_monitor_timer));
-			}
+			if (!ufshcd_is_clkscaling_supported(hba) ||
+			    atomic_read(&host->scale_up))
+				ufs_qcom_queue_fwork(host, host->boost_monitor_timer);
 		}
 		if (!err)
 			atomic_set(&host->clks_on, on);
@@ -4855,10 +4930,7 @@ static int ufs_qcom_clk_scale_notify(struct ufs_hba *hba, bool scale_up,
 	} else {
 		if (scale_up) {
 			err = ufs_qcom_clk_scale_up_post_change(hba);
-			if (!host->cpufreq_dis && !atomic_read(&host->therm_mitigation) &&
-			    host->ufs_qos)
-				queue_delayed_work(host->ufs_qos->workq, &host->fwork,
-						   msecs_to_jiffies(host->boost_monitor_timer));
+			ufs_qcom_queue_fwork(host, host->boost_monitor_timer);
 		} else {
 			err = ufs_qcom_clk_scale_down_post_change(hba, target_freq);
 		}
@@ -5261,7 +5333,7 @@ int ufs_qcom_testbus_config(struct ufs_qcom_host *host)
 	int reg;
 	int offset;
 	u32 mask = TEST_BUS_SUB_SEL_MASK;
-	unsigned long flags;
+	unsigned long flags = 0;
 	struct ufs_hba *hba;
 
 	if (!host)
@@ -5886,6 +5958,11 @@ static void ufs_qcom_write_msi_msg(struct msi_desc *desc, struct msi_msg *msg)
 {
 	struct device *dev = msi_desc_to_dev(desc);
 	struct ufs_hba *hba = dev_get_drvdata(dev);
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+
+	/* Cache the ESI low/high addresses */
+	host->esi_lba = msg->address_lo;
+	host->esi_uba = msg->address_hi;
 
 	ufshcd_mcq_config_esi(hba, msg);
 }
@@ -5917,6 +5994,9 @@ static int ufs_qcom_config_esi(struct ufs_hba *hba)
 
 	if (host->esi_enabled)
 		return 0;
+
+	if (host->esi_irq_configured)
+		goto enable_esi;
 
 	/*
 	 * 1. We only handle CQs as of now.
@@ -5954,22 +6034,31 @@ static int ufs_qcom_config_esi(struct ufs_hba *hba)
 		}
 		__msi_unlock_descs(hba->dev);
 		platform_device_msi_free_irqs_all(hba->dev);
-	} else {
-		if (host->hw_ver.major >= 6)
-			ufshcd_rmwl(hba, ESI_VEC_MASK,
-				    FIELD_PREP(ESI_VEC_MASK, MAX_ESI_VEC - 1),
-				      REG_UFS_CFG3);
-		ufshcd_mcq_enable_esi(hba);
+
+		return ret;
 	}
 
-	if (!ret) {
-		ufs_qcom_set_esi_affinity_hint(hba);
-		cpuhp_setup_state_nocalls(CPUHP_AP_ONLINE_DYN,
-					"ufs_qcom:online", ufs_qcom_cpu_online, NULL);
-		host->esi_enabled = true;
+	ufs_qcom_set_esi_affinity_hint(hba);
+	cpuhp_setup_state_nocalls(CPUHP_AP_ONLINE_DYN, "ufs_qcom:online",
+				  ufs_qcom_cpu_online, NULL);
+
+enable_esi:
+	if (host->esi_irq_configured) {
+		ufshcd_writel(hba, host->esi_lba, REG_UFS_ESILBA);
+		ufshcd_writel(hba, host->esi_uba, REG_UFS_ESIUBA);
 	}
 
-	return ret;
+	if (host->hw_ver.major >= 6)
+		ufshcd_rmwl(hba, ESI_VEC_MASK, FIELD_PREP(ESI_VEC_MASK, MAX_ESI_VEC - 1),
+			    REG_UFS_CFG3);
+
+	ufshcd_mcq_enable_esi(hba);
+
+	host->esi_enabled = true;
+	host->esi_irq_enabled = true;
+	host->esi_irq_configured = true;
+
+	return 0;
 }
 
 static unsigned long ufs_qcom_opp_freq_to_clk_freq(struct ufs_hba *hba,
@@ -6393,11 +6482,42 @@ static int ufs_qcom_get_rx_fom(struct ufs_hba *hba,
 	struct ufshcd_tx_eq_params *params __free(kfree) =
 		kzalloc(sizeof(*params), GFP_KERNEL);
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct ufs_dev_info *dev_info = &hba->dev_info;
 	struct ufs_pa_layer_attr old_pwr_info;
 	u32 fom[PA_MAXDATALANES] = { 0 };
 	u32 gear = pwr_mode->gear_tx;
 	u32 rate = pwr_mode->hs_rate;
 	int lane, ret;
+
+	/*
+	 * Some UFS devices gate RX_FOM updates with an internal control flag.
+	 * RX_FOM is updated after the first TX EQTR iteration, then remains
+	 * unchanged in later iterations while that flag stays set.
+	 *
+	 * Ideally, the device sets this flag when TX EQTR starts and clears it
+	 * when TX EQTR completes. On some devices, the flag is not cleared
+	 * automatically, so software keeps reading the same stale RX_FOM value.
+	 *
+	 * Add an explicit hibern8 enter/exit sequence after reading RX_FOM to
+	 * clear the flag, so RX_FOM is refreshed for the next TX EQTR iteration.
+	 */
+	if (dev_info->wmanufacturerid == UFS_VENDOR_TOSHIBA &&
+	    (!strncasecmp(dev_info->model, "THGJFST2E48BATM", 15) ||
+	     !strncasecmp(dev_info->model, "THGJFST3E88BATN", 15))) {
+		ret = ufshcd_uic_hibern8_enter(hba);
+		if (ret) {
+			dev_err(hba->dev, "%s: Failed to enter hibernate: %d\n",
+				__func__, ret);
+			return ret;
+		}
+
+		ret = ufshcd_uic_hibern8_exit(hba);
+		if (ret) {
+			dev_err(hba->dev, "%s: Failed to exit hibernate: %d\n",
+				__func__, ret);
+			return ret;
+		}
+	}
 
 	if (host->hw_ver.major != 0x7 || host->hw_ver.minor > 0x1 ||
 	    gear <= UFS_HS_G5 || !d_iter || !d_iter->is_updated)
@@ -6939,21 +7059,34 @@ static ssize_t boost_monitor_timer_ms_show(struct device *dev,
 
 static DEVICE_ATTR_RW(boost_monitor_timer_ms);
 
-static ssize_t cap_hs_gear_limit_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
+static ssize_t cap_hs_gear_max_show(struct device *dev,
+		 struct device_attribute *attr, char *buf)
 {
 	struct ufs_hba *hba = dev_get_drvdata(dev);
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct ufs_qcom_dev_params *host_pwr_cap = &host->host_pwr_cap;
+	u32 max_gear;
 
-	return scnprintf(buf, PAGE_SIZE, "%u\n", host->cap_hs_gear_limit);
+	if (host->cap_hs_gear_max) {
+		max_gear = host->cap_hs_gear_max;
+	} else {
+		max_gear = min_t(u32, host_pwr_cap->hs_rx_gear,
+				 host_pwr_cap->hs_tx_gear);
+		if (hba->max_pwr_info.is_valid)
+			max_gear = min_t(u32, max_gear,
+					 hba->max_pwr_info.info.gear_rx);
+	}
+
+	return sysfs_emit(buf, "%u\n", max_gear);
 }
 
-static ssize_t cap_hs_gear_limit_store(struct device *dev,
+static ssize_t cap_hs_gear_max_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t count)
 {
 	struct ufs_hba *hba = dev_get_drvdata(dev);
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
-	u32 value;
+	struct ufs_qcom_dev_params *host_pwr_cap = &host->host_pwr_cap;
+	u32 value, cur_max_gear;
 
 	if (!capable(CAP_SYS_ADMIN))
 		return -EACCES;
@@ -6961,11 +7094,21 @@ static ssize_t cap_hs_gear_limit_store(struct device *dev,
 	if (kstrtou32(buf, 0, &value))
 		return -EINVAL;
 
-	host->cap_hs_gear_limit = value;
+	cur_max_gear = min_t(u32, host_pwr_cap->hs_rx_gear,
+			     host_pwr_cap->hs_tx_gear);
+	if (hba->max_pwr_info.is_valid)
+		cur_max_gear = min_t(u32, cur_max_gear,
+				     hba->max_pwr_info.info.gear_rx);
+
+	if (value > cur_max_gear)
+		return -EINVAL;
+
+	host->cap_hs_gear_max = value;
+
 	return count;
 }
 
-static DEVICE_ATTR_RW(cap_hs_gear_limit);
+static DEVICE_ATTR_RW(cap_hs_gear_max);
 
 static ssize_t ufs_pm_mode_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
@@ -7272,7 +7415,7 @@ static struct attribute *ufs_qcom_sysfs_attrs[] = {
 	&dev_attr_boost_min_threshold.attr,
 	&dev_attr_boost_max_threshold.attr,
 	&dev_attr_boost_monitor_timer_ms.attr,
-	&dev_attr_cap_hs_gear_limit.attr,
+	&dev_attr_cap_hs_gear_max.attr,
 	&dev_attr_ufs_pm_mode.attr,
 	&dev_attr_eom_pam4_eye_sel.attr,
 	&dev_attr_eom_vstep.attr,
@@ -7649,7 +7792,8 @@ static void ufs_qcom_remove(struct platform_device *pdev)
 				&host->ufs_qcom_panic_nb);
 
 	ufshcd_remove(hba);
-	platform_device_msi_free_irqs_all(hba->dev);
+	if (host->esi_irq_configured)
+		platform_device_msi_free_irqs_all(hba->dev);
 }
 
 static void ufs_qcom_shutdown(struct platform_device *pdev)

@@ -416,8 +416,8 @@ static int smmu_pmu_event_init(struct perf_event *event)
 
 	/* Verify specified event is supported on this PMU */
 	event_id = get_event(event);
-	if ((event_id <= SMMU_MAX_EVENT_ID &&
-	    (!test_bit(event_id, smmu_pmu->supported_events))) || (event_id > SMMU_MAX_EVENT_ID)) {
+	if (event_id >= SMMU_MAX_EVENT_ID ||
+	    !test_bit(event_id, smmu_pmu->supported_events)) {
 		dev_err(&smmu_pmu->pdev->dev,
 				"Invalid event %d for this PMU\n", event_id);
 		return -EINVAL;
@@ -683,10 +683,16 @@ static struct attribute *smmu_pmu_events[] = {
 static umode_t smmu_pmu_event_is_visible(struct kobject *kobj,
 					 struct attribute *attr, int unused)
 {
-	struct device *dev = kobj_to_dev(kobj);
-	struct smmu_pmu *smmu_pmu = to_smmu_pmu(dev_get_drvdata(dev));
+	struct device *dev = NULL;
+	struct smmu_pmu *smmu_pmu = NULL;
 	struct perf_pmu_events_attr *pmu_attr;
 
+	dev = kobj_to_dev(kobj);
+	if (!dev)
+		return 0;
+	smmu_pmu = to_smmu_pmu(dev_get_drvdata(dev));
+	if (!smmu_pmu)
+		return 0;
 	pmu_attr = container_of(attr, struct perf_pmu_events_attr, attr.attr);
 
 	/* Add TCU events to list of supported events */
@@ -706,11 +712,23 @@ static struct attribute_group smmu_pmu_events_group = {
 	.is_visible = smmu_pmu_event_is_visible,
 };
 
+#define SMMU_PMU_FORMAT_ATTR(_name, _format)				\
+static ssize_t								\
+_name##_show(struct device *dev,					\
+		   struct device_attribute *attr,			\
+		   char *page)						\
+{									\
+	BUILD_BUG_ON(sizeof(_format) >= PAGE_SIZE);			\
+	return snprintf(page, PAGE_SIZE, _format "\n");			\
+}									\
+									\
+static struct device_attribute format_attr_##_name = __ATTR_RO(_name)
+
 /* Formats */
-PMU_FORMAT_ATTR(event,		   "config:0-15");
-PMU_FORMAT_ATTR(filter_stream_id,  "config1:0-31");
-PMU_FORMAT_ATTR(tbu,  "config1:35-37");
-PMU_FORMAT_ATTR(filter_enable,	   "config1:34");
+SMMU_PMU_FORMAT_ATTR(event,		   "config:0-15");
+SMMU_PMU_FORMAT_ATTR(filter_stream_id,  "config1:0-31");
+SMMU_PMU_FORMAT_ATTR(tbu,  "config1:35-37");
+SMMU_PMU_FORMAT_ATTR(filter_enable,	   "config1:34");
 
 static struct attribute *smmu_pmu_formats[] = {
 	&format_attr_event.attr,
@@ -759,7 +777,7 @@ static int smmu_pmu_offline_cpu(unsigned int cpu, struct hlist_node *node)
 	int i;
 
 	smmu_pmu = hlist_entry_safe(node, struct smmu_pmu, node);
-	if (cpu != smmu_pmu->on_cpu)
+	if (!smmu_pmu || cpu != smmu_pmu->on_cpu)
 		return 0;
 
 	target = cpumask_any_but(cpu_online_mask, cpu);
@@ -807,6 +825,8 @@ static int smmu_pmu_probe(struct platform_device *pdev)
 	};
 
 	mem_resource_0 = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	if (!mem_resource_0)
+		return -ENODEV;
 	size = resource_size(mem_resource_0);
 
 	mem_map_0 = devm_ioremap(&pdev->dev, mem_resource_0->start, size);
@@ -818,6 +838,8 @@ static int smmu_pmu_probe(struct platform_device *pdev)
 	}
 
 	mem_resource_1 = platform_get_resource(pdev, IORESOURCE_MEM, 1);
+	if (!mem_resource_1)
+		return -ENODEV;
 	size = resource_size(mem_resource_1);
 
 	mem_map_1 = devm_ioremap(&pdev->dev, mem_resource_1->start, size);

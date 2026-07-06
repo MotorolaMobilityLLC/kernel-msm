@@ -197,6 +197,8 @@ static int qcom_rng_probe(struct platform_device *pdev)
 		return PTR_ERR(rng->clk);
 
 	rng->match_data = (struct qcom_rng_match_data *)device_get_match_data(&pdev->dev);
+	if (!rng->match_data)
+		return -ENODEV;
 
 	qcom_rng_dev = rng;
 	ret = crypto_register_rng(&qcom_rng_alg);

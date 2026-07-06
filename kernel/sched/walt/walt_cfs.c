@@ -148,6 +148,7 @@ struct find_best_target_env {
 	int	order_index;
 	int	end_index;
 	bool	strict_max;
+	bool	sme_max;
 	int	skip_cpu;
 	u64	prs[WALT_NR_CPUS];
 };
@@ -228,6 +229,7 @@ static void walt_get_indicies(struct task_struct *p, int *order_index,
 		return;
 
 	if ((per_task_boost > TASK_BOOST_ON_MID) ||
+		walt_sme_task_boost(p) ||
 		(sbt_active_win &&
 		 is_new_task(p) &&
 		 task_in_related_thread_group(p) &&
@@ -368,6 +370,186 @@ static bool select_prev_cpu_fastpath(int prev_cpu, int start_cpu, int order_inde
 }
 
 #define DIRE_STRAITS_PREV_NR_LIMIT 10
+
+/*
+ * Per-cluster candidate state threaded through the idle/busy CPU selection
+ * helpers below.  Declared on the stack once per cluster iteration and reset
+ * at the top of each iteration.
+ */
+struct fbt_cluster_state {
+	int	best_idle_cpu;		/* best idle CPU found so far, -1 = none */
+	int	target_cpu;		/* best busy CPU found so far, -1 = none */
+	bool	best_idle_is_pipeline;	/* pipeline status of best_idle_cpu */
+	bool	best_busy_is_pipeline;	/* pipeline status of target_cpu */
+	bool	best_is_nonpreferred;
+	u64	best_avg_irqload;
+	unsigned long	best_idle_cuml_util;
+	unsigned long	best_idle_capacity;	/* capacity_orig of best idle CPU */
+	unsigned int	min_exit_latency;
+	unsigned long	target_min_cpu_util;
+	unsigned int	target_nr_rtg_high_prio;
+};
+
+static inline void fbt_cluster_state_init(struct fbt_cluster_state *cs)
+{
+	cs->best_idle_cpu		= -1;
+	cs->target_cpu			= -1;
+	cs->best_idle_is_pipeline	= false;
+	cs->best_busy_is_pipeline	= false;
+	cs->best_is_nonpreferred	= false;
+	cs->best_avg_irqload		= ULLONG_MAX;
+	cs->best_idle_cuml_util		= ULONG_MAX;
+	cs->best_idle_capacity		= ULONG_MAX;
+	cs->min_exit_latency		= UINT_MAX;
+	cs->target_min_cpu_util		= ULONG_MAX;
+	cs->target_nr_rtg_high_prio	= UINT_MAX;
+}
+
+/*
+ * fbt_try_idle_cpu - consider cpu @cand_cpu as an idle candidate.
+ *
+ * Updates @cs in place if @cand_cpu is a better idle choice than the current best.
+ * Must only be called when available_idle_cpu(cand_cpu) is true.
+ */
+/*
+ * Priority order applied by fbt_try_idle_cpu():
+ *
+ *   Priority  Criterion                  Prefer
+ *   --------  -------------------------  ----------------------------------
+ *   1         No best yet                accept unconditionally
+ *   2         Pipeline avoidance         non-pipeline CPU
+ *   3         Nonpreferred avoidance     preferred CPU
+ *   4         Idle depth                 lower exit latency
+ *   5         Prev-CPU stickiness        keep prev_cpu on exit-latency tie
+ *   6         Cluster affinity           same cluster as prev_cpu
+ *   7         IRQ load                   lower avg_irqload
+ *   8         Capacity                   smaller capacity_orig_of()
+ *   9         Cumulative utilization     lower cpu_util_cum
+ */
+static void fbt_try_idle_cpu(int cand_cpu, struct walt_rq *wrq, int prev_cpu,
+			     bool pipeline_active,
+			     struct fbt_cluster_state *cs)
+{
+	bool cand_is_pipeline    = cpumask_test_cpu(cand_cpu, &current_pipeline_cpus);
+	bool cand_is_nonpreferred = cpumask_test_cpu(cand_cpu, &nonpreferred_cpu_mask);
+	unsigned int cand_exit_latency = walt_get_idle_exit_latency(cpu_rq(cand_cpu));
+	unsigned long cand_util_cuml   = cpu_util_cum(cand_cpu);
+
+	if (cs->best_idle_cpu == -1)
+		goto accept;
+
+	if (pipeline_active) {
+		if (!cand_is_pipeline && cs->best_idle_is_pipeline)
+			goto accept;
+		if (cand_is_pipeline && !cs->best_idle_is_pipeline)
+			return;
+	}
+
+	if (!cand_is_nonpreferred && cs->best_is_nonpreferred)
+		goto accept;
+	if (cand_is_nonpreferred && !cs->best_is_nonpreferred)
+		return;
+
+	if (cand_exit_latency > cs->min_exit_latency)
+		return;
+
+	if (cand_exit_latency < cs->min_exit_latency)
+		goto accept;
+
+	/* exit latency is equal from here on */
+
+	if (cs->best_idle_cpu == prev_cpu)
+		return;
+
+	if (cand_cpu == prev_cpu)
+		goto accept;
+
+	if (prev_cpu != -1) {
+		bool cand_in_prev_cluster = same_cluster(cand_cpu, prev_cpu);
+		bool best_in_prev_cluster = same_cluster(cs->best_idle_cpu, prev_cpu);
+
+		if (!cand_in_prev_cluster && best_in_prev_cluster)
+			return;
+		if (cand_in_prev_cluster && !best_in_prev_cluster)
+			goto accept;
+	}
+
+	/* same cluster (or prev_cpu == -1) from here on */
+
+	if (cand_cpu != prev_cpu &&
+			wrq->avg_irqload > cs->best_avg_irqload)
+		return;
+
+	if (cand_cpu != prev_cpu &&
+			wrq->avg_irqload < cs->best_avg_irqload)
+		goto accept;
+
+	/* IRQ load is equal from here on */
+
+	if (capacity_orig_of(cand_cpu) > cs->best_idle_capacity)
+		return;
+
+	if (capacity_orig_of(cand_cpu) < cs->best_idle_capacity)
+		goto accept;
+
+	/* capacity is equal from here on */
+
+	if (cand_cpu != prev_cpu &&
+			cand_util_cuml > cs->best_idle_cuml_util)
+		return;
+
+accept:
+	cs->min_exit_latency     = cand_exit_latency;
+	cs->best_idle_cuml_util  = cand_util_cuml;
+	cs->best_idle_capacity   = capacity_orig_of(cand_cpu);
+	cs->best_idle_cpu        = cand_cpu;
+	cs->best_avg_irqload     = wrq->avg_irqload;
+	cs->best_idle_is_pipeline = cand_is_pipeline;
+	cs->best_is_nonpreferred = cand_is_nonpreferred;
+}
+
+/*
+ * fbt_try_busy_cpu - consider cpu @i as a busy candidate.
+ *
+ * Updates @cs in place if @i has lower utilization than the current best.
+ * When a pipeline is active, pipeline CPUs are avoided in favour of
+ * non-pipeline CPUs regardless of utilization.
+ * Must only be called when best_idle_cpu == -1 (idle wins over busy).
+ */
+static void fbt_try_busy_cpu(int i, unsigned long wake_cpu_util,
+			     bool rtg_high_prio_task, bool pipeline_active,
+			     struct fbt_cluster_state *cs)
+{
+	bool cand_is_pipeline = cpumask_test_cpu(i, &cpus_for_pipeline);
+
+	/* Pipeline preference: avoid pipeline CPUs when pipeline is active */
+	if (pipeline_active) {
+		if (cand_is_pipeline && !cs->best_busy_is_pipeline)
+			return;
+		if (!cand_is_pipeline && cs->best_busy_is_pipeline)
+			goto accept;
+	}
+
+	if (rtg_high_prio_task) {
+		if (walt_nr_rtg_high_prio(i) > cs->target_nr_rtg_high_prio)
+			return;
+		/* Favor CPUs with least utilization */
+		if (walt_nr_rtg_high_prio(i) == cs->target_nr_rtg_high_prio &&
+				wake_cpu_util >= cs->target_min_cpu_util)
+			return;
+	} else {
+		/* Favor CPUs with least utilization */
+		if (wake_cpu_util >= cs->target_min_cpu_util)
+			return;
+	}
+
+accept:
+	cs->target_min_cpu_util     = wake_cpu_util;
+	cs->target_nr_rtg_high_prio = walt_nr_rtg_high_prio(i);
+	cs->best_busy_is_pipeline   = cand_is_pipeline;
+	cs->target_cpu              = i;
+}
+
 static void walt_find_best_target(struct sched_domain *sd,
 					cpumask_t *candidates,
 					struct task_struct *p,
@@ -375,9 +557,6 @@ static void walt_find_best_target(struct sched_domain *sd,
 					bool *force_energy_eval)
 {
 	unsigned long min_task_util = uclamp_task_util(p);
-	long target_max_spare_cap = 0;
-	unsigned long best_idle_cuml_util = ULONG_MAX;
-	unsigned int min_exit_latency = UINT_MAX;
 	int i, start_cpu;
 	long spare_wake_cap, most_spare_wake_cap = 0;
 	int most_spare_cap_cpu = -1;
@@ -387,11 +566,11 @@ static void walt_find_best_target(struct sched_domain *sd,
 	int order_index = fbt_env->order_index, end_index = fbt_env->end_index;
 	int stop_index = INT_MAX;
 	int cluster;
-	unsigned int target_nr_rtg_high_prio = UINT_MAX;
 	bool rtg_high_prio_task = task_rtg_high_prio(p);
 	cpumask_t visit_cpus;
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
-	int packing_cpu, cpu;
+	int packing_cpu, cpu, j;
+	cpumask_t sync_visit_cpus;
 	unsigned int search_sibling_cluster = 0;
 	bool visited_clusters[MAX_CLUSTERS] = {[0 ... (MAX_CLUSTERS-1)] = false};
 	bool pipeline_active;
@@ -408,7 +587,7 @@ static void walt_find_best_target(struct sched_domain *sd,
 		most_spare_wake_cap = LONG_MIN;
 	}
 
-	if (fbt_env->strict_max) {
+	if (fbt_env->strict_max || fbt_env->sme_max) {
 		stop_index = 0;
 		most_spare_wake_cap = LONG_MIN;
 	}
@@ -435,17 +614,11 @@ static void walt_find_best_target(struct sched_domain *sd,
 /* retry for sibling cluster */
 retry:
 	for (cluster = 0; cluster < num_sched_clusters; cluster++) {
-		int best_idle_cpu_cluster = -1;
-		int target_cpu_cluster = -1;
-		bool best_is_pipeline = false;
-		bool best_is_nonpreferred = false;
-		u64 best_avg_irqload = ULLONG_MAX;
 		int this_cluster_id = cpu_cluster(
 				cpumask_first(&cpu_array[order_index][cluster]))->id;
+		struct fbt_cluster_state cs;
 
-		target_max_spare_cap = 0;
-		min_exit_latency = INT_MAX;
-		best_idle_cuml_util = ULONG_MAX;
+		fbt_cluster_state_init(&cs);
 
 		if (search_sibling_cluster)
 			if (!(search_sibling_cluster & BIT(this_cluster_id)))
@@ -461,7 +634,6 @@ retry:
 		for_each_cpu(i, &visit_cpus) {
 			unsigned long capacity_orig = capacity_orig_of(i);
 			unsigned long wake_cpu_util, new_cpu_util;
-			long spare_cap;
 			struct walt_rq *wrq = &per_cpu(walt_rq, i);
 
 			trace_sched_cpu_util(i, NULL);
@@ -503,131 +675,68 @@ retry:
 			if (new_cpu_util > capacity_orig)
 				continue;
 
-			/*
-			 * Find an optimal backup IDLE CPU for non latency
-			 * sensitive tasks.
-			 *
-			 * * Selection priorities:
-			 * - Pipeline activity: when a pipeline is in progress, avoid CPUs
-			 *   in cpus_for_pipeline and prefer non-pipeline CPUs.
-			 * - Nonpreferred mask: prefer preferred CPUs over nonpreferred CPUs.
-			 * - Idle state depth: prefer shallower idle states (lower exit latency).
-			 *
-			 * Tie-breaking when exit latency is equal:
-			 * - Bias to prev_cpu: keep the current best if it is prev_cpu.
-			 * - Otherwise, strictly prefer lower avg_irqload; if avg_irqload ties,
-			 *   prefer lower cumulative utilization (util_cuml).
-			 *
-			 * The following code path is used by non latency
-			 * sensitive tasks if IDLE CPUs are available. If at
-			 * least one of such CPUs are available it sets the
-			 * best_idle_cpu_cluster to the most suitable idle CPU to be
-			 * selected from the cluster.
-			 *
-			 * If idle CPUs are available, favour these CPUs to
-			 * improve performances by spreading tasks.
-			 * Indeed, the energy_diff() computed by the caller
-			 * will take care to ensure the minimization of energy
-			 * consumptions without affecting performance.
-			 */
 			if (available_idle_cpu(i)) {
-				bool cand_is_pipeline = cpumask_test_cpu(i, &cpus_for_pipeline);
-				bool cand_is_nonpreferred =
-					cpumask_test_cpu(i, &nonpreferred_cpu_mask);
-				unsigned int cand_exit_latency =
-					walt_get_idle_exit_latency(cpu_rq(i));
-				unsigned long cand_util_cuml = cpu_util_cum(i);
-				int cand_cpu = i;
-
-				/* First idle candidate */
-				if (best_idle_cpu_cluster == -1)
-					goto set_best_idle;
-
-				/* Pipeline preference: avoid pipeline CPUs when pipeline
-				 * is in progress
-				 */
-				if (pipeline_active) {
-					if (!cand_is_pipeline && best_is_pipeline)
-						goto set_best_idle;
-					if (cand_is_pipeline && !best_is_pipeline)
-						continue;
-				}
-
-				/* Nonpreferred CPU avoidance: prefer preferred over nonpreferred */
-				if (!cand_is_nonpreferred && best_is_nonpreferred)
-					goto set_best_idle;
-				if (cand_is_nonpreferred && !best_is_nonpreferred)
-					continue;
-
-				/*
-				 * Prefer shallowest over deeper idle state cpu,
-				 * of same capacity cpus.
-				 */
-				if (cand_exit_latency > min_exit_latency)
-					continue;
-
-				if (min_exit_latency == cand_exit_latency &&
-						(best_idle_cpu_cluster == prev_cpu ||
-						 (cand_cpu != prev_cpu &&
-						  (wrq->avg_irqload > best_avg_irqload ||
-						   (wrq->avg_irqload == best_avg_irqload &&
-						    cand_util_cuml > best_idle_cuml_util)))))
-					continue;
-
-set_best_idle:
-				min_exit_latency = cand_exit_latency;
-				best_idle_cuml_util = cand_util_cuml;
-				best_idle_cpu_cluster = cand_cpu;
-				best_avg_irqload = wrq->avg_irqload;
-				best_is_pipeline = cand_is_pipeline;
-				best_is_nonpreferred = cand_is_nonpreferred;
+				fbt_try_idle_cpu(i, wrq, prev_cpu, pipeline_active, &cs);
 				continue;
 			}
 
 			/* skip visiting any more busy if idle was found */
-			if (best_idle_cpu_cluster != -1)
+			if (cs.best_idle_cpu != -1)
 				continue;
 
-			/*
-			 * Compute the maximum possible capacity we expect
-			 * to have available on this CPU once the task is
-			 * enqueued here.
-			 */
-			spare_cap = capacity_orig - new_cpu_util;
-
-			/*
-			 * Try to spread the rtg high prio tasks so that they
-			 * don't preempt each other. This is a optimisitc
-			 * check assuming rtg high prio can actually preempt
-			 * the current running task with the given vruntime
-			 * boost.
-			 */
-			if (rtg_high_prio_task) {
-				if (walt_nr_rtg_high_prio(i) > target_nr_rtg_high_prio)
-					continue;
-
-				/* Favor CPUs with maximum spare capacity */
-				if (walt_nr_rtg_high_prio(i) == target_nr_rtg_high_prio &&
-						spare_cap < target_max_spare_cap)
-					continue;
-			} else {
-				/* Favor CPUs with maximum spare capacity */
-				if (spare_cap < target_max_spare_cap)
-					continue;
-			}
-
-			target_max_spare_cap = spare_cap;
-			target_nr_rtg_high_prio = walt_nr_rtg_high_prio(i);
-			target_cpu_cluster = i;
+			fbt_try_busy_cpu(i, wake_cpu_util, rtg_high_prio_task,
+					pipeline_active, &cs);
 		}
 
-		if (best_idle_cpu_cluster != -1)
-			cpumask_set_cpu(best_idle_cpu_cluster, candidates);
-		else if (target_cpu_cluster != -1)
-			cpumask_set_cpu(target_cpu_cluster, candidates);
+		/*
+		 * Load-sync cluster scan: if this cluster is fully synced (100%)
+		 * with a partner cluster, treat that partner's CPUs as belonging
+		 * to the same cluster and let them compete for cs.best_idle_cpu
+		 * and cs.target_cpu using the same selection criteria.
+		 */
+		for (j = 0; j < num_sched_clusters; j++) {
+			if (j == this_cluster_id)
+				continue;
+			if (visited_clusters[j])
+				continue;
+			if (!should_spread_task_placements(this_cluster_id, j))
+				continue;
+			cpumask_and(&sync_visit_cpus, p->cpus_ptr,
+				    &sched_cluster[j]->cpus);
+			for_each_cpu(i, &sync_visit_cpus) {
+				unsigned long capacity_orig = capacity_orig_of(i);
+				unsigned long wake_cpu_util, new_cpu_util;
+				struct walt_rq *wrq = &per_cpu(walt_rq, i);
+
+				if (walt_should_reject_fbt_cpu(wrq, p, i, order_index, fbt_env))
+					continue;
+
+				wake_cpu_util = cpu_util_without(i, p);
+
+				new_cpu_util = wake_cpu_util + min_task_util;
+				if (new_cpu_util > capacity_orig)
+					continue;
+
+				if (available_idle_cpu(i)) {
+					fbt_try_idle_cpu(i, wrq, prev_cpu, pipeline_active, &cs);
+					continue;
+				}
+
+				if (cs.best_idle_cpu != -1)
+					continue;
+
+				fbt_try_busy_cpu(i, wake_cpu_util, rtg_high_prio_task,
+						pipeline_active, &cs);
+			}
+		}
+
+		if (cs.best_idle_cpu != -1)
+			cpumask_set_cpu(cs.best_idle_cpu, candidates);
+		else if (cs.target_cpu != -1)
+			cpumask_set_cpu(cs.target_cpu, candidates);
 
 		if ((cluster >= end_index) && (!cpumask_empty(candidates)) &&
-			walt_target_ok(target_cpu_cluster, order_index))
+			walt_target_ok(cs.target_cpu, order_index))
 			break;
 
 		if (most_spare_cap_cpu != -1 && cluster >= stop_index)
@@ -1028,13 +1137,13 @@ int walt_find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 			 * not running any pipeline task(preference is give to prev_cpu if it
 			 * is a pipeline cpu).
 			 */
-			if (cpumask_test_cpu(prev_cpu, &cpus_for_pipeline) &&
+			if (cpumask_test_cpu(prev_cpu, &current_pipeline_cpus) &&
 				!walt_pipeline_low_latency_task(cpu_rq(prev_cpu)->curr)) {
 				pipeline_cpu = prev_cpu;
 			} else {
 				int itr_cpu;
 
-				for_each_cpu(itr_cpu, &cpus_for_pipeline) {
+				for_each_cpu(itr_cpu, &current_pipeline_cpus) {
 					if (itr_cpu == pipeline_cpu) {
 						continue;
 					} else if (!walt_pipeline_low_latency_task(
@@ -1103,6 +1212,7 @@ int walt_find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 	fbt_env.end_index = end_index;
 	fbt_env.strict_max = is_rtg &&
 		(task_boost == TASK_BOOST_STRICT_MAX);
+	fbt_env.sme_max = walt_sme_task_boost(p);
 	fbt_env.skip_cpu = walt_is_many_wakeup(sibling_count_hint) ?
 			   cpu : -1;
 
