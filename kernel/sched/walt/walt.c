@@ -28,6 +28,28 @@
 #include "sysctl_walt_stats.h"
 #include "voter.h"
 
+/*
+ * cpucp_fast.ko loads after sched-walt.ko and depends on it, so it cannot
+ * be a build-time dependency of sched-walt without creating a circular
+ * dependency. cpucp_fast registers its HBPM mitigation reader here once
+ * it has probed; until then reads return 0.
+ */
+static int (*hbpm_mitigation_cb)(int clkdom);
+
+void walt_register_hbpm_mitigation_cb(int (*cb)(int clkdom))
+{
+	hbpm_mitigation_cb = cb;
+}
+EXPORT_SYMBOL_GPL(walt_register_hbpm_mitigation_cb);
+
+int walt_hbpm_mitigation_read(int clkdom)
+{
+	if (!hbpm_mitigation_cb)
+		return 0;
+
+	return hbpm_mitigation_cb(clkdom);
+}
+
 const char *task_event_names[] = {
 	"PUT_PREV_TASK",
 	"PICK_NEXT_TASK",
