@@ -92,6 +92,10 @@ struct mem_blocks {
 	const struct memshare_ops *ops;
 	/* stream id of client */
 	int sid;
+	/* To collect ramdump during SSR*/
+	bool ssr_ramdump;
+	/* Name associated with client*/
+	struct device *subdev;
 };
 
 int memshare_alloc(struct device *dev,
