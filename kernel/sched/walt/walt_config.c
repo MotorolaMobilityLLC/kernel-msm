@@ -364,7 +364,7 @@ void walt_config(void)
 
 		sysctl_sched_suppress_region2 = 1;
 
-	} else if (!strcmp(soc_name, "KERA")) {
+	} else if (!strcmp(soc_name, "KERA") || (!strcmp(soc_name, "COAST"))) {
 		soc_sched_lib_name_capacity = 3;
 		/*
 		 * Trailblazer settings
