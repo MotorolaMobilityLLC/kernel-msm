@@ -11,9 +11,11 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/sched/walt.h>
+#include <linux/io.h>
 
 #include <linux/scmi_protocol.h>
 #include <linux/qcom_scmi_vendor.h>
+#include <linux/cpucp_fast.h>
 #include <linux/debugfs.h>
 #define FAST_ALGO_STR	(0x46415354) /*FAST*/
 
@@ -45,6 +47,12 @@ enum fast_get_param_ids {
 #define PARAM_TRH_START_STOP	1
 #define PARAM_HBPM_START_STOP	2
 
+/* HBPM vote trace response */
+struct fast_hbpm_vote_trace {
+	uint32_t num_clkdoms;
+	uint64_t notify_addr[];
+} __packed;
+
 /* SCMI Handlers */
 struct fast_config {
 	uint32_t cpumask;
@@ -52,7 +60,7 @@ struct fast_config {
 } __packed;
 
 static struct scmi_protocol_handle *ph;
-static const struct qcom_scmi_vendor_ops *ops;
+static const struct qcom_scmi_vendor_ops *scmi_ops;
 static struct scmi_device *sdev;
 
 /* DEBUGFS Handlers
@@ -88,6 +96,8 @@ struct qcom_cpucp_fast {
 	uint8_t last_cpu;
 	struct mbox_client cl;
 	struct mbox_chan *ch;
+	void __iomem **hbpm_reg;
+	uint8_t num_hbpm_cg;
 };
 
 #define FAST_VERSION_MIN 0x10000
@@ -153,12 +163,12 @@ static int set_hbpm_start(void *data, u64 val)
 	int ret = -EAGAIN;
 
 	if (val) {
-		ret = ops->start_activity(ph, &val, FAST_ALGO_STR,
+		ret = scmi_ops->start_activity(ph, &val, FAST_ALGO_STR,
 				PARAM_HBPM_START_STOP, sizeof(uint64_t));
 		if (ret < 0)
 			pr_err("Failed to start the FAST HBPM ret=%d\n", ret);
 	} else {
-		ret = ops->stop_activity(ph, &val, FAST_ALGO_STR,
+		ret = scmi_ops->stop_activity(ph, &val, FAST_ALGO_STR,
 				PARAM_HBPM_START_STOP, sizeof(uint64_t));
 		if (ret < 0)
 			pr_err("Failed to stop the FAST HBPM ret=%d\n", ret);
@@ -173,7 +183,7 @@ static int set_hbpm_param(void *data, u64 val)
 	u32 uval = (u32)val;
 	int ret;
 
-	ret = ops->set_param(ph, &uval, FAST_ALGO_STR, p->set_id, sizeof(u32));
+	ret = scmi_ops->set_param(ph, &uval, FAST_ALGO_STR, p->set_id, sizeof(u32));
 	if (ret < 0)
 		pr_err("FAST: failed to set HBPM param %u, ret=%d\n", p->set_id, ret);
 	return ret;
@@ -185,7 +195,7 @@ static int get_hbpm_param(void *data, u64 *val)
 	uint32_t result = 0;
 	int ret;
 
-	ret = ops->get_param(ph, &result, FAST_ALGO_STR, p->get_id, 0, sizeof(u32));
+	ret = scmi_ops->get_param(ph, &result, FAST_ALGO_STR, p->get_id, 0, sizeof(u32));
 	if (ret < 0)
 		pr_err("FAST: failed to get HBPM param %u, ret=%d\n", p->get_id, ret);
 	else
@@ -229,6 +239,72 @@ static int qcom_fast_create_debug_entries(void)
 		}
 	}
 
+
+	return 0;
+}
+
+static int qcom_fast_setup_hbpm_channels(struct platform_device *pdev)
+{
+	struct qcom_cpucp_fast *data = &fast_data;
+	struct device *dev = &pdev->dev;
+	struct fast_hbpm_vote_trace *trace;
+	cpumask_t seen;
+	size_t trace_size;
+	int ret, i, cpu, num_domains = 0;
+	uint8_t num_cg;
+
+	cpumask_clear(&seen);
+	for_each_possible_cpu(cpu) {
+		struct cpufreq_policy *p = cpufreq_cpu_get(cpu);
+
+		if (!p)
+			continue;
+		if (!cpumask_test_cpu(cpu, &seen)) {
+			cpumask_or(&seen, &seen, p->related_cpus);
+			num_domains++;
+		}
+		cpufreq_cpu_put(p);
+	}
+
+	if (!num_domains) {
+		dev_err(dev, "FAST: no cpufreq domains found\n");
+		return -ENODEV;
+	}
+
+	trace_size = sizeof(*trace) + num_domains * sizeof(u64);
+	trace = devm_kzalloc(dev, trace_size, GFP_KERNEL);
+	if (!trace)
+		return -ENOMEM;
+
+	ret = scmi_ops->get_param(ph, trace, FAST_ALGO_STR, PARAM_GET_HBPM_VOTE_TRACE,
+			     0, trace_size);
+	if (ret) {
+		dev_err(dev, "FAST: failed to get HBPM vote trace, ret=%d\n", ret);
+		return ret;
+	}
+
+	num_cg = min_t(uint8_t, trace->num_clkdoms, num_domains);
+
+	data->hbpm_reg = devm_kcalloc(dev, num_cg,
+				      sizeof(*data->hbpm_reg), GFP_KERNEL);
+	if (!data->hbpm_reg)
+		return -ENOMEM;
+
+	data->num_hbpm_cg = num_cg;
+
+	for (i = 0; i < data->num_hbpm_cg; i++) {
+		data->hbpm_reg[i] = devm_ioremap(dev, trace->notify_addr[i],
+					  sizeof(u64));
+		if (!data->hbpm_reg[i]) {
+			dev_err(dev, "FAST: failed to ioremap HBPM reg cg%d\n", i);
+			continue;
+		}
+		dev_dbg(dev, "FAST: HBPM cg%d mapped addr=0x%llx\n",
+			i, trace->notify_addr[i]);
+	}
+
+	dev_info(dev, "FAST: HBPM vote trace mapped for %d core groups\n",
+		 data->num_hbpm_cg);
 	return 0;
 }
 
@@ -245,15 +321,15 @@ static int qcom_fast_scmi_discovery(struct platform_device *pdev)
 		return ret;
 	}
 
-	ops = sdev->handle->devm_protocol_get(sdev, QCOM_SCMI_VENDOR_PROTOCOL, &ph);
-	if (IS_ERR(ops)) {
-		ret = PTR_ERR(ops);
-		ops = NULL;
+	scmi_ops = sdev->handle->devm_protocol_get(sdev, QCOM_SCMI_VENDOR_PROTOCOL, &ph);
+	if (IS_ERR(scmi_ops)) {
+		ret = PTR_ERR(scmi_ops);
+		scmi_ops = NULL;
 		dev_info(&pdev->dev, "Error getting vendor protocol ops: %d\n", ret);
 		return ret;
 	}
 
-	ret = ops->get_param(ph, &data->version, FAST_ALGO_STR, PARAM_GET_VERSION,
+	ret = scmi_ops->get_param(ph, &data->version, FAST_ALGO_STR, PARAM_GET_VERSION,
 			0, sizeof(uint32_t));
 	if (ret)
 		return ret;
@@ -261,7 +337,7 @@ static int qcom_fast_scmi_discovery(struct platform_device *pdev)
 	if (data->version < FAST_VERSION_MIN)
 		return -EOPNOTSUPP;
 
-	ret = ops->get_param(ph, &data->num_policies, FAST_ALGO_STR,
+	ret = scmi_ops->get_param(ph, &data->num_policies, FAST_ALGO_STR,
 				PARAM_GET_POLICIES,	0, sizeof(uint32_t));
 	if (ret || (data->num_policies > FAST_MAX_POLICIES)) {
 		pr_err("FAST: Invalid policy information\n");
@@ -270,8 +346,37 @@ static int qcom_fast_scmi_discovery(struct platform_device *pdev)
 
 	pr_info("FAST version=%d no.of policies:%d\n", data->version, data->num_policies);
 
-	return ret;
+	return 0;
 }
+
+/**
+ * cpucp_fast_get_hbpm_mitigation() - Read the current HBPM mitigation
+ *                                    throttle value for a clock domain.
+ * @clkdom: Clock domain (core group) index, 0-based.
+ *
+ * Reads the throttle value written by the firmware into the per-clkdom
+ * mailbox command register that was ioremap'd during probe.
+ *
+ * Return: throttle value on success, -ENODEV if the driver is not probed
+ *         or the clock domain index is out of range. Returns 0 on any
+ *         error so callers can use the value directly without error checks.
+ */
+int cpucp_fast_get_hbpm_mitigation(int clkdom)
+{
+	struct qcom_cpucp_fast *data = &fast_data;
+
+	if (!data->num_hbpm_cg)
+		return 0;
+
+	if (clkdom < 0 || clkdom >= data->num_hbpm_cg)
+		return 0;
+
+	if (!data->hbpm_reg[clkdom])
+		return 0;
+
+	return (int)readq(data->hbpm_reg[clkdom]);
+}
+EXPORT_SYMBOL_GPL(cpucp_fast_get_hbpm_mitigation);
 
 static int qcom_cpucp_fast_probe(struct platform_device *pdev)
 {
@@ -328,8 +433,14 @@ static int qcom_cpucp_fast_probe(struct platform_device *pdev)
 
 		/* Start FAST with default parameters */
 		data->active = 1;
-		ops->start_activity(ph, &data->active, FAST_ALGO_STR,
+		scmi_ops->start_activity(ph, &data->active, FAST_ALGO_STR,
 				PARAM_TRH_START_STOP, sizeof(uint64_t));
+
+		/* Enable HBPM support */
+		if (data->version >= FAST_VERSION_MIN &&
+		    !qcom_fast_setup_hbpm_channels(pdev))
+			walt_register_hbpm_mitigation_cb(cpucp_fast_get_hbpm_mitigation);
+
 	}
 
 	dev_info(dev, "Probe successful, FAST cpus=0x%lx\n", cpumask_bits(&data->fast_cpus)[0]);
