@@ -1465,6 +1465,13 @@ static int tmc_enable_etr_sink_sysfs(struct coresight_device *csdev)
 		goto unlock_out;
 	}
 
+	/* In tmc_enable_etr_sink_sysfs(), only call pre_enable for fresh USB enable */
+	spin_unlock_irqrestore(&drvdata->spinlock, flags);
+	if (drvdata->out_mode == TMC_ETR_OUT_MODE_USB &&
+		drvdata->usb_data->usb_mode == TMC_ETR_USB_SW)
+		tmc_usb_pre_enable(drvdata->usb_data);
+	spin_lock_irqsave(&drvdata->spinlock, flags);
+
 	if ((drvdata->out_mode == TMC_ETR_OUT_MODE_MEM) ||
 		(drvdata->out_mode == TMC_ETR_OUT_MODE_USB &&
 			drvdata->usb_data->usb_mode ==
