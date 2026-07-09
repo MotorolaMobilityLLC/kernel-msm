@@ -380,6 +380,7 @@ struct geni_i3c_dev {
 	u32 tx_irq_cnt;
 	struct geni_i3c_gpi_multi_desc_xfer i3c_multi_desc_config;
 	enum i3c_op op;
+	bool is_le_vm;
 	bool is_shared;
 	u32 skip_entdaa_mask; /* skip entdaa mask flag for secure slaves */
 };
@@ -397,6 +398,11 @@ struct geni_i3c_xfer_ccc_params {
 	struct i3c_ccc_cmd *ccc_cmds;
 };
 
+struct i3c_dev_data {
+	bool is_le_vm;
+};
+
+static int setup_gpi_dma(struct geni_i3c_dev *gi3c);
 static int geni_i3c_gpi_exec_cmd(struct geni_i3c_dev *gi3c, struct geni_i3c_xfer_ccc_params *xfers,
 				 void *xfer, struct dma_slave_config *config,
 				 dma_addr_t *dma_addr_p, void **buf, unsigned int op,
@@ -648,6 +654,9 @@ static void qcom_geni_i3c_conf(struct geni_i3c_dev *gi3c, enum i3c_bus_phase bus
 	unsigned long freq;
 	u32 val, dfs_idx;
 	int ret;
+
+	if (gi3c->is_le_vm)
+		return;
 
 	if (bus_phase == OPEN_DRAIN_MODE)
 		clk_idx = gi3c->clk_od_cfg;
@@ -970,6 +979,10 @@ static int i3c_geni_runtime_get_mutex_lock(struct geni_i3c_dev *gi3c)
 	int ret;
 
 	mutex_lock(&gi3c->lock);
+
+	if (gi3c->is_le_vm)
+		return 0;
+
 	ret = pm_runtime_get_sync(gi3c->se.dev);
 	if (ret < 0) {
 		dev_err(gi3c->se.dev, "error turning on SE resources:%d\n", ret);
@@ -986,8 +999,11 @@ static int i3c_geni_runtime_get_mutex_lock(struct geni_i3c_dev *gi3c)
 static void i3c_geni_runtime_put_mutex_unlock(struct geni_i3c_dev *gi3c)
 	__releases(&gi3c->lock)
 {
-	pm_runtime_mark_last_busy(gi3c->se.dev);
-	pm_runtime_put_autosuspend(gi3c->se.dev);
+	if (!gi3c->is_le_vm) {
+		pm_runtime_mark_last_busy(gi3c->se.dev);
+		pm_runtime_put_autosuspend(gi3c->se.dev);
+	}
+
 	mutex_unlock(&gi3c->lock);
 }
 
@@ -1390,6 +1406,9 @@ static void geni_i3c_prepare_peripheral(struct geni_i3c_dev *gi3c,
 			peripheral->ieot = (len == 0);
 		}
 	}
+
+	if (gi3c->is_le_vm)
+		peripheral->set_config_tre = 0;
 }
 
 /**
@@ -1433,6 +1452,24 @@ static void geni_i3c_check_multi_desc_mode(struct geni_i3c_dev *gi3c,
 	}
 }
 
+static int geni_i3c_levm_setup_gpi(struct geni_i3c_dev *gi3c)
+{
+	int ret;
+
+	if (!gi3c->is_le_vm)
+		return 0;
+
+	if (!gi3c->tx_c) {
+		ret = setup_gpi_dma(gi3c);
+		if (ret) {
+			dev_err(gi3c->se.dev, "setup gpi dma failed, ret:%d\n", ret);
+			return -EINVAL;
+		}
+	}
+
+	return 0;
+}
+
 static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 				  struct geni_i3c_xfer_ccc_params *ops_xfers, u8 dyn_addr,
 				  int num_xfers)
@@ -1449,6 +1486,7 @@ static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 	void *buf;
 	u32 len = 0;
 
+	geni_i3c_levm_setup_gpi(gi3c);
 	config.peripheral_config = &peripheral;
 	config.peripheral_size = sizeof(peripheral);
 
@@ -1527,7 +1565,7 @@ static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 
 
 		/* Set LOCK and UNLOCK flags for shared SE */
-		if (gi3c->is_shared) {
+		if (gi3c->is_shared || gi3c->is_le_vm) {
 			peripheral.set_lock_tre = (i == 0);
 			peripheral.set_unlock_tre = (i == num_xfers - 1);
 		}
@@ -2421,12 +2459,75 @@ err:
 	return ret;
 }
 
+static u64 gi3c_find_pid_by_addr(struct i3c_master_controller *m, u8 addr)
+{
+	struct i3c_dev_desc *dev;
+	struct i3c_dev_boardinfo *boardinfo;
+	u64 pid = 0;
+
+	/* Search in enumerated devices */
+	i3c_bus_for_each_i3cdev(&m->bus, dev) {
+		if (dev->info.dyn_addr == addr) {
+			pid = dev->info.pid;
+			break;
+		}
+	}
+
+	/* If not found, search in board info */
+	if (!pid) {
+		list_for_each_entry(boardinfo, &m->boardinfo.i3c, node) {
+			if (boardinfo->init_dyn_addr == addr) {
+				pid = boardinfo->pid;
+				break;
+			}
+		}
+	}
+
+	return pid;
+}
+
+static int geni_i3c_levm_ccc_proc(struct i3c_master_controller *m, struct i3c_ccc_cmd *cmd)
+{
+	struct geni_i3c_dev *gi3c = to_geni_i3c_master(m);
+	u64 pid;
+	u8 *buf, addr;
+
+	if (cmd->id == I3C_CCC_GETPID) {
+		addr = cmd->dests[0].addr;
+		pid = gi3c_find_pid_by_addr(m, addr);
+		if (unlikely(!pid)) {
+			i3c_trace_log(gi3c->se.dev,
+				      "LE-VM GETPID failed - no PID found for addr 0x%02x\n",
+				       addr);
+			return -ENODEV;
+		}
+
+		buf = (u8 *)cmd->dests[0].payload.data;
+		buf[0] = (pid >> 40) & 0xFF;
+		buf[1] = (pid >> 32) & 0xFF;
+		buf[2] = (pid >> 24) & 0xFF;
+		buf[3] = (pid >> 16) & 0xFF;
+		buf[4] = (pid >> 8) & 0xFF;
+		buf[5] = pid & 0xFF;
+
+		i3c_trace_log(gi3c->se.dev,
+			      "LE-VM GETPID emulated for addr 0x%02x, PID: 0x%012llx\n",
+			      addr, pid);
+	}
+	return 0;
+}
+
 static int geni_i3c_master_send_ccc_cmd(struct i3c_master_controller *m, struct i3c_ccc_cmd *cmd)
 {
 	struct geni_i3c_dev *gi3c = to_geni_i3c_master(m);
 	struct geni_i3c_xfer_ccc_params ops_xfers = {};
 	struct geni_i3c_gpi_multi_desc_xfer *tx_multi_xfer;
 	int ret;
+
+	if (gi3c->is_le_vm) {
+		ret = geni_i3c_levm_ccc_proc(m, cmd);
+		return ret;
+	}
 
 	if (!(cmd->id & I3C_CCC_DIRECT) && cmd->ndests != 1)
 		return -EINVAL;
@@ -2815,6 +2916,9 @@ static int geni_i3c_master_enable_ibi(struct i3c_dev_desc *dev)
 	struct geni_i3c_dev *gi3c = to_geni_i3c_master(m);
 	int ret;
 
+	if (gi3c->is_le_vm)
+		return 0;
+
 	if (!gi3c->ibi.hw_support && !gi3c->ibi.is_init)
 		return -EPERM;
 
@@ -2830,6 +2934,9 @@ static int geni_i3c_master_disable_ibi(struct i3c_dev_desc *dev)
 	struct i3c_master_controller *m = i3c_dev_get_master(dev);
 	struct geni_i3c_dev *gi3c = to_geni_i3c_master(m);
 	int ret;
+
+	if (gi3c->is_le_vm)
+		return 0;
 
 	if (!gi3c->ibi.hw_support && !gi3c->ibi.is_init)
 		return -EPERM;
@@ -2848,6 +2955,9 @@ static int geni_i3c_master_request_ibi(struct i3c_dev_desc *dev, const struct i3
 	struct geni_i3c_dev *gi3c = to_geni_i3c_master(m);
 	unsigned int payload_len = req->max_payload_len;
 	unsigned long i, flags;
+
+	if (gi3c->is_le_vm)
+		return 0;
 
 	if (!gi3c->ibi.hw_support)
 		return -EPERM;
@@ -3123,6 +3233,9 @@ static int i3c_ibi_resources_init(struct geni_i3c_dev *gi3c, struct platform_dev
 	struct resource *res;
 	int ret;
 
+	if (gi3c->is_le_vm)
+		return 0;
+
 	if (of_property_read_u32(pdev->dev.of_node, "qcom,ibi-ctrl-id", &gi3c->ibi.ctrl_id)) {
 		dev_err(&pdev->dev, "IBI controller instance id is not defined\n");
 		return -ENXIO;
@@ -3223,6 +3336,9 @@ static int i3c_geni_resources_init(struct geni_i3c_dev *gi3c, struct platform_de
 	if (!gi3c->xfer)
 		return -ENOMEM;
 
+	if (gi3c->is_le_vm)
+		return 0;
+
 	gi3c->se.clk = devm_clk_get(&pdev->dev, NULL);
 	if (IS_ERR(gi3c->se.clk))
 		return dev_err_probe(&pdev->dev, PTR_ERR(gi3c->se.clk),
@@ -3248,6 +3364,7 @@ static int geni_i3c_probe(struct platform_device *pdev)
 	u32 proto, tx_depth, fifo_disable;
 	struct geni_i3c_dev *gi3c;
 	int ret;
+	struct i3c_dev_data *i3c_data;
 
 	gi3c = devm_kzalloc(&pdev->dev, sizeof(*gi3c), GFP_KERNEL);
 	if (!gi3c)
@@ -3255,6 +3372,10 @@ static int geni_i3c_probe(struct platform_device *pdev)
 
 	gi3c->se.dev = &pdev->dev;
 	gi3c->se.wrapper = dev_get_drvdata(pdev->dev.parent);
+
+	i3c_data = (struct i3c_dev_data *)device_get_match_data(gi3c->se.dev);
+	if (i3c_data)
+		gi3c->is_le_vm = i3c_data->is_le_vm;
 
 	pdev->dev.of_node->data = devm_kzalloc(gi3c->se.dev, sizeof(u32), GFP_KERNEL);
 	if (!pdev->dev.of_node->data)
@@ -3270,85 +3391,94 @@ static int geni_i3c_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(&pdev->dev, ret, "Error Initializing GENI Resources\n");
 
-	gi3c->irq = platform_get_irq(pdev, 0);
-	if (gi3c->irq < 0)
-		return dev_err_probe(&pdev->dev, gi3c->irq, "Error getting IRQ number for I3C\n");
+	if (!gi3c->is_le_vm) {
+		gi3c->irq = platform_get_irq(pdev, 0);
+		if (gi3c->irq < 0)
+			return dev_err_probe(&pdev->dev, gi3c->irq,
+					     "Error getting IRQ number for I3C\n");
 
-	ret = devm_request_irq(&pdev->dev, gi3c->irq, geni_i3c_irq,
-			       IRQF_NO_AUTOEN, dev_name(&pdev->dev), gi3c);
-	if (ret)
-		return dev_err_probe(&pdev->dev, ret, "Error registering core IRQ\n");
+		ret = devm_request_irq(&pdev->dev, gi3c->irq, geni_i3c_irq,
+				       IRQF_NO_AUTOEN, dev_name(&pdev->dev), gi3c);
+		if (ret)
+			return dev_err_probe(&pdev->dev, ret, "Error registering core IRQ\n");
 
-	ret = geni_se_resources_on(&gi3c->se);
-	if (ret)
-		return dev_err_probe(&pdev->dev, ret, "Error turning resources ON\n");
+		ret = geni_se_resources_on(&gi3c->se);
+		if (ret)
+			return dev_err_probe(&pdev->dev, ret, "Error turning resources ON\n");
 
-	proto = geni_se_read_proto(&gi3c->se);
-	if (proto != GENI_SE_I3C) {
-		geni_se_resources_off(&gi3c->se);
-		return dev_err_probe(&pdev->dev, -ENXIO, "Invalid proto %d\n", proto);
-	}
-
-	ret = i3c_ibi_resources_init(gi3c, pdev);
-	if (ret) {
-		dev_err(gi3c->se.dev, "Error: %d, i3c_ibi_resources_init\n", ret);
-		return -ENXIO;
-	}
-
-	/* Read skip_entdaa_mask from device tree */
-	if (!of_property_read_u32(pdev->dev.of_node, "qcom,use_setdasa",
-				  &gi3c->skip_entdaa_mask)) {
-		dev_dbg(gi3c->se.dev,
-			"SETDASA to assign static addr:0x%lx dyn addr:0x%lx\n",
-			gi3c->skip_entdaa_mask & LOW_STATIC_ADDR_MASK,
-			(gi3c->skip_entdaa_mask & HIGH_DYN_ADDR_MASK) >> 8);
-	}
-
-	fifo_disable = readl_relaxed(gi3c->se.base + GENI_IF_DISABLE_RO);
-	if (fifo_disable) {
-		/* FIFO is disabled, so we can only use GPI DMA */
-		gi3c->gpi_mode = true;
-		geni_i3c_disable_free_running_clock(gi3c);
-		ret = setup_gpi_dma(gi3c);
-		if (ret) {
-			dev_err(gi3c->se.dev, "Failed to setup GPI DMA mode:%d ret\n", ret);
+		proto = geni_se_read_proto(&gi3c->se);
+		if (proto != GENI_SE_I3C) {
 			geni_se_resources_off(&gi3c->se);
-			goto err_dma;
+			return dev_err_probe(&pdev->dev, -ENXIO, "Invalid proto %d\n", proto);
 		}
 
-		dev_dbg(gi3c->se.dev, "Using GPI DMA mode for I3C\n");
-	} else {
-		gi3c->gpi_mode = false;
-		tx_depth = geni_se_get_tx_fifo_depth(&gi3c->se);
-		gi3c->tx_wm = tx_depth - 1;
-		geni_se_init(&gi3c->se, gi3c->tx_wm, tx_depth);
-		geni_se_config_packing(&gi3c->se, BITS_PER_BYTE, PACKING_BYTES_PER_WORD,
-				       true, true, true);
-	}
+		ret = i3c_ibi_resources_init(gi3c, pdev);
+		if (ret) {
+			dev_err(gi3c->se.dev, "Error: %d, i3c_ibi_resources_init\n", ret);
+			return -ENXIO;
+		}
 
-	/* Check for shared SE property */
-	if (of_property_read_bool(pdev->dev.of_node, "qcom,shared-se")) {
-		gi3c->is_shared = true;
-		dev_info(&pdev->dev, "SE being used by two EEs.\n");
-		/* shared SE is not allowed for non GSI Mode. */
-		if (!gi3c->gpi_mode) {
-			dev_err(&pdev->dev, "Shared SE not supported in FIFO mode\n");
-			ret = -EINVAL;
+		/* Read skip_entdaa_mask from device tree */
+		if (!of_property_read_u32(pdev->dev.of_node, "qcom,use_setdasa",
+					  &gi3c->skip_entdaa_mask)) {
+			dev_dbg(gi3c->se.dev,
+				"SETDASA to assign static addr:0x%lx dyn addr:0x%lx\n",
+				gi3c->skip_entdaa_mask & LOW_STATIC_ADDR_MASK,
+				(gi3c->skip_entdaa_mask & HIGH_DYN_ADDR_MASK) >> 8);
+		}
+
+		fifo_disable = readl_relaxed(gi3c->se.base + GENI_IF_DISABLE_RO);
+		if (fifo_disable) {
+			/* FIFO is disabled, so we can only use GPI DMA */
+			gi3c->gpi_mode = true;
+			geni_i3c_disable_free_running_clock(gi3c);
+			ret = setup_gpi_dma(gi3c);
+			if (ret) {
+				dev_err(gi3c->se.dev, "Failed to setup GPI DMA mode:%d ret\n", ret);
+				geni_se_resources_off(&gi3c->se);
+				goto err_dma;
+			}
+
+			dev_dbg(gi3c->se.dev, "Using GPI DMA mode for I3C\n");
+		} else {
+			gi3c->gpi_mode = false;
+			tx_depth = geni_se_get_tx_fifo_depth(&gi3c->se);
+			gi3c->tx_wm = tx_depth - 1;
+			geni_se_init(&gi3c->se, gi3c->tx_wm, tx_depth);
+			geni_se_config_packing(&gi3c->se, BITS_PER_BYTE, PACKING_BYTES_PER_WORD,
+					       true, true, true);
+		}
+
+		/* Check for shared SE property */
+		if (of_property_read_bool(pdev->dev.of_node, "qcom,shared-se")) {
+			gi3c->is_shared = true;
+			dev_info(&pdev->dev, "SE being used by two EEs.\n");
+			/* shared SE is not allowed for non GSI Mode. */
+			if (!gi3c->gpi_mode) {
+				dev_err(&pdev->dev, "Shared SE not supported in FIFO mode\n");
+				ret = -EINVAL;
+				goto err_dma;
+			}
+		} else {
+			gi3c->is_shared = false;
+		}
+
+		ret = geni_se_resources_off(&gi3c->se);
+		if (ret) {
+			dev_err(gi3c->se.dev, "Error turning off resources %d\n", ret);
 			goto err_dma;
 		}
 	} else {
-		gi3c->is_shared = false;
-	}
-
-	ret = geni_se_resources_off(&gi3c->se);
-	if (ret) {
-		dev_err(gi3c->se.dev, "Error turning off resources %d\n", ret);
-		goto err_dma;
+		gi3c->gpi_mode = true;
 	}
 
 	pm_runtime_set_suspended(gi3c->se.dev);
-	pm_runtime_set_autosuspend_delay(gi3c->se.dev, I3C_AUTO_SUSPEND_DELAY);
-	pm_runtime_use_autosuspend(gi3c->se.dev);
+
+	if (!gi3c->is_le_vm) {
+		pm_runtime_set_autosuspend_delay(gi3c->se.dev, I3C_AUTO_SUSPEND_DELAY);
+		pm_runtime_use_autosuspend(gi3c->se.dev);
+	}
+
 	pm_runtime_enable(gi3c->se.dev);
 
 	ret = i3c_master_register(&gi3c->ctrlr, &pdev->dev, &geni_i3c_master_ops, false);
@@ -3358,20 +3488,22 @@ static int geni_i3c_probe(struct platform_device *pdev)
 		ret = 0;
 	}
 
-	gi3c->hj_wl = wakeup_source_register(gi3c->se.dev,
-					     dev_name(gi3c->se.dev));
-	if (!gi3c->hj_wl) {
-		dev_err(gi3c->se.dev, "wakeup source registration failed\n");
-		geni_se_resources_off(&gi3c->se);
-		return -ENOMEM;
+	if (!gi3c->is_le_vm) {
+		gi3c->hj_wl = wakeup_source_register(gi3c->se.dev, dev_name(gi3c->se.dev));
+		if (!gi3c->hj_wl) {
+			dev_err(gi3c->se.dev, "wakeup source registration failed\n");
+			geni_se_resources_off(&gi3c->se);
+			return -ENOMEM;
+		}
+
+		INIT_WORK(&gi3c->hj_wd, geni_i3c_hotjoin);
+		gi3c->hj_wq = alloc_workqueue("%s", WQ_UNBOUND | WQ_HIGHPRI, 1,
+					      dev_name(gi3c->se.dev));
+		geni_i3c_enable_hotjoin_irq(gi3c, true);
+		qcom_geni_i3c_conf(gi3c, PUSH_PULL_MODE);
+		gi3c->ctrlr.init_done = true;
 	}
 
-	INIT_WORK(&gi3c->hj_wd, geni_i3c_hotjoin);
-	gi3c->hj_wq = alloc_workqueue("%s", WQ_UNBOUND | WQ_HIGHPRI, 1, dev_name(gi3c->se.dev));
-	geni_i3c_enable_hotjoin_irq(gi3c, true);
-	qcom_geni_i3c_conf(gi3c, PUSH_PULL_MODE);
-
-	gi3c->ctrlr.init_done = true;
 	return 0;
 
 err_dma:
@@ -3425,6 +3557,9 @@ static int geni_i3c_runtime_suspend(struct device *dev)
 	int ret = 0;
 
 	i3c_trace_log(gi3c->se.dev, "runtime suspend start\n");
+	if (gi3c->is_le_vm)
+		return 0;
+
 	if (gi3c->gpi_mode) {
 		ret = geni_i3c_gpi_pause_resume(gi3c, true);
 		if (ret) {
@@ -3449,6 +3584,9 @@ static int geni_i3c_wait_for_hotjoin(struct geni_i3c_dev *gi3c)
 {
 	unsigned long time_remaining;
 
+	if (gi3c->is_le_vm)
+		return 0;
+
 	i3c_trace_log(gi3c->se.dev, "wait for hotjoin start\n");
 	reinit_completion(&gi3c->wait_for_hj_done);
 	time_remaining = wait_for_completion_timeout(&gi3c->wait_for_hj_done,
@@ -3469,6 +3607,9 @@ static int geni_i3c_runtime_resume(struct device *dev)
 	struct geni_i3c_dev *gi3c = dev_get_drvdata(dev);
 
 	i3c_trace_log(gi3c->se.dev, "runtime resume start\n");
+	if (gi3c->is_le_vm)
+		return 0;
+
 	ret = geni_icc_enable(&gi3c->se);
 	if (ret) {
 		dev_err(gi3c->se.dev, "icc_enable failed ret:%d\n", ret);
@@ -3541,8 +3682,13 @@ static const struct dev_pm_ops geni_i3c_pm_ops = {
 	SET_LATE_SYSTEM_SLEEP_PM_OPS(geni_i3c_suspend_late, geni_i3c_resume_early)
 };
 
+static const struct i3c_dev_data i3c_data = {
+	.is_le_vm = true,
+};
+
 static const struct of_device_id geni_i3c_dt_match[] = {
 	{ .compatible = "qcom,geni-i3c" },
+	{ .compatible = "qcom,geni-i3c-vm", .data = (void *)&i3c_data },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, geni_i3c_dt_match);
