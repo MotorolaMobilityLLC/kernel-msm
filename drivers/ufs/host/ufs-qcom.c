@@ -5972,7 +5972,18 @@ static int ufs_qcom_op_runtime_config(struct ufs_hba *hba)
 
 static int ufs_qcom_get_hba_mac(struct ufs_hba *hba)
 {
-	return MAX_SUPP_MAC;
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	u32 capabilities;
+	int mac;
+
+	if (host->hw_ver.major < 0x7)
+		return MAX_SUPP_MAC;
+
+	capabilities = ufshcd_readl(hba, REG_CONTROLLER_CAPABILITIES);
+	mac = capabilities & MASK_TRANSFER_REQUESTS_SLOTS_MCQ;
+
+	/* MAC is a zero-based value */
+	return ++mac;
 }
 
 static int ufs_qcom_get_outstanding_cqs(struct ufs_hba *hba,
