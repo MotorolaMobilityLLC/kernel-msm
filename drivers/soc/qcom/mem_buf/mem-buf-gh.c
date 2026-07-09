@@ -13,11 +13,9 @@
 #include <linux/qcom_dma_heap.h>
 #include <linux/qcom_tvm_heap.h>
 #include <linux/dma-map-ops.h>
-#include <linux/memremap.h>
 #include <linux/cma.h>
 #include <linux/genalloc.h>
 #include <linux/math.h>
-#include <linux/mem-buf-altmap.h>
 #include <linux/of.h>
 
 #include "../../../../drivers/dma-buf/heaps/qcom_sg_ops.h"
@@ -1167,190 +1165,17 @@ EXPORT_SYMBOL_GPL(mem_buf_get_sgl);
 
 static void mem_buf_retrieve_obj_release(struct qcom_sg_buffer *buffer)
 {
-	struct mem_buf_dmabuf_obj *obj;
-
-	obj = container_of(buffer, struct mem_buf_dmabuf_obj, buffer);
-
+	if (buffer->vaddr) {
+		memunmap(buffer->vaddr);
+		buffer->vaddr = NULL;
+	}
 	sg_free_table(&buffer->sg_table);
-	kfree(obj);
+	kfree(buffer);
 }
-
-static void mem_buf_retrieve_dma_buf_release(struct dma_buf *dmabuf)
-{
-	struct qcom_sg_buffer *buffer = dmabuf->priv;
-	struct mem_buf_dmabuf_obj *obj;
-
-	obj = container_of(buffer, struct mem_buf_dmabuf_obj, buffer);
-
-	/*
-	 * Memunmap must be called before mem_buf_unmap_s2 to avoid another
-	 * thread's call to mem_buf_map_mem_s2 from returning an ipa address
-	 * which collides with the not-yet-freed memmap.
-	 */
-	memunmap_pages(&obj->pgmap);
-	if (obj->memmap)
-		mem_buf_free(obj->memmap);
-	if (obj->memmap_base)
-		gen_pool_free(dmabuf_mem_pool, obj->memmap_base, obj->memmap_size);
-	qcom_sg_dmabuf_release(dmabuf);
-}
-
-static struct mem_buf_dma_buf_ops mem_buf_retrieve_dma_buf_ops = {
-	.attach = qcom_sg_attach,
-	.lookup = qcom_sg_lookup_vmperm,
-	.dma_ops = {
-		.attach = NULL, /* Will be set by mem_buf_dma_buf_export */
-		.detach = qcom_sg_detach,
-		.map_dma_buf = qcom_sg_map_dma_buf,
-		.unmap_dma_buf = qcom_sg_unmap_dma_buf,
-		.begin_cpu_access = qcom_sg_dma_buf_begin_cpu_access,
-		.end_cpu_access = qcom_sg_dma_buf_end_cpu_access,
-		.begin_cpu_access_partial = qcom_sg_dma_buf_begin_cpu_access_partial,
-		.end_cpu_access_partial = qcom_sg_dma_buf_end_cpu_access_partial,
-		.mmap = qcom_sg_mmap,
-		.vmap = qcom_sg_vmap,
-		.vunmap = qcom_sg_vunmap,
-		.release = mem_buf_retrieve_dma_buf_release,
-	}
-};
-
-/* Fix this with relevant RM - GH call */
-static size_t get_mem_parcel_size(struct mem_buf_retrieve_kernel_arg *arg,
-		struct gh_acl_desc *acl_desc, struct gh_sgl_desc **__sgl_desc)
-{
-	int ret, op;
-	size_t size;
-	struct gh_sgl_desc *sgl_desc;
-
-	op = mem_buf_get_mem_xfer_type_gh(acl_desc, arg->sender_vmid);
-	ret = mem_buf_map_mem_s2(op, &arg->memparcel_hdl, acl_desc, &sgl_desc,
-						arg->sender_vmid);
-	if (ret)
-		return 0;
-
-	size = mem_buf_get_sgl_buf_size(sgl_desc);
-	ret = mem_buf_unmap_mem_s2(arg->memparcel_hdl);
-	if (ret)
-		pr_err("unmapping memparcel_hdl 0x%x failed\n", arg->memparcel_hdl);
-
-	*__sgl_desc = sgl_desc;
-
-	return size;
-}
-
-static void *prepare_memmap_membuf(size_t dmabuf_size, struct gh_sgl_desc *sgl_desc)
-{
-	struct mem_buf_allocation_data alloc_data;
-	int vmids[1];
-	u32 perms[1] = {PERM_READ | PERM_WRITE | PERM_EXEC};
-	void *membuf_memmap;
-	uint64_t memmap_size;
-
-	vmids[0] = mem_buf_current_vmid();
-	memmap_size = sgl_desc->sgl_entries[0].size;
-
-	alloc_data.size = memmap_size;
-	alloc_data.nr_acl_entries = ARRAY_SIZE(vmids);
-	alloc_data.vmids = vmids;
-	alloc_data.perms = perms;
-	alloc_data.trans_type = GH_RM_TRANS_TYPE_LEND;
-	alloc_data.sgl_desc = sgl_desc;
-	alloc_data.src_mem_type = MEM_BUF_BUDDY_MEM_TYPE;
-	alloc_data.src_data = NULL;
-	alloc_data.dst_mem_type = MEM_BUF_BUDDY_MEM_TYPE;
-	alloc_data.dst_data = NULL;
-
-	membuf_memmap = mem_buf_alloc(&alloc_data);
-	if (IS_ERR(membuf_memmap)) {
-		pr_err("%s: mem_buf_alloc for memmap memory failed with %ld\n",
-				__func__, PTR_ERR(membuf_memmap));
-		return NULL;
-	}
-
-	return membuf_memmap;
-}
-
-size_t determine_memmap_size(size_t dmabuf_size)
-{
-	size_t memmap_size, total_memblock_size;
-	size_t memmap_per_section, remaining_memblock_size;
-
-	memmap_per_section = PAGES_PER_SECTION * sizeof(struct page);
-
-	remaining_memblock_size = memory_block_size_bytes() - memmap_per_section;
-	total_memblock_size = roundup(dmabuf_size, remaining_memblock_size) /
-			remaining_memblock_size * memory_block_size_bytes();
-	memmap_size = (total_memblock_size >> PAGE_SHIFT) * sizeof(struct page);
-
-	return memmap_size;
-}
-EXPORT_SYMBOL_GPL(determine_memmap_size);
-
-int prepare_altmap(struct mem_buf_dmabuf_obj *obj,
-		struct gh_sgl_desc **__sgl_desc, size_t dmabuf_size)
-{
-	struct gh_sgl_desc *gh_sgl;
-	size_t size;
-	size_t ipa_size;
-	phys_addr_t ipa_base;
-	void *membuf_memmap = NULL;
-	struct dev_pagemap *pgmap;
-	phys_addr_t memmap_base;
-	uint64_t memmap_size;
-	struct vmem_altmap *mhp_altmap;
-
-	size = offsetof(struct gh_sgl_desc, sgl_entries[1]);
-	gh_sgl = kzalloc(size, GFP_KERNEL);
-	if (!gh_sgl)
-		return -ENOMEM;
-
-	memmap_size = determine_memmap_size(dmabuf_size);
-
-	/* get ipa space allocated for memmap and dmabuf */
-	ipa_size = memmap_size + dmabuf_size;
-	ipa_base = gen_pool_alloc(dmabuf_mem_pool, ipa_size);
-	if (!ipa_base) {
-		pr_err("gen_pool_alloc failed for size 0x%zx\n", ipa_size);
-		kfree(gh_sgl);
-		return -ENOMEM;
-	}
-
-	memmap_base = ipa_base;
-
-	gh_sgl->sgl_entries[0].size = memmap_size;
-	gh_sgl->sgl_entries[0].ipa_base = ipa_base;
-	gh_sgl->n_sgl_entries = 1;
-
-	membuf_memmap = prepare_memmap_membuf(dmabuf_size, gh_sgl);
-	if (!membuf_memmap) {
-		kfree(gh_sgl);
-		return -EINVAL;
-	}
-
-	pgmap = &obj->pgmap;
-	mhp_altmap = &pgmap->altmap;
-
-	mhp_altmap->base_pfn = PHYS_PFN(memmap_base);
-	mhp_altmap->free = PHYS_PFN(memmap_size);
-	mhp_altmap->alloc = 0;
-	pgmap->flags |= PGMAP_ALTMAP_VALID;
-	obj->memmap = membuf_memmap;
-	obj->memmap_base = ipa_base;
-	obj->memmap_size = ipa_size;
-
-	gh_sgl->sgl_entries[0].size = dmabuf_size;
-	gh_sgl->sgl_entries[0].ipa_base = memmap_base + memmap_size;
-	gh_sgl->n_sgl_entries = 1;
-	*__sgl_desc = gh_sgl;
-
-	return 0;
-}
-EXPORT_SYMBOL_GPL(prepare_altmap);
 
 struct dma_buf *mem_buf_retrieve(struct mem_buf_retrieve_kernel_arg *arg)
 {
 	int ret, op;
-	struct mem_buf_dmabuf_obj *obj;
 	struct qcom_sg_buffer *buffer;
 	struct gh_acl_desc *acl_desc;
 	/* Hypervisor picks the IPA address */
@@ -1358,10 +1183,6 @@ struct dma_buf *mem_buf_retrieve(struct mem_buf_retrieve_kernel_arg *arg)
 	DEFINE_DMA_BUF_EXPORT_INFO(exp_info);
 	struct dma_buf *dmabuf;
 	struct sg_table *sgt;
-	phys_addr_t memmap_base = 0, dmabuf_base;
-	uint64_t memmap_size;
-	size_t dmabuf_size;
-	void *kva;
 
 	if (arg->fd_flags & ~MEM_BUF_VALID_FD_FLAGS)
 		return ERR_PTR(-EINVAL);
@@ -1369,10 +1190,9 @@ struct dma_buf *mem_buf_retrieve(struct mem_buf_retrieve_kernel_arg *arg)
 	if (!arg->nr_acl_entries || !arg->vmids || !arg->perms)
 		return ERR_PTR(-EINVAL);
 
-	obj = kzalloc(sizeof(*obj), GFP_KERNEL);
-	if (!obj)
+	buffer = kzalloc(sizeof(*buffer), GFP_KERNEL);
+	if (!buffer)
 		return ERR_PTR(-ENOMEM);
-	buffer = &obj->buffer;
 
 	acl_desc = mem_buf_vmid_perm_list_to_gh_acl(arg->vmids, arg->perms,
 				arg->nr_acl_entries);
@@ -1383,55 +1203,10 @@ struct dma_buf *mem_buf_retrieve(struct mem_buf_retrieve_kernel_arg *arg)
 
 	op = mem_buf_get_mem_xfer_type_gh(acl_desc, arg->sender_vmid);
 
-	/*
-	 * get the dmabuf size to determine if its large dmabuf and would require
-	 * alternate memory for memmap.
-	 */
-	dmabuf_size = get_mem_parcel_size(arg, acl_desc, &sgl_desc);
-	dmabuf_base = sgl_desc->sgl_entries[0].ipa_base;
-	memmap_size = determine_memmap_size(dmabuf_size);
-
-	kvfree(sgl_desc);
-	sgl_desc = NULL;
-
-	/*
-	 * if dmabuf is large, request for extra memory from
-	 * Primary VM for hosting the memmap data for this large dmabuf.
-	 */
-	if (dmabuf_size >= SZ_128M && dmabuf_mem_pool) {
-		ret = prepare_altmap(obj, &sgl_desc, dmabuf_size);
-		if (ret)
-			goto err_altmap;
-		memmap_base = PFN_PHYS(obj->pgmap.altmap.base_pfn);
-	}
-
 	ret = mem_buf_map_mem_s2(op, &arg->memparcel_hdl, acl_desc, &sgl_desc,
 					arg->sender_vmid);
-
 	if (ret)
 		goto err_map_s2;
-
-	if (sgl_desc->n_sgl_entries != 1) {
-		pr_err("%s: Expected contiguous IPA\n", __func__);
-		ret = -EINVAL;
-		goto err_memremap;
-	}
-
-	obj->pgmap.type = MEMORY_DEVICE_GENERIC;
-	obj->pgmap.nr_range = 1;
-	if (obj->memmap)
-		obj->pgmap.range.start = memmap_base;
-	else
-		obj->pgmap.range.start = sgl_desc->sgl_entries[0].ipa_base;
-	obj->pgmap.range.end = sgl_desc->sgl_entries[0].ipa_base +
-			       sgl_desc->sgl_entries[0].size - 1;
-
-	kva = memremap_pages(&obj->pgmap, 0);
-	if (IS_ERR(kva)) {
-		ret = PTR_ERR(kva);
-		pr_err("memremap_pages failed %d\n", ret);
-		goto err_memremap;
-	}
 
 	sgt = dup_gh_sgl_desc_to_sgt(sgl_desc);
 	if (IS_ERR(sgt)) {
@@ -1444,8 +1219,16 @@ struct dma_buf *mem_buf_retrieve(struct mem_buf_retrieve_kernel_arg *arg)
 	qcom_sg_buffer_init(buffer);
 	buffer->heap = NULL;
 	buffer->len = mem_buf_get_sgl_buf_size(sgl_desc);
+	buffer->phys = sgl_desc->sgl_entries[0].ipa_base;
+	buffer->is_memremap = true;
 	buffer->uncached = false;
 	buffer->free = mem_buf_retrieve_obj_release;
+
+	buffer->vaddr = memremap(buffer->phys, buffer->len, MEMREMAP_WB);
+	if (!buffer->vaddr) {
+		ret = -ENOMEM;
+		goto err_memremap;
+	}
 	buffer->vmperm = mem_buf_vmperm_alloc_accept(&buffer->sg_table,
 						     arg->memparcel_hdl,
 						     arg->vmids, arg->perms,
@@ -1457,7 +1240,7 @@ struct dma_buf *mem_buf_retrieve(struct mem_buf_retrieve_kernel_arg *arg)
 	exp_info.flags = arg->fd_flags;
 	exp_info.priv = buffer;
 
-	dmabuf = qcom_dma_buf_export(&exp_info, &mem_buf_retrieve_dma_buf_ops);
+	dmabuf = qcom_dma_buf_export(&exp_info, &qcom_sg_buf_ops);
 	if (IS_ERR(dmabuf)) {
 		ret = PTR_ERR(dmabuf);
 		goto err_export_dma_buf;
@@ -1469,22 +1252,17 @@ struct dma_buf *mem_buf_retrieve(struct mem_buf_retrieve_kernel_arg *arg)
 	return dmabuf;
 
 err_export_dma_buf:
+	memunmap(buffer->vaddr);
+err_memremap:
 	sg_free_table(&buffer->sg_table);
 err_dup_sgt:
-	memunmap_pages(&obj->pgmap);
-err_memremap:
 	mem_buf_unmap_mem_s2(arg->memparcel_hdl);
 err_map_s2:
 	if (sgl_desc)
 		kvfree(sgl_desc);
-	if (obj->memmap)
-		mem_buf_free(obj->memmap);
-	if (obj->memmap_base && dmabuf_mem_pool)
-		gen_pool_free(dmabuf_mem_pool, obj->memmap_base, obj->memmap_size);
-err_altmap:
 	kfree(acl_desc);
 err_gh_acl:
-	kfree(obj);
+	kfree(buffer);
 	return ERR_PTR(ret);
 }
 EXPORT_SYMBOL_GPL(mem_buf_retrieve);
