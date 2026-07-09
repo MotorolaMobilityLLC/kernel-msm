@@ -6,7 +6,7 @@
 #ifndef _SOC_QCOM_SC_TCM_H_
 #define _SOC_QCOM_SC_TCM_H_
 
-#ifdef CONFIG_QCOM_SC_TCM_MEM_MODULE
+#if IS_ENABLED(CONFIG_QCOM_SC_TCM_MEM)
 /**
  * sc_tcm_activate - Activate the SC TCM region.
  *
@@ -51,7 +51,7 @@ extern void *sc_tcm_mem_alloc(u64 len);
  */
 extern void sc_tcm_mem_free(void *ptr, u64 len);
 
-#else /* !CONFIG_QCOM_SC_TCM_MEM_MODULE */
+#else /* !CONFIG_QCOM_SC_TCM_MEM */
 static inline int sc_tcm_activate(void) { return -ENODEV; }
 static inline int sc_tcm_deactivate(void) { return -ENODEV; }
 static inline void *sc_tcm_mem_alloc(u64 len) { return NULL; }
