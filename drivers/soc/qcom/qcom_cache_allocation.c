@@ -956,17 +956,10 @@ static void slc_get_monitor_data(struct cache_allocation *pdev)
 			pdev->slc_mon_value[i].curr->num_cache_lines =
 					monitor_data.mon_stats.num_cache_lines;
 
-		if (i < CAMERA) {
-			pdev->slc_mon_value[i].curr->slc_fe_bytes =
-						monitor_data.mon_stats.slc_fe_bytes;
-			pdev->slc_mon_value[i].curr->slc_be_bytes =
-						monitor_data.mon_stats.slc_be_bytes;
-		} else {
-			pdev->slc_mon_value[i].curr->slc_fe_bytes =
-						monitor_data.mon_stats.slc_fe_bytes * 4;
-			pdev->slc_mon_value[i].curr->slc_be_bytes =
-						monitor_data.mon_stats.slc_be_bytes * 4;
-		}
+		pdev->slc_mon_value[i].curr->slc_fe_bytes =
+					monitor_data.mon_stats.slc_fe_bytes;
+		pdev->slc_mon_value[i].curr->slc_be_bytes =
+					monitor_data.mon_stats.slc_be_bytes;
 	}
 }
 
