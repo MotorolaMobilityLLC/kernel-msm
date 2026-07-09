@@ -1117,7 +1117,7 @@ static void tmc_sync_etr_buf(struct tmc_drvdata *drvdata)
 		etr_buf->ops->sync(etr_buf, rrp, rwp);
 }
 
-static int __tmc_etr_enable_hw(struct tmc_drvdata *drvdata)
+int __tmc_etr_enable_hw(struct tmc_drvdata *drvdata)
 {
 	u32 axictl, sts;
 	struct etr_buf *etr_buf = drvdata->etr_buf;
@@ -1213,7 +1213,7 @@ static int tmc_etr_enable_hw(struct tmc_drvdata *drvdata,
 	return rc;
 }
 
-static int __tmc_etr_qmi_enable_hw(struct tmc_drvdata *drvdata)
+int __tmc_etr_qmi_enable_hw(struct tmc_drvdata *drvdata)
 {
 	struct etr_buf *etr_buf = drvdata->etr_buf;
 	int rc = 0;
@@ -1341,7 +1341,7 @@ static void tmc_etr_sync_sysfs_buf(struct tmc_drvdata *drvdata)
 	}
 }
 
-static void __tmc_etr_qmi_disable_hw(struct tmc_drvdata *drvdata)
+void __tmc_etr_qmi_disable_hw(struct tmc_drvdata *drvdata)
 {
 	/* Set Flush and stop before syncing buffer */
 	coresight_qmi_tmc_begin_read(drvdata->tmc_id);
@@ -1359,7 +1359,7 @@ static void tmc_etr_qmi_disable_hw(struct tmc_drvdata *drvdata)
 	drvdata->etr_buf = NULL;
 }
 
-static void __tmc_etr_disable_hw(struct tmc_drvdata *drvdata)
+void __tmc_etr_disable_hw(struct tmc_drvdata *drvdata)
 {
 	CS_UNLOCK(drvdata->base);
 
