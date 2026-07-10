@@ -121,11 +121,12 @@ static ssize_t sw_fallback_show(struct device *dev,
 				   char *buf)
 {
 	struct zram *zram = dev_to_zram(dev);
-	const char *comp = zram->comp_algs[ZRAM_FALLBACK_COMP];
+	const char *comp;
 	ssize_t sz;
 
-	comp = comp ? comp : "";
 	down_read(&zram->init_lock);
+	comp = zram->comp_algs[ZRAM_FALLBACK_COMP];
+	comp = comp ? comp : "";
 	sz = zcomp_available_show(comp, buf, 0);
 	up_read(&zram->init_lock);
 	return sz;
