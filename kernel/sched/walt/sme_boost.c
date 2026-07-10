@@ -69,6 +69,9 @@ static void sme_boost_migrate(struct task_struct *task)
 	struct walt_rq *wrq;
 	unsigned long flags;
 
+	if (!walt_fair_task(task))
+		return;
+
 	/* Already on a large CPU — nothing to do */
 	if (is_max_possible_cluster_cpu(prev_cpu))
 		return;
