@@ -2145,23 +2145,27 @@ static void rollover_cpu_window(struct rq *rq, bool full_window)
 	u64 nt_curr_sum = wrq->nt_curr_runnable_sum;
 	u64 grp_curr_sum = wrq->grp_time.curr_runnable_sum;
 	u64 grp_nt_curr_sum = wrq->grp_time.nt_curr_runnable_sum;
+	u64 iowait_curr_sum = wrq->iowait_curr_runnable_sum;
 
 	if (unlikely(full_window)) {
 		curr_sum = 0;
 		nt_curr_sum = 0;
 		grp_curr_sum = 0;
 		grp_nt_curr_sum = 0;
+		iowait_curr_sum = 0;
 	}
 
 	wrq->prev_runnable_sum = curr_sum;
 	wrq->nt_prev_runnable_sum = nt_curr_sum;
 	wrq->grp_time.prev_runnable_sum = grp_curr_sum;
 	wrq->grp_time.nt_prev_runnable_sum = grp_nt_curr_sum;
+	wrq->iowait_prev_runnable_sum = iowait_curr_sum;
 
 	wrq->curr_runnable_sum = 0;
 	wrq->nt_curr_runnable_sum = 0;
 	wrq->grp_time.curr_runnable_sum = 0;
 	wrq->grp_time.nt_curr_runnable_sum = 0;
+	wrq->iowait_curr_runnable_sum = 0;
 }
 
 /*
@@ -2288,6 +2292,10 @@ static void update_cpu_busy_time(struct task_struct *p, struct rq *rq,
 		if (new_task)
 			*nt_curr_runnable_sum += delta;
 
+		/* Track iowait time: idle task spinning while IO is pending */
+		if (walt_is_idle_task(p) && cpu_is_waiting_on_io(rq))
+			wrq->iowait_curr_runnable_sum += delta;
+
 		if (!walt_is_idle_task(p)) {
 			wts->curr_window += delta;
 			wts->curr_window_cpu[cpu] += delta;
@@ -2395,12 +2403,18 @@ static void update_cpu_busy_time(struct task_struct *p, struct rq *rq,
 		*prev_runnable_sum += delta;
 		if (new_task)
 			*nt_prev_runnable_sum += delta;
+		/* Track iowait prev window portion */
+		if (walt_is_idle_task(p) && cpu_is_waiting_on_io(rq))
+			wrq->iowait_prev_runnable_sum += delta;
 
 		/* Account piece of busy time in the current window. */
 		delta = scale_exec_time(wallclock - window_start, rq, wts);
 		*curr_runnable_sum += delta;
 		if (new_task)
 			*nt_curr_runnable_sum += delta;
+		/* Track iowait curr window portion */
+		if (walt_is_idle_task(p) && cpu_is_waiting_on_io(rq))
+			wrq->iowait_curr_runnable_sum += delta;
 
 		if (!walt_is_idle_task(p)) {
 			wts->curr_window = delta;
@@ -5071,8 +5085,9 @@ adjust_smart_freq_capacities:
 	update_smart_freq_capacities();
 }
 
-#define ASSIST_HYST_NS       100000000ULL  /* 100ms in nanoseconds */
-#define ASSIST_HYST_SHORT_NS  20000000ULL  /*  20ms in nanoseconds */
+#define ASSIST_HYST_NS         100000000ULL  /* 100ms in nanoseconds */
+#define ASSIST_HYST_SHORT_NS    20000000ULL  /*  20ms in nanoseconds */
+#define IOWAIT_RUNNABLE_SUM_PERCENTAGE  100
 bool cluster_assist_active[MAX_CLUSTERS];
 static u64 cluster_assist_deactivate_ns[MAX_CLUSTERS];
 static u64 cluster_assist_active_ts[MAX_CLUSTERS];
@@ -5081,6 +5096,19 @@ void check_assist(u64 window_start)
 {
 	struct walt_sched_cluster *cluster;
 	u8 j;
+	u64 iowait_thresh = (u64)sched_ravg_window *
+			    IOWAIT_RUNNABLE_SUM_PERCENTAGE / 100;
+	bool any_high_iowait = false;
+	int cpu;
+
+	for_each_possible_cpu(cpu) {
+		struct walt_rq *wrq = &per_cpu(walt_rq, cpu);
+
+		if (wrq->iowait_prev_runnable_sum > iowait_thresh) {
+			any_high_iowait = true;
+			break;
+		}
+	}
 
 	for_each_sched_cluster(cluster) {
 		bool is_assisting = false;
@@ -5097,7 +5125,8 @@ void check_assist(u64 window_start)
 			continue;
 
 		/* Compute assist state with adaptive deactivation hysteresis */
-		current_state = core_ctl_cluster_assist_needed(cluster->id);
+		current_state = core_ctl_cluster_assist_needed(cluster->id) ||
+				any_high_iowait;
 
 		if (current_state) {
 			u64 last_ts = cluster_assist_active_ts[cluster->id];
@@ -5136,7 +5165,7 @@ void check_assist(u64 window_start)
 				cluster_assist_active_ts[cluster->id],
 				cluster_assist_hyst_ns[cluster->id],
 				cluster_assist_deactivate_ns[cluster->id],
-				window_start);
+				window_start, any_high_iowait);
 
 		/* Vote for load sync on all pairs where this cluster is the assisting side */
 		for (j = 0; j < num_sched_clusters; j++) {
@@ -5271,6 +5300,7 @@ static void walt_sched_init_rq(struct rq *rq)
 
 	wrq->curr_runnable_sum = wrq->prev_runnable_sum = 0;
 	wrq->nt_curr_runnable_sum = wrq->nt_prev_runnable_sum = 0;
+	wrq->iowait_curr_runnable_sum = wrq->iowait_prev_runnable_sum = 0;
 	memset(&wrq->grp_time, 0, sizeof(struct group_cpu_time));
 	wrq->old_busy_time = 0;
 	wrq->old_estimated_time = 0;

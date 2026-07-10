@@ -326,6 +326,8 @@ struct walt_rq {
 	u64			prev_runnable_sum;
 	u64			nt_curr_runnable_sum;
 	u64			nt_prev_runnable_sum;
+	u64			iowait_curr_runnable_sum;
+	u64			iowait_prev_runnable_sum;
 	struct group_cpu_time	grp_time;
 	struct load_subtractions load_subs[NUM_TRACKED_WINDOWS];
 	DECLARE_BITMAP_ARRAY(top_tasks_bitmap,
