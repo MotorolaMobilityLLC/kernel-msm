@@ -1065,6 +1065,43 @@ static const struct llcc_slice_config alor_data[] = {
 							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,  0},
 };
 
+static const struct llcc_slice_config coast_data[] = {
+	{LLCC_CPUSS,		 1,  896, 0, 0, 0xFFF, 0x0, 0, 0, 0,
+							0, 1, 1, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0},
+	{LLCC_MDMHPFX,		24, 1024, 5, 1, 0xFFF, 0x0, 0, 0, 0,
+							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0},
+	{LLCC_VIDSC0,		 2,  128, 5, 1, 0xFFF, 0x0, 0, 0, 0,
+							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0},
+	{LLCC_MDMHPGRW,		25, 1024, 5, 0, 0xFFF, 0x0, 0, 0, 0,
+							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0},
+	{LLCC_GPUHTW,		11,  256, 1, 1, 0xFFF, 0x0, 0, 0, 0,
+							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0},
+	{LLCC_GPU,		 9,  896, 1, 0, 0xFFF, 0x0, 0, 0, 0,
+							0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0},
+	{LLCC_MMUHWT,		18,  256, 1, 1, 0xFFF, 0x0, 0, 0, 0,
+							0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0},
+	{LLCC_MDMPNG,		27,  256, 5, 0, 0xFF0, 0x0, 0, 0, 0,
+							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0},
+	{LLCC_WRCACHE,		31,  256, 1, 1, 0xFFF, 0x0, 0, 0, 0,
+							0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0},
+	{LLCC_LCPDARE,		30,  128, 5, 1, 0xFFF, 0x0, 0, 0, 0,
+							0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0},
+	{LLCC_CAMOFE,		15, 1024, 0, 1, 0xFFF, 0x0, 0, 0, 0,
+							0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 13},
+	{LLCC_CAMRTIP,		13, 1024, 0, 1, 0xFFF, 0x0, 0, 0, 0,
+							0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 13},
+	{LLCC_CAMSRTIP,		14,  512, 0, 1, 0xFFF, 0x0, 0, 0, 0,
+							0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 13},
+	{LLCC_CAMRTRF,		 7, 1024, 0, 1, 0xFFF, 0x0, 0, 0, 0,
+							0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 13},
+	{LLCC_CAMSRTRF,		21, 1024, 0, 1, 0xFFF, 0x0, 0, 0, 0,
+							0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 13},
+	{LLCC_CPUSS_MPAM1,	 6,  512, 0, 1, 0xFFF, 0x0, 0, 0, 0,
+							0, 1, 1, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0},
+	{LLCC_MDM_PNG_FIXED,	26,  256, 5, 1, 0xFF0, 0x0, 0, 0, 0,
+							0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0},
+};
+
 static const struct llcc_edac_reg_offset llcc_v1_edac_reg_offset = {
 	.trp_ecc_error_status0 = 0x20344,
 	.trp_ecc_error_status1 = 0x20348,
@@ -1461,6 +1498,16 @@ static const struct qcom_llcc_config pebble_cfg[] = {
 	},
 };
 
+static const struct qcom_llcc_config coast_cfg[] = {
+	{
+		.sct_data       = coast_data,
+		.size           = ARRAY_SIZE(coast_data),
+		.need_llcc_cfg  = true,
+		.reg_offset = llcc_v6_reg_offset,
+		.edac_reg_offset = &llcc_v6_edac_reg_offset,
+	},
+};
+
 static const struct qcom_sct_config qdu1000_cfgs = {
 	.llcc_config	= qdu1000_cfg,
 	.num_config	= ARRAY_SIZE(qdu1000_cfg),
@@ -1590,6 +1637,11 @@ static const struct qcom_sct_config art_cfgs = {
 static const struct qcom_sct_config pebble_cfgs = {
 	.llcc_config    = pebble_cfg,
 	.num_config = ARRAY_SIZE(pebble_cfg),
+};
+
+static const struct qcom_sct_config coast_cfgs = {
+	.llcc_config    = coast_cfg,
+	.num_config = ARRAY_SIZE(coast_cfg),
 };
 
 static struct llcc_drv_data *drv_data = (void *) -EPROBE_DEFER;
@@ -3045,6 +3097,7 @@ static const struct of_device_id qcom_llcc_of_match[] = {
 	{ .compatible = "qcom,alor-llcc", .data = &alor_cfgs },
 	{ .compatible = "qcom,art-llcc", .data = &art_cfgs },
 	{ .compatible = "qcom,pebble-llcc", .data = &pebble_cfgs },
+	{ .compatible = "qcom,coast-llcc", .data = &coast_cfgs },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, qcom_llcc_of_match);
