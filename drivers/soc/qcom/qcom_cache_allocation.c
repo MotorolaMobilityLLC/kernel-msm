@@ -262,17 +262,17 @@ static struct msc_query msc_queries[] = {
 	[GPU] = {
 		.qcom_msc_id = {0, 0, 2},
 		.part_id = 0,
-		.client_id = 1,
+		.client_id = 4,
 	},
 	[NSP] = {
 		.qcom_msc_id = {0, 0, 2},
 		.part_id = 0,
-		.client_id = 2,
+		.client_id = 3,
 	},
 	[CAMERA] = {
 		.qcom_msc_id = {0, 0, 2},
 		.part_id = 0,
-		.client_id = 3,
+		.client_id = 1,
 	},
 	[VIDEO] = {
 		.qcom_msc_id = {0, 0, 2},
@@ -1774,7 +1774,7 @@ static int cache_allocation_probe(struct platform_device *pdev)
 	pd->sampling_time_ms = SAMPLING_MS;
 
 	pd->wt_prop = DEFAULT_WEIGHT_PROPORTION;
-	pd->current_governor = 1;
+	pd->current_governor = 2;
 	pd->freq_mon_status = 0;
 	pd->bw_mon_ratio_status = 0;
 	pd->win_count_config = 1;
