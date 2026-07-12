@@ -78,6 +78,34 @@
  */
 #define UFS_QCOM_BER_DUR_DEF_MS	(60*60*1000)
 
+static const struct ufs_eom_coord rx_fom_eom_coords_g6_hw_ver_7[] = {
+	[0] = { -4, 13, UFS_EOM_EYE_MASK_U, true },
+	[1] = { -2, 13, UFS_EOM_EYE_MASK_U, true },
+	[2] = { 2, 13, UFS_EOM_EYE_MASK_U, true },
+	[3] = { 4, 13, UFS_EOM_EYE_MASK_U, true },
+	[4] = { -4, 7, UFS_EOM_EYE_MASK_U, true },
+	[5] = { -2, 7, UFS_EOM_EYE_MASK_U, true },
+	[6] = { 2, 7, UFS_EOM_EYE_MASK_U, true },
+	[7] = { 4, 7, UFS_EOM_EYE_MASK_U, true },
+	[8] = { -4, -7, UFS_EOM_EYE_MASK_U, true },
+	[9] = { -2, -7, UFS_EOM_EYE_MASK_U, true },
+	[10] = { 2, -7, UFS_EOM_EYE_MASK_U, true },
+	[11] = { 4, -7, UFS_EOM_EYE_MASK_U, true },
+	[12] = { -4, -13, UFS_EOM_EYE_MASK_U, true },
+	[13] = { -2, -13, UFS_EOM_EYE_MASK_U, true },
+	[14] = { 2, -13, UFS_EOM_EYE_MASK_U, true },
+	[15] = { 4, -13, UFS_EOM_EYE_MASK_U, true },
+};
+
+/* HW-tuned constants from PHY SVE team for HS-G6 RX FOM scoring. */
+static const struct ufs_qcom_rx_fom_profile rx_fom_profile_g6_hw_ver_7 = {
+	.coords = rx_fom_eom_coords_g6_hw_ver_7,
+	.num_coords = ARRAY_SIZE(rx_fom_eom_coords_g6_hw_ver_7),
+	.target_test_count = 0x3F,
+	.coord_weight = 28,
+	.weight_div = 10,
+};
+
 /* Max number of log pages */
 #define UFS_QCOM_MAX_LOG_SZ	10
 #define ufs_qcom_log_str(host, fmt, ...)	\
@@ -6376,7 +6404,7 @@ static int ufs_qcom_adjust_v_step(struct ufs_hba *hba, int lane,
 	if (!eom_coord_per_lane)
 		return -EINVAL;
 
-	if (lane > PA_MAXDATALANES)
+	if (lane >= UFS_MAX_LANES)
 		return -ERANGE;
 
 	memcpy(eom_coord_per_lane, eom_coord, sizeof(*eom_coord_per_lane));
@@ -6416,13 +6444,16 @@ static int ufs_qcom_host_eom_scan(struct ufs_hba *hba, int num_lanes,
 				  const struct ufs_eom_coord *eom_coord,
 				  u32 target_test_count, u32 *err_count)
 {
-	struct ufs_eom_coord eom_coord_per_lane[PA_MAXDATALANES] = {};
-	bool eom_stopped[PA_MAXDATALANES] = { 0 };
+	struct ufs_eom_coord eom_coord_per_lane[UFS_MAX_LANES] = {};
+	bool eom_stopped[UFS_MAX_LANES] = { 0 };
 	int lane, ret;
 	u32 setting;
 
 	if (!err_count || !eom_coord)
 		return -EINVAL;
+
+	if (num_lanes <= 0 || num_lanes > UFS_MAX_LANES)
+		return -ERANGE;
 
 	if (target_test_count < UFS_QCOM_EOM_TARGET_TEST_COUNT_MIN) {
 		dev_err(hba->dev, "Target test count (%u) too small for Host EOM\n",
@@ -6485,30 +6516,85 @@ more_burst:
 	return 0;
 }
 
-static int ufs_qcom_host_sw_rx_fom(struct ufs_hba *hba, int num_lanes, u32 *fom)
+static inline bool ufs_qcom_is_fatal_eom_ret(int ret)
 {
-	const struct ufs_eom_coord *eom_coord = sw_rx_fom_eom_coords_g6;
+	return ret && ret != -EINVAL && ret != -ERANGE;
+}
+
+static int
+ufs_qcom_host_rx_fom_eval_points(struct ufs_hba *hba, int num_lanes, u32 *fom,
+				 const struct ufs_qcom_rx_fom_profile *profile)
+{
+	u32 fom_scaled[UFS_MAX_LANES] = { 0 };
+	const struct ufs_eom_coord *eom_coord;
+	u32 eom_err_count[UFS_MAX_LANES];
+	int i, lane, ret;
+
+	if (!fom || !profile || !profile->num_coords || !profile->coords ||
+	    !profile->weight_div)
+		return -EINVAL;
+
+	if (num_lanes <= 0 || num_lanes > UFS_MAX_LANES)
+		return -ERANGE;
+
+	eom_coord = profile->coords;
+	for (i = 0; i < profile->num_coords; i++, eom_coord++) {
+		/*
+		 * Reset per-coordinate error state so tolerated scan failures
+		 * don't inherit pass results from prior points.
+		 */
+		for (lane = 0; lane < num_lanes; lane++)
+			eom_err_count[lane] = UFS_QCOM_EOM_ERR_COUNT_FAIL_DEFAULT;
+
+		ret = ufs_qcom_host_eom_scan(hba, num_lanes, eom_coord,
+					     profile->target_test_count,
+					     eom_err_count);
+		/* Link is broken most probably */
+		if (ufs_qcom_is_fatal_eom_ret(ret))
+			return ret;
+
+		for (lane = 0; lane < num_lanes; lane++) {
+			/* Bad coordinates have no weights */
+			if (eom_err_count[lane])
+				continue;
+			fom_scaled[lane] += profile->coord_weight;
+		}
+	}
+
+	for (lane = 0; lane < num_lanes; lane++)
+		fom[lane] = (fom_scaled[lane] / profile->weight_div) & RX_FOM_VALUE_MASK;
+
+	return 0;
+}
+
+static int ufs_qcom_host_rx_fom_hw_ver_7(struct ufs_hba *hba, int num_lanes,
+					 u32 *fom)
+{
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	struct phy *phy = host->generic_phy;
-	u32 eom_err_count[PA_MAXDATALANES] = {
-		[0 ... PA_MAXDATALANES - 1] = 63
-	};
 	u32 curr_ahit, setting, vth;
-	int lane, i, ret;
+	int lane, ret;
 
 	if (!fom)
 		return -EINVAL;
 
+	if (num_lanes <= 0 || num_lanes > UFS_MAX_LANES)
+		return -ERANGE;
+
 	/* Create burst on Host RX Lane before reading VTH status */
-	ufshcd_dme_peer_get(hba, UIC_ARG_MIB(PA_LOCALVERINFO), &setting);
+	ret = ufshcd_dme_peer_get(hba, UIC_ARG_MIB(PA_LOCALVERINFO), &setting);
+	if (ret)
+		return ret;
 
-	for (i = 0; i < num_lanes; i++) {
-		host->rx_vth[i].h_vth = ufs_qcom_phy_get_vth_status(phy, i, UFS_EOM_EYE_U);
-		vth = ufs_qcom_phy_get_vth_status(phy, i, UFS_EOM_EYE_L);
-		host->rx_vth[i].l_vth = -(int)vth;
+	for (lane = 0; lane < num_lanes; lane++) {
+		host->rx_vth[lane].h_vth = ufs_qcom_phy_get_vth_status(phy, lane, UFS_EOM_EYE_U);
 
-		dev_err(hba->dev, "Host RX Lane %d H_VTH = %d, L_VTH = %d\n", i,
-			host->rx_vth[i].h_vth, host->rx_vth[i].l_vth);
+		vth = ufs_qcom_phy_get_vth_status(phy, lane, UFS_EOM_EYE_L);
+		host->rx_vth[lane].l_vth = -(int)vth;
+
+		dev_dbg(hba->dev, "Host RX Lane %d upper eye H_VTH = %d, lower eye L_VTH = %d\n",
+			lane, host->rx_vth[lane].h_vth,
+			host->rx_vth[lane].l_vth);
 	}
 
 	/* Stop the auto hibernate idle timer */
@@ -6522,18 +6608,10 @@ static int ufs_qcom_host_sw_rx_fom(struct ufs_hba *hba, int num_lanes, u32 *fom)
 		goto out;
 	}
 
-	for (i = 0; i < SW_RX_FOM_EOM_COORDS; i++, eom_coord++) {
-		ufs_qcom_host_eom_scan(hba, num_lanes, eom_coord,
-				       UFS_QCOM_EOM_TARGET_TEST_COUNT_G6,
-				       eom_err_count);
-
-		for (lane = 0; lane < num_lanes; lane++) {
-			/* Bad coordinates have no weights */
-			if (eom_err_count[lane])
-				continue;
-			fom[lane] += SW_RX_FOM_EOM_COORDS_WEIGHT;
-		}
-	}
+	ret = ufs_qcom_host_rx_fom_eval_points(hba, num_lanes, fom,
+					       &rx_fom_profile_g6_hw_ver_7);
+	if (!ufs_qcom_is_fatal_eom_ret(ret))
+		ret = 0;
 
 out:
 	/* Restore the auto hibernate idle timer */
@@ -6553,7 +6631,7 @@ static int ufs_qcom_get_rx_fom(struct ufs_hba *hba,
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	struct ufs_dev_info *dev_info = &hba->dev_info;
 	struct ufs_pa_layer_attr old_pwr_info;
-	u32 fom[PA_MAXDATALANES] = { 0 };
+	u32 fom[UFS_MAX_LANES] = { 0 };
 	u32 gear = pwr_mode->gear_tx;
 	u32 rate = pwr_mode->hs_rate;
 	int lane, ret;
@@ -6622,7 +6700,7 @@ static int ufs_qcom_get_rx_fom(struct ufs_hba *hba,
 		goto link_recover_and_restore;
 	}
 
-	ret = ufs_qcom_host_sw_rx_fom(hba, pwr_mode->lane_rx, fom);
+	ret = ufs_qcom_host_rx_fom_hw_ver_7(hba, pwr_mode->lane_rx, fom);
 	if (ret)
 		dev_err(hba->dev, "Failed to get SW FOM of TX (PreShoot: %u, DeEmphasis: %u): %d\n",
 			d_iter->preshoot, d_iter->deemphasis, ret);
