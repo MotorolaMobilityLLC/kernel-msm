@@ -5124,6 +5124,9 @@ void check_assist(u64 window_start)
 		if (!is_assisting)
 			continue;
 
+		if (!core_ctl_cluster_has_assist_cpu_mask(cluster->id))
+			continue;
+
 		/* Compute assist state with adaptive deactivation hysteresis */
 		current_state = core_ctl_cluster_assist_needed(cluster->id) ||
 				any_high_iowait;

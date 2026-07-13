@@ -1009,6 +1009,11 @@ static unsigned int find_cluster_max_util_scale(int index)
 	return max_cpu_util;
 }
 
+bool core_ctl_cluster_has_assist_cpu_mask(int cluster_id)
+{
+	return !cpumask_empty(&cluster_state[cluster_id].assist_cpu_mask);
+}
+
 bool core_ctl_cluster_assist_needed(int cluster_id)
 {
 	struct cluster_data *cluster = &cluster_state[cluster_id];
