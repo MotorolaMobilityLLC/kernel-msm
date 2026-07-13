@@ -137,14 +137,13 @@ int add_pipeline(struct walt_task_struct *wts)
 {
 	int i, pos = -1, ret = -ENOSPC;
 	unsigned long flags;
-	int max_nr_pipeline = cpumask_weight(&current_pipeline_cpus);
 
 	if (unlikely(walt_disabled))
 		return -EAGAIN;
 
 	raw_spin_lock_irqsave(&pipeline_lock, flags);
 
-	for (i = 0; i < max_nr_pipeline; i++) {
+	for (i = 0; i < MAX_NR_PIPELINE; i++) {
 		if (wts == pipeline_wts[i]) {
 			ret = 0;
 			goto out;
@@ -401,6 +400,7 @@ static int find_heaviest_topapp(u64 window_start)
 	int i, j, start, sort_start, delta = 0;
 	struct walt_task_struct *heavy_wts_to_drop[MAX_NR_PIPELINE];
 	u32 pipeline_demand_to_be, pipeline_demand_heavy;
+	int pipeline_cnt = 0;
 
 	if (num_sched_clusters < 2)
 		return FIND_HEAVY_FAIL;
@@ -646,10 +646,9 @@ static int find_heaviest_topapp(u64 window_start)
 	 * the heavy tasks have WALT_LOW_LATENCY_HEAVY_BIT set.
 	 */
 	least_pipeline_demand = INT_MAX;
-	have_heavy_list = 0;
 	for (i = 0; i < MAX_NR_PIPELINE; i++) {
 		if (heavy_wts[i]) {
-			have_heavy_list++;
+			pipeline_cnt++;
 			heavy_wts[i]->low_latency |= WALT_LOW_LATENCY_HEAVY_BIT;
 			/*
 			 * least_pipeline_demand: tracks smallest pipeline task, this is used
@@ -665,6 +664,7 @@ static int find_heaviest_topapp(u64 window_start)
 		}
 	}
 
+	have_heavy_list = pipeline_cnt;
 	/* sort heavy list based on demand */
 	sort_start = start;
 	if ((have_heavy_list - sort_start) > 1)
@@ -1263,7 +1263,7 @@ void walt_configure_single_thread_pipeline(unsigned int val)
 						cpumask_last(&current_pipeline_cpus))))
 		pipeline_set_unisolation(true, AUTO_PIPELINE);
 	pipeline_update_spread_votes(val && (heavy_wts[0] &&
-			     is_max_possible_cluster_cpu(cpumask_last(&cpus_for_pipeline))));
+			     is_max_possible_cluster_cpu(cpumask_last(&current_pipeline_cpus))));
 
 
 	raw_spin_unlock_irqrestore(&heavy_lock, flags);
