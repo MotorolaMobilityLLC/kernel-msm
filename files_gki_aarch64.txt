@@ -4903,6 +4903,7 @@ include/trace/hooks/topology.h
 include/trace/hooks/traps.h
 include/trace/hooks/ttm_pool.h
 include/trace/hooks/ufshcd.h
+include/trace/hooks/user.h
 include/trace/hooks/vendor_hooks.h
 include/trace/hooks/vmscan.h
 include/trace/hooks/wqlockup.h
