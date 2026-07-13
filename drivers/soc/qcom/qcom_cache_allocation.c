@@ -795,7 +795,7 @@ static int cpu_mpam_init_group_config(struct cache_allocation *pdev,
 			bool btt, bool cpu_mpam_enabled)
 {
 	int i = 0;
-	u32 apps_gear, gpu_gear, slc_id;
+	u32 apps_gear, gpu_gear, slc_id, dspri;
 	struct mpam_config_val *mpam_val;
 
 	if (!mpam_group_value || !mpam_group_value->mpam_val) {
@@ -808,18 +808,22 @@ static int cpu_mpam_init_group_config(struct cache_allocation *pdev,
 	if (cpu_mpam_enabled && btt) {
 		apps_gear = GEAR_LVL_MAX - 1;
 		gpu_gear = GEAR_BYPASS;
-		slc_id = 0x3;
+		slc_id = 0x0;
+		dspri = 2;
 	} else {
 		apps_gear = pdev->client_input[APPS];
 		gpu_gear = pdev->client_input[GPU];
-		slc_id = (cpu_mpam_enabled ? 0x1 : 0x3);
+		slc_id = (cpu_mpam_enabled ? 0x3 : 0x1);
+		dspri = 0;
 	}
 
 	mpam_group_value->apps_p0_gears = apps_gear;
 	mpam_group_value->gpu_gears = gpu_gear;
 
-	for (i = 0; i < pdev->cluster_num; i++)
+	for (i = 0; i < pdev->cluster_num; i++) {
 		mpam_val[i].slc_partition_id = slc_id;
+		mpam_val[i].dspri = dspri;
+	}
 
 	return 0;
 }
