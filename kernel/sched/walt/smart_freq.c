@@ -1233,7 +1233,7 @@ void smart_freq_init(const char *name)
 			}
 		}
 
-	} else if (!strcmp(name, "KERA")) {
+	} else if (!strcmp(name, "KERA") || !strcmp(name, "COAST")) {
 
 		for_each_sched_cluster(cluster) {
 			if (cluster->id == 0) {
