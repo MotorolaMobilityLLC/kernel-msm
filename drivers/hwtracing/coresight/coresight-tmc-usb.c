@@ -213,7 +213,7 @@ out:
 static int usb_wait_for_data(struct byte_cntr *drvdata, size_t *small_size)
 {
 	struct tmc_drvdata *tmcdrvdata = drvdata->tmcdrvdata;
-	int ret;
+	int ret = 0;
 
 	if (tmcdrvdata->tmc_id) {
 		ret = wait_event_interruptible(
