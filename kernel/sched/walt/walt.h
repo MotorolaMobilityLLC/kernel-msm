@@ -669,6 +669,7 @@ extern cpumask_t cpus_for_pipeline, config1_cpus, config2_cpus, current_pipeline
 extern int max_pipeline_configs;
 extern int pipeline_max_config_idx;
 extern cpumask_t nonpreferred_cpu_mask;
+extern u32 min_activity_cnt;
 extern unsigned int pipeline_swap_util_th;
 extern int walt_configure_pipeline_configs(cpumask_t *tmp);
 extern void walt_update_pipeline_force_config(int val);
@@ -2002,6 +2003,7 @@ extern bool move_storage_load(struct rq *rq);
 extern unsigned int sysctl_frame_rate;
 extern unsigned int frame_lrpb_active_threshold_ms;
 extern u64 frame_size_ns;
+extern u64 global_frame_ns;
 extern unsigned long sysctl_frame_boundary_us;
 extern u8 contiguous_yielding_windows;
 #define NUM_PIPELINE_BUSY_THRES 3
