@@ -71,7 +71,6 @@ COPY_FILES = [
     "net/wireless/wext-priv.c",
     "net/wireless/wext-proc.c",
     "net/wireless/wext-sme.c",
-    "net/wireless/wext-spy.c",
     "net/sched/sch_mqprio.c",
     "net/sched/sch_mqprio_lib.c",
     "net/sched/sch_mqprio_lib.h",
