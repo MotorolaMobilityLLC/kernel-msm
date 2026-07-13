@@ -78,8 +78,10 @@ static struct walt_trailblazer_change_cb mpam_tb_cb;
 
 static bool trailblazer_active;
 static bool trailblazer_enabled = true;
-static uint32_t tb_main_cpbm = 0xFFF0;
-static uint32_t tb_others_cpbm = 0xF;
+#define TB_MAIN_CPBM_DEFAULT	0xFFF0
+#define TB_OTHERS_CPBM_DEFAULT	0xF
+static uint32_t tb_main_cpbm = TB_MAIN_CPBM_DEFAULT;
+static uint32_t tb_others_cpbm = TB_OTHERS_CPBM_DEFAULT;
 static uint32_t tb_main_slc;
 static uint32_t tb_others_slc;
 
@@ -775,10 +777,10 @@ static void cpu_mpam_reset_param(int part_id)
 	}
 }
 
-static void cpu_mpam_set_trailblazer_param(int part_id,
+static int cpu_mpam_set_trailblazer_param(int part_id,
 		uint32_t cpbm, uint32_t capacity, uint32_t dspri, uint32_t slc_id)
 {
-	int i;
+	int i, ret;
 	struct mpam_set_cache_partition mpam_param;
 
 	for (i = 0; i < mpam_msc_cnt; i++) {
@@ -789,14 +791,18 @@ static void cpu_mpam_set_trailblazer_param(int part_id,
 		mpam_param.slc_partition_id = slc_id;
 		mpam_param.mpam_config_ctrl = SET_ALL_CPU_TUNABLE;
 		mpam_param.msc_id = mpam_mscs[i].msc_id;
-		qcom_mpam_set_cache_partition(&mpam_param);
+		ret = qcom_mpam_set_cache_partition(&mpam_param);
+		if (ret)
+			return ret;
 	}
+	return 0;
 }
 
 static int tb_param_set(const char *val, const struct kernel_param *kp)
 {
 	int ret;
 	uint32_t new_val;
+	uint32_t old_val = *((uint32_t *)kp->arg);
 
 	ret = kstrtouint(val, 0, &new_val);
 	if (ret)
@@ -808,13 +814,16 @@ static int tb_param_set(const char *val, const struct kernel_param *kp)
 		return 0;
 
 	if (kp->arg == &tb_main_cpbm || kp->arg == &tb_main_slc)
-		cpu_mpam_set_trailblazer_param(TRAILBLAZER_MAIN_PARTID,
+		ret = cpu_mpam_set_trailblazer_param(TRAILBLAZER_MAIN_PARTID,
 				tb_main_cpbm, 100, 0, tb_main_slc);
 	else if (kp->arg == &tb_others_cpbm || kp->arg == &tb_others_slc)
-		cpu_mpam_set_trailblazer_param(TRAILBLAZER_OTHERS_PARTID,
+		ret = cpu_mpam_set_trailblazer_param(TRAILBLAZER_OTHERS_PARTID,
 				tb_others_cpbm, 100, 0, tb_others_slc);
 
-	return 0;
+	if (ret)
+		*((uint32_t *)kp->arg) = old_val;
+
+	return ret;
 }
 
 static int tb_param_get(char *buffer, const struct kernel_param *kp)
@@ -1166,10 +1175,20 @@ static int cpu_mpam_probe(struct platform_device *pdev)
 	cpumask_setall(&pipeline_cpumask);
 	cpumask_setall(&pipeline_special_cpumask);
 
-	cpu_mpam_set_trailblazer_param(TRAILBLAZER_MAIN_PARTID,
-			tb_main_cpbm, 100, 0, tb_main_slc);
-	cpu_mpam_set_trailblazer_param(TRAILBLAZER_OTHERS_PARTID,
-			tb_others_cpbm, 100, 0, tb_others_slc);
+	if (cpu_mpam_set_trailblazer_param(TRAILBLAZER_MAIN_PARTID,
+			tb_main_cpbm, 100, 0, tb_main_slc)) {
+		tb_main_cpbm = TB_MAIN_CPBM_DEFAULT;
+		tb_main_slc = 0;
+		cpu_mpam_set_trailblazer_param(TRAILBLAZER_MAIN_PARTID,
+				tb_main_cpbm, 100, 0, tb_main_slc);
+	}
+	if (cpu_mpam_set_trailblazer_param(TRAILBLAZER_OTHERS_PARTID,
+			tb_others_cpbm, 100, 0, tb_others_slc)) {
+		tb_others_cpbm = TB_OTHERS_CPBM_DEFAULT;
+		tb_others_slc = 0;
+		cpu_mpam_set_trailblazer_param(TRAILBLAZER_OTHERS_PARTID,
+				tb_others_cpbm, 100, 0, tb_others_slc);
+	}
 
 	ret = cpu_mpam_configfs_init();
 	if (ret) {
