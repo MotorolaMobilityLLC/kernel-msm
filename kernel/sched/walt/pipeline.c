@@ -137,14 +137,13 @@ int add_pipeline(struct walt_task_struct *wts)
 {
 	int i, pos = -1, ret = -ENOSPC;
 	unsigned long flags;
-	int max_nr_pipeline = cpumask_weight(&current_pipeline_cpus);
 
 	if (unlikely(walt_disabled))
 		return -EAGAIN;
 
 	raw_spin_lock_irqsave(&pipeline_lock, flags);
 
-	for (i = 0; i < max_nr_pipeline; i++) {
+	for (i = 0; i < MAX_NR_PIPELINE; i++) {
 		if (wts == pipeline_wts[i]) {
 			ret = 0;
 			goto out;
@@ -1263,7 +1262,7 @@ void walt_configure_single_thread_pipeline(unsigned int val)
 						cpumask_last(&current_pipeline_cpus))))
 		pipeline_set_unisolation(true, AUTO_PIPELINE);
 	pipeline_update_spread_votes(val && (heavy_wts[0] &&
-			     is_max_possible_cluster_cpu(cpumask_last(&cpus_for_pipeline))));
+			     is_max_possible_cluster_cpu(cpumask_last(&current_pipeline_cpus))));
 
 
 	raw_spin_unlock_irqrestore(&heavy_lock, flags);
