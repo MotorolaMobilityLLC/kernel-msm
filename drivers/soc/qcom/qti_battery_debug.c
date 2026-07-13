@@ -462,6 +462,9 @@ static int override_get(void *data, u64 *val)
 	struct battery_dbg_dev *bd = v->bd;
 	unsigned long voter_mask;
 
+	if (WARN_ON(!bd))
+		return -EINVAL;
+
 	rc = battery_dbg_request_read_votable(bd, v->id);
 	if (rc) {
 		pr_err("Failed to read %s votable: %d\n", v->name, rc);
@@ -485,6 +488,9 @@ static int override_set(void *data, u64 val)
 	struct votable *v = data;
 	struct battery_dbg_dev *bd = v->bd;
 	u32 set = val;
+
+	if (WARN_ON(!bd))
+		return -EINVAL;
 
 	rc = battery_dbg_request_override(bd, v->id, set);
 	if (rc) {
@@ -747,7 +753,7 @@ static int battery_dbg_add_dev_attr(struct battery_dbg_dev *bd)
 
 static int battery_dbg_probe(struct platform_device *pdev)
 {
-	struct battery_dbg_dev *bd;
+	struct battery_dbg_dev *bd = NULL;
 	struct pmic_glink_client_data client_data = { };
 	int rc;
 
