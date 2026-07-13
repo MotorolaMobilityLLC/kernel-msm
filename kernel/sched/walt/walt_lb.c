@@ -906,8 +906,7 @@ static inline bool walt_should_skip_newidle_pre(struct rq *this_rq, int this_cpu
 	 * Pulling foreign tasks would pollute the cache and could starve the
 	 * pipeline task that is about to be scheduled here.
 	 */
-	if (pipeline_in_progress() &&
-	    cpumask_test_cpu(this_cpu, &cpus_for_pipeline))
+	if (is_pipeline_cpu(this_cpu))
 		return true;
 
 	/* Decide if there is any system condition that warrants balancing */

@@ -667,6 +667,7 @@ extern unsigned int sysctl_sched_sbt_delay_windows;
 
 extern cpumask_t cpus_for_pipeline, config1_cpus, config2_cpus, current_pipeline_cpus;
 extern int max_pipeline_configs;
+extern int pipeline_max_config_idx;
 extern cpumask_t nonpreferred_cpu_mask;
 extern unsigned int pipeline_swap_util_th;
 extern int walt_configure_pipeline_configs(cpumask_t *tmp);
@@ -675,7 +676,7 @@ enum num_pipeline_task {
 	NR_2,
 	NR_3,
 	NR_4,
-	NR_MAX
+	NR_MAX,
 };
 extern cpumask_t pipeline_config[MAX_PIPELINE_CONFIG][NR_MAX];
 
@@ -1010,11 +1011,18 @@ static inline bool pipeline_in_progress(void)
 	if (pipeline_nr)
 		return true;
 
+	//TODO: have_heavy_list > 1
 	if ((sysctl_sched_heavy_nr || sysctl_sched_pipeline_util_thres) && have_heavy_list)
 		return true;
 
 	return false;
 }
+
+static inline bool is_pipeline_cpu(int cpu)
+{
+	return pipeline_in_progress() && cpumask_test_cpu(cpu, &current_pipeline_cpus);
+}
+
 
 static inline enum sched_boost_policy task_boost_policy(struct task_struct *p)
 {
@@ -1724,6 +1732,10 @@ static inline int walt_find_and_choose_cluster_packing_cpu(int start_cpu, struct
 
 	/* find all unhalted active cpus in this cluster */
 	cpumask_and(&unhalted_cpus, &unhalted_cpus, &cluster->cpus);
+
+	/* skip pipeline cpus */
+	if (pipeline_in_progress())
+		cpumask_andnot(&unhalted_cpus, &unhalted_cpus, &current_pipeline_cpus);
 
 	if (is_compat_thread(task_thread_info(p)))
 		/* try to find a packing cpu within 32 bit subset */
