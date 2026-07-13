@@ -176,7 +176,7 @@ static int lmh_stats_driver_probe(struct platform_device *pdev)
 	struct lmh_cpufreq_thermal_domain *domain;
 	struct scmi_device *sdev;
 	struct cpufreq_policy *policy;
-	struct device *cpu_dev;
+	struct device *cpu_dev = NULL;
 	struct device *dev = &pdev->dev;
 	struct device_node *dev_phandle;
 	int ret = 0;
@@ -195,6 +195,7 @@ static int lmh_stats_driver_probe(struct platform_device *pdev)
 		cpu_dev = get_cpu_device(cpu);
 		if (cpu_dev && cpu_dev->of_node == dev_phandle)
 			break;
+		cpu_dev = NULL;
 	}
 
 	if (!cpu_dev) {
