@@ -27,7 +27,7 @@
 
 static DEFINE_VDD_REGULATORS(vdd_cx, VDD_MIN + 1, 1, vdd_corner);
 static DEFINE_VDD_REGULATORS(vdd_mm, VDD_NOMINAL + 1, 1, vdd_corner);
-static DEFINE_VDD_REGULATORS(vdd_mx, VDD_LOWER + 1, 1, vdd_corner);
+static DEFINE_VDD_REGULATORS(vdd_mx, VDD_LOW + 1, 1, vdd_corner);
 static DEFINE_VDD_REGULATORS(vdd_mxc, VDD_NOMINAL + 1, 1, vdd_corner);
 
 static struct clk_vdd_class *cam_cc_pebble_regulators[] = {
@@ -1052,7 +1052,7 @@ static struct clk_rcg2 cam_cc_csi2phytimer_clk_src = {
 		.vdd_class = &vdd_mx,
 		.num_rate_max = VDD_NUM,
 		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1_1] = 400000000},
+			[VDD_LOW] = 400000000},
 	},
 };
 
@@ -1098,7 +1098,7 @@ static struct clk_rcg2 cam_cc_csi4phytimer_clk_src = {
 		.vdd_class = &vdd_mx,
 		.num_rate_max = VDD_NUM,
 		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1_1] = 400000000},
+			[VDD_LOW] = 400000000},
 	},
 };
 
