@@ -1298,6 +1298,7 @@ static int sched_sibling_cluster_handler(const struct ctl_table *table, int writ
 
 unsigned int sysctl_frame_rate;
 unsigned int frame_lrpb_active_threshold_ms;
+u64 global_frame_ns;
 static int walt_frame_rate_handler(const struct ctl_table *table, int write,
 				       void __user *buffer, size_t *lenp,
 				       loff_t *ppos)
@@ -1311,10 +1312,33 @@ static int walt_frame_rate_handler(const struct ctl_table *table, int write,
 			frame_lrpb_active_threshold_ms =
 				DIV_ROUND_CLOSEST(mult_frac(frame_size_ns, 90, 100),
 						  NSEC_PER_MSEC);
+			min_activity_cnt = ((u64)sysctl_pipeline_rearrange_delay_ms[0] *
+						NSEC_PER_MSEC / frame_size_ns) / 2;
 		} else {
 			frame_size_ns = 0;
 			frame_lrpb_active_threshold_ms = 0;
+			min_activity_cnt = (((u64)sysctl_pipeline_rearrange_delay_ms[0] *
+					     NSEC_PER_MSEC) / sched_ravg_window) / 2;
 		}
+	}
+
+	return ret;
+}
+
+static int walt_pipeline_rearrange_handler(const struct ctl_table *table, int write,
+				       void __user *buffer, size_t *lenp,
+				       loff_t *ppos)
+{
+	int ret = -EACCES;
+
+	ret = proc_dointvec_minmax(table, write, buffer, lenp, ppos);
+	if (!ret && write) {
+		if (sysctl_frame_rate > 0)
+			min_activity_cnt = ((u64)sysctl_pipeline_rearrange_delay_ms[0] *
+						NSEC_PER_MSEC / frame_size_ns) / 2;
+		else
+			min_activity_cnt = (((u64)sysctl_pipeline_rearrange_delay_ms[0] *
+					     NSEC_PER_MSEC) / sched_ravg_window) / 2;
 	}
 
 	return ret;
@@ -1347,6 +1371,33 @@ static int walt_frame_boundary_handler(const struct ctl_table *table, int write,
 		ret = proc_doulongvec_minmax(&tbl, write, buffer, lenp, ppos);
 	}
 out:
+	return ret;
+}
+
+static int walt_pipeline_start_handler(const struct ctl_table *table, int write,
+				       void __user *buffer, size_t *lenp,
+				       loff_t *ppos)
+{
+	int ret;
+	bool start = false;
+	static DEFINE_MUTEX(mutex);
+
+	mutex_lock(&mutex);
+	if (write) {
+		if ((sysctl_sched_heavy_nr == 0) && (sysctl_sched_pipeline_util_thres == 0))
+			start = true;
+	}
+
+	ret = proc_douintvec_minmax(table, write, buffer, lenp, ppos);
+	if (!ret && write) {
+		if (start)
+			WRITE_ONCE(global_frame_ns, sched_clock());
+		else
+			WRITE_ONCE(global_frame_ns, 0);
+	}
+
+	mutex_unlock(&mutex);
+
 	return ret;
 }
 
@@ -2262,7 +2313,7 @@ static struct ctl_table walt_table[] = {
 		.data		= &sysctl_sched_heavy_nr,
 		.maxlen		= sizeof(unsigned int),
 		.mode		= 0644,
-		.proc_handler	= proc_douintvec_minmax,
+		.proc_handler	= walt_pipeline_start_handler,
 		.extra1		= SYSCTL_ZERO,
 		.extra2		= &max_nr_pipeline,
 	},
@@ -2339,7 +2390,7 @@ static struct ctl_table walt_table[] = {
 		.data		= &sysctl_sched_pipeline_util_thres,
 		.maxlen		= sizeof(unsigned int),
 		.mode		= 0644,
-		.proc_handler	= proc_douintvec_minmax,
+		.proc_handler	= walt_pipeline_start_handler,
 		.extra1		= SYSCTL_ZERO,
 		.extra2		= SYSCTL_INT_MAX,
 	},
@@ -2381,7 +2432,7 @@ static struct ctl_table walt_table[] = {
 		.data		= &sysctl_pipeline_rearrange_delay_ms,
 		.maxlen		= sizeof(int) * 2,
 		.mode		= 0644,
-		.proc_handler	= proc_dointvec_minmax,
+		.proc_handler	= walt_pipeline_rearrange_handler,
 		.extra1		= SYSCTL_ONE,
 		.extra2		= SYSCTL_INT_MAX,
 	},
