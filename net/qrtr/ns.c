@@ -10,7 +10,11 @@
 
 #include <linux/ipc_logging.h>
 #include <linux/module.h>
+#ifdef KBUILD_EXT_PREFIX
+#include <uapi/linux/qrtr.h>
+#else
 #include <linux/qrtr.h>
+#endif
 #include <linux/workqueue.h>
 #include <linux/xarray.h>
 #include <net/sock.h>

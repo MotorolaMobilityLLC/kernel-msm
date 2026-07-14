@@ -41,7 +41,6 @@
 #include <linux/types.h>
 #include <linux/gunyah/gh_rm_drv.h>
 #include <linux/qti-lcp-ppddr.h>
-#include <include/linux/arm-smccc.h>
 #include <linux/qtee_shmbridge.h>
 #include <dt-bindings/interrupt-controller/arm-gic.h>
 
