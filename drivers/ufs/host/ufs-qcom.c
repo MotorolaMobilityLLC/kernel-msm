@@ -78,6 +78,13 @@
  */
 #define UFS_QCOM_BER_DUR_DEF_MS	(60*60*1000)
 
+static const struct ufs_eom_eye_mask_range ufs_eom_eye_mask_range_g6_hw_ver_7 = {
+	.t_step_left = -4,
+	.t_step_right = 4,
+	.v_step_top = 13,
+	.v_step_bottom = -13,
+};
+
 static const struct ufs_eom_coord rx_fom_eom_coords_g6_hw_ver_7[] = {
 	[0] = { -4, 13, UFS_EOM_EYE_MASK_U, true },
 	[1] = { -2, 13, UFS_EOM_EYE_MASK_U, true },
@@ -99,10 +106,15 @@ static const struct ufs_eom_coord rx_fom_eom_coords_g6_hw_ver_7[] = {
 
 /* HW-tuned constants from PHY SVE team for HS-G6 RX FOM scoring. */
 static const struct ufs_qcom_rx_fom_profile rx_fom_profile_g6_hw_ver_7 = {
+	.eye_mask_range = &ufs_eom_eye_mask_range_g6_hw_ver_7,
 	.coords = rx_fom_eom_coords_g6_hw_ver_7,
 	.num_coords = ARRAY_SIZE(rx_fom_eom_coords_g6_hw_ver_7),
 	.target_test_count = 0x3F,
 	.coord_weight = 28,
+	.eye_width_inside_mask_weight = 39,
+	.eye_width_outside_mask_weight = 12,
+	.eye_height_inside_mask_weight = 9,
+	.eye_height_outside_mask_weight = 3,
 	.weight_div = 10,
 };
 
@@ -6337,8 +6349,6 @@ static int ufs_qcom_host_eom_config(struct ufs_hba *hba, int lane,
 static int ufs_qcom_host_eom_may_stop(struct ufs_hba *hba, int lane,
 				      u32 target_test_count, u32 *err_count)
 {
-	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
-	struct phy *phy = host->generic_phy;
 	u32 start, tested_count, error_count;
 	int ret;
 
@@ -6375,8 +6385,6 @@ static int ufs_qcom_host_eom_may_stop(struct ufs_hba *hba, int lane,
 	/* EOM can stop */
 	if ((tested_count >= target_test_count - 3) || error_count > 0) {
 		*err_count = error_count;
-
-		ufs_qcom_phy_eom_vstep_clear(phy, lane);
 
 		/* Disable EOM */
 		ret = ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(RX_EYEMON_ENABLE,
@@ -6445,7 +6453,9 @@ static int ufs_qcom_host_eom_scan(struct ufs_hba *hba, int num_lanes,
 				  u32 target_test_count, u32 *err_count)
 {
 	struct ufs_eom_coord eom_coord_per_lane[UFS_MAX_LANES] = {};
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	bool eom_stopped[UFS_MAX_LANES] = { 0 };
+	struct phy *phy = host->generic_phy;
 	int lane, ret;
 	u32 setting;
 
@@ -6473,7 +6483,7 @@ static int ufs_qcom_host_eom_scan(struct ufs_hba *hba, int num_lanes,
 					       target_test_count);
 		if (ret) {
 			dev_err(hba->dev, "Failed to config Host RX EOM: %d\n", ret);
-			return ret;
+			goto out;
 		}
 	}
 
@@ -6485,12 +6495,14 @@ static int ufs_qcom_host_eom_scan(struct ufs_hba *hba, int num_lanes,
 	if (ret) {
 		dev_err(hba->dev, "Failed to change power mode to kick start Host EOM: %d\n",
 			ret);
-		return ret;
+		goto out;
 	}
 
 more_burst:
 	/* Create burst on Host RX Lane. */
-	ufshcd_dme_peer_get(hba, UIC_ARG_MIB(PA_LOCALVERINFO), &setting);
+	ret = ufshcd_dme_peer_get(hba, UIC_ARG_MIB(PA_LOCALVERINFO), &setting);
+	if (ret)
+		goto out;
 
 	for (lane = 0; lane < num_lanes; lane++) {
 		if (eom_stopped[lane])
@@ -6505,7 +6517,7 @@ more_burst:
 			goto more_burst;
 		} else {
 			dev_err(hba->dev, "Failed to stop Host EOM: %d\n", ret);
-			return ret;
+			break;
 		}
 
 		dev_dbg(hba->dev, "Host RX Lane %d EOM, v_step %d, t_step %d, error count %u\n",
@@ -6513,7 +6525,11 @@ more_burst:
 			err_count[lane]);
 	}
 
-	return 0;
+out:
+	for (lane = 0; lane < num_lanes; lane++)
+		ufs_qcom_phy_eom_vstep_clear(phy, lane);
+
+	return ret;
 }
 
 static inline bool ufs_qcom_is_fatal_eom_ret(int ret)
@@ -6567,13 +6583,580 @@ ufs_qcom_host_rx_fom_eval_points(struct ufs_hba *hba, int num_lanes, u32 *fom,
 	return 0;
 }
 
+static int ufs_qcom_host_eom_scan_lane(struct ufs_hba *hba, int lane,
+				       struct ufs_eom_coord *eom_coord,
+				       u32 target_test_count, u32 *err_count)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct phy *phy = host->generic_phy;
+	u32 setting;
+	int ret;
+
+	if (!eom_coord || !err_count)
+		return -EINVAL;
+
+	if (target_test_count < UFS_QCOM_EOM_TARGET_TEST_COUNT_MIN) {
+		dev_err(hba->dev, "Target test count (%u) too small for Host EOM\n",
+			target_test_count);
+		return -ERANGE;
+	}
+
+	ret = ufs_qcom_host_eom_config(hba, lane, eom_coord, target_test_count);
+	if (ret) {
+		dev_err(hba->dev, "Failed to config Host RX EOM: %d\n", ret);
+		goto out;
+	}
+
+	/*
+	 * Trigger a PACP_PWR_req to kick start EOM, but not to really change
+	 * the Power Mode.
+	 */
+	ret = ufshcd_uic_change_pwr_mode(hba, FAST_MODE << 4 | FAST_MODE);
+	if (ret) {
+		dev_err(hba->dev, "Failed to change power mode to kick start Host EOM: %d\n",
+			ret);
+		goto out;
+	}
+
+more_burst:
+	/* Create burst on Host RX Lane. */
+	ret = ufshcd_dme_peer_get(hba, UIC_ARG_MIB(PA_LOCALVERINFO), &setting);
+	if (ret)
+		goto out;
+
+	ret = ufs_qcom_host_eom_may_stop(hba, lane, target_test_count, err_count);
+	if (ret == -EAGAIN) {
+		/* Need more burst to exercise EOM */
+		goto more_burst;
+	} else if (ret) {
+		dev_err(hba->dev, "Failed to stop Host EOM: %d\n", ret);
+		goto out;
+	}
+
+	dev_dbg(hba->dev, "Host RX Lane %d EOM, v_step %d, t_step %d, error count %u\n",
+		lane, eom_coord->v_step, eom_coord->t_step, *err_count);
+
+out:
+	ufs_qcom_phy_eom_vstep_clear(phy, lane);
+
+	return ret;
+}
+
+static int
+ufs_qcom_host_eom_find_horizontal_boundary(struct ufs_hba *hba, int lane,
+					   u32 gear,
+					   enum ufs_eom_eye_mask eye_mask,
+					   u32 target_test_count,
+					   int beginning_timing_step,
+					   enum ufs_qcom_eom_boundary_dir dir,
+					   int *boundary)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	int timing_steps_max = (int)host->eom_timing_steps_cap;
+	int left_most_timing_step, right_most_timing_step;
+	struct ufs_eom_coord eom_coord = {};
+	const char *eye_name;
+	u32 err_count;
+	int ret;
+
+	if (!boundary)
+		return -EINVAL;
+
+	if (dir != UFS_QCOM_EOM_BOUNDARY_LEFT &&
+	    dir != UFS_QCOM_EOM_BOUNDARY_RIGHT)
+		return -EINVAL;
+
+	if (gear < UFS_HS_G6 && eye_mask != UFS_EOM_EYE_MASK_M) {
+		dev_err(hba->dev, "%s: Invalid EOM eye mask (%d) for HS-G%u\n",
+			__func__, eye_mask, gear);
+		return -EINVAL;
+	}
+
+	eom_coord.eye_mask = eye_mask;
+
+	if (dir == UFS_QCOM_EOM_BOUNDARY_LEFT) {
+		left_most_timing_step = -timing_steps_max;
+		right_most_timing_step = 0;
+	} else {
+		left_most_timing_step = 0;
+		right_most_timing_step = timing_steps_max;
+	}
+
+	if (beginning_timing_step < left_most_timing_step)
+		eom_coord.t_step = left_most_timing_step;
+	else if (beginning_timing_step > right_most_timing_step)
+		eom_coord.t_step = right_most_timing_step;
+	else
+		eom_coord.t_step = beginning_timing_step;
+
+	switch (eye_mask) {
+	case UFS_EOM_EYE_MASK_M:
+		eye_name = "middle";
+		break;
+	case UFS_EOM_EYE_MASK_U:
+		eom_coord.v_step = host->rx_vth[lane].h_vth;
+		eye_name = "upper";
+		break;
+	case UFS_EOM_EYE_MASK_L:
+		eom_coord.v_step = host->rx_vth[lane].l_vth;
+		eye_name = "lower";
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	ret = ufs_qcom_host_eom_scan_lane(hba, lane, &eom_coord,
+					  target_test_count, &err_count);
+	if (ret) {
+		dev_err(hba->dev, "%s: Failed to scan Host RX Lane %d EOM: %d\n",
+			__func__, lane, ret);
+		return ret;
+	}
+
+	if (err_count) {
+		do {
+			/* Try timing steps to the right most */
+			if (dir == UFS_QCOM_EOM_BOUNDARY_LEFT &&
+			    ++eom_coord.t_step > right_most_timing_step) {
+				dev_dbg(hba->dev, "Host RX Lane %d %s eye EOM reached right most timing step (%d)\n",
+					lane, eye_name, right_most_timing_step);
+				return -ERANGE;
+			/* Try timing steps to the left most */
+			} else if (dir == UFS_QCOM_EOM_BOUNDARY_RIGHT &&
+				   --eom_coord.t_step < left_most_timing_step) {
+				dev_dbg(hba->dev, "Host RX Lane %d %s eye EOM reached left most timing step (%d)\n",
+					lane, eye_name, left_most_timing_step);
+				return -ERANGE;
+			}
+
+			ret = ufs_qcom_host_eom_scan_lane(hba, lane, &eom_coord,
+							  target_test_count,
+							  &err_count);
+			if (ret) {
+				dev_err(hba->dev, "%s: Failed to scan Host RX Lane %d EOM: %d\n",
+					__func__, lane, ret);
+				return ret;
+			}
+
+			if (!err_count) {
+				*boundary = eom_coord.t_step;
+				dev_dbg(hba->dev, "Found Host RX Lane %d %s eye %s timing step boundary: %d\n",
+					lane, eye_name,
+					dir == UFS_QCOM_EOM_BOUNDARY_LEFT ? "left" : "right",
+					*boundary);
+				return 0;
+			}
+		} while (1);
+	} else {
+		do {
+			/* Try timing steps to the left most */
+			if (dir == UFS_QCOM_EOM_BOUNDARY_LEFT &&
+			    --eom_coord.t_step < left_most_timing_step) {
+				*boundary = left_most_timing_step;
+				dev_dbg(hba->dev, "Found Host RX Lane %d %s eye left timing step boundary: %d\n",
+					lane, eye_name, *boundary);
+				return 0;
+			/* Try timing steps to the right most */
+			} else if (dir == UFS_QCOM_EOM_BOUNDARY_RIGHT &&
+				   ++eom_coord.t_step > right_most_timing_step) {
+				*boundary = right_most_timing_step;
+				dev_dbg(hba->dev, "Found Host RX Lane %d %s eye right timing step boundary: %d\n",
+					lane, eye_name, *boundary);
+				return 0;
+			}
+
+			ret = ufs_qcom_host_eom_scan_lane(hba, lane, &eom_coord,
+							  target_test_count,
+							  &err_count);
+			if (ret) {
+				dev_err(hba->dev, "%s: Failed to scan Host RX Lane %d EOM: %d\n",
+					__func__, lane, ret);
+				return ret;
+			}
+
+			if (err_count) {
+				*boundary = (dir == UFS_QCOM_EOM_BOUNDARY_LEFT) ?
+					    eom_coord.t_step + 1 :
+					    eom_coord.t_step - 1;
+				dev_dbg(hba->dev, "Found Host RX Lane %d %s eye %s timing step boundary: %d\n",
+					lane, eye_name,
+					dir == UFS_QCOM_EOM_BOUNDARY_LEFT ? "left" : "right",
+					*boundary);
+				return 0;
+			}
+		} while (1);
+	}
+}
+
+static int
+ufs_qcom_host_eom_find_vertical_boundary(struct ufs_hba *hba, int lane,
+					 u32 gear,
+					 enum ufs_eom_eye_mask eye_mask,
+					 u32 target_test_count,
+					 int beginning_volt_step,
+					 enum ufs_qcom_eom_boundary_dir dir,
+					 int *boundary)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	int volt_steps_max = (int)host->eom_voltage_steps_cap;
+	int volt_step_ceiling, volt_step_floor;
+	struct ufs_eom_coord eom_coord = {};
+	const char *eye_name;
+	u32 err_count;
+	int ret;
+
+	if (!boundary)
+		return -EINVAL;
+
+	if (dir != UFS_QCOM_EOM_BOUNDARY_TOP &&
+	    dir != UFS_QCOM_EOM_BOUNDARY_BOTTOM)
+		return -EINVAL;
+
+	if (gear < UFS_HS_G6 && eye_mask != UFS_EOM_EYE_MASK_M) {
+		dev_err(hba->dev, "%s: Invalid EOM eye mask (%d) for HS-G%u\n",
+			__func__, eye_mask, gear);
+		return -EINVAL;
+	}
+
+	eom_coord.eye_mask = eye_mask;
+	/* Timing center is fixed to 0 by HW design. */
+	eom_coord.t_step = 0;
+
+	switch (eye_mask) {
+	case UFS_EOM_EYE_MASK_M:
+		if (gear < UFS_HS_G6) {
+			if (dir == UFS_QCOM_EOM_BOUNDARY_TOP) {
+				volt_step_ceiling = volt_steps_max;
+				volt_step_floor = 0;
+			} else {
+				volt_step_ceiling = 0;
+				volt_step_floor = -volt_steps_max;
+			}
+		} else {
+			if (dir == UFS_QCOM_EOM_BOUNDARY_TOP) {
+				volt_step_ceiling = volt_steps_max / 3;
+				volt_step_floor = 0;
+			} else {
+				volt_step_ceiling = 0;
+				volt_step_floor = -volt_steps_max / 3;
+			}
+		}
+		eye_name = "middle";
+		break;
+	case UFS_EOM_EYE_MASK_U:
+		if (dir == UFS_QCOM_EOM_BOUNDARY_TOP) {
+			volt_step_ceiling = volt_steps_max;
+			volt_step_floor = host->rx_vth[lane].h_vth;
+
+		} else {
+			volt_step_ceiling = host->rx_vth[lane].h_vth;
+			volt_step_floor = volt_steps_max / 3;
+		}
+		eye_name = "upper";
+		break;
+	case UFS_EOM_EYE_MASK_L:
+		if (dir == UFS_QCOM_EOM_BOUNDARY_TOP) {
+			volt_step_ceiling = -volt_steps_max / 3;
+			volt_step_floor = host->rx_vth[lane].l_vth;
+
+		} else {
+			volt_step_ceiling = host->rx_vth[lane].l_vth;
+			volt_step_floor = -volt_steps_max;
+		}
+		eye_name = "lower";
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	if (beginning_volt_step > volt_step_ceiling)
+		eom_coord.v_step = volt_step_ceiling;
+	else if (beginning_volt_step < volt_step_floor)
+		eom_coord.v_step = volt_step_floor;
+	else
+		eom_coord.v_step = beginning_volt_step;
+
+	ret = ufs_qcom_host_eom_scan_lane(hba, lane, &eom_coord,
+					  target_test_count, &err_count);
+	if (ret) {
+		dev_err(hba->dev, "%s: Failed to scan Host RX Lane %d EOM: %d\n",
+			__func__, lane, ret);
+		return ret;
+	}
+
+	if (err_count) {
+		do {
+			/* Try voltage steps down to floor */
+			if (dir == UFS_QCOM_EOM_BOUNDARY_TOP &&
+			    --eom_coord.v_step < volt_step_floor) {
+				dev_dbg(hba->dev, "Host RX Lane %d %s eye EOM reached floor voltage step (%d)\n",
+					lane, eye_name, volt_step_floor);
+				return -ERANGE;
+			/* Try voltage steps down to ceiling */
+			} else if (dir == UFS_QCOM_EOM_BOUNDARY_BOTTOM &&
+				   ++eom_coord.v_step > volt_step_ceiling) {
+				dev_dbg(hba->dev, "Host RX Lane %d %s eye EOM reached ceiling voltage step (%d)\n",
+					lane, eye_name, volt_step_ceiling);
+				return -ERANGE;
+			}
+
+			ret = ufs_qcom_host_eom_scan_lane(hba, lane, &eom_coord,
+							  target_test_count,
+							  &err_count);
+			if (ret) {
+				dev_err(hba->dev, "%s: Failed to scan Host RX Lane %d EOM: %d\n",
+					__func__, lane, ret);
+				return ret;
+			}
+
+			if (!err_count) {
+				*boundary = eom_coord.v_step;
+				dev_dbg(hba->dev, "Found Host RX Lane %d %s eye %s voltage step boundary: %d\n",
+					lane, eye_name,
+					dir == UFS_QCOM_EOM_BOUNDARY_TOP ? "top" : "bottom",
+					*boundary);
+				return 0;
+			}
+		} while (1);
+	} else {
+		do {
+			/* Try voltage steps up to ceiling */
+			if (dir == UFS_QCOM_EOM_BOUNDARY_TOP &&
+			    ++eom_coord.v_step > volt_step_ceiling) {
+				*boundary = volt_step_ceiling;
+				dev_dbg(hba->dev, "Found Host RX Lane %d %s eye top voltage step boundary: %d\n",
+					lane, eye_name, *boundary);
+				return 0;
+			/* Try voltage steps down to floor */
+			} else if (dir == UFS_QCOM_EOM_BOUNDARY_BOTTOM &&
+				   --eom_coord.v_step < volt_step_floor) {
+				*boundary = volt_step_floor;
+				dev_dbg(hba->dev, "Found Host RX Lane %d %s eye bottom voltage step boundary: %d\n",
+					lane, eye_name, *boundary);
+				return 0;
+			}
+
+			ret = ufs_qcom_host_eom_scan_lane(hba, lane, &eom_coord,
+							  target_test_count,
+							  &err_count);
+			if (ret) {
+				dev_err(hba->dev, "%s: Failed to scan Host RX Lane %d EOM: %d\n",
+					__func__, lane, ret);
+				return ret;
+			}
+
+			if (err_count) {
+				*boundary = (dir == UFS_QCOM_EOM_BOUNDARY_TOP) ?
+					    eom_coord.v_step - 1 :
+					    eom_coord.v_step + 1;
+				dev_dbg(hba->dev, "Found Host RX Lane %d %s eye %s voltage step boundary: %d\n",
+					lane, eye_name,
+					dir == UFS_QCOM_EOM_BOUNDARY_TOP ? "top" : "bottom",
+					*boundary);
+				return 0;
+			}
+		} while (1);
+	}
+}
+
+static void ufs_qcom_cal_eom_eye_metrics(int boundary_a, int boundary_b,
+					 int center, int mask_size_half,
+					 struct ufs_qcom_eom_eye_metrics *metrics)
+{
+	int boundary_min = min(boundary_a, boundary_b);
+	int boundary_max = max(boundary_a, boundary_b);
+	int boundary_a_to_center = boundary_a - center;
+	int boundary_b_to_center = boundary_b - center;
+	int boundary_relative_min = min(boundary_a_to_center, boundary_b_to_center);
+	int boundary_relative_max = max(boundary_a_to_center, boundary_b_to_center);
+	bool crosses_center = boundary_relative_min <= 0 && boundary_relative_max >= 0;
+
+	metrics->span = max(boundary_max - boundary_min + 1, 0);
+	/* Two boundaries are on the same side of center, invalid eye opening */
+	if (!crosses_center) {
+		metrics->valid_half = 0;
+		metrics->outside_mask = 0;
+		metrics->inside_mask = 0;
+	} else {
+		metrics->valid_half = min(abs(boundary_a_to_center),
+					  abs(boundary_b_to_center));
+		metrics->valid_half = max(metrics->valid_half, 0);
+		metrics->outside_mask = max(metrics->valid_half - mask_size_half, 0) * 2;
+		metrics->inside_mask = min(metrics->valid_half, mask_size_half) * 2 + 1;
+	}
+}
+
+static u32
+ufs_qcom_cal_fom_from_eye_metrics(const struct ufs_qcom_rx_fom_profile *profile,
+				  const struct ufs_qcom_eom_eye_metrics *width_metrics,
+				  const struct ufs_qcom_eom_eye_metrics *height_metrics)
+{
+	u32 width_fom;
+	u32 height_fom;
+
+	if (!profile || !width_metrics || !height_metrics)
+		return 0;
+
+	width_fom = width_metrics->inside_mask * profile->eye_width_inside_mask_weight +
+		    width_metrics->outside_mask * profile->eye_width_outside_mask_weight;
+	height_fom = height_metrics->inside_mask * profile->eye_height_inside_mask_weight +
+		     height_metrics->outside_mask * profile->eye_height_outside_mask_weight;
+
+	return ((width_fom + height_fom) / profile->weight_div) & RX_FOM_VALUE_MASK;
+}
+
+static int
+ufs_qcom_host_rx_fom_eval_ew_eh(struct ufs_hba *hba, int lane, u32 gear,
+				enum ufs_eom_eye_mask eye_mask, u32 *fom,
+				const struct ufs_qcom_rx_fom_profile *profile)
+{
+	struct ufs_qcom_eom_eye_metrics w_metrics, h_metrics;
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	const struct ufs_eom_eye_mask_range *eye_mask_range;
+	int mask_width, mask_height;
+	int top = 0, bottom = 0;
+	int left = 0, right = 0;
+	const char *eye_name;
+	int vth, ret;
+
+	if (!fom || lane < 0 || lane >= UFS_MAX_LANES || !profile ||
+	    !profile->weight_div || !profile->eye_mask_range)
+		return -EINVAL;
+
+	if (!host->eom_timing_steps_cap) {
+		ret = ufshcd_dme_get(hba, UIC_ARG_MIB_SEL(RX_EYEMON_TIMING_MAX_STEPS_CAP,
+					UIC_ARG_MPHY_RX_GEN_SEL_INDEX(0)),
+				     &host->eom_timing_steps_cap);
+		if (ret)
+			return ret;
+
+		dev_dbg(hba->dev, "Host EOM max_timing_steps = %d\n",
+			host->eom_timing_steps_cap);
+	}
+
+	if (!host->eom_voltage_steps_cap) {
+		if (host->hw_ver.major == 0x7) {
+			host->eom_voltage_steps_cap = UFS_QCOM_EOM_VOLTAGE_STEPS_MAX;
+		} else {
+			ret = ufshcd_dme_get(hba, UIC_ARG_MIB_SEL(RX_EYEMON_VOLTAGE_MAX_STEPS_CAP,
+						UIC_ARG_MPHY_RX_GEN_SEL_INDEX(0)),
+					     &host->eom_voltage_steps_cap);
+			if (ret)
+				return ret;
+		}
+
+		dev_dbg(hba->dev, "Host EOM max_voltage_steps = %d\n",
+			host->eom_voltage_steps_cap);
+	}
+
+	eye_mask_range = profile->eye_mask_range;
+	mask_width = max(eye_mask_range->t_step_right, 0);
+	mask_height = max(eye_mask_range->v_step_top, 0);
+
+	switch (eye_mask) {
+	case UFS_EOM_EYE_MASK_M:
+		vth = 0;
+		eye_name = "middle";
+		break;
+	case UFS_EOM_EYE_MASK_U:
+		if (host->rx_vth[lane].h_vth <= UFS_QCOM_H_VTH_BOUND) {
+			dev_err(hba->dev, "Invalid H_VTH: %d\n",
+				host->rx_vth[lane].h_vth);
+			return -ERANGE;
+		}
+
+		vth = host->rx_vth[lane].h_vth;
+		eye_name = "upper";
+		break;
+	case UFS_EOM_EYE_MASK_L:
+		if (host->rx_vth[lane].l_vth >= UFS_QCOM_L_VTH_BOUND) {
+			dev_err(hba->dev, "Invalid L_VTH: %d\n",
+				host->rx_vth[lane].l_vth);
+			return -ERANGE;
+		}
+
+		vth = host->rx_vth[lane].l_vth;
+		eye_name = "lower";
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	ret = ufs_qcom_host_eom_find_horizontal_boundary(hba, lane, gear, eye_mask,
+							 profile->target_test_count,
+							 eye_mask_range->t_step_left,
+							 UFS_QCOM_EOM_BOUNDARY_LEFT, &left);
+	if (ret) {
+		dev_dbg(hba->dev, "Failed to find Host RX Lane %d %s eye left boundary: %d\n",
+			lane, eye_name, ret);
+		return ret;
+	}
+	dev_dbg(hba->dev, "Host RX Lane %d %s eye left boundary timing step: %d\n",
+		lane, eye_name, left);
+
+	ret = ufs_qcom_host_eom_find_horizontal_boundary(hba, lane, gear, eye_mask,
+							 profile->target_test_count,
+							 eye_mask_range->t_step_right,
+							 UFS_QCOM_EOM_BOUNDARY_RIGHT, &right);
+	if (ret) {
+		dev_dbg(hba->dev, "Failed to find Host RX Lane %d %s eye right boundary: %d\n",
+			lane, eye_name, ret);
+		return ret;
+	}
+	dev_dbg(hba->dev, "Host RX Lane %d %s eye right boundary timing step: %d\n",
+		lane, eye_name, right);
+
+	ret = ufs_qcom_host_eom_find_vertical_boundary(hba, lane, gear, eye_mask,
+						       profile->target_test_count,
+						       eye_mask_range->v_step_top + vth,
+						       UFS_QCOM_EOM_BOUNDARY_TOP, &top);
+	if (ret) {
+		dev_dbg(hba->dev, "Failed to find Host RX Lane %d %s eye top boundary: %d\n",
+			lane, eye_name, ret);
+		return ret;
+	}
+	dev_dbg(hba->dev, "Host RX Lane %d %s eye top boundary voltage step: %d\n",
+		lane, eye_name, top);
+
+	ret = ufs_qcom_host_eom_find_vertical_boundary(hba, lane, gear, eye_mask,
+						       profile->target_test_count,
+						       eye_mask_range->v_step_bottom + vth,
+						       UFS_QCOM_EOM_BOUNDARY_BOTTOM, &bottom);
+	if (ret) {
+		dev_dbg(hba->dev, "Failed to find Host RX Lane %d %s eye bottom boundary: %d\n",
+			lane, eye_name, ret);
+		return ret;
+	}
+	dev_dbg(hba->dev, "Host RX Lane %d %s eye bottom boundary voltage step: %d\n",
+		lane, eye_name, bottom);
+
+	ufs_qcom_cal_eom_eye_metrics(left, right, 0, mask_width, &w_metrics);
+	ufs_qcom_cal_eom_eye_metrics(bottom, top, vth, mask_height, &h_metrics);
+	*fom = ufs_qcom_cal_fom_from_eye_metrics(profile, &w_metrics, &h_metrics);
+
+	dev_dbg(hba->dev, "Host RX Lane %d %s eye width mask (half) = %d, left = %d, right = %d, span = %d\n",
+		lane, eye_name, mask_width, left, right, w_metrics.span);
+	dev_dbg(hba->dev, "Host RX Lane %d %s eye width valid (half) = %d, inside_mask = %d, outside_mask = %d\n",
+		lane, eye_name, w_metrics.valid_half, w_metrics.inside_mask,
+		w_metrics.outside_mask);
+	dev_dbg(hba->dev, "Host RX Lane %d %s eye height mask (half) = %d, vth = %d, top = %d, bottom = %d, span = %d\n",
+		lane, eye_name, mask_height, vth, top, bottom, h_metrics.span);
+	dev_dbg(hba->dev, "Host RX Lane %d %s eye height valid (half) = %d, inside_mask = %d, outside_mask = %d\n",
+		lane, eye_name, h_metrics.valid_half, h_metrics.inside_mask,
+		h_metrics.outside_mask);
+	dev_dbg(hba->dev, "Host RX Lane %d %s metrics calculated FOM = %d\n", lane, eye_name, *fom);
+
+	return 0;
+}
+
 static int ufs_qcom_host_rx_fom_hw_ver_7(struct ufs_hba *hba, int num_lanes,
-					 u32 *fom)
+					 u32 gear, u32 *fom)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	struct phy *phy = host->generic_phy;
 	u32 curr_ahit, setting, vth;
-	int lane, ret;
+	u32 fom_tmp[UFS_MAX_LANES];
+	int lane, lane_ret, ret;
 
 	if (!fom)
 		return -EINVAL;
@@ -6610,8 +7193,30 @@ static int ufs_qcom_host_rx_fom_hw_ver_7(struct ufs_hba *hba, int num_lanes,
 
 	ret = ufs_qcom_host_rx_fom_eval_points(hba, num_lanes, fom,
 					       &rx_fom_profile_g6_hw_ver_7);
-	if (!ufs_qcom_is_fatal_eom_ret(ret))
-		ret = 0;
+	if (ufs_qcom_is_fatal_eom_ret(ret))
+		goto out;
+
+	/* Non-fatal point-scan errors are tolerated. */
+	ret = 0;
+
+	for (lane = 0; lane < num_lanes; lane++) {
+		fom_tmp[lane] = 0;
+
+		lane_ret = ufs_qcom_host_rx_fom_eval_ew_eh(hba, lane, gear,
+							   UFS_EOM_EYE_MASK_U,
+							   &fom_tmp[lane],
+							   &rx_fom_profile_g6_hw_ver_7);
+		if (ufs_qcom_is_fatal_eom_ret(lane_ret)) {
+			ret = lane_ret;
+			break;
+		}
+
+		if (lane_ret)
+			continue;
+
+		fom[lane] += fom_tmp[lane];
+		fom[lane] = fom[lane] & RX_FOM_VALUE_MASK;
+	}
 
 out:
 	/* Restore the auto hibernate idle timer */
@@ -6700,7 +7305,7 @@ static int ufs_qcom_get_rx_fom(struct ufs_hba *hba,
 		goto link_recover_and_restore;
 	}
 
-	ret = ufs_qcom_host_rx_fom_hw_ver_7(hba, pwr_mode->lane_rx, fom);
+	ret = ufs_qcom_host_rx_fom_hw_ver_7(hba, pwr_mode->lane_rx, gear, fom);
 	if (ret)
 		dev_err(hba->dev, "Failed to get SW FOM of TX (PreShoot: %u, DeEmphasis: %u): %d\n",
 			d_iter->preshoot, d_iter->deemphasis, ret);

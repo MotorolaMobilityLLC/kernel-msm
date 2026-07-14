@@ -322,17 +322,43 @@ struct ufs_eom_coord {
 	bool v_step_relative_to_vth;
 };
 
+struct ufs_eom_eye_mask_range {
+	int t_step_left;
+	int t_step_right;
+	int v_step_top;
+	int v_step_bottom;
+};
+
 struct ufs_qcom_rx_fom_profile {
+	const struct ufs_eom_eye_mask_range *eye_mask_range;
 	const struct ufs_eom_coord *coords;
 	u32 num_coords;
 	u32 target_test_count;
 	u32 coord_weight;
+	u32 eye_width_inside_mask_weight;
+	u32 eye_width_outside_mask_weight;
+	u32 eye_height_inside_mask_weight;
+	u32 eye_height_outside_mask_weight;
 	u32 weight_div;
 };
 
 struct host_rx_vth {
 	int h_vth;
 	int l_vth;
+};
+
+struct ufs_qcom_eom_eye_metrics {
+	int span;
+	int valid_half;
+	int inside_mask;
+	int outside_mask;
+};
+
+enum ufs_qcom_eom_boundary_dir {
+	UFS_QCOM_EOM_BOUNDARY_LEFT,
+	UFS_QCOM_EOM_BOUNDARY_RIGHT,
+	UFS_QCOM_EOM_BOUNDARY_TOP,
+	UFS_QCOM_EOM_BOUNDARY_BOTTOM,
 };
 
 /* Qualcomm MCQ Configuration */
@@ -732,6 +758,8 @@ struct ufs_qcom_host {
 	bool disable_ber_mon;
 	u32 saved_tx_eq_g1_setting;
 	struct host_rx_vth rx_vth[UFS_MAX_LANES];
+	u32 eom_timing_steps_cap;
+	u32 eom_voltage_steps_cap;
 #define TXEQ_SETTINGS_TUPLE_SZ		3
 	u32 *txeq_settings_g6;
 	bool recover_ah8_post_pmc;
