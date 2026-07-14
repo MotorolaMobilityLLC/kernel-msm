@@ -42,11 +42,11 @@ static const struct pll_vco taycan_eha_t_vco[] = {
 	{ 249600000, 2500000000, 0 },
 };
 
-/* 1050.0 MHz Configuration */
+/* 630.0 MHz Configuration */
 static const struct alpha_pll_config eva_cc_pll0_config = {
-	.l = 0x36,
+	.l = 0x20,
 	.cal_l = 0x42,
-	.alpha = 0xb000,
+	.alpha = 0xd000,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a806160,
 	.config_ctl_hi1_val = 0xf51dea20,
@@ -125,11 +125,12 @@ static struct clk_rcg2 eva_cc_ahb_clk_src = {
 		.vdd_class = &vdd_mm,
 		.num_rate_max = VDD_NUM,
 		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 19200000},
+			[VDD_LOWER_D1_1] = 19200000},
 	},
 };
 
 static const struct freq_tbl ftbl_eva_cc_mvs0_clk_src[] = {
+	F(630000000, P_EVA_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	F(1050000000, P_EVA_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	F(1200000000, P_EVA_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	F(1350000000, P_EVA_CC_PLL0_OUT_MAIN, 1, 0, 0),
@@ -158,6 +159,7 @@ static struct clk_rcg2 eva_cc_mvs0_clk_src = {
 		.num_vdd_classes = ARRAY_SIZE(eva_cc_pebble_regulators),
 		.num_rate_max = VDD_NUM,
 		.rate_max = (unsigned long[VDD_NUM]) {
+			[VDD_LOWER_D1_1] = 630000000,
 			[VDD_LOWER_D1] = 1050000000,
 			[VDD_LOWER] = 1200000000,
 			[VDD_LOW] = 1350000000,
@@ -185,7 +187,7 @@ static struct clk_rcg2 eva_cc_xo_clk_src = {
 		.vdd_class = &vdd_mm,
 		.num_rate_max = VDD_NUM,
 		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 19200000},
+			[VDD_LOWER_D1_1] = 19200000},
 	},
 };
 
