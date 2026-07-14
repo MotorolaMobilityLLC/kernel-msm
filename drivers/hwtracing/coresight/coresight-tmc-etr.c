@@ -1343,6 +1343,9 @@ static void tmc_etr_sync_sysfs_buf(struct tmc_drvdata *drvdata)
 
 static void __tmc_etr_qmi_disable_hw(struct tmc_drvdata *drvdata)
 {
+	/* Set Flush and stop before syncing buffer */
+	coresight_qmi_tmc_begin_read(drvdata->tmc_id);
+
 	if (coresight_get_mode(drvdata->csdev) == CS_MODE_SYSFS)
 		tmc_etr_sync_sysfs_buf(drvdata);
 
@@ -2166,7 +2169,6 @@ int tmc_read_prepare_etr(struct tmc_drvdata *drvdata)
 	if (coresight_get_mode(drvdata->csdev) == CS_MODE_SYSFS) {
 		if (drvdata->tmc_id) {
 			spin_unlock_irqrestore(&drvdata->spinlock, flags);
-			coresight_qmi_tmc_begin_read(drvdata->tmc_id);
 			__tmc_etr_qmi_disable_hw(drvdata);
 			spin_lock_irqsave(&drvdata->spinlock, flags);
 		} else
