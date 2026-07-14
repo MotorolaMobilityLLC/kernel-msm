@@ -56,6 +56,7 @@ static struct clk_alpha_pll cam_bist_mclk_cc_pll0 = {
 	.vco_table = rivian_eha_t_vco,
 	.num_vco = ARRAY_SIZE(rivian_eha_t_vco),
 	.regs = clk_alpha_pll_regs[CLK_ALPHA_PLL_TYPE_RIVIAN_EHA_T],
+	.flags = DISABLE_TO_OFF,
 	.clkr = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "cam_bist_mclk_cc_pll0",
