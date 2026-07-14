@@ -458,7 +458,7 @@ TRACE_EVENT(sched_load_to_gov,
 	TP_STRUCT__entry(
 		__field(int,	cpu)
 		__field(int,	policy)
-		__field(int,	ed_task_pid)
+		__field(bool,	has_ed_task)
 		__field(u64,	aggr_grp_load)
 		__field(int,	freq_aggr)
 		__field(u64,	tt_load)
@@ -477,8 +477,7 @@ TRACE_EVENT(sched_load_to_gov,
 	TP_fast_assign(
 		__entry->cpu		= cpu_of(rq);
 		__entry->policy		= policy;
-		__entry->ed_task_pid	=
-				wrq->ed_task ? wrq->ed_task->pid : -1;
+		__entry->has_ed_task	= wrq->ed_task ? true : false;
 		__entry->aggr_grp_load	= aggr_grp_load;
 		__entry->freq_aggr	= freq_aggr;
 		__entry->tt_load	= tt_load;
@@ -494,8 +493,8 @@ TRACE_EVENT(sched_load_to_gov,
 		__entry->util		= util;
 	),
 
-	TP_printk("cpu=%d policy=%d ed_task_pid=%d aggr_grp_load=%llu freq_aggr=%d tt_load=%llu rq_ps=%llu grp_rq_ps=%llu nt_ps=%llu grp_nt_ps=%llu pl=%llu nbl=%u big_task_rotation=%d user_hint=%u reasons=0x%x util=%llu",
-		__entry->cpu, __entry->policy, __entry->ed_task_pid,
+	TP_printk("cpu=%d policy=%d has_ed_task=%d aggr_grp_load=%llu freq_aggr=%d tt_load=%llu rq_ps=%llu grp_rq_ps=%llu nt_ps=%llu grp_nt_ps=%llu pl=%llu nbl=%u big_task_rotation=%d user_hint=%u reasons=0x%x util=%llu",
+		__entry->cpu, __entry->policy, __entry->has_ed_task,
 		__entry->aggr_grp_load, __entry->freq_aggr,
 		__entry->tt_load, __entry->rq_ps, __entry->grp_rq_ps,
 		__entry->nt_ps, __entry->grp_nt_ps, __entry->pl, __entry->nbl,
