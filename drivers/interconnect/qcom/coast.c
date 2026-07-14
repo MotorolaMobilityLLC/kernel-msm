@@ -649,6 +649,16 @@ static struct qcom_icc_node xm_gic = {
 	.links = { SLAVE_LLCC },
 };
 
+static struct qcom_icc_node qxm_lpass_dsp = {
+	.name = "qxm_lpass_dsp",
+	.id = MASTER_LPASS_PROC,
+	.channels = 1,
+	.buswidth = 8,
+	.noc_ops = &qcom_qnoc4_ops,
+	.num_links = 1,
+	.links = { SLAVE_LPASS_SNOC },
+};
+
 static struct qcom_icc_node llcc_mc = {
 	.name = "llcc_mc",
 	.id = MASTER_LLCC,
@@ -1444,6 +1454,16 @@ static struct qcom_icc_node qns_pcie = {
 	.links = { MASTER_GEM_NOC_PCIE_SNOC },
 };
 
+static struct qcom_icc_node qns_sysnoc = {
+	.name = "qns_sysnoc",
+	.id = SLAVE_LPASS_SNOC,
+	.channels = 1,
+	.buswidth = 16,
+	.noc_ops = &qcom_qnoc4_ops,
+	.num_links = 1,
+	.links = { MASTER_LPASS_GEM_NOC },
+};
+
 static struct qcom_icc_node ebi = {
 	.name = "ebi",
 	.id = SLAVE_EBI1,
@@ -1875,6 +1895,28 @@ static struct qcom_icc_desc coast_gem_noc = {
 	.num_voters = ARRAY_SIZE(gem_noc_voters),
 };
 
+static struct qcom_icc_bcm *lpass_ag_noc_bcms[] = {
+};
+
+static struct qcom_icc_node *lpass_ag_noc_nodes[] = {
+	[MASTER_LPASS_PROC] = &qxm_lpass_dsp,
+	[SLAVE_LPASS_SNOC] = &qns_sysnoc,
+};
+
+static char *lpass_ag_noc_voters[] = {
+	[VOTER_IDX_HLOS] = "hlos",
+};
+
+static struct qcom_icc_desc coast_lpass_ag_noc = {
+	.config = &icc_regmap_config,
+	.nodes = lpass_ag_noc_nodes,
+	.num_nodes = ARRAY_SIZE(lpass_ag_noc_nodes),
+	.bcms = lpass_ag_noc_bcms,
+	.num_bcms = ARRAY_SIZE(lpass_ag_noc_bcms),
+	.voters = lpass_ag_noc_voters,
+	.num_voters = ARRAY_SIZE(lpass_ag_noc_voters),
+};
+
 static struct qcom_icc_bcm *mc_virt_bcms[] = {
 	&bcm_acv,
 	&bcm_mc0,
@@ -2034,6 +2076,8 @@ static const struct of_device_id qnoc_of_match[] = {
 	  .data = &coast_cnoc_main},
 	{ .compatible = "qcom,coast-gem_noc",
 	  .data = &coast_gem_noc},
+	{ .compatible = "qcom,coast-lpass_ag_noc",
+	  .data = &coast_lpass_ag_noc},
 	{ .compatible = "qcom,coast-mc_virt",
 	  .data = &coast_mc_virt},
 	{ .compatible = "qcom,coast-mmss_noc",
