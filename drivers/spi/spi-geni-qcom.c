@@ -1812,6 +1812,15 @@ static int spi_geni_probe(struct platform_device *pdev)
 	spi->transfer_one_message = spi_geni_transfer_one_message;
 	spi->can_dma = geni_can_dma;
 	spi->dma_map_dev = dev->parent;
+	/*
+	 * The kernel default max_seg_size is SZ_64K, causing the SPI framework
+	 * to split buffers larger than 64K into multiple sg entries. GPI DMA
+	 * completion events report only the triggering TRE's byte count, so
+	 * multi-entry transfers produce non-zero residue and fail. Override
+	 * max_seg_size to UINT_MAX so any buffer up to max_dma_len maps to a
+	 * single sg entry and produces a clean zero-residue completion.
+	 */
+	dma_set_max_seg_size(dev->parent, UINT_MAX);
 	if (!mas->is_le_vm)
 		spi->auto_runtime_pm = true;
 	spi->handle_err = spi_geni_handle_err;
