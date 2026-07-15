@@ -11,5 +11,6 @@ def register_modules(registry):
         deps = [
             # do not sort
             "drivers/bus/mhi/host/mhi",
+            "kernel/trace/qcom_ipc_logging",
         ],
     )
