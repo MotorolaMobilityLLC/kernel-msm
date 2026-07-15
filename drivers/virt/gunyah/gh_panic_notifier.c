@@ -33,6 +33,7 @@ struct gh_panic_notifier_dev {
 	u64 size;
 	u32 label, peer_name, memparcel;
 	bool primary_vm;
+	bool os_status;
 	void *tx_dbl;
 	void *rx_dbl;
 	struct wakeup_source *ws;
@@ -367,17 +368,18 @@ static int gh_panic_notifier_handle_vm_exited(struct gh_panic_notifier_dev *gpnd
 
 	notify_vmid = vm_exited->vmid;
 
+	vm = get_recovery_vm_from_vmid(notify_vmid);
+	if (!vm) {
+		dev_err(gpnd->dev,
+			"Failed to get recovery vm for VM:%d!\n", notify_vmid);
+		return NOTIFY_DONE;
+	}
+
 	switch (vm_exited->exit_type) {
 	case GH_RM_VM_EXIT_TYPE_WDT_BITE:
 	case GH_RM_VM_EXIT_TYPE_HYP_ERROR:
 	case GH_RM_VM_EXIT_TYPE_ASYNC_EXT_ABORT:
 		dev_err(gpnd->dev, "VM: %d Crashed!\n", notify_vmid);
-		vm = get_recovery_vm_from_vmid(notify_vmid);
-		if (!vm) {
-			dev_err(gpnd->dev,
-				"Failed to get recovery vm for VM:%d!\n", notify_vmid);
-			return NOTIFY_DONE;
-		}
 
 		if (!vm->recovery) {
 			if (peer_vmid == notify_vmid)
@@ -385,6 +387,21 @@ static int gh_panic_notifier_handle_vm_exited(struct gh_panic_notifier_dev *gpnd
 					&gpnd->gh_panic_blk);
 
 			panic("Resetting the SoC");
+		}
+		break;
+	/*
+	 * If os_status was never set, the VM failed to boot up to the OS
+	 * because something failed very early which led to a reboot.
+	 * Panic the host to capture dumps for early VM crashes.
+	 */
+	case GH_RM_VM_EXIT_TYPE_SYSTEM_OFF:
+	case GH_RM_VM_EXIT_TYPE_SYSTEM_RESET:
+		if (!vm->recovery && !gpnd->os_status) {
+			if (peer_vmid == notify_vmid)
+				atomic_notifier_chain_unregister(&panic_notifier_list,
+					&gpnd->gh_panic_blk);
+
+			panic("Resetting the SoC on early VM crash");
 		}
 		break;
 	}
@@ -404,6 +421,8 @@ static int gh_panic_notifier_handle_vm_status(struct gh_panic_notifier_dev *gpnd
 		dev_err(gpnd->dev, "VM: %d reset failed, triggering SoC reset\n",
 			vm_status->vmid);
 		panic("Resetting the SoC");
+	} else if (vm_status->os_status == GH_RM_OS_STATUS_BOOT) {
+		gpnd->os_status = true;
 	}
 
 	return NOTIFY_DONE;
@@ -465,6 +484,7 @@ static int gh_panic_notifier_vm_cb(struct notifier_block *nb, unsigned long cmd,
 				return NOTIFY_DONE;
 			}
 
+			gpnd->os_status = false;
 			gpnd->gh_panic_blk.notifier_call = gh_panic_notifier_notify;
 			gpnd->gh_panic_blk.priority = 0;
 			atomic_notifier_chain_register(&panic_notifier_list, &gpnd->gh_panic_blk);
