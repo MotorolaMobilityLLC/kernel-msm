@@ -212,6 +212,7 @@ struct memlat_group {
 	enum dcvs_path_type		sampling_path_type;
 	enum dcvs_path_type		threadlat_path_type;
 	bool				cpucp_enabled;
+	bool				is_dummy_grp;
 	u32				sampling_cur_freq;
 	u32				adaptive_cur_freq;
 	u32				adaptive_high_freq;
@@ -1883,6 +1884,10 @@ static int configure_cpucp_grp(struct memlat_group *grp)
 		return ret;
 	}
 
+	/* dummy grp is only used for minimal parameter sending */
+	if (grp->is_dummy_grp)
+		return ret;
+
 	memset(ev_map, 0xFF, NUM_GRP_EVS);
 	for (i = 0; i < NUM_GRP_EVS; i++, j++) {
 		if (!grp->grp_ev_ids[i])
@@ -2120,6 +2125,34 @@ memlat_unlock:
 	return ret;
 }
 #endif
+static void memlat_try_complete_init(struct device *dev)
+{
+	int i;
+#if IS_ENABLED(CONFIG_QTI_SCMI_VENDOR_PROTOCOL)
+	int cpucp_ret = 0;
+	struct scmi_device *scmi_dev;
+#endif
+
+	if (!memlat_grps_and_mons_inited())
+		return;
+
+	memlat_data->inited = true;
+#if IS_ENABLED(CONFIG_QTI_SCMI_VENDOR_PROTOCOL)
+	scmi_dev = get_qcom_scmi_device();
+	if (IS_ERR(scmi_dev)) {
+		cpucp_ret = PTR_ERR(scmi_dev);
+		dev_err(dev, "get_qcom_scmi_device ret: %d\n", cpucp_ret);
+	} else {
+		cpucp_ret = cpucp_memlat_init(scmi_dev);
+		if (cpucp_ret < 0)
+			dev_err(dev, "Err during cpucp_memlat_init: %d\n", cpucp_ret);
+	}
+#endif
+
+	for (i = 0; i < MAX_MEMLAT_GRPS; i++)
+		memlat_init_group_freqs(dev, memlat_data->groups[i]);
+}
+
 #define INST_EV		0x08
 #define CYC_EV		0x11
 static int memlat_dev_probe(struct platform_device *pdev)
@@ -2295,7 +2328,6 @@ static int setup_memlat_paths(struct device *dev,
 	memlat_grp->num_mons = num_mons;
 	memlat_grp->num_inited_mons = 0;
 	mutex_init(&memlat_grp->mons_lock);
-	mutex_init(&memlat_grp->sysfs_lock);
 
 	return 0;
 }
@@ -2380,6 +2412,12 @@ static int memlat_grp_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, PTR_ERR(memlat_grp->dcvs_kobj),
 					"error getting kobj from qcom_dcvs\n");
 
+	if (of_property_read_bool(dev->of_node, "qcom,dummy-grp")) {
+		memlat_grp->is_dummy_grp = true;
+		memlat_grp->cpucp_enabled = true;
+		goto kobj_init;
+	}
+
 	ret = qcom_dcvs_hw_minmax_get(hw_type, &memlat_grp->hw_min_freq,
 						&memlat_grp->hw_max_freq);
 	if (ret < 0)
@@ -2397,6 +2435,8 @@ static int memlat_grp_probe(struct platform_device *pdev)
 	if (ret < 0)
 		return ret;
 
+kobj_init:
+	mutex_init(&memlat_grp->sysfs_lock);
 	ret = kobject_init_and_add(&memlat_grp->kobj, &memlat_grp_ktype,
 				memlat_grp->dcvs_kobj, "memlat");
 
@@ -2410,6 +2450,10 @@ static int memlat_grp_probe(struct platform_device *pdev)
 	}
 	mutex_unlock(&memlat_lock);
 
+	/* dummy grps have no mons so check if init is complete here */
+	if (memlat_grp->is_dummy_grp)
+		memlat_try_complete_init(dev);
+
 	dev_set_drvdata(dev, memlat_grp);
 
 	return 0;
@@ -2418,15 +2462,11 @@ static int memlat_grp_probe(struct platform_device *pdev)
 static int memlat_mon_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
-	int ret, i;
+	int ret;
 	struct memlat_group *memlat_grp;
 	struct memlat_mon *mon;
 	struct device_node *of_tbl_node, *of_node = dev->of_node;
 	u32 num_cpus;
-#if IS_ENABLED(CONFIG_QTI_SCMI_VENDOR_PROTOCOL)
-	int cpucp_ret = 0;
-	struct scmi_device *scmi_dev;
-#endif
 
 	ret = cpu_logical_to_phys(0);
 	if (ret == -EPROBE_DEFER)
@@ -2541,23 +2581,7 @@ static int memlat_mon_probe(struct platform_device *pdev)
 	memlat_grp->mon_names[mon->index] = kstrdup_const(dev->of_node->name, GFP_KERNEL);
 	mutex_init(&mon->sysfs_lock);
 unlock_out_init:
-	if (memlat_grps_and_mons_inited()) {
-		memlat_data->inited = true;
-#if IS_ENABLED(CONFIG_QTI_SCMI_VENDOR_PROTOCOL)
-		scmi_dev = get_qcom_scmi_device();
-		if (IS_ERR(scmi_dev)) {
-			cpucp_ret = PTR_ERR(scmi_dev);
-			dev_err(dev, "get_qcom_scmi_device ret: %d\n", cpucp_ret);
-		} else {
-			cpucp_ret = cpucp_memlat_init(scmi_dev);
-			if (cpucp_ret < 0)
-				dev_err(dev, "Err during cpucp_memlat_init: %d\n", cpucp_ret);
-		}
-#endif
-
-		for (i = 0; i < MAX_MEMLAT_GRPS; i++)
-			memlat_init_group_freqs(dev, memlat_data->groups[i]);
-	}
+	memlat_try_complete_init(dev);
 unlock_out:
 	mutex_unlock(&memlat_grp->mons_lock);
 	return ret;

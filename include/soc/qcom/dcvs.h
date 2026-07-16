@@ -19,6 +19,8 @@ enum dcvs_hw_type {
 	DCVS_L3,
 	DCVS_DDRQOS,
 	DCVS_UBWCP,
+	DCVS_L2_CLS0,
+	DCVS_L2_CLS1,
 	NUM_DCVS_HW_TYPES
 };
 
