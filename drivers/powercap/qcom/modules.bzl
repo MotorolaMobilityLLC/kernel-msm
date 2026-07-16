@@ -78,4 +78,8 @@ def register_modules(registry):
             "drivers/powercap/qcom/spel.c",
             "drivers/powercap/qcom/spel_internal.h",
         ],
+        deps = [
+            # do not sort
+            "kernel/trace/qcom_ipc_logging",
+        ],
     )
