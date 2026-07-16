@@ -1563,6 +1563,40 @@ static int ufs_qcom_set_dme_vs_core_clk_ctrl_max_freq_mode(struct ufs_hba *hba)
 }
 
 /**
+ * ufs_qcom_qunipro_pa_tx_phy_interface_config - config PA_VS_CONFIG_REG9[31:30]
+ *
+ * This sets bits [31:30] of the vendor-specific PA attribute PA_VS_CONFIG_REG9 to
+ * 0x2.
+ */
+static int ufs_qcom_qunipro_pa_tx_phy_interface_config(struct ufs_hba *hba)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	int err = 0;
+	u32 val;
+
+	if ((host->hw_ver.major != 0x7) ||
+	    (host->host_pwr_cap.phy_submode < UFS_QCOM_PHY_SUBMODE_G6))
+		return 0;
+
+	err = ufshcd_dme_get(hba, UIC_ARG_MIB(PA_VS_CONFIG_REG9), &val);
+	if (err) {
+		dev_err(hba->dev, "%s: failed to get PA_VS_CONFIG_REG9, err=%d\n",
+			__func__, err);
+		return err;
+	}
+
+	/* Set bits [31:30] = 0x2 */
+	val = (val & ~UFS_QCOM_QUNIPRO_PA_TX_PHY_IF_MASK) | (0x2 << 30);
+
+	err = ufshcd_dme_set(hba, UIC_ARG_MIB(PA_VS_CONFIG_REG9), val);
+	if (err)
+		dev_err(hba->dev, "%s: failed to set PA_VS_CONFIG_REG9, err=%d\n",
+			__func__, err);
+
+	return err;
+}
+
+/**
  * ufs_qcom_bypass_cfgready_signal - Tunes PA_VS_CONFIG_REG1 and
  * PA_VS_CONFIG_REG2 vendor specific attributes of local unipro
  * to bypass CFGREADY signal on Config interface between UFS
@@ -1697,6 +1731,10 @@ static int ufs_qcom_link_startup_notify(struct ufs_hba *hba,
 		}
 
 		err = ufs_qcom_set_dme_vs_core_clk_ctrl_max_freq_mode(hba);
+		if (err)
+			goto out;
+
+		err = ufs_qcom_qunipro_pa_tx_phy_interface_config(hba);
 		if (err)
 			goto out;
 
