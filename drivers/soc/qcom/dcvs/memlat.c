@@ -2220,50 +2220,14 @@ static int memlat_dev_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int memlat_grp_probe(struct platform_device *pdev)
+static int setup_memlat_paths(struct device *dev,
+				struct memlat_group *memlat_grp)
 {
-	struct device *dev = &pdev->dev;
-	struct memlat_group *memlat_grp;
-	int i, cpu, ret;
-	u32 event_id, num_mons;
-	u32 hw_type = NUM_DCVS_PATHS, path_type = NUM_DCVS_PATHS;
+	int ret;
+	u32 num_mons;
+	u32 hw_type = memlat_grp->hw_type;
+	u32 path_type = NUM_DCVS_PATHS;
 	struct device_node *of_node;
-
-	of_node = of_parse_phandle(dev->of_node, "qcom,target-dev", 0);
-	if (!of_node) {
-		dev_err(dev, "Unable to find target-dev for grp\n");
-		of_node_put(of_node);
-		return -EINVAL;
-	}
-
-	ret = of_property_read_u32(of_node, "qcom,dcvs-hw-type", &hw_type);
-	if (ret < 0 || hw_type >= NUM_DCVS_HW_TYPES) {
-		dev_err(dev, "invalid dcvs hw_type=%d, ret=%d\n", hw_type, ret);
-		of_node_put(of_node);
-		return -EINVAL;
-	}
-	of_node_put(of_node);
-
-	memlat_grp = devm_kzalloc(dev, sizeof(*memlat_grp), GFP_KERNEL);
-	if (!memlat_grp)
-		return -ENOMEM;
-
-	memlat_grp->hw_type = hw_type;
-	memlat_grp->dev = dev;
-
-	memlat_grp->dcvs_kobj = qcom_dcvs_kobject_get(hw_type);
-	if (IS_ERR(memlat_grp->dcvs_kobj))
-		return dev_err_probe(dev, PTR_ERR(memlat_grp->dcvs_kobj),
-					"error getting kobj from qcom_dcvs\n");
-
-	ret = qcom_dcvs_hw_minmax_get(hw_type, &memlat_grp->hw_min_freq,
-						&memlat_grp->hw_max_freq);
-	if (ret < 0)
-		return dev_err_probe(dev, ret, "error getting minmax from qcom_dcvs\n");
-
-	memlat_grp->ss_min_freq = memlat_grp->hw_min_freq;
-	memlat_grp->ss_max_freq = memlat_grp->hw_max_freq;
-	memlat_grp->ss_scale_factor = 100;
 
 	of_node = of_parse_phandle(dev->of_node, "qcom,sampling-path", 0);
 	if (of_node) {
@@ -2333,6 +2297,15 @@ static int memlat_grp_probe(struct platform_device *pdev)
 	mutex_init(&memlat_grp->mons_lock);
 	mutex_init(&memlat_grp->sysfs_lock);
 
+	return 0;
+}
+
+static int configure_memlat_events(struct device *dev,
+				struct memlat_group *memlat_grp)
+{
+	int i, cpu, ret;
+	u32 event_id;
+
 	ret = of_property_read_u32(dev->of_node, "qcom,miss-ev", &event_id);
 	if (ret < 0) {
 		dev_err(dev, "Cache miss event missing for grp: %d\n", ret);
@@ -2368,6 +2341,61 @@ static int memlat_grp_probe(struct platform_device *pdev)
 			return ret;
 		}
 	}
+
+	return 0;
+}
+
+static int memlat_grp_probe(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct memlat_group *memlat_grp;
+	int ret;
+	u32 hw_type = NUM_DCVS_PATHS;
+	struct device_node *of_node;
+
+	of_node = of_parse_phandle(dev->of_node, "qcom,target-dev", 0);
+	if (!of_node) {
+		dev_err(dev, "Unable to find target-dev for grp\n");
+		of_node_put(of_node);
+		return -EINVAL;
+	}
+
+	ret = of_property_read_u32(of_node, "qcom,dcvs-hw-type", &hw_type);
+	if (ret < 0 || hw_type >= NUM_DCVS_HW_TYPES) {
+		dev_err(dev, "invalid dcvs hw_type=%d, ret=%d\n", hw_type, ret);
+		of_node_put(of_node);
+		return -EINVAL;
+	}
+	of_node_put(of_node);
+
+	memlat_grp = devm_kzalloc(dev, sizeof(*memlat_grp), GFP_KERNEL);
+	if (!memlat_grp)
+		return -ENOMEM;
+
+	memlat_grp->hw_type = hw_type;
+	memlat_grp->dev = dev;
+
+	memlat_grp->dcvs_kobj = qcom_dcvs_kobject_get(hw_type);
+	if (IS_ERR(memlat_grp->dcvs_kobj))
+		return dev_err_probe(dev, PTR_ERR(memlat_grp->dcvs_kobj),
+					"error getting kobj from qcom_dcvs\n");
+
+	ret = qcom_dcvs_hw_minmax_get(hw_type, &memlat_grp->hw_min_freq,
+						&memlat_grp->hw_max_freq);
+	if (ret < 0)
+		return dev_err_probe(dev, ret, "error getting minmax from qcom_dcvs\n");
+
+	memlat_grp->ss_min_freq = memlat_grp->hw_min_freq;
+	memlat_grp->ss_max_freq = memlat_grp->hw_max_freq;
+	memlat_grp->ss_scale_factor = 100;
+
+	ret = setup_memlat_paths(dev, memlat_grp);
+	if (ret < 0)
+		return ret;
+
+	ret = configure_memlat_events(dev, memlat_grp);
+	if (ret < 0)
+		return ret;
 
 	ret = kobject_init_and_add(&memlat_grp->kobj, &memlat_grp_ktype,
 				memlat_grp->dcvs_kobj, "memlat");
