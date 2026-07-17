@@ -146,7 +146,6 @@ static int uart_log_level = -1; /* Default: disabled */
 
 struct qcom_geni_device_data {
 	bool console;
-	bool skip_pm_runtime;
 	enum geni_se_xfer_mode mode;
 	struct dev_pm_domain_attach_data pd_data;
 	int (*geni_serial_pwr_rsc_init)(struct uart_port *uport);
@@ -2051,41 +2050,19 @@ static int geni_serial_resource_init(struct uart_port *uport)
 static void qcom_geni_serial_pm(struct uart_port *uport,
 		unsigned int new_state, unsigned int old_state)
 {
-	struct qcom_geni_serial_port *port = to_dev_port(uport);
-	bool power_on, power_off;
-
 	/* If we've never been called, treat it as off */
 	if (old_state == UART_PM_STATE_UNDEFINED)
 		old_state = UART_PM_STATE_OFF;
 
-	power_on  = (new_state == UART_PM_STATE_ON &&
-		     old_state == UART_PM_STATE_OFF);
-	power_off = (new_state == UART_PM_STATE_OFF &&
-		     old_state == UART_PM_STATE_ON);
-
-	if (port->dev_data->skip_pm_runtime) {
-		if (power_on) {
-			int ret = geni_serial_resources_on(uport);
-
-			if (ret)
-				dev_err(uport->dev, "resources_on failed: %d\n", ret);
-		} else if (power_off) {
-			int ret = geni_serial_resources_off(uport);
-
-			if (ret)
-				dev_err(uport->dev, "resources_off failed: %d\n", ret);
-		}
-		return;
-	}
-
-	if (power_on) {
+	if (new_state == UART_PM_STATE_ON && old_state == UART_PM_STATE_OFF) {
 		int ret = pm_runtime_resume_and_get(uport->dev);
 
 		if (ret < 0) {
 			dev_err(uport->dev, "Failed to resume device in pm ops:%d\n", ret);
 			return;
 		}
-	} else if (power_off) {
+	} else if (new_state == UART_PM_STATE_OFF &&
+		   old_state == UART_PM_STATE_ON) {
 		pm_runtime_put_sync(uport->dev);
 	}
 }
@@ -2261,8 +2238,7 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 	uport->rs485_config = qcom_geni_rs485_config;
 	uport->rs485_supported = qcom_geni_rs485_supported;
 
-	if (!data->skip_pm_runtime)
-		pm_runtime_enable(port->se.dev);
+	devm_pm_runtime_enable(port->se.dev);
 
 	ret = uart_get_rs485_mode(uport);
 	if (ret)
@@ -2305,8 +2281,6 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 	return 0;
 
 error:
-	if (!data->skip_pm_runtime)
-		pm_runtime_disable(port->se.dev);
 	if (port->pd_list)
 		dev_pm_domain_detach_list(port->pd_list);
 	return ret;
@@ -2326,8 +2300,6 @@ static void qcom_geni_serial_remove(struct platform_device *pdev)
 	if (!port->dev_data->console)
 		device_remove_file(&pdev->dev, &dev_attr_uart_max_dump_size);
 
-	if (!port->dev_data->skip_pm_runtime)
-		pm_runtime_disable(port->se.dev);
 	if (port->wakeup_irq > 0) {
 		dev_pm_clear_wake_irq(&pdev->dev);
 		device_init_wakeup(&pdev->dev, false);
@@ -2392,12 +2364,20 @@ static int qcom_geni_serial_suspend(struct device *dev)
 		geni_icc_set_bw(&port->se);
 
 	ret = uart_suspend_port(private_data->drv, uport);
-
-	if (ret)
+	if (ret) {
 		UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
 			     "System suspend failed: %d\n", ret);
+		return ret;
+	}
 
-	return ret;
+	/*
+	 * When no_console_suspend is set the console must remain active
+	 * across system sleep, so skip the force suspend path.
+	 */
+	if (!console_suspend_enabled && uart_console(uport))
+		return 0;
+
+	return pm_runtime_force_suspend(dev);
 }
 
 static int qcom_geni_serial_resume(struct device *dev)
@@ -2408,6 +2388,13 @@ static int qcom_geni_serial_resume(struct device *dev)
 	struct qcom_geni_private_data *private_data = uport->private_data;
 
 	UART_INFO_LOG(LOG_LVL_INFO, uport->dev, "Entry - System resume\n");
+
+	ret = pm_runtime_force_resume(dev);
+	if (ret) {
+		UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
+			     "pm_runtime_force_resume failed: %d\n", ret);
+		return ret;
+	}
 
 	ret = uart_resume_port(private_data->drv, uport);
 	if (uart_console(uport))
@@ -2433,7 +2420,6 @@ static const struct qcom_geni_device_data qcom_geni_console_data = {
 
 static const struct qcom_geni_device_data qcom_geni_uart_data = {
 	.console = false,
-	.skip_pm_runtime = true,
 	.mode = GENI_SE_DMA,
 	.geni_serial_pwr_rsc_init = geni_serial_resource_init,
 	.geni_serial_set_rate = geni_serial_set_rate,
