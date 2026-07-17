@@ -603,6 +603,13 @@ struct gpii {
 	u32 cntxt_type_irq_msk;
 	bool ieob_set;
 	bool unlock_tre_set;
+	/*
+	 * In multi-EE case, RX channel (GPI_RX_CHAN) gets MSM_GPI_TCE_EOT
+	 * with the actual read length when slave terminates early. Store the
+	 * encoded residue here so the TX channel's MSM_GPI_TCE_EOB handler
+	 * can invoke the I3C driver callback with the correct length.
+	 */
+	u32 early_read_term_residue;
 };
 
 #define MAX_TRE 6
@@ -1439,13 +1446,36 @@ static void gpi_process_xfer_compl_event(struct gchan *gchan,
 	 */
 	if (gpii->unlock_tre_set) {
 		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "unlock tre set chid %d\n", chid);
-		if (chid == GPI_RX_CHAN)
-			goto gpi_free_desc;
 		if (compl_event->code == MSM_GPI_TCE_EOT) {
 			result.residue = gpi_desc->len - compl_event->length;
 			GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
 				    "Residue %d\n", result.residue);
 			gpii->unlock_tre_set = false;
+			/*
+			 * Multi-EE case: RX channel (GPI_RX_CHAN) gets EOT with
+			 * the actual read length when slave terminates early.
+			 * Store the encoded residue for the TX channel's EOB
+			 * handler to use when invoking the I3C driver callback.
+			 * Only free the descriptor here - do NOT invoke callback.
+			 *
+			 * Non-multi-EE case (TX channel gets EOT): encode the
+			 * residue and invoke the callback directly as before.
+			 */
+			if (chid == GPI_RX_CHAN) {
+				if (result.residue > 0) {
+					gpii->early_read_term_residue =
+						FIELD_PREP(GPI_RESULT_RESIDUE,
+							   gpi_desc->len - compl_event->length) |
+						FIELD_PREP(GPI_RESULT_STATUS,
+							   FIELD_GET(GPI_COMPL_STATUS_BITS,
+								     compl_event->status));
+					GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+						    "RX EOT early term, stored residue:0x%x\n",
+						    gpii->early_read_term_residue);
+				}
+				/* Free desc only, callback deferred to TX EOB */
+				goto gpi_free_desc;
+			}
 			return;
 		}
 	} else {
@@ -1473,6 +1503,20 @@ static void gpi_process_xfer_compl_event(struct gchan *gchan,
 	} else {
 		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Transaction Success\n");
 		result.result = DMA_TRANS_NOERROR;
+		/*
+		 * Multi-EE case: TX channel gets EOB after RX channel stored
+		 * the early read termination residue. Use the stored residue
+		 * to report the actual read length to the I3C driver callback.
+		 */
+		if (compl_event->code == MSM_GPI_TCE_EOB &&
+		    gpii->early_read_term_residue) {
+			GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+				    "TX EOB: using stored early_read_term_residue:0x%x\n",
+				    gpii->early_read_term_residue);
+			result.residue = gpii->early_read_term_residue;
+			result.result = DMA_TRANS_ABORTED;
+			gpii->early_read_term_residue = 0;
+		}
 	}
 	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Residue %d\n", result.residue);
 

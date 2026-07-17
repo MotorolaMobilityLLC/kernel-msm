@@ -1653,13 +1653,18 @@ static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 
 	return 0;
 err:
-	if (ret != -ENODATA)
+	/*
+	 * -ENODATA set for early read termination (T-bit)
+	 * FW treat this as success hence SW should not perform GPI cleanup here.
+	 */
+	if (ret != -ENODATA) {
 		dev_err(gi3c->se.dev, "GPI data transfer failed: %d\n", ret);
-	gpi_dump_for_geni(gi3c->tx_c);
-	i3c_trace_log(gi3c->se.dev, "GPI data transfer failed, ret:%d\n", ret);
-	geni_i3c_dump_dbg_regs(gi3c, gi3c->se.base);
-	dmaengine_terminate_sync(gi3c->rx_c);
-	dmaengine_terminate_sync(gi3c->tx_c);
+		gpi_dump_for_geni(gi3c->tx_c);
+		i3c_trace_log(gi3c->se.dev, "GPI data transfer failed, ret:%d\n", ret);
+		geni_i3c_dump_dbg_regs(gi3c, gi3c->se.base);
+		dmaengine_terminate_sync(gi3c->rx_c);
+		dmaengine_terminate_sync(gi3c->tx_c);
+	}
 	if (gi3c->is_tx_multi_desc_xfer)
 		geni_i3c_gpi_multi_desc_unmap(gi3c, ops_xfers, &peripheral);
 	else
