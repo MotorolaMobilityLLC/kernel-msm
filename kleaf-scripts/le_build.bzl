@@ -1,46 +1,26 @@
-load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_pkg//pkg:install.bzl", "pkg_install")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_files", "strip_prefix")
 load("//build:msm_kernel_extensions.bzl", "define_extras", "get_vendor_ramdisk_binaries")
-load("//build/bazel_common_rules/dist:dist.bzl", "copy_to_dist_dir")
 load("//build/kernel/kleaf:hermetic_tools.bzl", "hermetic_genrule")
 load(
     "//build/kernel/kleaf:kernel.bzl",
     "ddk_headers",
-    "kernel_build_config",
-    "kernel_images",
+    "initramfs",
+    "kernel_unstripped_modules_archive",
     "merged_kernel_uapi_headers",
+    "vendor_boot_image",
 )
 load(":kleaf-scripts/abl.bzl", "define_abl_dist")
 load(":kleaf-scripts/generic_le.bzl", "define_le", "define_qcom_le")
+load(":kleaf-scripts/msm_common.bzl", "define_combined_config", "get_out_dir")
 load(":kleaf-scripts/msm_dtc.bzl", "define_dtc_dist")
 load(":qcom_modules.bzl", "registry")
-
-def define_common_le_rules():
-    write_file(
-        name = "qcom_le_image_config",
-        out = "le.image.config",
-        content = [
-            "KERNEL_DIR=common",
-            "SOC_DIR=soc-repo",
-            "KERNEL_BINARY=Image",
-            "DO_NOT_STRIP_MODULES=0",
-            "",
-        ],
-    )
-
-    kernel_build_config(
-        name = "build.config.qcom.le.images",
-        srcs = [
-            # do not sort
-            ":qcom_le_image_config",
-        ],
-    )
 
 def define_single_le_build(
         name,
         variant,
         config_fragment,
         base_kernel,
-        build_img_opts = None,
         dtb_target = None,
         ddk_config_deps = None,
         implicit_config_fragment = None,
@@ -55,13 +35,17 @@ def define_single_le_build(
         config_path = config_path,
     )
 
+    dtb_bins = []
+    dist_data = []
+
     if dtb_target:
         dtb_list, dtbo_list = define_qcom_le(
             stem = stem,
             target = dtb_target,
             defconfig = ":arch/arm64/configs/generic_le_defconfig",
-            cmdline = build_img_opts.board_kernel_cmdline_extras if build_img_opts else [""],
         )
+        dtb_bins = ["//qcom/opensource/devicetree:{}_dt_files".format(dtb_target)]
+        dist_data = ["{}_dtb_image".format(stem), "{}_dtbo_image".format(stem)]
     else:
         dtb_list = None
         dtbo_list = None
@@ -71,52 +55,23 @@ def define_single_le_build(
         actual = "//bootable/bootloader/edk2:{}_abl".format(stem),
     )
 
-    kernel_build_config(
-        name = "{}_build_config".format(stem),
-        srcs = [
-            # do not sort
-            ":qcom_le_image_config",
-        ],
+    define_combined_config(stem = stem, base_kernel = base_kernel)
+
+    initramfs(
+        name = "{}_initramfs".format(stem),
+        kernel_modules_install = ":{}_modules_install".format(stem),
+        modules_list = "modules-lists/modules.list.msm.{}".format(name),
     )
 
-    if build_img_opts != None:
-        board_cmdline_extras = " ".join(build_img_opts.board_kernel_cmdline_extras)
-
-        if board_cmdline_extras:
-            hermetic_genrule(
-                name = "{}_extra_cmdline".format(stem),
-                outs = ["board_extra_cmdline_{}".format(stem)],
-                cmd = """
-                    echo {} > "$@"
-                """.format(board_cmdline_extras),
-            )
-
-        board_bc_extras = " ".join(build_img_opts.board_bootconfig_extras)
-
-        if board_bc_extras:
-            hermetic_genrule(
-                name = "{}_extra_bootconfig".format(stem),
-                outs = ["board_extra_bootconfig_{}".format(stem)],
-                cmd = """
-                    echo {} > "$@"
-                """.format(board_bc_extras),
-            )
-
-    kernel_images(
+    vendor_boot_image(
         name = "{}_images".format(stem),
-        kernel_modules_install = ":{}_modules_install".format(stem),
-        kernel_build = "{}_le_build".format(stem),
-        base_kernel_images = None,
-        dtbo_srcs = [":{}_le_build/{}".format(stem, dtbo) for dtbo in dtbo_list] if dtbo_list else None,
+        kernel_build = ":{}_base_kernel".format(stem),
         build_boot = True,
-        build_initramfs = True,
-        build_dtbo = True,
-        modules_list = "modules-lists/modules.list.msm.{}".format(name),
+        initramfs = ":{}_initramfs".format(stem),
         vendor_ramdisk_binaries = get_vendor_ramdisk_binaries(stem, flavor = "le"),
-        boot_image_outs = ["boot.img"],
-        deps = [
-            "modules-lists/modules.list.msm.{}".format(name),
-        ],
+        dtb_image = ":{}_dtb_image".format(stem) if dtb_target else None,
+        unpack_ramdisk = True,
+        outs = ["boot.img"],
     )
 
     hermetic_genrule(
@@ -140,7 +95,7 @@ def define_single_le_build(
 
     merged_kernel_uapi_headers(
         name = "{}_merged_kernel_uapi_headers".format(stem),
-        kernel_build = "{}_le_build".format(stem),
+        kernel_build = ":{}_base_kernel".format(stem),
     )
 
     hermetic_genrule(
@@ -162,57 +117,47 @@ def define_single_le_build(
         """,
     )
 
-    dist_data = [
-        "{}".format(base_kernel),
-        ":{}_modules_install".format(stem),
-        "{}_le_build".format(stem),
+    kernel_unstripped_modules_archive(
+        name = "{}_unstripped_modules_archive".format(stem),
+        kernel_build = ":{}_base_kernel".format(stem),
+        kernel_modules = [":{}_all_modules".format(stem)],
+    )
+
+    dist_data += [
         ":{}_images".format(stem),
+        ":{}_initramfs".format(stem),
         "{}_merge_msm_uapi_headers".format(stem),
-        "{}_le_build_config".format(stem),
         "{}_tar_kernel_headers".format(stem),
-        # Keys needed for kernel module signing and verification
         ":signing_key",
         ":verity_key",
-    ] + [
-        ":{}/{}".format(stem, module)
-        for module in modules
+        "{}_unstripped_modules_archive".format(stem),
+        "{}/utsrelease.h".format(base_kernel),
+        "{}/Module.symvers".format(base_kernel),
+        "{}/vmlinux".format(base_kernel),
+        "{}/System.map".format(base_kernel),
+        "{}/Image".format(base_kernel),
+        "{}_combined_config".format(stem),
+        ":{}_modules_install".format(stem),
     ]
 
-    if build_img_opts != None:
-        board_cmdline_extras = " ".join(build_img_opts.board_kernel_cmdline_extras)
+    pkg_files(
+        name = stem + "_dist_files",
+        srcs = dist_data,
+        visibility = ["//visibility:private"],
+        strip_prefix = strip_prefix.files_only(),
+    )
 
-        if board_cmdline_extras:
-            dist_data.append("{}_extra_cmdline".format(stem))
-
-        board_bc_extras = " ".join(build_img_opts.board_bootconfig_extras)
-
-        if board_bc_extras:
-            dist_data.append("{}_extra_bootconfig".format(stem))
-
-    copy_to_dist_dir(
+    pkg_install(
         name = "{}_dist".format(stem),
-        data = dist_data,
-        dist_dir = "out/msm-kernel-{}-{}/dist".format(name, variant),
-        flat = True,
-        log = "info",
-        allow_duplicate_filenames = True,
-        mode_overrides = {
-            # do not sort
-            "**/*.elf": "755",
-            "**/vmlinux": "755",
-            "**/Image": "755",
-            "**/*.dtb*": "755",
-            "**/LinuxLoader*": "755",
-            "**/sign-file": "755",
-            "**/*": "644",
-        },
+        srcs = [":{}_dist_files".format(stem)] + dtb_bins,
+        destdir = "{}/dist".format(get_out_dir(name, variant)),
     )
 
     define_abl_dist(stem, name, variant)
 
     define_dtc_dist(stem, name, variant)
 
-    #define_extras(stem, kbuild_config = base_kernel)
+    define_extras(stem)
 
 def define_le_build(
         name,
@@ -232,8 +177,6 @@ def define_typical_le_build(
         debug_config,
         perf_kwargs = None,
         debug_kwargs = None,
-        debug_build_img_opts = None,
-        build_img_opts = None,
         **kwargs):
     """Define a typical LE build target.
 
@@ -276,13 +219,11 @@ def define_typical_le_build(
             "defconfig": {
                 "config_fragment": config,
                 "base_kernel": "//soc-repo:{}_kernel_aarch64_le".format(name),
-                "build_img_opts": build_img_opts,
                 "ddk_config_deps": [common_info],
             } | perf_kwargs,
             "debug-defconfig": {
                 "config_fragment": debug_config,
                 "base_kernel": "//soc-repo:{}_kernel_aarch64_le_debug".format(name),
-                "build_img_opts": debug_build_img_opts,
                 "ddk_config_deps": [common_info],
                 "implicit_config_fragment": config,
             } | debug_kwargs,

@@ -9,6 +9,7 @@ build.config.msm.vienna
 build.config.msm.gen3auto
 build.config.msm.x1p42100
 build.config.msm.art
+build.config.msm.pebble.le
 build.config.msm.parrot
 build.config.msm.hamoa
 build.config.msm.pikachu
