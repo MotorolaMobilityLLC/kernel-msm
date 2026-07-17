@@ -145,6 +145,15 @@ config MOT_DRV_EVS_READ_TEMP
         help
             enable a feature that compensates for evs temperature read.
 
+config MOT_DRV_CTLE_FOR_WUKONG
+	default n
+	bool "enable camera sensor ctle for wukong"
+	help
+	  Enable Continuous Time Linear Equalizer (CTLE) optimization for the
+	  camera on Wukong devices. This adjusts a MIPI PHY register
+	  value to improve signal integrity for high data rates, as required
+	  by the hardware design.
+
 config MOT_PON_LOG
 	default n
 	bool "enable saving pon log"
