@@ -5,6 +5,7 @@
  */
 
 #include "phy-qcom-ufs-i.h"
+#include <linux/seq_file.h>
 
 #define MAX_PROP_NAME              32
 #define VDDA_PHY_MIN_UV            880000
@@ -1066,6 +1067,18 @@ void ufs_qcom_phy_dbg_register_save(struct phy *generic_phy)
 
 }
 EXPORT_SYMBOL(ufs_qcom_phy_dbg_register_save);
+
+void ufs_qcom_phy_dbg_register_seq_dump(struct phy *generic_phy,
+					struct seq_file *s)
+{
+	struct ufs_qcom_phy *ufs_qcom_phy = get_ufs_qcom_phy(generic_phy);
+	struct ufs_qcom_phy_regs *regs;
+
+	list_for_each_entry(regs, &ufs_qcom_phy->regs_list_head, list)
+		seq_hex_dump(s, regs->prefix, DUMP_PREFIX_OFFSET,
+			     16, 4, regs->ptr, regs->len, false);
+}
+EXPORT_SYMBOL_GPL(ufs_qcom_phy_dbg_register_seq_dump);
 
 int ufs_qcom_phy_eom_pam4_eye_sel(struct phy *generic_phy, u32 lane, u32 sel)
 {

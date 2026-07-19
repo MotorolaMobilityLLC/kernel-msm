@@ -766,6 +766,7 @@ struct ufs_qcom_host {
 #define TXEQ_SETTINGS_TUPLE_SZ		3
 	u32 *txeq_settings_g6;
 	bool recover_ah8_post_pmc;
+	bool debugfs_node_created;
 };
 
 static inline u32

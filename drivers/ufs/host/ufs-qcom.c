@@ -288,6 +288,10 @@ static int ufs_qcom_ber_duration_set(const char *val, const struct kernel_param 
 static void ufs_qcom_ber_mon_init(struct ufs_hba *hba);
 static void ufs_qcom_enable_vccq_proxy_vote(struct ufs_hba *hba);
 
+#ifdef CONFIG_DEBUG_FS
+static const struct file_operations ufs_qcom_dump_regs_fops;
+#endif
+
 static s64 idle_time[UFS_QCOM_BER_MODE_MAX];
 static ktime_t idle_start;
 static bool crash_on_ber;
@@ -1479,6 +1483,13 @@ static int ufs_qcom_hce_enable_notify(struct ufs_hba *hba,
 		/* check if UFS PHY moved from DISABLED to HIBERN8 */
 		err = ufs_qcom_check_hibern8(hba);
 		ufs_qcom_enable_hw_clk_gating(hba);
+		#ifdef CONFIG_DEBUG_FS
+		if (!host->debugfs_node_created && hba->debugfs_root) {
+			debugfs_create_file("dump_regs", 0400, hba->debugfs_root,
+					    hba, &ufs_qcom_dump_regs_fops);
+			host->debugfs_node_created = true;
+		}
+		#endif
 		break;
 	default:
 		dev_err(hba->dev, "%s: invalid status %d\n", __func__, status);
@@ -5661,6 +5672,40 @@ static void ufs_qcom_dump_mcq_dbg_regs(struct ufs_hba *hba)
 	ufshcd_dump_regs(hba, UFS_RD_REG_MCQ, 64 * 4,
 			 "HCI MCQ Debug Registers ");
 }
+
+#ifdef CONFIG_DEBUG_FS
+static int ufs_qcom_dump_regs_show(struct seq_file *s, void *data)
+{
+	struct ufs_hba *hba = s->private;
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct ufs_qcom_regs *regs;
+	int err;
+
+	err = pm_runtime_get_sync(hba->dev);
+	if (err < 0) {
+		pm_runtime_put_noidle(hba->dev);
+		return err;
+	}
+	ufshcd_hold(hba);
+
+	ufs_qcom_save_all_regs(host);
+
+	/* printf HCI and testbus registers */
+	list_for_each_entry(regs, &host->regs_list_head, list)
+		seq_hex_dump(s, regs->prefix, DUMP_PREFIX_OFFSET,
+			     16, 4, regs->ptr, regs->len, false);
+
+	/* print PHY registers */
+	ufs_qcom_phy_dbg_register_seq_dump(host->generic_phy, s);
+
+	ufshcd_release(hba);
+	pm_runtime_put_sync(hba->dev);
+
+	return 0;
+}
+
+DEFINE_SHOW_ATTRIBUTE(ufs_qcom_dump_regs);
+#endif /* CONFIG_DEBUG_FS */
 
 static void ufs_qcom_dump_pa_tfs_error_count(struct ufs_hba *hba)
 {
