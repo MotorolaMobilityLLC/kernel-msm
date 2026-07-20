@@ -159,6 +159,7 @@ unsigned int sysctl_pipeline_force_config = 1;
 unsigned int sysctl_topapp_weight_pct;
 unsigned int sysctl_core_ctl_assist_diff_threshold;
 unsigned int sysctl_walt_migration_filter_khz = 400000;
+unsigned int sysctl_sched_min_energy_util;
 
 /* range is [1 .. INT_MAX] */
 static int sysctl_task_read_pid = 1;
@@ -2620,6 +2621,15 @@ static struct ctl_table walt_table[] = {
 		.proc_handler	= proc_douintvec_minmax,
 		.extra1		= SYSCTL_ZERO,
 		.extra2		= SYSCTL_INT_MAX,
+	},
+	{
+		.procname	= "sched_min_energy_util",
+		.data		= &sysctl_sched_min_energy_util,
+		.maxlen		= sizeof(unsigned int),
+		.mode		= 0644,
+		.proc_handler	= proc_douintvec_minmax,
+		.extra1		= SYSCTL_ZERO,
+		.extra2		= &one_thousand_twenty_four,
 	},
 };
 
