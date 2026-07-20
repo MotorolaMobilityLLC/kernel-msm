@@ -95,6 +95,7 @@ unsigned int sysctl_sched_idle_enough;
 unsigned int sysctl_sched_cluster_util_thres_pct;
 unsigned int sysctl_sched_idle_enough_clust[MAX_CLUSTERS];
 unsigned int sysctl_sched_cluster_util_thres_pct_clust[MAX_CLUSTERS];
+unsigned int sysctl_sched_sf_misfit_delay_ms_clust[MAX_CLUSTERS];
 unsigned int sysctl_ed_boost_pct;
 unsigned int sysctl_em_inflate_pct;
 unsigned int sysctl_em_inflate_thres;
@@ -1123,6 +1124,36 @@ static int sched_idle_enough_clust_handler(const struct ctl_table *table, int wr
 
 unlock_mutex:
 	mutex_unlock(&idle_enough_mutex);
+
+	return ret;
+}
+
+static DEFINE_MUTEX(sf_misfit_delay_mutex);
+
+static int sched_sf_misfit_delay_ms_clust_handler(const struct ctl_table *table, int write,
+						  void __user *buffer, size_t *lenp,
+						  loff_t *ppos)
+{
+	int ret;
+	struct ctl_table local_table = *table;
+	struct ctl_table tmp = {
+		.mode	= table->mode,
+	};
+
+	if (num_sched_clusters <= 0)
+		return -EINVAL;
+
+	mutex_lock(&sf_misfit_delay_mutex);
+
+	if (!write) {
+		tmp.maxlen = sizeof(unsigned int) * num_sched_clusters;
+		tmp.data = table->data;
+		ret = proc_dointvec(&tmp, write, buffer, lenp, ppos);
+	} else {
+		ret = proc_dointvec_minmax(&local_table, write, buffer, lenp, ppos);
+	}
+
+	mutex_unlock(&sf_misfit_delay_mutex);
 
 	return ret;
 }
@@ -2270,6 +2301,15 @@ static struct ctl_table walt_table[] = {
 		.maxlen		= sizeof(unsigned int) * MAX_CLUSTERS,
 		.mode		= 0644,
 		.proc_handler	= sched_idle_enough_clust_handler,
+		.extra1		= SYSCTL_ZERO,
+		.extra2		= SYSCTL_INT_MAX,
+	},
+	{
+		.procname	= "sched_sf_misfit_delay_ms_clust",
+		.data		= &sysctl_sched_sf_misfit_delay_ms_clust,
+		.maxlen		= sizeof(unsigned int) * MAX_CLUSTERS,
+		.mode		= 0644,
+		.proc_handler	= sched_sf_misfit_delay_ms_clust_handler,
 		.extra1		= SYSCTL_ZERO,
 		.extra2		= SYSCTL_INT_MAX,
 	},

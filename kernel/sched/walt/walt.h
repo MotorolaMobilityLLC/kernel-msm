@@ -521,10 +521,7 @@ extern unsigned int sysctl_sched_idle_enough;
 extern unsigned int sysctl_sched_cluster_util_thres_pct;
 extern unsigned int sysctl_sched_idle_enough_clust[MAX_CLUSTERS];
 extern unsigned int sysctl_sched_cluster_util_thres_pct_clust[MAX_CLUSTERS];
-extern unsigned int sf_misfit_delay_low_cap[MAX_CLUSTERS];
-extern unsigned int sf_misfit_delay_high_cap[MAX_CLUSTERS];
-/* deep-throttle boundary: cap_orig at/below this % of pre_cap is "deep" */
-#define SF_MISFIT_DEEP_CAP_PCT 40
+extern unsigned int sysctl_sched_sf_misfit_delay_ms_clust[MAX_CLUSTERS];
 
 /* 1ms default for 20ms window size scaled to 1024 */
 extern unsigned int sysctl_sched_min_task_util_for_boost;
@@ -1364,23 +1361,18 @@ static inline bool task_fits_capacity(struct task_struct *p,
 	unsigned long pre_cap  = cluster->pre_smart_freq_capacity;
 	bool fits;
 	u64 now;
-	u32 dw;
+	u64 dw;
 
 	fits = __task_fits_capacity(p, dst_cpu, cap_orig);
 
 	/*
-	 * Two-tier delay window based on throttle depth:
-	 *   cap_orig <= 40% of pre_cap  (low remaining cap)  -> sf_misfit_delay_low_cap
-	 *   cap_orig >  40% of pre_cap  (high remaining cap) -> sf_misfit_delay_high_cap
-	 *
-	 * Values are stored in nanoseconds and are independent of the window
-	 * size. A value of 0 disables the delay entirely (non-ART default).
-	 * The tier is re-evaluated on every call so transitions are handled
-	 * automatically without extra per-task state.
+	 * Flat per-cluster upmigration delay, tunable at runtime via the
+	 * sched_sf_misfit_delay_ms_clust sysctl. The node value is in
+	 * milliseconds; 0 disables the delay entirely (default). The delay
+	 * is applied regardless of how deeply smart_freq has throttled the
+	 * cluster -- there is no throttle-depth tiering.
 	 */
-	dw = (cap_orig * 100 <= pre_cap * SF_MISFIT_DEEP_CAP_PCT)
-	     ? sf_misfit_delay_low_cap[cluster->id]
-	     : sf_misfit_delay_high_cap[cluster->id];
+	dw = (u64)sysctl_sched_sf_misfit_delay_ms_clust[cluster->id] * NSEC_PER_MSEC;
 
 	if (!dw)
 		return fits;
