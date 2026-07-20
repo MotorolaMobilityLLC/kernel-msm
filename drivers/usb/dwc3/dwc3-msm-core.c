@@ -656,7 +656,6 @@ struct dwc3_msm {
 	bool			fw_managed_pwr;
 	int			pd_count;
 	struct device		**pd_devs;
-	bool			qos_enabled;
 };
 
 #define USB_HSPHY_3P3_VOL_MIN		3050000 /* uV */
@@ -7321,10 +7320,6 @@ static void msm_dwc3_perf_vote_work(struct work_struct *w)
 		in_perf_mode = true;
 
 	mdwc->irq_cnt = new;
-
-	if (!mdwc->qos_enabled)
-		return;
-
 	if (cpu_latency_qos_request_active(&mdwc->pm_qos_req_dma))
 		msm_dwc3_perf_vote_update(mdwc, in_perf_mode);
 
@@ -7354,13 +7349,11 @@ static void msm_dwc3_perf_vote_enable(struct dwc3_msm *mdwc, bool enable)
 
 		/* start default mode intially */
 		mdwc->perf_mode = false;
-		mdwc->qos_enabled = true;
 		cpu_latency_qos_add_request(&mdwc->pm_qos_req_dma,
 					    PM_QOS_DEFAULT_VALUE);
 		schedule_delayed_work(&mdwc->perf_vote_work,
 				msecs_to_jiffies(PM_QOS_DEFAULT_SAMPLE_MS));
 	} else {
-		mdwc->qos_enabled = false;
 		cancel_delayed_work_sync(&mdwc->perf_vote_work);
 		if (!cpu_latency_qos_request_active(&mdwc->pm_qos_req_dma))
 			return;
