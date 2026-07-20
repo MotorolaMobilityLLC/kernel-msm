@@ -9,8 +9,6 @@
 
 unsigned long __read_mostly soc_flags;
 unsigned int trailblazer_floor_freq[MAX_CLUSTERS];
-unsigned int sf_misfit_delay_low_cap[MAX_CLUSTERS];
-unsigned int sf_misfit_delay_high_cap[MAX_CLUSTERS];
 cpumask_t asym_cap_sibling_cpus;
 cpumask_t pipeline_sync_cpus;
 cpumask_t storage_boost_cpus;
@@ -104,8 +102,7 @@ void walt_config(void)
 		high_perf_cluster_freq_cap[i] = FREQ_QOS_MAX_DEFAULT_VALUE;
 		sysctl_sched_idle_enough_clust[i] = SCHED_IDLE_ENOUGH_DEFAULT;
 		sysctl_sched_cluster_util_thres_pct_clust[i] = SCHED_CLUSTER_UTIL_THRES_PCT_DEFAULT;
-		sf_misfit_delay_low_cap[i] = 0;
-		sf_misfit_delay_high_cap[i] = 0;
+		sysctl_sched_sf_misfit_delay_ms_clust[i] = 0;
 		trailblazer_floor_freq[i] = 0;
 		for (j = 0; j < MAX_CLUSTERS; j++) {
 			load_sync_util_thres[i][j] = 0;
@@ -224,14 +221,8 @@ void walt_config(void)
 		trailblazer_spread_cluster_a = 0;
 		trailblazer_spread_cluster_b = 1;
 
-		for (i = 0; i < MAX_CLUSTERS - 1; i++) {
-			sf_misfit_delay_low_cap[i]  = 0;
-			sf_misfit_delay_high_cap[i] = 0;
-		}
-
 		/* ML Assists MH via load sync*/
 		assist_sync_cluster[0][1] = true;
-
 	} else if (!strcmp(soc_name, "SUN") || !strcmp(soc_name, "SUNP") ||
 		   !strcmp(soc_name, "CANOE") || !strcmp(soc_name, "ALOR_INTERPOSER") ||
 		   !strcmp(soc_name, "ALOR") || !strcmp(soc_name, "WHALE") ||
