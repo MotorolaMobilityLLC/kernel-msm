@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/cdev.h>
@@ -439,6 +439,8 @@ struct dmabuf_membuf_helper dmabuf_membuf_helper = {
 	.dmabuf_membuf_alloc = mem_buf_alloc,
 	.dmabuf_membuf_free = mem_buf_free,
 	.dmabuf_membuf_get_sgl = mem_buf_get_sgl,
+	.dmabuf_membuf_prepare_altmap = prepare_altmap,
+	.dmabuf_membuf_determine_memmap_size = determine_memmap_size,
 };
 
 static void register_dmabuf_helper(void)
