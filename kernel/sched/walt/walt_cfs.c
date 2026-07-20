@@ -361,9 +361,7 @@ static bool select_prev_cpu_fastpath(int prev_cpu, int start_cpu, int order_inde
 	valid_part_haltable_prev_cpu = cpumask_test_cpu(prev_cpu, &part_haltable_cpus) &&
 					((order_index == 0 && cpu_partial_halted(prev_cpu)) ||
 					 (order_index == 1 && !cpu_partial_halted(prev_cpu)));
-	valid_prev_cpu = (prev_wrq->cluster->id == start_wrq->cluster->id) ||
-			 should_spread_task_placements(start_wrq->cluster->id,
-					       prev_wrq->cluster->id);
+	valid_prev_cpu = (prev_wrq->cluster->id == start_wrq->cluster->id);
 
 	if (!(valid_part_haltable_prev_cpu || valid_prev_cpu))
 		return false;
@@ -572,7 +570,7 @@ static void walt_find_best_target(struct sched_domain *sd,
 	cpumask_t visit_cpus;
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
 	int packing_cpu, cpu, j;
-	cpumask_t spread_visit_cpus;
+	cpumask_t sync_visit_cpus;
 	unsigned int search_sibling_cluster = 0;
 	bool visited_clusters[MAX_CLUSTERS] = {[0 ... (MAX_CLUSTERS-1)] = false};
 	bool pipeline_active;
@@ -627,7 +625,7 @@ retry:
 				continue;
 
 		if (visited_clusters[this_cluster_id])
-			goto enough_cluster_visited_check;
+			continue;
 
 		visited_clusters[this_cluster_id] = true;
 
@@ -703,10 +701,9 @@ retry:
 				continue;
 			if (!should_spread_task_placements(this_cluster_id, j))
 				continue;
-			visited_clusters[j] = true;
-			cpumask_and(&spread_visit_cpus, p->cpus_ptr,
+			cpumask_and(&sync_visit_cpus, p->cpus_ptr,
 				    &sched_cluster[j]->cpus);
-			for_each_cpu(i, &spread_visit_cpus) {
+			for_each_cpu(i, &sync_visit_cpus) {
 				unsigned long capacity_orig = capacity_orig_of(i);
 				unsigned long wake_cpu_util, new_cpu_util;
 				struct walt_rq *wrq = &per_cpu(walt_rq, i);
@@ -738,7 +735,6 @@ retry:
 		else if (cs.target_cpu != -1)
 			cpumask_set_cpu(cs.target_cpu, candidates);
 
-enough_cluster_visited_check:
 		if ((cluster >= end_index) && (!cpumask_empty(candidates)) &&
 			walt_target_ok(cs.target_cpu, order_index))
 			break;

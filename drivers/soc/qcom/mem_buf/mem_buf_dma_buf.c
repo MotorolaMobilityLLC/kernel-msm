@@ -664,14 +664,9 @@ static int mem_buf_lend_internal(struct dma_buf *dmabuf,
 	 * Although it would be preferrable to require clients to decide
 	 * whether they require cache maintenance prior to caling this function
 	 * for backwards compatibility with ion we will always do CMO.
-	 *
-	 * Also, do the CMO only if the dmabuf is backed by valid virtual
-	 * address mappings i.e. backed by struct pages.
 	 */
-	if (virt_addr_valid(page_address(sg_page(vmperm->sgt->sgl)))) {
-		dma_map_sgtable(mem_buf_dev, vmperm->sgt, DMA_TO_DEVICE, 0);
-		dma_unmap_sgtable(mem_buf_dev, vmperm->sgt, DMA_TO_DEVICE, 0);
-	}
+	dma_map_sgtable(mem_buf_dev, vmperm->sgt, DMA_TO_DEVICE, 0);
+	dma_unmap_sgtable(mem_buf_dev, vmperm->sgt, DMA_TO_DEVICE, 0);
 
 	ret = mem_buf_vmperm_resize(vmperm, arg->nr_acl_entries);
 	if (ret)
