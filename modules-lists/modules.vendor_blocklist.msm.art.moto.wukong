@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) 2024-2026 Motorola, Inc. All rights reserved.
+
+#modules.vendor_blocklist.msm.art.moto.wukong
+blocklist zram
