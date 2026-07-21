@@ -140,6 +140,7 @@ art_perf_config = {
     "CONFIG_PHY_QCOM_QMP_COMBO": "m",
     "CONFIG_PHY_QCOM_UFS": "m",
     "CONFIG_PHY_QCOM_UFS_QRBTC_SDM845": "m",
+    "CONFIG_PHY_QCOM_UFS_V4_NIOBE": "m",
     "CONFIG_PHY_QCOM_UFS_V5_ART": "m",
     "CONFIG_PHY_QCOM_USB2_EMU": "m",
     "CONFIG_PINCTRL_ART": "m",
