@@ -40,6 +40,8 @@
 #define UFS_QCOM_EOM_EYE_SEL_MASK	GENMASK(2, 0)
 #define UFS_QCOM_EOM_VSTEP_MASK		GENMASK(6, 0)
 
+#define UFS_QCOM_QUNIPRO_PA_TX_PHY_IF_MASK	GENMASK(31, 30)
+
 #define UFS_VENDOR_MICRON	0x12C
 
 #define SLOW 1
@@ -280,6 +282,7 @@ enum ufs_qcom_phy_init_type {
 
 /* QUniPro Vendor specific attributes */
 #define PA_VS_CONFIG_REG1	0x9000
+#define PA_VS_CONFIG_REG9	0x9017
 #define BIT_TX_EOB_COND         BIT(23)
 #define PA_VS_CONFIG_REG2       0x9005
 #define H8_ENTER_COND_OFFSET 0x6
@@ -310,13 +313,10 @@ enum ufs_qcom_phy_init_type {
 #define UFS_QCOM_EOM_VOLTAGE_STEPS_MAX		127
 #define UFS_QCOM_EOM_TIMING_STEPS_MAX		63
 #define UFS_QCOM_EOM_TARGET_TEST_COUNT_MIN	8
-#define UFS_QCOM_EOM_TARGET_TEST_COUNT_G6	0x3F
+#define UFS_QCOM_EOM_ERR_COUNT_FAIL_DEFAULT	63
 
 #define UFS_QCOM_H_VTH_BOUND		42
 #define UFS_QCOM_L_VTH_BOUND		-42
-
-#define SW_RX_FOM_EOM_COORDS		23
-#define SW_RX_FOM_EOM_COORDS_WEIGHT	(127 / SW_RX_FOM_EOM_COORDS)
 
 struct ufs_eom_coord {
 	int t_step;
@@ -325,35 +325,43 @@ struct ufs_eom_coord {
 	bool v_step_relative_to_vth;
 };
 
-static const struct ufs_eom_coord sw_rx_fom_eom_coords_g6[SW_RX_FOM_EOM_COORDS] = {
-	[0] = { -2, -15, UFS_EOM_EYE_MASK_U, true },
-	[1] = { 0, -15, UFS_EOM_EYE_MASK_U, true },
-	[2] = { 2, -15, UFS_EOM_EYE_MASK_U, true },
-	[3] = { -4, -10, UFS_EOM_EYE_MASK_U, true },
-	[4] = { -2, -10, UFS_EOM_EYE_MASK_U, true },
-	[5] = { 0, -10, UFS_EOM_EYE_MASK_U, true },
-	[6] = { 2, -10, UFS_EOM_EYE_MASK_U, true },
-	[7] = { 4, -10, UFS_EOM_EYE_MASK_U, true },
-	[8] = { -6, 0, UFS_EOM_EYE_MASK_U, true },
-	[9] = { -4, 0, UFS_EOM_EYE_MASK_U, true },
-	[10] = { -2, 0, UFS_EOM_EYE_MASK_U, true },
-	[11] = { 0, 0, UFS_EOM_EYE_MASK_U, true },
-	[12] = { 2, 0, UFS_EOM_EYE_MASK_U, true },
-	[13] = { 4, 0, UFS_EOM_EYE_MASK_U, true },
-	[14] = { 6, 0, UFS_EOM_EYE_MASK_U, true },
-	[15] = { -4, 10, UFS_EOM_EYE_MASK_U, true },
-	[16] = { -2, 10, UFS_EOM_EYE_MASK_U, true },
-	[17] = { 0, 10, UFS_EOM_EYE_MASK_U, true },
-	[18] = { 2, 10, UFS_EOM_EYE_MASK_U, true },
-	[19] = { 4, 10, UFS_EOM_EYE_MASK_U, true },
-	[20] = { -2, 15, UFS_EOM_EYE_MASK_U, true },
-	[21] = { 0, 15, UFS_EOM_EYE_MASK_U, true },
-	[22] = { 2, 15, UFS_EOM_EYE_MASK_U, true },
+struct ufs_eom_eye_mask_range {
+	int t_step_left;
+	int t_step_right;
+	int v_step_top;
+	int v_step_bottom;
+};
+
+struct ufs_qcom_rx_fom_profile {
+	const struct ufs_eom_eye_mask_range *eye_mask_range;
+	const struct ufs_eom_coord *coords;
+	u32 num_coords;
+	u32 target_test_count;
+	u32 coord_weight;
+	u32 eye_width_inside_mask_weight;
+	u32 eye_width_outside_mask_weight;
+	u32 eye_height_inside_mask_weight;
+	u32 eye_height_outside_mask_weight;
+	u32 weight_div;
 };
 
 struct host_rx_vth {
 	int h_vth;
 	int l_vth;
+};
+
+struct ufs_qcom_eom_eye_metrics {
+	int span;
+	int valid_half;
+	int inside_mask;
+	int outside_mask;
+};
+
+enum ufs_qcom_eom_boundary_dir {
+	UFS_QCOM_EOM_BOUNDARY_LEFT,
+	UFS_QCOM_EOM_BOUNDARY_RIGHT,
+	UFS_QCOM_EOM_BOUNDARY_TOP,
+	UFS_QCOM_EOM_BOUNDARY_BOTTOM,
 };
 
 /* Qualcomm MCQ Configuration */
@@ -632,6 +640,8 @@ struct ufs_qcom_host {
 
 	struct phy *generic_phy;
 	struct ufs_hba *hba;
+	struct kobject *tx_eq_kobj;
+	struct kobject *tx_eq_gear_kobj[UFS_HS_GEAR_MAX];
 	struct ufs_qcom_bus_vote bus_vote;
 	struct ufs_pa_layer_attr dev_req_params;
 	struct clk *rx_l0_sync_clk;
@@ -750,7 +760,9 @@ struct ufs_qcom_host {
 	u32 debug_spare_cfg_copy;
 	bool disable_ber_mon;
 	u32 saved_tx_eq_g1_setting;
-	struct host_rx_vth rx_vth[PA_MAXDATALANES];
+	struct host_rx_vth rx_vth[UFS_MAX_LANES];
+	u32 eom_timing_steps_cap;
+	u32 eom_voltage_steps_cap;
 #define TXEQ_SETTINGS_TUPLE_SZ		3
 	u32 *txeq_settings_g6;
 	bool recover_ah8_post_pmc;

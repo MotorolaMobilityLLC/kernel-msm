@@ -423,7 +423,7 @@ static void android_rvh_gh_before_vcpu_run(void *unused, u16 vmid, u32 vcpu_id)
 
 	/* Call into Gunyah to run vcpu. */
 	__pm_stay_awake(vcpu->ws);
-	if (!(current->flags & PF_KTHREAD) && vcpu->wdog_frozen) {
+	if (vcpu->wdog_frozen) {
 		gh_hcall_wdog_manage(vm->wdog_cap_id, WATCHDOG_MANAGE_OP_UNFREEZE);
 		vcpu->wdog_frozen = false;
 	}
@@ -547,18 +547,6 @@ static int __maybe_unused gh_vcpu_kthread(void *data)
 	int ret = 0;
 
 	set_freezable();
-	down_write(&gh_vm_rwsem);
-	/*
-	 * Workaround: freeze the VM watchdog once before entering the loop.
-	 * The virtio console backend may malfunction after VMM exit,
-	 * avoid VM watchdog bites.
-	 */
-	if (!proxy_vcpu->wdog_frozen) {
-		gh_hcall_wdog_manage(vm->wdog_cap_id,
-				WATCHDOG_MANAGE_OP_FREEZE);
-		proxy_vcpu->wdog_frozen = true;
-	}
-	up_write(&gh_vm_rwsem);
 
 	while (!kthread_should_stop() && !ret) {
 		u16 vmid;

@@ -23,13 +23,14 @@ le_targets = [
     #"sun-allyes",
     #"autogvm",
     #"vienna-le",
+    "pebble-le",
 ]
 
 le_variants = [
     # keep sorted
     #"perf-defconfig",
-    #"debug-defconfig",
-    #"defconfig",
+    "debug-defconfig",
+    "defconfig",
 ]
 
 vm_types = [

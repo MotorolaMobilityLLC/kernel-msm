@@ -1356,6 +1356,23 @@ static inline bool task_fits_capacity(struct task_struct *p,
 	fits = __task_fits_capacity(p, dst_cpu, cap_orig);
 
 	/*
+	 * Two-tier delay window based on throttle depth:
+	 *   cap_orig <= 40% of pre_cap  (low remaining cap)  -> sf_misfit_delay_low_cap
+	 *   cap_orig >  40% of pre_cap  (high remaining cap) -> sf_misfit_delay_high_cap
+	 *
+	 * Values are stored in nanoseconds and are independent of the window
+	 * size. A value of 0 disables the delay entirely (non-ART default).
+	 * The tier is re-evaluated on every call so transitions are handled
+	 * automatically without extra per-task state.
+	 */
+	dw = (cap_orig * 100 <= pre_cap * SF_MISFIT_DEEP_CAP_PCT)
+	     ? sf_misfit_delay_low_cap[cluster->id]
+	     : sf_misfit_delay_high_cap[cluster->id];
+
+	if (!dw)
+		return fits;
+
+	/*
 	 * The smart_freq delay is a per-cluster mechanism: sf_misfit_time
 	 * records a smart_freq-induced misfit in the context of the task's
 	 * current cluster. For a cross-cluster dst_cpu, skip the delay and
@@ -1399,28 +1416,22 @@ static inline bool task_fits_capacity(struct task_struct *p,
 	if (!fits)
 		return false;
 
-	/* rq->clock is sufficiently current; avoids walt_sched_clock() overhead. */
-	now = cpu_rq(dst_cpu)->clock;
+	/*
+	 * cpu_rq(dst_cpu)->clock is a cheap per-CPU clock but only advances
+	 * while that rq is active, so a later read against a stale dst_cpu can
+	 * be smaller than the sf_misfit_time stamped from a different dst_cpu.
+	 * Clamp to the stored stamp so the unsigned subtraction below never
+	 * underflows. The value is intentionally imprecise but always monotone
+	 * w.r.t. sf_misfit_time. On first detection sf_misfit_time is 0, so the
+	 * max() reduces to the raw clock and the stamp keeps full precision.
+	 */
+	now = max_t(u64, cpu_rq(dst_cpu)->clock, wts->sf_misfit_time);
 
 	/* First detection: arm the timer and suppress migration. */
 	if (!wts->sf_misfit_time) {
 		wts->sf_misfit_time = now;
 		return true;
 	}
-
-	/*
-	 * Two-tier delay window based on throttle depth:
-	 *   cap_orig <= 40% of pre_cap  (low remaining cap)  -> sf_misfit_delay_low_cap
-	 *   cap_orig >  40% of pre_cap  (high remaining cap) -> sf_misfit_delay_high_cap
-	 *
-	 * Values are stored in nanoseconds and are independent of the window
-	 * size. A value of 0 disables the delay entirely (non-ART default).
-	 * The tier is re-evaluated on every call so transitions are handled
-	 * automatically without extra per-task state.
-	 */
-	dw = (cap_orig * 100 <= pre_cap * SF_MISFIT_DEEP_CAP_PCT)
-	     ? sf_misfit_delay_low_cap[cluster->id]
-	     : sf_misfit_delay_high_cap[cluster->id];
 
 	if (now - wts->sf_misfit_time < dw)
 		return true;

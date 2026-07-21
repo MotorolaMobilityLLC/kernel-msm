@@ -1030,7 +1030,7 @@ EXPORT_SYMBOL(socinfo_get_cluster_info);
 bool
 socinfo_get_part_info(enum subset_part_type part)
 {
-	uint32_t partinfo;
+	int32_t partinfo;
 
 	if (part >= NUM_PARTS_MAX) {
 		pr_err("Bad part number\n");

@@ -332,6 +332,24 @@ static int stm_qcdp_clear_atid(struct stm_drvdata *drvdata)
 	return coresight_qmi_qdcp_set_atid(CORESIGHT_QDCP_TRACE_SOURCE_STM_V01,
 			drvdata->trace_source_id, &traceid, 1);
 }
+static int stm_qdcp_hwevent_enable(struct stm_drvdata *drvdata)
+{
+	int ret;
+
+	ret = coresight_qmi_stm_hwe_mask_set(drvdata->trace_source_id, drvdata->stmheer);
+	if (ret)
+		return ret;
+
+	ret = coresight_qmi_stm_hwe_trig_mask_set(drvdata->trace_source_id, drvdata->stmheter);
+	if (ret)
+		return ret;
+
+	ret = coresight_qmi_stm_hwevent_enable(drvdata->trace_source_id);
+	if (ret)
+		return ret;
+
+	return 0;
+}
 
 static int stm_qdcp_enable(struct coresight_device *csdev, struct perf_event *event,
 		      enum cs_mode mode)
@@ -363,7 +381,7 @@ static int stm_qdcp_enable(struct coresight_device *csdev, struct perf_event *ev
 		goto fail_unlock_mutex;
 
 	if (drvdata->stmheer) {
-		ret = coresight_qmi_stm_hwevent_enable(drvdata->trace_source_id);
+		ret = stm_qdcp_hwevent_enable(drvdata);
 		if (ret)
 			goto fail_unlock_mutex;
 	}

@@ -17,6 +17,7 @@
 #include <linux/soc/qcom/smem.h>
 #include <linux/soc/qcom/smem_state.h>
 #include <linux/remoteproc.h>
+#include <linux/kobject.h>
 #include <linux/delay.h>
 #include <linux/rbtree.h>
 #include <asm/timex.h>
@@ -32,6 +33,50 @@
 
 #define Q6V5_LOAD_STATE_MSG_LEN	64
 #define Q6V5_PANIC_DELAY_MS	200
+#define Q6V5_UEVENT_KEY_LEN	96
+
+static void qcom_q6v5_send_modem_crash_uevent(struct qcom_q6v5 *q6v5,
+					      const char *crash_type,
+					      unsigned long long cycle)
+{
+	enum q6v5_uevent_idx {
+		Q6V5_UEVENT_EVENT,
+		Q6V5_UEVENT_RPROC,
+		Q6V5_UEVENT_RECOVERY,
+		Q6V5_UEVENT_CRASH_TYPE,
+		Q6V5_UEVENT_CYCLE,
+		Q6V5_UEVENT_MAX,
+	};
+	char envbuf[Q6V5_UEVENT_MAX][Q6V5_UEVENT_KEY_LEN] = {
+		[Q6V5_UEVENT_EVENT] = "QCOM_Q6V5_EVENT=MODEM_CRASH",
+	};
+	char *envp[Q6V5_UEVENT_MAX + 1] = {
+		envbuf[Q6V5_UEVENT_EVENT],
+		envbuf[Q6V5_UEVENT_RPROC],
+		envbuf[Q6V5_UEVENT_RECOVERY],
+		envbuf[Q6V5_UEVENT_CRASH_TYPE],
+		envbuf[Q6V5_UEVENT_CYCLE],
+		NULL,
+	};
+
+	if (!q6v5 || !q6v5->dev || !q6v5->rproc || !q6v5->rproc->name ||
+	    !strstr(q6v5->rproc->name, "remoteproc-mss"))
+		return;
+
+	scnprintf(envbuf[Q6V5_UEVENT_RPROC], sizeof(envbuf[Q6V5_UEVENT_RPROC]),
+		  "QCOM_Q6V5_RPROC=%s", q6v5->rproc->name);
+	scnprintf(envbuf[Q6V5_UEVENT_RECOVERY], sizeof(envbuf[Q6V5_UEVENT_RECOVERY]),
+		  "QCOM_Q6V5_RECOVERY=%s",
+		  q6v5->rproc->recovery_disabled ? "disabled" : "enabled");
+	scnprintf(envbuf[Q6V5_UEVENT_CRASH_TYPE], sizeof(envbuf[Q6V5_UEVENT_CRASH_TYPE]),
+		  "QCOM_Q6V5_CRASH_TYPE=%s", crash_type ? crash_type : "unknown");
+	scnprintf(envbuf[Q6V5_UEVENT_CYCLE], sizeof(envbuf[Q6V5_UEVENT_CYCLE]),
+		  "QCOM_Q6V5_CYCLE=%llu", cycle);
+
+	if (kobject_uevent_env(&q6v5->dev->kobj, KOBJ_CHANGE, envp))
+		dev_warn(q6v5->dev, "failed to emit modem crash uevent\n");
+}
+
 #define MAX_FW_FILE_SIZE (4 * 1024)
 #define NAME_LEN 64
 #define LINE_LEN 128
@@ -94,7 +139,7 @@ int qcom_q6v5_prepare(struct qcom_q6v5 *q6v5)
 	reinit_completion(&q6v5->start_done);
 	reinit_completion(&q6v5->stop_done);
 
-	q6v5->running = true;
+	atomic_set(&q6v5->running, 1);
 	q6v5->handover_issued = false;
 
 	enable_irq(q6v5->handover_irq);
@@ -360,8 +405,12 @@ static irqreturn_t q6v5_wdog_interrupt(int irq, void *data)
 	if (q6v5->early_boot && !completion_done(&q6v5->subsys_booted))
 		complete(&q6v5->subsys_booted);
 
-	/* Sometimes the stop triggers a watchdog rather than a stop-ack */
-	if (!q6v5->running) {
+	/*
+	 * Atomically clear running. If it was already false the DSP was either
+	 * being stopped normally (use wdog as stop-ack) or the fatal handler
+	 * already claimed this crash — either way, don't double-process.
+	 */
+	if (!atomic_xchg(&q6v5->running, 0)) {
 		complete(&q6v5->stop_done);
 		return IRQ_HANDLED;
 	}
@@ -385,11 +434,11 @@ static irqreturn_t q6v5_wdog_interrupt(int irq, void *data)
 			dev_err(q6v5->dev, "%s\n", msg);
 	}
 
-	q6v5->running = false;
-
 	trace_rproc_qcom_event(dev_name(q6v5->dev), "q6v5_wdog", msg);
 	if (q6v5->ssr_subdev)
 		qcom_notify_early_ssr_clients(q6v5->ssr_subdev);
+
+	qcom_q6v5_send_modem_crash_uevent(q6v5, "watchdog", get_cycles());
 
 	if (q6v5->rproc->recovery_disabled)
 		queue_work(system_unbound_wq, &q6v5->crash_handler);
@@ -408,7 +457,12 @@ static irqreturn_t q6v5_fatal_interrupt(int irq, void *data)
 	if (q6v5->early_boot && !completion_done(&q6v5->subsys_booted))
 		complete(&q6v5->subsys_booted);
 
-	if (!q6v5->running)
+	/*
+	 * Atomically claim the crash. If running was already false, the wdog
+	 * handler already claimed it (or the DSP is being stopped) — drop the
+	 * duplicate fatal to avoid triggering a second recovery cycle.
+	 */
+	if (!atomic_xchg(&q6v5->running, 0))
 		return IRQ_HANDLED;
 
 	dev_err(q6v5->dev, "rproc crash at cycle:%llu, recovery state: %s\n",
@@ -441,12 +495,12 @@ static irqreturn_t q6v5_fatal_interrupt(int irq, void *data)
 	}
 #endif
 
-	q6v5->running = false;
-
 	trace_rproc_qcom_event(dev_name(q6v5->dev), "q6v5_fatal", msg);
 
 	if (q6v5->ssr_subdev)
 		qcom_notify_early_ssr_clients(q6v5->ssr_subdev);
+
+	qcom_q6v5_send_modem_crash_uevent(q6v5, "fatal", get_cycles());
 
 	if (q6v5->rproc->recovery_disabled)
 		queue_work(system_unbound_wq, &q6v5->crash_handler);
@@ -526,7 +580,7 @@ int qcom_q6v5_request_stop(struct qcom_q6v5 *q6v5, struct qcom_sysmon *sysmon)
 {
 	int ret;
 
-	q6v5->running = false;
+	atomic_set(&q6v5->running, 0);
 
 	/* Don't perform SMP2P dance if remote isn't running */
 	if (qcom_sysmon_shutdown_acked(sysmon) || (q6v5->rproc->state != RPROC_RUNNING))

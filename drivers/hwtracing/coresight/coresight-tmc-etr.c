@@ -1343,6 +1343,9 @@ static void tmc_etr_sync_sysfs_buf(struct tmc_drvdata *drvdata)
 
 static void __tmc_etr_qmi_disable_hw(struct tmc_drvdata *drvdata)
 {
+	/* Set Flush and stop before syncing buffer */
+	coresight_qmi_tmc_begin_read(drvdata->tmc_id);
+
 	if (coresight_get_mode(drvdata->csdev) == CS_MODE_SYSFS)
 		tmc_etr_sync_sysfs_buf(drvdata);
 
@@ -1464,6 +1467,13 @@ static int tmc_enable_etr_sink_sysfs(struct coresight_device *csdev)
 		csdev->refcnt++;
 		goto unlock_out;
 	}
+
+	/* In tmc_enable_etr_sink_sysfs(), only call pre_enable for fresh USB enable */
+	spin_unlock_irqrestore(&drvdata->spinlock, flags);
+	if (drvdata->out_mode == TMC_ETR_OUT_MODE_USB &&
+		drvdata->usb_data->usb_mode == TMC_ETR_USB_SW)
+		tmc_usb_pre_enable(drvdata->usb_data);
+	spin_lock_irqsave(&drvdata->spinlock, flags);
 
 	if ((drvdata->out_mode == TMC_ETR_OUT_MODE_MEM) ||
 		(drvdata->out_mode == TMC_ETR_OUT_MODE_USB &&
@@ -2159,7 +2169,6 @@ int tmc_read_prepare_etr(struct tmc_drvdata *drvdata)
 	if (coresight_get_mode(drvdata->csdev) == CS_MODE_SYSFS) {
 		if (drvdata->tmc_id) {
 			spin_unlock_irqrestore(&drvdata->spinlock, flags);
-			coresight_qmi_tmc_begin_read(drvdata->tmc_id);
 			__tmc_etr_qmi_disable_hw(drvdata);
 			spin_lock_irqsave(&drvdata->spinlock, flags);
 		} else

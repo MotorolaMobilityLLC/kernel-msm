@@ -1812,6 +1812,15 @@ static int spi_geni_probe(struct platform_device *pdev)
 	spi->transfer_one_message = spi_geni_transfer_one_message;
 	spi->can_dma = geni_can_dma;
 	spi->dma_map_dev = dev->parent;
+	/*
+	 * The kernel default max_seg_size is SZ_64K, causing the SPI framework
+	 * to split buffers larger than 64K into multiple sg entries. GPI DMA
+	 * completion events report only the triggering TRE's byte count, so
+	 * multi-entry transfers produce non-zero residue and fail. Override
+	 * max_seg_size to UINT_MAX so any buffer up to max_dma_len maps to a
+	 * single sg entry and produces a clean zero-residue completion.
+	 */
+	dma_set_max_seg_size(dev->parent, UINT_MAX);
 	if (!mas->is_le_vm)
 		spi->auto_runtime_pm = true;
 	spi->handle_err = spi_geni_handle_err;
@@ -1953,7 +1962,7 @@ static int __maybe_unused spi_geni_runtime_resume(struct device *dev)
 	return ret;
 }
 
-static int __maybe_unused spi_geni_suspend(struct device *dev)
+static int __maybe_unused spi_geni_suspend_late(struct device *dev)
 {
 	struct spi_controller *spi = dev_get_drvdata(dev);
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
@@ -1978,7 +1987,7 @@ static int __maybe_unused spi_geni_suspend(struct device *dev)
 	return ret;
 }
 
-static int __maybe_unused spi_geni_resume(struct device *dev)
+static int __maybe_unused spi_geni_resume_early(struct device *dev)
 {
 	struct spi_controller *spi = dev_get_drvdata(dev);
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
@@ -2006,7 +2015,7 @@ static int __maybe_unused spi_geni_resume(struct device *dev)
 static const struct dev_pm_ops spi_geni_pm_ops = {
 	SET_RUNTIME_PM_OPS(spi_geni_runtime_suspend,
 					spi_geni_runtime_resume, NULL)
-	SET_SYSTEM_SLEEP_PM_OPS(spi_geni_suspend, spi_geni_resume)
+	SET_LATE_SYSTEM_SLEEP_PM_OPS(spi_geni_suspend_late, spi_geni_resume_early)
 };
 
 static const struct of_device_id spi_geni_dt_match[] = {

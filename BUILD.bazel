@@ -30,6 +30,7 @@ load(
     "define_parrot",
     "define_parrot_tuivm",
 )
+load(":kleaf-scripts/targets/pebble_le.bzl", "define_pebble_le")
 load(
     ":kleaf-scripts/targets/sun.bzl",
     "define_sun",
@@ -93,6 +94,12 @@ hermetic_genrule(
         echo 'unsigned int shipped_regdb_certs_len = sizeof(shipped_regdb_certs);'; \
         ) > $@
         """,
+)
+
+filegroup(
+    name = "soc_repo_sources",
+    srcs = glob(["**"]),
+    visibility = ["//visibility:public"],
 )
 
 filegroup(
@@ -346,6 +353,8 @@ define_art_tuivm()
 define_art_oemvm()
 
 define_art_vms()
+
+define_pebble_le()
 
 #define_vienna()
 

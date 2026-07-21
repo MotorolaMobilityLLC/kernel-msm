@@ -146,8 +146,8 @@ void walt_config(void)
 		soc_feat_unset(SOC_ENABLE_PER_TASK_BOOST_ON_MID_BIT);
 		soc_feat_unset(SOC_ENABLE_COLOCATION_PLACEMENT_BOOST_BIT);
 		soc_feat_unset(SOC_ENABLE_RTG_MVP_BOOST_BIT);
-		trailblazer_floor_freq[0] = 2500000;
-		trailblazer_floor_freq[1] = 2500000;
+		trailblazer_floor_freq[0] = 2600000;
+		trailblazer_floor_freq[1] = 2600000;
 		sysctl_walt_features |= WALT_FEAT_TRAILBLAZER_BIT;
 		sysctl_walt_features |= WALT_FEAT_SYNC_FREQ_CAP_BIT;
 		sysctl_walt_features |= WALT_FEAT_TOPAPP_BASED_HISPEED;
@@ -218,7 +218,7 @@ void walt_config(void)
 		trailblazer_spread_cluster_b = 1;
 
 		for (i = 0; i < MAX_CLUSTERS - 1; i++) {
-			sf_misfit_delay_low_cap[i]  = 32 * NSEC_PER_MSEC;
+			sf_misfit_delay_low_cap[i]  = 0;
 			sf_misfit_delay_high_cap[i] = 0;
 		}
 

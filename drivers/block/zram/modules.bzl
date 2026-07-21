@@ -5,10 +5,10 @@ def register_modules(registry):
         config = "CONFIG_ZRAM",
         srcs = [
             # do not sort
-            "drivers/block/zram/zcomp_qti.c",
-            "drivers/block/zram/zram_drv_qti.c",
+            "drivers/block/zram/zcomp.c",
+            "drivers/block/zram/zram_drv.c",
             "drivers/block/zram/zcomp.h",
-            "drivers/block/zram/zram_drv_qti.h",
+            "drivers/block/zram/zram_drv.h",
             "drivers/soc/qcom/qpace/qpace.h",
             "drivers/block/zram/qpace_zram_src.h",
             "drivers/block/zram/qpace_zcomp_src.h",

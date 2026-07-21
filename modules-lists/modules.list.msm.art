@@ -76,6 +76,7 @@ msm_qmp.ko
 qnoc-qos.ko
 qnoc-art.ko
 qnoc-pebble.ko
+qnoc-coast.ko
 qcom_iommu_debug.ko
 qcom_ipc_logging.ko
 iommu-logger.ko
@@ -129,3 +130,5 @@ gunyah_qcom.ko
 gunyah_qtvm.ko
 gunyah_rsc_mgr.ko
 gunyah_vcpu.ko
+si_core_module.ko
+qseecom_proxy.ko
