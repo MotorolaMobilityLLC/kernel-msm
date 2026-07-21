@@ -805,8 +805,16 @@ static int tmc_add_coresight_dev(struct device *dev, struct resource *res)
 
 	if (!IS_ERR(drvdata->atclk)) {
 		ret = clk_prepare_enable(drvdata->atclk);
-		if (ret)
+		if (ret) {
+			/*
+			 * Invalidate the clk pointer on enable failure so that
+			 * tmc_runtime_suspend()/tmc_runtime_resume() (which only
+			 * check IS_ERR()) do not later operate on a clk that was
+			 * never successfully enabled.
+			 */
+			drvdata->atclk = ERR_PTR(ret);
 			return ret == -ETIMEDOUT ? -EPROBE_DEFER : ret;
+		}
 	}
 
 	if (!drvdata->tmc_id) {
@@ -1270,7 +1278,7 @@ static int tmc_runtime_suspend(struct device *dev)
 	if (drvdata) {
 		if (!IS_ERR_OR_NULL(drvdata->pclk))
 			clk_disable_unprepare(drvdata->pclk);
-		if (!IS_ERR(drvdata->atclk))
+		if (!IS_ERR_OR_NULL(drvdata->atclk))
 			clk_disable_unprepare(drvdata->atclk);
 	}
 	return 0;
@@ -1283,7 +1291,7 @@ static int tmc_runtime_resume(struct device *dev)
 	if (drvdata) {
 		if (!IS_ERR_OR_NULL(drvdata->pclk))
 			clk_prepare_enable(drvdata->pclk);
-		if (!IS_ERR(drvdata->atclk))
+		if (!IS_ERR_OR_NULL(drvdata->atclk))
 			clk_prepare_enable(drvdata->atclk);
 	}
 	return 0;
