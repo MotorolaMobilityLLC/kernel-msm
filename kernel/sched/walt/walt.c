@@ -5382,12 +5382,18 @@ static void android_rvh_wake_up_new_task(void *unused, struct task_struct *new)
 static void walt_cpu_frequency_limits(void *unused, struct cpufreq_policy *policy)
 {
 	int cpu;
+	struct walt_sched_cluster *cluster;
 
 	if (unlikely(walt_disabled))
 		return;
 
 	get_entry_instr(CPU_FREQUENCY_LIMITS);
-	cpu_cluster(policy->cpu)->max_freq = policy->max;
+	cluster = cpu_cluster(policy->cpu);
+	cluster->max_freq = policy->max;
+	if (policy->cpuinfo.max_freq > cluster->max_possible_freq)
+		cluster->max_possible_freq = policy->cpuinfo.max_freq;
+	if (policy->cpuinfo.max_freq > cpuinfo_max_freq_cached)
+		cpuinfo_max_freq_cached = policy->cpuinfo.max_freq;
 	for_each_cpu(cpu, policy->related_cpus)
 		update_cpu_capacity_helper(cpu);
 	update_instruction_data(CPU_FREQUENCY_LIMITS);
