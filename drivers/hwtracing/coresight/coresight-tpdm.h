@@ -298,6 +298,9 @@ struct cmb_dataset {
 	struct mcmb_dataset	*mcmb;
 };
 
+/* Maximum number of atclks a single TPDM instance may request */
+#define TPDM_MAX_ATCLKS		4
+
 /**
  * struct tpdm_drvdata - specifics associated to an TPDM component
  * @base:       memory mapped base address for this component.
@@ -312,6 +315,9 @@ struct cmb_dataset {
  * @dsb_msr_num Number of MSR supported by DSB TPDM
  * @cmb_msr_num Number of MSR supported by CMB TPDM
  * @trace_source_id: base address of TPDM as id for QDCP communication.
+ * @atclks:       array of optional AT clocks (up to TPDM_MAX_ATCLKS).
+ * @num_atclks:   number of valid entries in @atclks.
+ * @ctrl_reg:     optional external register to write 1 before enabling datasets.
  */
 
 struct tpdm_drvdata {
@@ -327,9 +333,11 @@ struct tpdm_drvdata {
 	u32			dsb_msr_num;
 	u32			cmb_msr_num;
 	u64			trace_source_id;
-	struct clk		*atclk;
+	struct clk		*atclks[TPDM_MAX_ATCLKS];
+	int			num_atclks;
 	struct clk		*pclk;
-	bool		qdcp_static;
+	bool			qdcp_static;
+	void __iomem		*ctrl_reg;
 };
 
 /* Enumerate members of various datasets */

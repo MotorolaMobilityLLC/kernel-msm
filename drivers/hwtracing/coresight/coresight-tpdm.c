@@ -16,6 +16,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/pm_domain.h>
 #include <linux/firmware/qcom/qcom_scm.h>
 #include <linux/suspend.h>
 
@@ -30,6 +31,64 @@
 DEFINE_CORESIGHT_DEVLIST(tpdm_devs, "tpdm");
 
 static int coresight_get_aggre_atid(struct coresight_device *csdev);
+
+/*
+ * Probe and enable all "atclk", "atclk1", "atclk2", ... clocks listed in the
+ * device tree node.  The first clock is looked up as plain "atclk"; subsequent
+ * ones use the "atclkN" naming convention (N starting at 1).
+ */
+static int tpdm_get_atclks(struct device *dev, struct tpdm_drvdata *drvdata)
+{
+	char name[16];
+	struct clk *clk;
+	int i;
+
+	for (i = 0; i < TPDM_MAX_ATCLKS; i++) {
+		if (i == 0)
+			scnprintf(name, sizeof(name), "atclk");
+		else
+			scnprintf(name, sizeof(name), "atclk%d", i);
+
+		clk = devm_clk_get_optional_enabled(dev, name);
+		if (IS_ERR(clk)) {
+			int ret = PTR_ERR(clk);
+
+			dev_err(dev, "get %s fail, ret = %d\n", name, ret);
+			return ret;
+		}
+		if (!clk)
+			break;
+		drvdata->atclks[i] = clk;
+		drvdata->num_atclks++;
+	}
+	return 0;
+}
+
+/*
+ * Map the optional external control register declared via the DT property
+ * "qcom,ctrl-reg = <phys_addr size>".  The register is written with 1
+ * before enabling any dataset (after power domain and clocks are on).
+ * Works for both AMBA and platform (static) TPDM instances.
+ */
+static void tpdm_map_ctrl_reg(struct device *dev, struct tpdm_drvdata *drvdata)
+{
+	u32 vals[2];
+
+	if (of_property_read_u32_array(dev->of_node, "qcom,ctrl-reg",
+				       vals, ARRAY_SIZE(vals)))
+		return;
+
+	drvdata->ctrl_reg = devm_ioremap(dev, vals[0], vals[1]);
+	if (IS_ERR_OR_NULL(drvdata->ctrl_reg))
+		drvdata->ctrl_reg = NULL;
+}
+
+/* Write 1 to the optional external control register before enabling datasets. */
+static void tpdm_write_ctrl_reg(struct tpdm_drvdata *drvdata)
+{
+	if (drvdata->ctrl_reg)
+		writel_relaxed(1, drvdata->ctrl_reg);
+}
 
 /* Read dataset array member with the index number */
 static ssize_t tpdm_simple_dataset_show(struct device *dev,
@@ -493,6 +552,8 @@ static void tpdm_enable_cmb(struct tpdm_drvdata *drvdata)
 static void __tpdm_enable(struct tpdm_drvdata *drvdata)
 {
 	CS_UNLOCK(drvdata->base);
+
+	tpdm_write_ctrl_reg(drvdata);
 
 	tpdm_enable_dsb(drvdata);
 	tpdm_enable_cmb(drvdata);
@@ -1506,18 +1567,17 @@ static int tpdm_probe(struct amba_device *adev, const struct amba_id *id)
 	drvdata->dev = &adev->dev;
 	dev_set_drvdata(dev, drvdata);
 
-	drvdata->atclk = devm_clk_get_optional_enabled(dev, "atclk"); /* optional */
-	if (IS_ERR(drvdata->atclk)) {
-		ret = PTR_ERR(drvdata->atclk);
-		dev_err(dev, "enable/get atclk fail, ret = %d\n", ret);
-		return  ret == -ETIMEDOUT ? -EPROBE_DEFER : ret;
-	}
+	ret = tpdm_get_atclks(dev, drvdata);
+	if (ret)
+		return ret;
 
 	base = devm_ioremap_resource(dev, &adev->res);
 	if (IS_ERR(base))
 		return PTR_ERR(base);
 
 	drvdata->base = base;
+
+	tpdm_map_ctrl_reg(dev, drvdata);
 
 	ret = tpdm_datasets_setup(drvdata);
 	if (ret)
@@ -1590,9 +1650,12 @@ static int tpdm_freeze(struct device *dev)
 static int tpdm_runtime_suspend(struct device *dev)
 {
 	struct tpdm_drvdata *drvdata = dev_get_drvdata(dev);
+	int i;
 
-	if (drvdata && !IS_ERR(drvdata->atclk))
-		clk_disable_unprepare(drvdata->atclk);
+	if (drvdata) {
+		for (i = 0; i < drvdata->num_atclks; i++)
+			clk_disable_unprepare(drvdata->atclks[i]);
+	}
 
 	if (drvdata && !IS_ERR(drvdata->pclk))
 		clk_disable_unprepare(drvdata->pclk);
@@ -1603,9 +1666,17 @@ static int tpdm_runtime_suspend(struct device *dev)
 static int tpdm_runtime_resume(struct device *dev)
 {
 	struct tpdm_drvdata *drvdata = dev_get_drvdata(dev);
+	int i, ret;
 
-	if (drvdata && !IS_ERR(drvdata->atclk))
-		clk_prepare_enable(drvdata->atclk);
+	if (drvdata) {
+		for (i = 0; i < drvdata->num_atclks; i++) {
+			ret = clk_prepare_enable(drvdata->atclks[i]);
+			if (ret) {
+				dev_err(dev, "failed to enable atclk[%d]: %d\n", i, ret);
+				return ret;
+			}
+		}
+	}
 
 	if (drvdata && !IS_ERR(drvdata->pclk))
 		clk_prepare_enable(drvdata->pclk);
@@ -1840,6 +1911,9 @@ static int static_tpdm_enable(struct coresight_device *csdev,
 
 	if (drvdata->trace_source_id) {
 		pm_runtime_get_sync(drvdata->dev);
+
+		tpdm_write_ctrl_reg(drvdata);
+
 		mutex_lock(&drvdata->mutex);
 		ret = coresight_qmi_qdcp_set_atid(CORESIGHT_QDCP_TRACE_SOURCE_TP_V01,
 			drvdata->trace_source_id, &drvdata->traceid, 1);
@@ -1982,18 +2056,16 @@ static int static_tpdm_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	drvdata->atclk = devm_clk_get_optional_enabled(dev, "atclk"); /* optional */
-	if (IS_ERR(drvdata->atclk)) {
-		ret = PTR_ERR(drvdata->atclk);
-		dev_err(dev, "enable/get atclk fail, ret = %d\n", ret);
-		if (ret == -ETIMEDOUT)
-			ret = -EPROBE_DEFER;
+	ret = tpdm_get_atclks(dev, drvdata);
+	if (ret) {
 		clk_disable_unprepare(drvdata->pclk);
 		return ret;
 	}
 
 	drvdata->dev = &pdev->dev;
 	platform_set_drvdata(pdev, drvdata);
+
+	tpdm_map_ctrl_reg(dev, drvdata);
 
 	pm_runtime_get_noresume(dev);
 	pm_runtime_set_active(dev);
