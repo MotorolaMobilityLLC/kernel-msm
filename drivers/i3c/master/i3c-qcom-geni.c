@@ -20,6 +20,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_platform.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/pinctrl/qcom-pinctrl.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
@@ -102,7 +103,7 @@ static void i3c_trace_log(struct device *dev, const char *fmt, ...)
 #define IBI_RCVD_IBI_TS_LSB_ENTRY(n, k)	(0x1828 + (0x1000 * (n)) + (0x80 * (k)))
 #define IBI_RCVD_IBI_TS_MSB_ENTRY(n, k)	(0x182C + (0x1000 * (n)) + (0x80 * (k)))
 
-#define HOTJOIN_TIMEOUT_MS	2000
+#define HOTJOIN_TIMEOUT_MS	100
 /* SE_GENI_M_CLK_CFG field shifts */
 #define	CLK_DIV_VALUE_MASK		GENMASK(23, 4)
 #define SER_CLK_EN			BIT(0)
@@ -378,7 +379,7 @@ struct geni_i3c_dev {
 	struct i3c_ccc_cmd *cur_ccc_cmd;
 	struct geni_i3c_xfer_params *xfer;
 	bool is_tx_multi_desc_xfer;
-	bool is_hj_in_progress;
+	bool is_hj_in_progress; /* hotjoin in progress flag */
 	u32 num_msgs;
 	u32 tx_irq_cnt;
 	struct geni_i3c_gpi_multi_desc_xfer i3c_multi_desc_config;
@@ -386,6 +387,10 @@ struct geni_i3c_dev {
 	bool is_le_vm;
 	bool is_shared;
 	u32 skip_entdaa_mask; /* skip entdaa mask flag for secure slaves */
+	bool pm_ctrl_client;  /* set from DTSI by client for AON case */
+	bool is_aon_client_probe_done; /* client probe done flag */
+	struct pinctrl *i3c_pinctrl;
+	struct pinctrl_state *i3c_gpio_sleep;
 };
 
 struct geni_i3c_i2c_dev_data {
@@ -444,6 +449,7 @@ static void i3c_log_fn(struct device *dev, const char *fmt, ...)
 
 static void qcom_geni_i3c_ibi_conf(struct geni_i3c_dev *gi3c);
 static void geni_i3c_handle_err(struct geni_i3c_dev *gi3c, u32 status);
+static int geni_i3c_wait_for_hotjoin(struct geni_i3c_dev *gi3c);
 
 static void geni_i3c_dump_dbg_regs(struct geni_i3c_dev *gi3c, void __iomem *base)
 {
@@ -772,15 +778,36 @@ static void geni_i3c_hotjoin(struct work_struct *work)
 	int ret;
 	struct geni_i3c_dev *gi3c = container_of(work, struct geni_i3c_dev, hj_wd);
 
-	gi3c->is_hj_in_progress = true;
 	pm_stay_awake(gi3c->se.dev);
 	i3c_trace_log(gi3c->se.dev, "Hotjoin requested\n");
 	ret = i3c_master_do_daa(&gi3c->ctrlr);
 	if (ret)
 		i3c_trace_log(gi3c->se.dev, "Hotjoin DAA failed: %d\n", ret);
 	i3c_trace_log(gi3c->se.dev, "Hotjoin request end\n");
+
+	if (gi3c->pm_ctrl_client) {
+		gi3c->is_hj_in_progress = false;
+		complete(&gi3c->wait_for_hj_done);
+	}
+
 	pm_relax(gi3c->se.dev);
-	gi3c->is_hj_in_progress = false;
+
+	if (gi3c->pm_ctrl_client && gi3c->is_aon_client_probe_done) {
+		dev_err(gi3c->se.dev, "Client must vote, debug from client\n");
+		return;
+	}
+
+	if (gi3c->pm_ctrl_client && !gi3c->is_aon_client_probe_done) {
+		/* For AON case where client controls the PM, set autosuspend
+		 * timer to minimal just to give settling time to client to probe.
+		 * Here onwards, client keeps/removes the vote not the driver.
+		 */
+		pm_runtime_set_autosuspend_delay(gi3c->se.dev, 0);
+		pm_runtime_use_autosuspend(gi3c->se.dev);
+		dev_dbg(gi3c->se.dev,
+			"autosuspend timer only once for client, suspend done by i3c\n");
+		gi3c->is_aon_client_probe_done = true;
+	}
 }
 
 static void geni_i3c_handle_received_ibi(struct geni_i3c_dev *gi3c, u8 slot_index)
@@ -843,6 +870,8 @@ static irqreturn_t geni_i3c_ibi_irq(int irq, void *dev)
 			cmd_done = true;
 
 		if (m_stat & HOT_JOIN_IRQ_EN) {
+			if (gi3c->pm_ctrl_client)
+				gi3c->is_hj_in_progress = true;
 			/* Queue worker to service hot-join request*/
 			queue_work(gi3c->hj_wq, &gi3c->hj_wd);
 		}
@@ -990,6 +1019,11 @@ static int i3c_geni_runtime_get_mutex_lock(struct geni_i3c_dev *gi3c)
 	if (gi3c->is_le_vm)
 		return 0;
 
+	if (gi3c->is_aon_client_probe_done && gi3c->pm_ctrl_client) {
+		dev_dbg(gi3c->se.dev, "client controls the PM, lock return\n");
+		return 0;
+	}
+
 	ret = pm_runtime_get_sync(gi3c->se.dev);
 	if (ret < 0) {
 		dev_err(gi3c->se.dev, "error turning on SE resources:%d\n", ret);
@@ -1006,6 +1040,12 @@ static int i3c_geni_runtime_get_mutex_lock(struct geni_i3c_dev *gi3c)
 static void i3c_geni_runtime_put_mutex_unlock(struct geni_i3c_dev *gi3c)
 	__releases(&gi3c->lock)
 {
+	if (gi3c->is_aon_client_probe_done && gi3c->pm_ctrl_client) {
+		dev_dbg(gi3c->se.dev, "client controls the PM, unlock return\n");
+		mutex_unlock(&gi3c->lock);
+		return;
+	}
+
 	if (!gi3c->is_le_vm) {
 		pm_runtime_mark_last_busy(gi3c->se.dev);
 		pm_runtime_put_autosuspend(gi3c->se.dev);
@@ -2549,19 +2589,16 @@ static int geni_i3c_master_send_ccc_cmd(struct i3c_master_controller *m, struct 
 		return 0;
 	}
 
-	if (gi3c->is_hj_in_progress) {
-		gi3c->is_hj_in_progress = false;
-		complete(&gi3c->wait_for_hj_done);
-		i3c_trace_log(gi3c->se.dev, "Send completion for hotjoin wait\n");
-	}
-
 	tx_multi_xfer = &gi3c->i3c_multi_desc_config;
 	memset(tx_multi_xfer, 0, sizeof(*tx_multi_xfer));
 	gi3c->is_tx_multi_desc_xfer = false;
 
 	ret = i3c_geni_runtime_get_mutex_lock(gi3c);
-	if (ret)
+	if (ret) {
+		i3c_trace_log(gi3c->se.dev, "Failed get_mutex, usage_count:%d\n",
+			      atomic_read(&gi3c->se.dev->power.usage_count));
 		return ret;
+	}
 
 	/* store i3c_ccc_cmd * to process further as ccc_cmd */
 	ops_xfers.ccc_cmds = cmd;
@@ -2592,9 +2629,15 @@ geni_i3c_master_priv_xfers(struct i3c_dev_desc *dev, struct i3c_priv_xfer *xfers
 	unsigned long long start_time_xfer = sched_clock();
 	int ret;
 
+	if (gi3c->pm_ctrl_client && !gi3c->is_aon_client_probe_done)
+		gi3c->is_aon_client_probe_done = true;
+
 	ret = i3c_geni_runtime_get_mutex_lock(gi3c);
-	if (ret)
+	if (ret) {
+		i3c_trace_log(gi3c->se.dev, "Failed get_mutex, usage_count:%d\n",
+			      atomic_read(&gi3c->se.dev->power.usage_count));
 		return ret;
+	}
 
 	ops_xfers.priv_xfers = xfers;
 	ops_xfers.is_cmd_xfer = I3C_XFER;
@@ -2619,10 +2662,15 @@ static int geni_i3c_master_i2c_xfers(struct i2c_dev_desc *dev, struct i2c_msg *m
 	struct geni_i3c_xfer_ccc_params ops_xfers = {};
 	int ret;
 
-	ret = i3c_geni_runtime_get_mutex_lock(gi3c);
-	if (ret)
-		return ret;
+	if (gi3c->pm_ctrl_client && !gi3c->is_aon_client_probe_done)
+		gi3c->is_aon_client_probe_done = true;
 
+	ret = i3c_geni_runtime_get_mutex_lock(gi3c);
+	if (ret) {
+		i3c_trace_log(gi3c->se.dev, "Failed get_mutex, usage_count:%d\n",
+			      atomic_read(&gi3c->se.dev->power.usage_count));
+		return ret;
+	}
 
 	ops_xfers.i2c_msgs = msgs;
 	ops_xfers.is_cmd_xfer = I2C_XFER;
@@ -2632,8 +2680,9 @@ static int geni_i3c_master_i2c_xfers(struct i2c_dev_desc *dev, struct i2c_msg *m
 	else
 		ret = geni_i3c_fifo_dma_prep_xfer(gi3c, &ops_xfers, 0, nxfers);
 
-	i3c_trace_log(gi3c->se.dev, "i2c mixed bus: txn ret:%d\n", ret);
 	i3c_geni_runtime_put_mutex_unlock(gi3c);
+	i3c_trace_log(gi3c->se.dev, "i2c mixed bus: txn ret:%d\n", ret);
+
 	return ret;
 }
 
@@ -3079,10 +3128,11 @@ static void geni_i3c_enable_ibi_ctrl(struct geni_i3c_dev *gi3c, bool enable)
 			}
 			dev_dbg(gi3c->se.dev, "IBI controller enabled\n");
 		}
+		i3c_trace_log(gi3c->se.dev, "IBI ctrl enabled, val:0x%x\n", val);
 	} else {
 		/* check if any IBI is enabled, if not then disable IBI ctrl */
 		val = readl_relaxed(gi3c->ibi.ibi_base + IBI_GPII_IBI_EN);
-		if (!val) {
+		if (val) {
 			gi3c->ibi.err = 0;
 			reinit_completion(&gi3c->ibi.done);
 
@@ -3099,7 +3149,7 @@ static void geni_i3c_enable_ibi_ctrl(struct geni_i3c_dev *gi3c, bool enable)
 			}
 			dev_dbg(gi3c->se.dev, "IBI controller disabled\n");
 		}
-		dev_dbg(gi3c->se.dev, "IBI controller disabled, val:0x%x\n", val);
+		i3c_trace_log(gi3c->se.dev, "IBI ctrl disabled, val:0x%x\n", val);
 	}
 }
 
@@ -3368,6 +3418,20 @@ static int i3c_geni_resources_init(struct geni_i3c_dev *gi3c, struct platform_de
 	if (ret)
 		return ret;
 
+	gi3c->i3c_pinctrl = devm_pinctrl_get(&pdev->dev);
+	if (IS_ERR(gi3c->i3c_pinctrl)) {
+		i3c_trace_log(gi3c->se.dev, "Error no pinctrl config specified\n");
+		ret = PTR_ERR(gi3c->i3c_pinctrl);
+		return ret;
+	}
+
+	gi3c->i3c_gpio_sleep = pinctrl_lookup_state(gi3c->i3c_pinctrl, "sleep");
+	if (IS_ERR(gi3c->i3c_gpio_sleep)) {
+		i3c_trace_log(gi3c->se.dev, "Error no pinctrl sleep config specified\n");
+		ret = PTR_ERR(gi3c->i3c_gpio_sleep);
+		return ret;
+	}
+
 	return 0;
 }
 
@@ -3424,6 +3488,11 @@ static int geni_i3c_probe(struct platform_device *pdev)
 			return dev_err_probe(&pdev->dev, -ENXIO, "Invalid proto %d\n", proto);
 		}
 
+		if (of_property_read_bool(pdev->dev.of_node, "qcom,pm-ctrl-client")) {
+			gi3c->pm_ctrl_client = true;
+			dev_info(&pdev->dev, "Client controls the I3C PM\n");
+		}
+
 		ret = i3c_ibi_resources_init(gi3c, pdev);
 		if (ret) {
 			dev_err(gi3c->se.dev, "Error: %d, i3c_ibi_resources_init\n", ret);
@@ -3475,18 +3544,25 @@ static int geni_i3c_probe(struct platform_device *pdev)
 			gi3c->is_shared = false;
 		}
 
-		ret = geni_se_resources_off(&gi3c->se);
-		if (ret) {
-			dev_err(gi3c->se.dev, "Error turning off resources %d\n", ret);
-			goto err_dma;
+		if (gi3c->pm_ctrl_client) {
+			/* Do not deconfigure GPIOs and keep it in active state */
+			geni_se_clks_off(&gi3c->se);
+		} else {
+			ret = geni_se_resources_off(&gi3c->se);
+			if (ret) {
+				dev_err(gi3c->se.dev, "Error turning off resources %d\n", ret);
+				goto err_dma;
+			}
 		}
 	} else {
 		gi3c->gpi_mode = true;
 	}
 
-	pm_runtime_set_suspended(gi3c->se.dev);
+	if (!gi3c->pm_ctrl_client)
+		pm_runtime_set_suspended(gi3c->se.dev);
 
-	if (!gi3c->is_le_vm) {
+	if (!gi3c->is_le_vm || !gi3c->pm_ctrl_client) {
+		/* For NAON case (driver controlled PM) go for autosuspend. */
 		pm_runtime_set_autosuspend_delay(gi3c->se.dev, I3C_AUTO_SUSPEND_DELAY);
 		pm_runtime_use_autosuspend(gi3c->se.dev);
 	}
@@ -3571,6 +3647,13 @@ static int geni_i3c_runtime_suspend(struct device *dev)
 	i3c_trace_log(gi3c->se.dev, "runtime suspend start\n");
 	if (gi3c->is_le_vm)
 		return 0;
+	/*
+	 * Note: In corner case where I3C AON device may generate hotjoin but immediately
+	 * calls put_sync, that time suspend and DAA process may have race condition.
+	 * To avoid that scenario, add below change as workaround.
+	 */
+	if (gi3c->pm_ctrl_client && gi3c->is_hj_in_progress)
+		geni_i3c_wait_for_hotjoin(gi3c);
 
 	if (gi3c->gpi_mode) {
 		ret = geni_i3c_gpi_pause_resume(gi3c, true);
@@ -3582,11 +3665,25 @@ static int geni_i3c_runtime_suspend(struct device *dev)
 		disable_irq(gi3c->irq);
 	}
 
-	geni_se_resources_off(&gi3c->se);
+	if (gi3c->pm_ctrl_client)
+		/* Do not deconfigure GPIOs and keep it in active state */
+		geni_se_clks_off(&gi3c->se);
+	else
+		geni_se_resources_off(&gi3c->se);
+
 	ret = geni_icc_disable(&gi3c->se);
 	if (ret)
 		dev_err(gi3c->se.dev, "icc_disable failed ret:%d\n", ret);
 
+	/* Client calls put_syc to end the session, we can set PINs to gpio mode */
+	if (gi3c->pm_ctrl_client && gi3c->is_aon_client_probe_done) {
+		geni_i3c_enable_ibi_ctrl(gi3c, false);
+		ret = pinctrl_select_state(gi3c->i3c_pinctrl, gi3c->i3c_gpio_sleep);
+		if (ret)
+			i3c_trace_log(gi3c->se.dev, "pinctrl sleep state failed\n");
+		else
+			i3c_trace_log(gi3c->se.dev, "pinctrl set to sleep state\n");
+	}
 	i3c_trace_log(gi3c->se.dev, "runtime suspend completed :%d\n", ret);
 
 	return ret;
@@ -3647,7 +3744,15 @@ static int geni_i3c_runtime_resume(struct device *dev)
 		enable_irq(gi3c->irq);
 	}
 
-	/* client will set this flag to wait for hot-join */
+	if (gi3c->pm_ctrl_client && gi3c->is_aon_client_probe_done)
+		geni_i3c_enable_ibi_ctrl(gi3c, true);
+
+	/*
+	 * For i3c AON case, dev of node data flag will set by i3c aon client
+	 * driver. Whenever slave is powered on, i3c master will receive hotjoin,
+	 * i3c master should not allow transfers unless hotjoin is completed,
+	 * othere wise race conditions expected b/w hotjoin and transfers.
+	 */
 	if (*(u32 *)dev->of_node->data)
 		geni_i3c_wait_for_hotjoin(gi3c);
 
