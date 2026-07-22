@@ -1038,8 +1038,15 @@ bool core_ctl_cluster_assist_needed(int cluster_id)
 	diff = nr_assist_need + (int)target_nr_misfit_assist_need - nr_assist_active;
 
 	if (diff >= (int)sysctl_core_ctl_assist_diff_threshold &&
-	    (nr_assist_need || target_nr_misfit_assist_need))
+	    (nr_assist_need || target_nr_misfit_assist_need)) {
+		for_each_cpu(cpu, &cluster->assist_cpu_mask) {
+			if (cpu_partial_halted(cpu))
+				continue;
+			if (!nr_stats[cpu].nr)
+				return false;
+		}
 		return true;
+	}
 
 	return false;
 }
