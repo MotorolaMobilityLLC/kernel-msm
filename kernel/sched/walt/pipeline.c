@@ -237,9 +237,19 @@ void remove_special_task(void)
 void set_special_task(struct task_struct *pipeline_special_local)
 {
 	unsigned long flags;
+	struct walt_task_struct *wts;
 
+	if (!pipeline_special_local)
+		return;
 	raw_spin_lock_irqsave(&heavy_lock, flags);
+	if (pipeline_special_task == pipeline_special_local) {
+		raw_spin_unlock_irqrestore(&heavy_lock, flags);
+		return;
+	}
+	wts = (struct walt_task_struct *)android_task_vendor_data(pipeline_special_local);
 	pipeline_special_task = pipeline_special_local;
+	/* reset pipeline_cpu and let allocation reassign cpu */
+	wts->pipeline_cpu = -1;
 	raw_spin_unlock_irqrestore(&heavy_lock, flags);
 }
 
