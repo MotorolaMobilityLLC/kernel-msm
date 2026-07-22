@@ -625,7 +625,10 @@ static unsigned int waltgov_next_freq_shared(struct waltgov_cpu *wg_cpu, u64 tim
 			j_nl = mult_frac(j_nl, boost + 100, 100);
 		}
 
+		unsigned long pre_uclamp = j_util;
 		j_util = uclamp_rq_util_with(cpu_rq(j_wg_cpu->cpu), j_util, NULL);
+		if (j_util > pre_uclamp)
+			j_wg_cpu->reasons |= CPUFREQ_REASON_UCLAMP_RAISE_BIT;
 		if (j_util > util) {
 			util = j_util;
 			wg_policy->driving_cpu = j;
@@ -702,22 +705,33 @@ static void waltgov_update_freq(struct waltgov_callback *cb, u64 time,
 	if (cpus) {
 		for_each_cpu(i, cpus) {
 			wg_cpu_i = &per_cpu(waltgov_cpu, i);
-			trace_waltgov_util_update(wg_cpu_i->cpu, wg_cpu_i->util, wg_policy->avg_cap,
-				arch_scale_cpu_capacity(wg_cpu_i->cpu),
-				wg_cpu_i->walt_load.nl,
-				wg_cpu_i->walt_load.pl,
-				wg_cpu_i->walt_load.rtgb_active, flags,
-				wg_policy->tunables->boost,
-				wg_policy->tunables->pl);
+			if (trace_waltgov_util_update_enabled()) {
+				unsigned long uclamp_util = uclamp_rq_util_with(cpu_rq(i),
+								wg_cpu_i->util, NULL);
+				trace_waltgov_util_update(wg_cpu_i->cpu, wg_cpu_i->util,
+					wg_policy->avg_cap,
+					arch_scale_cpu_capacity(wg_cpu_i->cpu),
+					wg_cpu_i->walt_load.nl,
+					wg_cpu_i->walt_load.pl,
+					wg_cpu_i->walt_load.rtgb_active, flags,
+					wg_policy->tunables->boost,
+					wg_policy->tunables->pl,
+					uclamp_util);
+			}
 		}
 	} else {
-		trace_waltgov_util_update(wg_cpu->cpu, wg_cpu->util, wg_policy->avg_cap,
-				arch_scale_cpu_capacity(wg_cpu->cpu),
-				wg_cpu->walt_load.nl,
-				wg_cpu->walt_load.pl,
-				wg_cpu->walt_load.rtgb_active, flags,
-				wg_policy->tunables->boost,
-				wg_policy->tunables->pl);
+		if (trace_waltgov_util_update_enabled()) {
+			unsigned long uclamp_util = uclamp_rq_util_with(cpu_rq(wg_cpu->cpu),
+							wg_cpu->util, NULL);
+			trace_waltgov_util_update(wg_cpu->cpu, wg_cpu->util, wg_policy->avg_cap,
+					arch_scale_cpu_capacity(wg_cpu->cpu),
+					wg_cpu->walt_load.nl,
+					wg_cpu->walt_load.pl,
+					wg_cpu->walt_load.rtgb_active, flags,
+					wg_policy->tunables->boost,
+					wg_policy->tunables->pl,
+					uclamp_util);
+		}
 	}
 
 	if (waltgov_should_update_freq(wg_policy, time) ||
