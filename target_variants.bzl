@@ -2,7 +2,7 @@ targets = [
     # keep sorted
     "art",
     #"autogvm",
-    "canoe",
+    #"canoe",
     #"gen3auto",
     #"sun",
     #"vienna",
@@ -44,7 +44,7 @@ parrot_vm_types = [
 
 vm_target_bases = {
     "art": vm_types,
-    "canoe": vm_types,
+    #"canoe": vm_types,
     #"sun": vm_types,
     #"parrot": parrot_vm_types,
 }
