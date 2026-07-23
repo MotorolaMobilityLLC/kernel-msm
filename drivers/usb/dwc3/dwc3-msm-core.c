@@ -6906,6 +6906,8 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 	mutex_init(&mdwc->suspend_resume_mutex);
 	mutex_init(&mdwc->role_switch_mutex);
 
+	mdwc->dp_state = DP_NONE;
+
 	if (of_property_read_bool(node, "usb-role-switch")) {
 		struct usb_role_switch_desc role_desc = {
 			.set = dwc3_msm_usb_role_switch_set_role,
@@ -6927,8 +6929,6 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 	ret = dwc3_msm_check_extcon_prop(pdev);
 	if (ret)
 		goto put_dwc3;
-
-	mdwc->dp_state = DP_NONE;
 
 	return 0;
 
