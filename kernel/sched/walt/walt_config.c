@@ -753,43 +753,43 @@ static int art_pipeline_config(void)
 	/* config 1: 1L_3M 1L_2M or 2M */
 	/* NR4 */
 	cpumask_set_cpu(7, &pipeline_config[1][NR_4]);
-	cpumask_set_cpu(3, &pipeline_config[1][NR_4]);
-	cpumask_set_cpu(4, &pipeline_config[1][NR_4]);
 	cpumask_set_cpu(5, &pipeline_config[1][NR_4]);
+	cpumask_set_cpu(4, &pipeline_config[1][NR_4]);
+	cpumask_set_cpu(3, &pipeline_config[1][NR_4]);
 	/* NR3 */
 	cpumask_set_cpu(7, &pipeline_config[1][NR_3]);
-	cpumask_set_cpu(3, &pipeline_config[1][NR_3]);
+	cpumask_set_cpu(5, &pipeline_config[1][NR_3]);
 	cpumask_set_cpu(4, &pipeline_config[1][NR_3]);
 	/* NR2 */
-	cpumask_set_cpu(3, &pipeline_config[1][NR_2]);
+	cpumask_set_cpu(5, &pipeline_config[1][NR_2]);
 	cpumask_set_cpu(4, &pipeline_config[1][NR_2]);
 
 	/* config 2: 2L_2M 1L_2M or 1L_1M */
 	/* NR4 */
 	cpumask_set_cpu(7, &pipeline_config[2][NR_4]);
 	cpumask_set_cpu(6, &pipeline_config[2][NR_4]);
+	cpumask_set_cpu(5, &pipeline_config[2][NR_4]);
 	cpumask_set_cpu(4, &pipeline_config[2][NR_4]);
-	cpumask_set_cpu(3, &pipeline_config[2][NR_4]);
 	/* NR3 */
 	cpumask_set_cpu(7, &pipeline_config[2][NR_3]);
 	cpumask_set_cpu(6, &pipeline_config[2][NR_3]);
-	cpumask_set_cpu(3, &pipeline_config[2][NR_3]);
+	cpumask_set_cpu(5, &pipeline_config[2][NR_3]);
 	/* NR2 */
 	cpumask_set_cpu(7, &pipeline_config[2][NR_2]);
-	cpumask_set_cpu(3, &pipeline_config[2][NR_2]);
+	cpumask_set_cpu(5, &pipeline_config[2][NR_2]);
 
 	/* config 3: 1L_2M_1ML 1L_1M_1ML or 1M_1ML */
 	/* NR4 */
 	cpumask_set_cpu(7, &pipeline_config[3][NR_4]);
+	cpumask_set_cpu(5, &pipeline_config[3][NR_4]);
 	cpumask_set_cpu(4, &pipeline_config[3][NR_4]);
-	cpumask_set_cpu(3, &pipeline_config[3][NR_4]);
 	cpumask_set_cpu(2, &pipeline_config[3][NR_4]);
 	/* NR3 */
 	cpumask_set_cpu(7, &pipeline_config[3][NR_3]);
-	cpumask_set_cpu(3, &pipeline_config[3][NR_3]);
+	cpumask_set_cpu(5, &pipeline_config[3][NR_3]);
 	cpumask_set_cpu(2, &pipeline_config[3][NR_3]);
 	/* NR2 */
-	cpumask_set_cpu(4, &pipeline_config[3][NR_2]);
+	cpumask_set_cpu(5, &pipeline_config[3][NR_2]);
 	cpumask_set_cpu(2, &pipeline_config[3][NR_2]);
 
 	/* config 4:3M_1ML 3M or 2M */
@@ -803,8 +803,8 @@ static int art_pipeline_config(void)
 	cpumask_set_cpu(4, &pipeline_config[4][NR_3]);
 	cpumask_set_cpu(3, &pipeline_config[4][NR_3]);
 	/* NR2 */
+	cpumask_set_cpu(5, &pipeline_config[4][NR_2]);
 	cpumask_set_cpu(4, &pipeline_config[4][NR_2]);
-	cpumask_set_cpu(3, &pipeline_config[4][NR_2]);
 
 	max_pipeline_configs = 4;
 
