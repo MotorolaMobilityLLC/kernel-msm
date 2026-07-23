@@ -1438,8 +1438,6 @@ out:
 	return ret;
 }
 
-#define SBT_HYST_WIN 3
-int sbt_active_win;
 bool now_is_sbt;
 /**
  * sbt_ctl_check
@@ -1454,14 +1452,6 @@ bool now_is_sbt;
 static void sbt_ctl_check(u32 wakeup_ctr_sum)
 {
 	now_is_sbt = core_ctl_is_sbt(wakeup_ctr_sum);
-
-	if (now_is_sbt) {
-		sbt_active_win = SBT_HYST_WIN;
-	} else {
-		if (sbt_active_win > 0)
-			sbt_active_win--;
-	}
-
 	prev_is_sbt = now_is_sbt;
 }
 
