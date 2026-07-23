@@ -806,7 +806,7 @@ int qti_virtio_mem_init(struct platform_device *pdev)
 		goto err_oom_notifier;
 
 	migrate_wq = alloc_workqueue("qvm_reverse_migrate_wq",
-			WQ_UNBOUND | WQ_FREEZABLE, 0);
+			WQ_UNBOUND | WQ_FREEZABLE | WQ_MEM_RECLAIM, 0);
 
 	if (!migrate_wq) {
 		pr_err("Failed to create the worker for reverse migration\n");
