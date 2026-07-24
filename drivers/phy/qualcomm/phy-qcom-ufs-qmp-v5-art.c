@@ -23,11 +23,12 @@ static void ufs_qcom_phy_bsp_tuning(struct ufs_qcom_phy *ufs_qcom_phy)
 	for (i = 0; i < ufs_qcom_phy->tuning.count; i++) {
 		/* device_id == 0 means apply the setting for all vendors */
 		if (!entries[i].device_id ||
-			entries[i].device_id == ufs_qcom_phy->device_id)
+			entries[i].device_id == ufs_qcom_phy->device_id) {
 			writel_relaxed(entries[i].tuning_val,
 				ufs_qcom_phy->mmio + entries[i].reg_offset);
 			dev_dbg(dev, "ufs phy tuning: offset=0x%x, val=0x%x\n",
 				entries[i].reg_offset, entries[i].tuning_val);
+		}
 	}
 }
 
