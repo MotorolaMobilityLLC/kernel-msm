@@ -6877,6 +6877,7 @@ put_dwc3:
 		icc_put(mdwc->icc_paths[i]);
 
 err:
+	msm_dwc3_perf_vote_enable(mdwc, false);
 	destroy_workqueue(mdwc->sm_usb_wq);
 	destroy_workqueue(mdwc->dwc3_wq);
 	usb_put_redriver(mdwc->redriver);
