@@ -2119,6 +2119,15 @@ static int gpi_pause(struct dma_chan *chan)
 				mutex_unlock(&gpii->ctrl_lock);
 				return ret;
 			}
+
+			/* reprogram channel CNTXT */
+			ret = gpi_alloc_chan(&gpii->gchan[i], false);
+			if (ret) {
+				GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+					    "Error alloc_channel ret : %d\n", ret);
+				mutex_unlock(&gpii->ctrl_lock);
+				return ret;
+			}
 		}
 	}
 
