@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2020-2021 The Linux Foundation. All rights reserved.
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/io.h>
@@ -444,12 +444,6 @@ static void qrtr_gunyah_read(struct qrtr_gunyah_dev *qdev)
 	unsigned long flags;
 
 	spin_lock_irqsave(&qdev->dbl_lock, flags);
-
-	if (!qdev->registered) {
-		spin_unlock_irqrestore(&qdev->dbl_lock, flags);
-		return;
-	}
-
 	wake_up_all(&qdev->tx_avail_notify);
 
 	while (gunyah_rx_avail(&qdev->rx_pipe)) {
@@ -542,7 +536,6 @@ static void qrtr_gunyah_unshare_mem(struct qrtr_gunyah_dev *qdev,
 static int qrtr_gunyah_vm_cb(struct notifier_block *nb, unsigned long cmd, void *data)
 {
 	struct qrtr_gunyah_dev *qdev = container_of(nb, struct qrtr_gunyah_dev, vm_nb);
-	unsigned long flags;
 	gh_vmid_t peer_vmid;
 	gh_vmid_t self_vmid;
 	gh_vmid_t vmid;
@@ -573,21 +566,15 @@ static int qrtr_gunyah_vm_cb(struct notifier_block *nb, unsigned long cmd, void 
 			qrtr_endpoint_unregister(&qdev->ep);
 			break;
 		}
-
-		spin_lock_irqsave(&qdev->dbl_lock, flags);
 		qdev->registered = true;
-		spin_unlock_irqrestore(&qdev->dbl_lock, flags);
 		break;
 	case GH_VM_POWERUP_FAIL:
 		fallthrough;
 	case GH_VM_EARLY_POWEROFF:
 		if (qdev->registered) {
-			spin_lock_irqsave(&qdev->dbl_lock, flags);
-			qdev->registered = false;
-			spin_unlock_irqrestore(&qdev->dbl_lock, flags);
-
 			qrtr_endpoint_unregister(&qdev->ep);
 			qrtr_gunyah_unshare_mem(qdev, self_vmid, peer_vmid);
+			qdev->registered = false;
 		}
 		break;
 	}

@@ -69,13 +69,18 @@ static void sme_boost_migrate(struct task_struct *task)
 	struct walt_rq *wrq;
 	unsigned long flags;
 
+	if (!walt_fair_task(task))
+		return;
+
 	/* Already on a large CPU — nothing to do */
 	if (is_max_possible_cluster_cpu(prev_cpu))
 		return;
 
+	local_irq_save(flags);
 	rcu_read_lock();
 	new_cpu = walt_find_energy_efficient_cpu(task, prev_cpu, 0, 1);
 	rcu_read_unlock();
+	local_irq_restore(flags);
 
 	if (new_cpu < 0 || new_cpu == prev_cpu)
 		return;

@@ -22,6 +22,7 @@
 #include <linux/slab.h>
 #include <linux/spinlock.h>
 #include <linux/types.h>
+#include <linux/wait.h>
 
 #include "qcom_tzmem.h"
 
@@ -40,7 +41,9 @@ struct qcom_tzmem_pool {
 	size_t increment;
 	size_t max_size;
 	spinlock_t lock;
+	wait_queue_head_t waitq;
 	bool is_cached;
+	bool waitQ_allowed;
 };
 
 struct qcom_tzmem_chunk {
@@ -660,8 +663,10 @@ qcom_tzmem_pool_new(const struct qcom_tzmem_pool_config *config)
 	pool->increment = config->increment;
 	pool->max_size = config->max_size;
 	pool->is_cached = config->is_cached;
+	pool->waitQ_allowed = config->waitQ_allowed;
 	INIT_LIST_HEAD(&pool->areas);
 	spin_lock_init(&pool->lock);
+	init_waitqueue_head(&pool->waitq);
 
 	if (config->initial_size) {
 		ret = qcom_tzmem_pool_add_memory(pool, config->initial_size,
@@ -807,6 +812,18 @@ again:
 		if (qcom_tzmem_try_grow_pool(pool, size, gfp))
 			goto again;
 
+		if (pool->waitQ_allowed && (size <= pool->max_size) && gfpflags_allow_blocking(gfp)) {
+			/*
+			 * Pool is exhausted and cannot grow. Block until
+			 * another thread frees memory back to the pool,
+			 * then retry. Killed signals abort the wait.
+			 */
+			if (wait_event_killable(pool->waitq,
+					gen_pool_avail(pool->genpool) >= size))
+				return NULL;
+			goto again;
+		}
+
 		/* No runtime allocation for QTVM */
 		if (IS_ENABLED(CONFIG_ARCH_QTI_VM))
 			return NULL;
@@ -864,6 +881,7 @@ void qcom_tzmem_free(void *vaddr)
 		scoped_guard(spinlock_irqsave, &chunk->owner->lock)
 			gen_pool_free(chunk->owner->genpool, (unsigned long)vaddr,
 				      chunk->size);
+		wake_up_all(&chunk->owner->waitq);
 	}
 	kfree(chunk);
 }
