@@ -76,11 +76,11 @@ static void sme_boost_migrate(struct task_struct *task)
 	if (is_max_possible_cluster_cpu(prev_cpu))
 		return;
 
-	preempt_disable();
+	local_irq_save(flags);
 	rcu_read_lock();
 	new_cpu = walt_find_energy_efficient_cpu(task, prev_cpu, 0, 1);
 	rcu_read_unlock();
-	preempt_enable();
+	local_irq_restore(flags);
 
 	if (new_cpu < 0 || new_cpu == prev_cpu)
 		return;
