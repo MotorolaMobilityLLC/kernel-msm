@@ -5703,6 +5703,18 @@ static void ufs_qcom_print_pwr_info(struct ufs_hba *hba)
 		 hba->pwr_info.hs_rate == PA_HS_MODE_B ? 'B' : 'A');
 }
 
+static void ufs_qcom_print_clk_freqs(struct ufs_hba *hba)
+{
+	struct ufs_clk_info *clki;
+
+	list_for_each_entry(clki, &hba->clk_list_head, list) {
+		if (!IS_ERR_OR_NULL(clki->clk))
+			dev_err(hba->dev, "clk: %s, curr rate: %lu [min: %u, max: %u] HZ\n",
+				clki->name, clk_get_rate(clki->clk),
+				clki->min_freq, clki->max_freq);
+	}
+}
+
 static void ufs_qcom_dump_dbg_regs(struct ufs_hba *hba)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
@@ -5711,6 +5723,7 @@ static void ufs_qcom_dump_dbg_regs(struct ufs_hba *hba)
 	host->err_occurred = true;
 
 	ufs_qcom_print_pwr_info(hba);
+	ufs_qcom_print_clk_freqs(hba);
 
 	dev_err(hba->dev, "HW_H8_ENTER_CNT=%d\n", ufshcd_readl(hba, REG_UFS_HW_H8_ENTER_CNT));
 	dev_err(hba->dev, "HW_H8_EXIT_CNT=%d\n", ufshcd_readl(hba, REG_UFS_HW_H8_EXIT_CNT));
