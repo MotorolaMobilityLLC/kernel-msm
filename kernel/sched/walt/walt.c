@@ -5079,7 +5079,8 @@ static void walt_irq_work(struct irq_work *irq_work)
 #endif
 }
 
-#define HIGH_PERF_CAP_HYST_SEC 10 /*10 seconds of suppression */
+#define WALT_ROTATION_STOP_HYST_SEC 10 /*10 seconds of suppression */
+#define HIGH_PERF_CAP_HYST_NSEC 40000000
 void walt_rotation_checkpoint(u64 window_start, int nr_giant)
 {
 	int i;
@@ -5092,7 +5093,7 @@ void walt_rotation_checkpoint(u64 window_start, int nr_giant)
 	if (!hmp_capable())
 		return;
 
-	plenty_giant_tasks = nr_giant >= num_possible_cpus();
+	plenty_giant_tasks = nr_giant >= big_task_cnt;
 
 	if (!sysctl_sched_walt_rotate_big_tasks || sched_boost_type != NO_BOOST)
 		walt_rotation_enabled = 0;
@@ -5106,7 +5107,7 @@ void walt_rotation_checkpoint(u64 window_start, int nr_giant)
 	} else {
 		if (walt_rotation_stop_hyst_start_ts &&
 				(window_start - walt_rotation_stop_hyst_start_ts >=
-					HIGH_PERF_CAP_HYST_SEC * (u64)NSEC_PER_SEC))
+					WALT_ROTATION_STOP_HYST_SEC * (u64)NSEC_PER_SEC))
 			walt_rotation_stop_hyst_start_ts = 0;
 	}
 
@@ -5126,7 +5127,7 @@ void walt_rotation_checkpoint(u64 window_start, int nr_giant)
 	} else {
 		if (high_perf_state_hyst_start_ts &&
 				(window_start - high_perf_state_hyst_start_ts
-					>= HIGH_PERF_CAP_HYST_SEC * (u64)NSEC_PER_SEC)) {
+					>= HIGH_PERF_CAP_HYST_NSEC)) {
 			for (i = 0; i < num_sched_clusters; i++)
 				freq_cap[HIGH_PERF_CAP][i] = FREQ_QOS_MAX_DEFAULT_VALUE;
 			high_perf_state_hyst_start_ts = 0;
