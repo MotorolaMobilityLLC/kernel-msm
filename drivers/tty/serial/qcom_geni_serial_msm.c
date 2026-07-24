@@ -2363,6 +2363,17 @@ static int qcom_geni_serial_suspend(struct device *dev)
 	if (uart_console(uport))
 		geni_icc_set_bw(&port->se);
 
+	/*
+	 * Disable the IRQ before calling uart_suspend_port() to prevent a
+	 * spurious interrupt firing between stop_rx() and shutdown() inside
+	 * uart_suspend_port(). When uport->suspended=1, the ISR returns
+	 * IRQ_NONE which causes the kernel's spurious detection to
+	 * auto-call disable_irq(), creating an IRQ depth imbalance that
+	 * leaves the interrupt permanently masked after resume.
+	 */
+	if (!uart_console(uport))
+		disable_irq(uport->irq);
+
 	ret = uart_suspend_port(private_data->drv, uport);
 	if (ret) {
 		UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
@@ -2399,6 +2410,10 @@ static int qcom_geni_serial_resume(struct device *dev)
 	ret = uart_resume_port(private_data->drv, uport);
 	if (uart_console(uport))
 		geni_icc_set_bw(&port->se);
+
+	/* Paired with the disable_irq() in qcom_geni_serial_suspend() */
+	if (!uart_console(uport))
+		enable_irq(uport->irq);
 
 	if (ret)
 		UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
