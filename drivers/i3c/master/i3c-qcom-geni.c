@@ -103,6 +103,12 @@ static void i3c_trace_log(struct device *dev, const char *fmt, ...)
 #define IBI_RCVD_IBI_TS_LSB_ENTRY(n, k)	(0x1828 + (0x1000 * (n)) + (0x80 * (k)))
 #define IBI_RCVD_IBI_TS_MSB_ENTRY(n, k)	(0x182C + (0x1000 * (n)) + (0x80 * (k)))
 
+#define IBI_SCL_OD_FAST_PLUS		0x5fd74322
+#define IBI_SCL_PP_TIMING_T_HIGH	GENMASK(2, 0)
+#define IBI_SCL_PP_TIMING_T_LOW		GENMASK(7, 3)
+#define IBI_SCL_PP_TIMING_DEFAULT	(FIELD_PREP(IBI_SCL_PP_TIMING_T_HIGH, 2) | \
+					FIELD_PREP(IBI_SCL_PP_TIMING_T_LOW, 2))
+
 #define HOTJOIN_TIMEOUT_MS	100
 /* SE_GENI_M_CLK_CFG field shifts */
 #define	CLK_DIV_VALUE_MASK		GENMASK(23, 4)
@@ -3194,9 +3200,15 @@ static void qcom_geni_i3c_ibi_conf(struct geni_i3c_dev *gi3c)
 {
 	gi3c->ibi.err = 0;
 	reinit_completion(&gi3c->ibi.done);
-	/* set the default configuration for 400Khz OD speed */
-	writel_relaxed(0x5fd74322, gi3c->ibi.ibi_base + IBI_SCL_OD_TYPE);
-	writel_relaxed(0x32, gi3c->ibi.ibi_base + IBI_SCL_PP_TIMING_CONFIG);
+	/* set the configuration for fast-plus (1MHz) OD speed */
+	writel_relaxed(IBI_SCL_OD_FAST_PLUS, gi3c->ibi.ibi_base + IBI_SCL_OD_TYPE);
+	/*
+	 * IBI_SCL_PP_TIMING_CONFIG fields:
+	 * IBI_SCL_PP_TIMING_T_HIGH (bits [2:0]): t_high count = 2
+	 * IBI_SCL_PP_TIMING_T_LOW  (bits [7:3]): t_low count  = 2
+	 * Value: 0x12 for push-pull timing at target frequency
+	 */
+	writel_relaxed(IBI_SCL_PP_TIMING_DEFAULT, gi3c->ibi.ibi_base + IBI_SCL_PP_TIMING_CONFIG);
 
 	geni_i3c_enable_ibi_ctrl(gi3c, true);
 	geni_i3c_enable_ibi_irq(gi3c, true);
