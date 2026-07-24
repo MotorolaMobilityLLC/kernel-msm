@@ -72,6 +72,17 @@ static uint16_t kernel_plugged;
 #define MIGRATE_TIMEOUT_SEC	20
 
 static atomic_t target_migrate_pages = ATOMIC_INIT(0);
+static atomic_t total_pages_migrated = ATOMIC_INIT(0);
+
+/*
+ * Static retry counter for zone-balance migration.
+ * When pages_migrated==0 but require_zone_balance==1, pages in Normal
+ * zone may be temporarily busy (under writeback, isolated, etc.).
+ * Set *freed=1 to tell the allocator to retry rather than kill immediately.
+ * Cap retries to avoid looping forever if migration is genuinely stuck.
+ */
+#define QVM_OOM_ZONE_BALANCE_MAX_RETRIES  3
+static atomic_t qvm_oom_zone_balance_retries = ATOMIC_INIT(0);
 
 static int zone_balance_enabled;
 
@@ -565,6 +576,9 @@ repeat:
 	if (ret != -ENOMEM && (fc.nr_migrate_pages - ret))
 		pr_info("qvm: migrated %lu movable pages to Movable zone\n",
 				fc.nr_migrate_pages - ret);
+	/* consumer sets it to 0 */
+	if (ret != -ENOMEM)
+		atomic_add((fc.nr_migrate_pages - ret), &total_pages_migrated);
 
 	if (ret)
 		putback_movable_pages(&source);
@@ -669,46 +683,209 @@ static inline unsigned long get_zone_free_pages(enum zone_type zone_class)
 		NR_FREE_PAGES);
 }
 
-static int qvm_oom_notify(struct notifier_block *self,
-		unsigned long dummy, void *parm)
+#if (!IS_ENABLED(CONFIG_ZSMALLOC))
+static unsigned long get_zram_pages(struct zone *zone)
 {
-	unsigned long *freed = parm;
+	unsigned long start_pfn, end_pfn;
+	unsigned long num_zspages = 0, pfn = 0;
+
+	start_pfn = zone->zone_start_pfn;
+	end_pfn = zone_end_pfn(zone);
+
+	for (pfn = start_pfn; pfn < end_pfn; ++pfn) {
+		struct page *page = pfn_to_page(pfn);
+
+		if (!pfn_valid(pfn))
+			continue;
+
+		if (PageCompound(page)) {
+			struct page *head = compound_head(page);
+			int skip;
+
+			skip = (1 << compound_order(head)) - (page - head);
+			pfn += skip - 1;
+			continue;
+		}
+
+		if (PageBuddy(page)) {
+			unsigned long freepage_order;
+
+			freepage_order = READ_ONCE(page_private(page));
+			if (freepage_order > 0 && freepage_order < MAX_PAGE_ORDER)
+				pfn += (1 << page_private(page)) - 1;
+			continue;
+		}
+
+#ifdef CONFIG_CMA
+		if (!(pfn % pageblock_nr_pages) &&
+				get_pageblock_migratetype(page) == MIGRATE_CMA) {
+			pfn += pageblock_nr_pages - 1;
+			continue;
+		}
+#endif
+		if (PageZsmalloc(page))
+			num_zspages++;
+
+	}
+
+	return num_zspages;
+}
+#endif /* !IS_ENABLED(CONFIG_ZSMALLOC)) */
+
+/* returns the size of block plugged-in if success, 1 if qvm_lock is taken, 0 in failure */
+static inline uint64_t qvm_plug_block(void)
+{
 	struct qti_virtio_mem_hint *hint;
 	uint64_t device_block_size = virtio_mem_dev->device_block_size;
-	unsigned long free_pages;
-	struct zone *z;
 
-	z = &NODE_DATA(numa_node_id())->node_zones[ZONE_MOVABLE];
-	free_pages = get_zone_free_pages(ZONE_MOVABLE);
-
-	/* add a block only if movable zone is exhausted */
-	if (free_pages > high_wmark_pages(z) + device_block_size / PAGE_SIZE)
-		return NOTIFY_OK;
 	if (qvm_hint_total >= virtio_mem_dev->max_pluggable_size) {
 		pr_err_ratelimited("Out of pluggable memory\n");
-		return NOTIFY_OK;
+		return 0;
 	}
-
-	pr_info_ratelimited("comm: %s totalram_pages: %lu Normal free_pages: %lu Movable free_pages: %lu\n",
-			current->comm, totalram_pages(), get_zone_free_pages(ZONE_NORMAL),
-			get_zone_free_pages(ZONE_MOVABLE));
 
 	if (!mutex_trylock(&qvm_lock)) {
-		*freed = 1;
-		return NOTIFY_OK;
+		pr_err_ratelimited("qvm_lock taken during oom notify\n");
+		/* we could be making progress if qvm_lock is taken */
+		return 1;
 	}
-	hint = qti_virtio_mem_hint_create("qvm_oom_notifier", device_block_size);
+	hint = qti_virtio_mem_hint_create("qvm_plug_block", device_block_size);
 	mutex_unlock(&qvm_lock);
 	if (IS_ERR(hint)) {
 		pr_err("failed to add memory\n");
-		return NOTIFY_OK;
+		return 0;
 	}
 
 	mutex_lock(&qvm_kernel_plugged_lock);
 	list_add(&hint->kernel_plugged_list, &qvm_kernel_plugged);
-	*freed += device_block_size / PAGE_SIZE;
 	kernel_plugged++;
 	mutex_unlock(&qvm_kernel_plugged_lock);
+
+	return device_block_size;
+}
+
+static int qvm_oom_notify(struct notifier_block *self,
+		unsigned long dummy, void *parm)
+{
+	unsigned long *freed = parm;
+	uint64_t device_block_size = virtio_mem_dev->device_block_size;
+	unsigned long normal_free_pages, movable_free_pages;
+	struct zone *normal_zone, *movable_zone;
+	unsigned long anon, file, zspages = 0;
+	unsigned long pages_migrated = 0;
+	int require_zone_balance = 0, require_block_plug = 0;
+	unsigned int busy;
+	uint64_t ret;
+
+	normal_zone = &NODE_DATA(numa_node_id())->node_zones[ZONE_NORMAL];
+	normal_free_pages = get_zone_free_pages(ZONE_NORMAL);
+
+	movable_zone = &NODE_DATA(numa_node_id())->node_zones[ZONE_MOVABLE];
+	movable_free_pages = get_zone_free_pages(ZONE_MOVABLE);
+
+		anon = zone_page_state(normal_zone, NR_ZONE_ACTIVE_ANON) +
+				zone_page_state(normal_zone, NR_ZONE_INACTIVE_ANON);
+
+		file = zone_page_state(normal_zone, NR_ZONE_ACTIVE_FILE) +
+				zone_page_state(normal_zone, NR_ZONE_INACTIVE_FILE);
+
+#if IS_ENABLED(CONFIG_ZSMALLOC)
+		zspages = zone_page_state(normal_zone, NR_ZSPAGES);
+#else
+		zspages = get_zram_pages(normal_zone);
+#endif
+
+	if (normal_free_pages < low_wmark_pages(normal_zone)) {
+		/*
+		 * we will likely hit OOM here if we don't make any progress on freeing
+		 * up Normal zone memory. Check if any movable and anon pages exists
+		 * in Normal zone which can be migrated out.
+		 */
+		if (anon + file + zspages)
+			require_zone_balance = 1;
+	}
+
+	/* add a block if movable zone is exhausted */
+	require_block_plug = movable_free_pages <
+			(high_wmark_pages(movable_zone) + device_block_size / PAGE_SIZE);
+
+	/* add a block if zone balancing is required _or_ Movable zone is exhausted */
+	if (!require_zone_balance && !require_block_plug) {
+		atomic_set(&qvm_oom_zone_balance_retries, 0);
+		return NOTIFY_OK;
+	}
+
+	pr_info_ratelimited("comm: %s totalram_pages: %lu Normal free_pages: %lu Movable free_pages: %lu Normal anon: %lu file: %lu zspage: %lu require_zone_balance: %d require_block_plug %d\n",
+			current->comm, totalram_pages(),
+			get_zone_free_pages(ZONE_NORMAL),
+			get_zone_free_pages(ZONE_MOVABLE),
+			anon, file, zspages, require_zone_balance, require_block_plug);
+
+	if (require_block_plug) {
+		ret = qvm_plug_block();
+		if (ret == device_block_size)
+			*freed += device_block_size / PAGE_SIZE;
+		else if (ret == 1)
+			*freed += 1;
+	}
+
+	/*
+	 * we will try reverse migration irrespective if qvm_block_plug succeeded or not.
+	 * If qvm_block_plug failed and Movable zone doesn't have sufficient free pages
+	 * to host reverse migrated pages, then total_pages_migrated will just be 0.
+	 */
+	if (zone_balance_enabled && require_zone_balance) {
+
+		atomic_add((virtio_mem_dev->device_block_size / PAGE_SIZE),
+			&target_migrate_pages);
+
+		busy = work_busy(&fill_movable_zone_work);
+		if (busy) {
+			pr_info_ratelimited("zone-balance wq busy (0x%x), waiting for completion\n",
+				busy);
+		} else {
+			atomic_set(&total_pages_migrated, 0);
+			queue_work(migrate_wq, &fill_movable_zone_work);
+		}
+
+		/* synchronous wait — covers both the busy and newly-queued cases */
+		flush_work(&fill_movable_zone_work);
+		pages_migrated = atomic_xchg(&total_pages_migrated, 0);
+		pr_info_ratelimited("migrated %lu movable/anon pages during oom notifier\n",
+				pages_migrated);
+		*freed += pages_migrated;
+
+		/*
+		 * pages_migrated==0 but require_zone_balance==1 means there are
+		 * pages in Normal zone (zspage/anon/file) that should be migratable
+		 * but were temporarily busy (under writeback, isolated by compaction,
+		 * etc.). Rather than letting the OOM killer fire immediately, set
+		 * *freed=1 to signal "making progress" to the allocator slowpath,
+		 * which will retry direct reclaim and come back to this notifier.
+		 * This gives temporarily-busy pages a chance to become available.
+		 *
+		 * Cap retries to avoid looping forever if migration is genuinely
+		 * stuck (e.g. all pages permanently pinned).
+		 */
+		if (pages_migrated == 0) {
+			if (atomic_read(&qvm_oom_zone_balance_retries) <
+					QVM_OOM_ZONE_BALANCE_MAX_RETRIES) {
+				atomic_inc(&qvm_oom_zone_balance_retries);
+				pr_info_ratelimited(
+					"zone-balance migrated 0 pages, retry %d/%d to avoid premature OOM kill\n",
+					atomic_read(&qvm_oom_zone_balance_retries),
+					QVM_OOM_ZONE_BALANCE_MAX_RETRIES);
+				*freed += 1;
+			} else {
+				pr_info_ratelimited(
+					"zone-balance migrated 0 pages, max retries (%d) reached, allowing OOM kill\n",
+					QVM_OOM_ZONE_BALANCE_MAX_RETRIES);
+				atomic_set(&qvm_oom_zone_balance_retries, 0);
+			}
+		} else {
+			/* Migration made progress — reset retry counter */
+			atomic_set(&qvm_oom_zone_balance_retries, 0);
+		}
+	}
 
 	return NOTIFY_OK;
 }
