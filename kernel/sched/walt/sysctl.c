@@ -157,6 +157,7 @@ unsigned int sysctl_walt_features;
 unsigned int sysctl_pipeline_force_config = 1;
 unsigned int sysctl_topapp_weight_pct;
 unsigned int sysctl_core_ctl_assist_diff_threshold;
+unsigned int sysctl_walt_migration_filter_khz = 400000;
 
 /* range is [1 .. INT_MAX] */
 static int sysctl_task_read_pid = 1;
@@ -2568,6 +2569,15 @@ static struct ctl_table walt_table[] = {
 		.maxlen		= sizeof(unsigned int),
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec_minmax,
+		.extra1		= SYSCTL_ZERO,
+		.extra2		= SYSCTL_INT_MAX,
+	},
+	{
+		.procname	= "sched_walt_migration_filter_khz",
+		.data		= &sysctl_walt_migration_filter_khz,
+		.maxlen		= sizeof(unsigned int),
+		.mode		= 0644,
+		.proc_handler	= proc_douintvec_minmax,
 		.extra1		= SYSCTL_ZERO,
 		.extra2		= SYSCTL_INT_MAX,
 	},
