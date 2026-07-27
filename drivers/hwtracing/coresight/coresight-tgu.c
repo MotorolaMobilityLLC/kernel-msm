@@ -531,7 +531,7 @@ static const struct attribute_group *tgu_attr_grps[] = {
 	NULL,
 };
 
-static int __tgu_probe(struct device *dev, struct resource *res)
+static int __tgu_probe(struct device *dev, struct resource *res, bool get_pclk)
 {
 	int ret = 0;
 	struct coresight_platform_data *pdata;
@@ -555,10 +555,17 @@ static int __tgu_probe(struct device *dev, struct resource *res)
 		if (!is_qdcp_service_connected())
 			return -EPROBE_DEFER;
 	}
-
-	drvdata->pclk = coresight_get_enable_apb_pclk(dev);
-	if (IS_ERR(drvdata->pclk))
-		return -ENODEV;
+	/*
+	 * For amba devices the AMBA bus core already gets and enables the
+	 * "apb_pclk" clock before invoking the probe callback, so doing it
+	 * again here is redundant. Only the platform probe path needs to
+	 * explicitly get/enable the APB pclk.
+	 */
+	if (get_pclk) {
+		drvdata->pclk = coresight_get_enable_apb_pclk(dev);
+		if (IS_ERR(drvdata->pclk))
+			return -ENODEV;
+	}
 
 	drvdata->dev = dev;
 
@@ -640,7 +647,12 @@ static int tgu_probe(struct amba_device *adev, const struct amba_id *id)
 	int ret = 0;
 	struct device *dev = &adev->dev;
 
-	ret = __tgu_probe(dev, &adev->res);
+	/*
+	 * The AMBA bus core already gets and enables the "apb_pclk" clock
+	 * before calling this probe, so there is no need to call
+	 * coresight_get_enable_apb_pclk() again here.
+	 */
+	ret = __tgu_probe(dev, &adev->res, false);
 	pm_runtime_put_sync(&adev->dev);
 	return ret;
 }
@@ -652,8 +664,8 @@ static int tgu_platform_probe(struct platform_device *pdev)
 	pm_runtime_get_noresume(&pdev->dev);
 	pm_runtime_set_active(&pdev->dev);
 	pm_runtime_enable(&pdev->dev);
-	ret = __tgu_probe(&pdev->dev, NULL);
-	pm_runtime_put_sync(&pdev->dev);
+	ret = __tgu_probe(&pdev->dev, NULL, true);
+	pm_runtime_put(&pdev->dev);
 	if (ret)
 		pm_runtime_disable(&pdev->dev);
 
