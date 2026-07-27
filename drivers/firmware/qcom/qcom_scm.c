@@ -3976,7 +3976,7 @@ static int qcom_scm_probe(struct platform_device *pdev)
 				     "Failed to enable the TrustZone memory allocator\n");
 
 	memset(&pool_config, 0, sizeof(pool_config));
-	if (IS_ENABLED(CONFIG_ARCH_QTI_VM))
+	if (IS_ENABLED(CONFIG_QCOM_TZMEM_LOW_MEMORY))
 		pool_config.initial_size = SZ_16K;
 	else
 		pool_config.initial_size = SZ_512K;
