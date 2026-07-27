@@ -46,6 +46,8 @@
 #define MAX_NAME_LEN		20
 #define MAX_MAP_ENTRIES 14
 #define MEMLAT_MAX_MONS	6
+#define INIT_BALANCED_MODE_MAX_FREQ	3000000U	/* 3000 MHz */
+#define INIT_BALANCED_MODE_MIN_FREQ	300000U		/* 300 MHz */
 
 enum scmi_memlat_protocol_cmd {
 	MEMLAT_SET_LOG_LEVEL = SCMI_VENDOR_MSG_START,
@@ -82,6 +84,8 @@ enum scmi_memlat_protocol_cmd {
 	MEMLAT_SET_SS_MAX_FREQ,
 	MEMLAT_SET_SS_MIN_FREQ,
 	MEMLAT_SET_SS_SCALE_FACTOR,
+	MEMLAT_SET_BALANCED_MODE_MAX_FREQ,
+	MEMLAT_SET_BALANCED_MODE_MIN_FREQ,
 	MEMLAT_MAX_MSG
 };
 
@@ -221,6 +225,8 @@ struct memlat_group {
 	u32				ss_max_freq;
 	u32				ss_min_freq;
 	u32				ss_scale_factor;
+	u32				balanced_mode_max_freq;
+	u32				balanced_mode_min_freq;
 	bool				fp_voting_enabled;
 	u32				fp_freq;
 	u32				*fp_votes;
@@ -1027,6 +1033,14 @@ show_grp_attr(adaptive_low_freq);
 store_grp_attr(adaptive_low_freq, 0U, 8000000U, MEMLAT_ADAPTIVE_LOW_FREQ);
 show_grp_attr(adaptive_level_1);
 store_grp_attr(adaptive_level_1, 0U, 8000000U, MEMLAT_ADAPTIVE_LEVEL_1);
+show_grp_attr(ss_max_freq);
+show_grp_attr(ss_min_freq);
+show_grp_attr(ss_scale_factor);
+store_grp_attr(ss_scale_factor, 0U, 1000U, MEMLAT_SET_SS_SCALE_FACTOR);
+show_grp_attr(balanced_mode_max_freq);
+store_grp_attr(balanced_mode_max_freq, 0U, 8000000U, MEMLAT_SET_BALANCED_MODE_MAX_FREQ);
+show_grp_attr(balanced_mode_min_freq);
+store_grp_attr(balanced_mode_min_freq, 0U, 8000000U, MEMLAT_SET_BALANCED_MODE_MIN_FREQ);
 
 show_attr(min_freq);
 show_attr(max_freq);
@@ -1046,10 +1060,6 @@ show_attr(freq_scale_ceil_mhz);
 store_attr(freq_scale_ceil_mhz, 0U, 5000U, MEMLAT_FREQ_SCALE_CEIL_MHZ);
 show_attr(freq_scale_floor_mhz);
 store_attr(freq_scale_floor_mhz, 0U, 5000U, MEMLAT_FREQ_SCALE_FLOOR_MHZ);
-show_grp_attr(ss_max_freq);
-show_grp_attr(ss_min_freq);
-show_grp_attr(ss_scale_factor);
-store_grp_attr(ss_scale_factor, 0U, 1000U, MEMLAT_SET_SS_SCALE_FACTOR);
 
 MEMLAT_ATTR_RW(sample_ms);
 MEMLAT_ATTR_RW(cpucp_log_level);
@@ -1083,6 +1093,8 @@ MEMLAT_ATTR_RW(freq_scale_floor_mhz);
 MEMLAT_ATTR_RW(ss_max_freq);
 MEMLAT_ATTR_RW(ss_min_freq);
 MEMLAT_ATTR_RW(ss_scale_factor);
+MEMLAT_ATTR_RW(balanced_mode_max_freq);
+MEMLAT_ATTR_RW(balanced_mode_min_freq);
 
 static struct attribute *memlat_settings_attrs[] = {
 	&sample_ms.attr,
@@ -1111,6 +1123,13 @@ static struct attribute *memlat_grp_attrs[] = {
 	NULL,
 };
 ATTRIBUTE_GROUPS(memlat_grp);
+
+static struct attribute *memlat_dummy_grp_attrs[] = {
+	&balanced_mode_max_freq.attr,
+	&balanced_mode_min_freq.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(memlat_dummy_grp);
 
 static struct attribute *memlat_mon_attrs[] = {
 	&min_freq.attr,
@@ -1188,6 +1207,12 @@ static const struct kobj_type compute_mon_ktype = {
 static const struct kobj_type memlat_grp_ktype = {
 	.sysfs_ops	= &memlat_sysfs_ops,
 	.default_groups	= memlat_grp_groups,
+
+};
+
+static const struct kobj_type memlat_dummy_grp_ktype = {
+	.sysfs_ops	= &memlat_sysfs_ops,
+	.default_groups	= memlat_dummy_grp_groups,
 
 };
 
@@ -2415,6 +2440,8 @@ static int memlat_grp_probe(struct platform_device *pdev)
 	if (of_property_read_bool(dev->of_node, "qcom,dummy-grp")) {
 		memlat_grp->is_dummy_grp = true;
 		memlat_grp->cpucp_enabled = true;
+		memlat_grp->balanced_mode_max_freq = INIT_BALANCED_MODE_MAX_FREQ;
+		memlat_grp->balanced_mode_min_freq = INIT_BALANCED_MODE_MIN_FREQ;
 		goto kobj_init;
 	}
 
@@ -2437,7 +2464,11 @@ static int memlat_grp_probe(struct platform_device *pdev)
 
 kobj_init:
 	mutex_init(&memlat_grp->sysfs_lock);
-	ret = kobject_init_and_add(&memlat_grp->kobj, &memlat_grp_ktype,
+	if (memlat_grp->is_dummy_grp)
+		ret = kobject_init_and_add(&memlat_grp->kobj, &memlat_dummy_grp_ktype,
+				memlat_grp->dcvs_kobj, "memlat");
+	else
+		ret = kobject_init_and_add(&memlat_grp->kobj, &memlat_grp_ktype,
 				memlat_grp->dcvs_kobj, "memlat");
 
 	mutex_lock(&memlat_lock);

@@ -149,14 +149,18 @@ static int ufs_qcom_phy_parse_bsp_tuning(struct platform_device *pdev,
 
 	n = of_property_count_elems_of_size(np,
 			"qcom,ufs-phy-bsp-tuning", sizeof(u32));
+
 	if (n <= 0 || n % 3)
 		return -EINVAL;
+	common_cfg->tuning.count = n / 3;
 
-	common_cfg->tuning.entries = devm_kzalloc(dev, n, GFP_KERNEL);
+	common_cfg->tuning.entries = devm_kcalloc(dev,
+						  common_cfg->tuning.count,
+						  sizeof(*common_cfg->tuning.entries),
+						  GFP_KERNEL);
 	if (!common_cfg->tuning.entries)
 		return -ENOMEM;
 
-	common_cfg->tuning.count = n / 3;
 	of_property_read_u32_array(np, "qcom,ufs-phy-bsp-tuning",
 		(u32 *)common_cfg->tuning.entries, n);
 
