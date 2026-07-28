@@ -1286,4 +1286,9 @@ config QCOM_SECURE_HIBERNATION
 	  pages at the kernel.
 	  If not sure, say N.
 
+config WLC_OVERHEAT_PROTECT
+	bool "Enable wlc overheating protection"
+	help
+	  Say Y here if enable wlc overheating protection
+
 endmenu
