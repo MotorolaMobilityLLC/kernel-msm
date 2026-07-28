@@ -363,3 +363,9 @@ void walt_boost_init(void)
 	/* force call the callbacks for default boost */
 	sched_set_boost(FULL_THROTTLE_BOOST);
 }
+
+int walt_gpu_boost(bool enable)
+{
+	return sched_set_boost(enable ? RESTRAINED_BOOST : RESTRAINED_BOOST_DISABLE);
+}
+EXPORT_SYMBOL_GPL(walt_gpu_boost);
