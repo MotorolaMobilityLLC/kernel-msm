@@ -890,8 +890,7 @@ static void sahara_mhi_remove(struct mhi_device *mhi_dev)
 	cancel_work_sync(&context->fw_work);
 	cancel_work_sync(&context->read_data_work);
 	cancel_work_sync(&context->dump_work);
-	if (context->mem_dump)
-		vfree(context->mem_dump);
+	vfree(context->mem_dump);
 
 	sahara_release_image(context);
 	mhi_unprepare_from_transfer(mhi_dev);
