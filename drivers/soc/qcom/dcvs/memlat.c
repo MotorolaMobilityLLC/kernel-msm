@@ -86,6 +86,9 @@ enum scmi_memlat_protocol_cmd {
 	MEMLAT_SET_SS_SCALE_FACTOR,
 	MEMLAT_SET_BALANCED_MODE_MAX_FREQ,
 	MEMLAT_SET_BALANCED_MODE_MIN_FREQ,
+	MEMLAT_SET_EFFICIENCY_MODE_THROTTLE,
+	MEMLAT_SET_BALANCED_MODE_THROTTLE,
+	MEMLAT_SET_PERFORMANCE_MODE_THROTTLE,
 	MEMLAT_MAX_MSG
 };
 
@@ -227,6 +230,9 @@ struct memlat_group {
 	u32				ss_scale_factor;
 	u32				balanced_mode_max_freq;
 	u32				balanced_mode_min_freq;
+	u32				efficiency_mode_throttle;
+	u32				balanced_mode_throttle;
+	u32				performance_mode_throttle;
 	bool				fp_voting_enabled;
 	u32				fp_freq;
 	u32				*fp_votes;
@@ -1041,6 +1047,12 @@ show_grp_attr(balanced_mode_max_freq);
 store_grp_attr(balanced_mode_max_freq, 0U, 8000000U, MEMLAT_SET_BALANCED_MODE_MAX_FREQ);
 show_grp_attr(balanced_mode_min_freq);
 store_grp_attr(balanced_mode_min_freq, 0U, 8000000U, MEMLAT_SET_BALANCED_MODE_MIN_FREQ);
+show_grp_attr(efficiency_mode_throttle);
+store_grp_attr(efficiency_mode_throttle, 0U, 10U, MEMLAT_SET_EFFICIENCY_MODE_THROTTLE);
+show_grp_attr(balanced_mode_throttle);
+store_grp_attr(balanced_mode_throttle, 0U, 10U, MEMLAT_SET_BALANCED_MODE_THROTTLE);
+show_grp_attr(performance_mode_throttle);
+store_grp_attr(performance_mode_throttle, 0U, 10U, MEMLAT_SET_PERFORMANCE_MODE_THROTTLE);
 
 show_attr(min_freq);
 show_attr(max_freq);
@@ -1095,6 +1107,9 @@ MEMLAT_ATTR_RW(ss_min_freq);
 MEMLAT_ATTR_RW(ss_scale_factor);
 MEMLAT_ATTR_RW(balanced_mode_max_freq);
 MEMLAT_ATTR_RW(balanced_mode_min_freq);
+MEMLAT_ATTR_RW(efficiency_mode_throttle);
+MEMLAT_ATTR_RW(balanced_mode_throttle);
+MEMLAT_ATTR_RW(performance_mode_throttle);
 
 static struct attribute *memlat_settings_attrs[] = {
 	&sample_ms.attr,
@@ -1127,6 +1142,9 @@ ATTRIBUTE_GROUPS(memlat_grp);
 static struct attribute *memlat_dummy_grp_attrs[] = {
 	&balanced_mode_max_freq.attr,
 	&balanced_mode_min_freq.attr,
+	&efficiency_mode_throttle.attr,
+	&balanced_mode_throttle.attr,
+	&performance_mode_throttle.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(memlat_dummy_grp);
