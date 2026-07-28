@@ -1009,6 +1009,11 @@ static unsigned int find_cluster_max_util_scale(int index)
 	return max_cpu_util;
 }
 
+bool core_ctl_cluster_has_assist_cpu_mask(int cluster_id)
+{
+	return !cpumask_empty(&cluster_state[cluster_id].assist_cpu_mask);
+}
+
 bool core_ctl_cluster_assist_needed(int cluster_id)
 {
 	struct cluster_data *cluster = &cluster_state[cluster_id];
@@ -1094,6 +1099,9 @@ static void update_running_avg(u64 window_start, u32 wakeup_ctr_sum)
 			cluster->nr_assist = nr_assist_need +
 					target_nr_misfit_assist_need - nr_assist_active;
 		else
+			cluster->nr_assist = 0;
+
+		if (soc_feat(SOC_ENABLE_OVERRIDE_CORECTL_ASSIST))
 			cluster->nr_assist = 0;
 
 		cluster->nr_busy = compute_cluster_nr_busy(index);

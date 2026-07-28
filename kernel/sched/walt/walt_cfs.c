@@ -358,6 +358,9 @@ static bool select_prev_cpu_fastpath(int prev_cpu, int start_cpu, int order_inde
 	if (cpumask_test_cpu(prev_cpu, &nonpreferred_cpu_mask))
 		return false;
 
+	if (is_pipeline_cpu(prev_cpu))
+		return false;
+
 	valid_part_haltable_prev_cpu = cpumask_test_cpu(prev_cpu, &part_haltable_cpus) &&
 					((order_index == 0 && cpu_partial_halted(prev_cpu)) ||
 					 (order_index == 1 && !cpu_partial_halted(prev_cpu)));
@@ -432,7 +435,7 @@ static void fbt_try_idle_cpu(int cand_cpu, struct walt_rq *wrq, int prev_cpu,
 			     bool pipeline_active,
 			     struct fbt_cluster_state *cs)
 {
-	bool cand_is_pipeline    = cpumask_test_cpu(cand_cpu, &current_pipeline_cpus);
+	bool cand_is_pipeline    = is_pipeline_cpu(cand_cpu);
 	bool cand_is_nonpreferred = cpumask_test_cpu(cand_cpu, &nonpreferred_cpu_mask);
 	unsigned int cand_exit_latency = walt_get_idle_exit_latency(cpu_rq(cand_cpu));
 	unsigned long cand_util_cuml   = cpu_util_cum(cand_cpu);
@@ -522,7 +525,7 @@ static void fbt_try_busy_cpu(int i, unsigned long wake_cpu_util,
 			     bool rtg_high_prio_task, bool pipeline_active,
 			     struct fbt_cluster_state *cs)
 {
-	bool cand_is_pipeline = cpumask_test_cpu(i, &cpus_for_pipeline);
+	bool cand_is_pipeline = is_pipeline_cpu(i);
 
 	/* Pipeline preference: avoid pipeline CPUs when pipeline is active */
 	if (pipeline_active) {
@@ -1170,7 +1173,7 @@ int walt_find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 	if ((wts->yield_state >= MAX_YIELD_CNT_PER_TASK_THR) &&
 	    (contiguous_yielding_windows >= MIN_CONTIGUOUS_YIELDING_WINDOW) &&
 	    (prev_cpu != -1) && cpumask_test_cpu(prev_cpu, p->cpus_ptr) &&
-		cpu_active(prev_cpu) && !cpu_halted(prev_cpu)) {
+		cpu_active(prev_cpu) && !cpu_halted(prev_cpu) && !is_pipeline_cpu(prev_cpu)) {
 		best_energy_cpu = prev_cpu;
 		fbt_env.fastpath = YIELD_FASTPATH;
 		goto out;
@@ -1260,7 +1263,8 @@ int walt_find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 	if (READ_ONCE(p->__state) == TASK_WAKING)
 		delta = task_util(p);
 
-	if (cpumask_test_cpu(prev_cpu, p->cpus_ptr) && !__cpu_overutilized(prev_cpu, delta)) {
+	if (!is_pipeline_cpu(prev_cpu) && cpumask_test_cpu(prev_cpu, p->cpus_ptr) &&
+		!__cpu_overutilized(prev_cpu, delta)) {
 		if (trace_sched_compute_energy_enabled()) {
 			memset(&output, 0, sizeof(output));
 			prev_energy = walt_compute_energy(p, prev_cpu, pd, candidates, fbt_env.prs,

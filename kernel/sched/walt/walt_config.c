@@ -25,12 +25,17 @@ unsigned int soc_cluster_freq_table[MAX_CLUSTERS][MAX_FREQ_TABLE_ENTRIES];
 int pipeline_demand_scaling_factor[MAX_CLUSTERS];
 bool pipeline_demand_scaling;
 int max_pipeline_configs = 1;
+int pipeline_max_config_idx;
 cpumask_t pipeline_config[MAX_PIPELINE_CONFIG][NR_MAX] __read_mostly = {
 		[0 ... MAX_PIPELINE_CONFIG - 1][0 ... NR_MAX - 1] = CPU_MASK_NONE };
 unsigned int min_demand_for_activity_cnt;
 u8 trailblazer_sync_cluster_a, trailblazer_sync_cluster_b;
 u8 trailblazer_spread_cluster_a, trailblazer_spread_cluster_b;
 const char *soc_name;
+/* If assist_sync_cluster[i][j] is true,
+ * then cluster i should assist cluster j via load sync
+ */
+bool assist_sync_cluster[MAX_CLUSTERS][MAX_CLUSTERS];
 
 void walt_config(void)
 {
@@ -106,6 +111,7 @@ void walt_config(void)
 			load_sync_util_thres[i][j] = 0;
 			load_sync_low_pct[i][j] = 0;
 			load_sync_high_pct[i][j] = 0;
+			assist_sync_cluster[i][j] = false;
 		}
 	}
 
@@ -153,6 +159,7 @@ void walt_config(void)
 		sysctl_walt_features |= WALT_FEAT_TOPAPP_BASED_HISPEED;
 		soc_feat_set(SOC_ENABLE_FT_BOOST_TO_ALL);
 		soc_feat_set(SOC_ENABLE_SPREADING_BIT);
+		soc_feat_set(SOC_ENABLE_OVERRIDE_CORECTL_ASSIST);
 
 		cpumask_copy(&pipeline_sync_cpus, cpu_possible_mask);
 		cpumask_or(&pipeline_support_cpus, &sched_cluster[0]->cpus,
@@ -221,6 +228,9 @@ void walt_config(void)
 			sf_misfit_delay_low_cap[i]  = 0;
 			sf_misfit_delay_high_cap[i] = 0;
 		}
+
+		/* ML Assists MH via load sync*/
+		assist_sync_cluster[0][1] = true;
 
 	} else if (!strcmp(soc_name, "SUN") || !strcmp(soc_name, "SUNP") ||
 		   !strcmp(soc_name, "CANOE") || !strcmp(soc_name, "ALOR_INTERPOSER") ||
@@ -701,6 +711,7 @@ static int single_pipeline_config(cpumask_t *tmp)
 	cpumask_copy(&pipeline_config[1][NR_2], &gold_mask);
 
 	max_pipeline_configs = 1;
+	pipeline_max_config_idx = NR_3;
 
 	return 0;
 }
@@ -730,6 +741,7 @@ static int two_pipeline_config(cpumask_t *tmp)
 	cpumask_set_cpu(cpumask_first(&gold_mask), &pipeline_config[2][NR_2]);
 
 	max_pipeline_configs = 2;
+	pipeline_max_config_idx = NR_3;
 
 	return 0;
 }
@@ -798,6 +810,7 @@ static int art_pipeline_config(void)
 	cpumask_set_cpu(3, &pipeline_config[4][NR_2]);
 
 	max_pipeline_configs = 4;
+	pipeline_max_config_idx = NR_4;
 
 	return 0;
 }
