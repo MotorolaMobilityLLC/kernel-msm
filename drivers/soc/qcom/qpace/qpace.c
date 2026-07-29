@@ -323,9 +323,15 @@ static inline u32 qpace_urgent_command_trigger(phys_addr_t input_addr,
 	: : "r" (urg_addr_field_lower), "r" (urg_addr_field_upper), "r" (td_dst_src_reg)
 	: "memory");
 
+	/*
+	 * 1 msec is specified as the timeout value below, but because
+	 * the delay argument is set to 0, the timeout value is treated
+	 * as a counter that is decremented every loop as opposed to a
+	 * timeer.
+	 */
 	ret = read_poll_timeout_atomic(QPACE_READ_URG_CMD_REG, stat_reg,
-		FIELD_GET(URG_CMD_0_ED_STAT_COMP_CODE, stat_reg) != OP_URG_ONGOING, 1,
-		100 * USEC_PER_MSEC, false, urg_reg_num, QPACE_URG_CMD_0_ED_STAT_OFFSET);
+		FIELD_GET(URG_CMD_0_ED_STAT_COMP_CODE, stat_reg) != OP_URG_ONGOING, 0,
+		1 * USEC_PER_MSEC, false, urg_reg_num, QPACE_URG_CMD_0_ED_STAT_OFFSET);
 	/* Return -ETIMEDOUT on timeout */
 	if (ret)
 		panic("QPace urgent cmd timeout\n");
