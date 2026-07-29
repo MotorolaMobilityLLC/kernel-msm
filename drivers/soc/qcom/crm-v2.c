@@ -1721,22 +1721,22 @@ static int crm_probe_platform_resources(struct platform_device *pdev, struct crm
 		return -ENOMEM;
 
 	crm->crmb_mgr.base = devm_platform_get_and_ioremap_resource(pdev, 1, &res);
-	if (IS_ERR_OR_NULL(crm->crmb_mgr.base))
+	if (IS_ERR_OR_NULL(crm->crmb_mgr.base) || !res)
 		return -ENOMEM;
 	strscpy(crm->crmb_mgr.name, res->name, sizeof(crm->crmb_mgr.name));
 
 	crm->crmb_pt_mgr.base = devm_platform_get_and_ioremap_resource(pdev, 2, &res);
-	if (IS_ERR_OR_NULL(crm->crmb_pt_mgr.base))
+	if (IS_ERR_OR_NULL(crm->crmb_pt_mgr.base) || !res)
 		return -ENOMEM;
 	strscpy(crm->crmb_pt_mgr.name, res->name, sizeof(crm->crmb_pt_mgr.name));
 
 	crm->crmc_mgr.base = devm_platform_get_and_ioremap_resource(pdev, 3, &res);
-	if (IS_ERR_OR_NULL(crm->crmc_mgr.base))
+	if (IS_ERR_OR_NULL(crm->crmc_mgr.base) || !res)
 		return -ENOMEM;
 	strscpy(crm->crmc_mgr.name, res->name, sizeof(crm->crmc_mgr.name));
 
 	crm->crmv_mgr.base = devm_platform_get_and_ioremap_resource(pdev, 4, &res);
-	if (IS_ERR_OR_NULL(crm->crmv_mgr.base))
+	if (IS_ERR_OR_NULL(crm->crmv_mgr.base) || !res)
 		return -ENOMEM;
 	strscpy(crm->crmv_mgr.name, res->name, sizeof(crm->crmv_mgr.name));
 
