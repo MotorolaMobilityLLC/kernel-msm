@@ -223,8 +223,15 @@ static int battery_supply_callback(struct notifier_block *nb,
 
 static void bcl_soc_remove(struct platform_device *pdev)
 {
+	cancel_delayed_work_sync(&bcl_perph->register_work);
 	power_supply_unreg_notifier(&bcl_perph->psy_nb);
 	flush_work(&bcl_perph->soc_eval_work);
+
+	/* Release power supply references */
+	if (bcl_perph->batt_psy)
+		power_supply_put(bcl_perph->batt_psy);
+	if (bcl_perph->usb_psy)
+		power_supply_put(bcl_perph->usb_psy);
 }
 
 static void power_supply_init_work(struct work_struct *work)
@@ -263,10 +270,13 @@ static void power_supply_init_work(struct work_struct *work)
 				PTR_ERR(bcl_perph->tz_dev));
 			ret = PTR_ERR(bcl_perph->tz_dev);
 			bcl_perph->tz_dev = NULL;
-			goto bcl_soc_probe_exit;
+			/* Cleanup on thermal zone registration failure */
+			power_supply_unreg_notifier(&bcl_perph->psy_nb);
+			flush_work(&bcl_perph->soc_eval_work);
+		} else {
+			thermal_zone_device_update(bcl_perph->tz_dev, THERMAL_DEVICE_UP);
+			schedule_work(&bcl_perph->soc_eval_work);
 		}
-		thermal_zone_device_update(bcl_perph->tz_dev, THERMAL_DEVICE_UP);
-		schedule_work(&bcl_perph->soc_eval_work);
 		bcl_perph->psy_init_done = true;
 		ret = power_supply_get_property(bcl_perph->batt_psy,
 				POWER_SUPPLY_PROP_MODEL_NAME, &rc);
@@ -291,15 +301,6 @@ static void power_supply_init_work(struct work_struct *work)
 
 		queue_delayed_work(system_highpri_wq,
 			&bcl_perph->register_work, RETRY_DELAY);
-	}
-
-	return;
-bcl_soc_probe_exit:
-	power_supply_unreg_notifier(&bcl_perph->psy_nb);
-	flush_work(&bcl_perph->soc_eval_work);
-	if (bcl_perph->boot_limit_enabled) {
-		bcl_soc_clear_cpu_boot_limit();
-		bcl_perph->boot_limit_enabled = false;
 	}
 };
 
