@@ -305,6 +305,10 @@ struct tmc_sg_table {
 /* Generic functions */
 int tmc_wait_for_tmcready(struct tmc_drvdata *drvdata);
 void tmc_flush_and_stop(struct tmc_drvdata *drvdata);
+int __tmc_etr_enable_hw(struct tmc_drvdata *drvdata);
+void __tmc_etr_disable_hw(struct tmc_drvdata *drvdata);
+int __tmc_etr_qmi_enable_hw(struct tmc_drvdata *drvdata);
+void __tmc_etr_qmi_disable_hw(struct tmc_drvdata *drvdata);
 void tmc_disable_stop_on_flush(struct tmc_drvdata *drvdata);
 void tmc_enable_hw(struct tmc_drvdata *drvdata);
 extern int tmc_etr_usb_init(struct device *dev,

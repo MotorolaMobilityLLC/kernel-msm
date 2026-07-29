@@ -275,6 +275,7 @@ static int tmc_etr_byte_cntr_release(struct inode *in, struct file *fp)
 
 static int tmc_etr_byte_cntr_open(struct inode *in, struct file *fp)
 {
+	int ret = 0;
 	struct byte_cntr *byte_cntr_data =
 			container_of(in->i_cdev, struct byte_cntr, dev);
 	struct tmc_drvdata *tmcdrvdata = byte_cntr_data->tmcdrvdata;
@@ -292,23 +293,34 @@ static int tmc_etr_byte_cntr_open(struct inode *in, struct file *fp)
 		return -EINVAL;
 	}
 
+	/* Disable/Enable ETR to reset RWP */
+	if (tmcdrvdata->tmc_id)
+		__tmc_etr_qmi_disable_hw(tmcdrvdata);
+	else
+		__tmc_etr_disable_hw(tmcdrvdata);
+
 	enable_irq_wake(byte_cntr_data->byte_cntr_irq);
 	/* IRQ is a '8- byte' counter and to observe interrupt at
 	 * 'block_size' bytes of data
 	 */
-
-	coresight_csr_set_byte_cntr(byte_cntr_data->csr, byte_cntr_data->irqctrl_offset,
-				(byte_cntr_data->block_size) / 8);
 
 	fp->private_data = byte_cntr_data;
 	nonseekable_open(in, fp);
 	byte_cntr_data->enable = true;
 	byte_cntr_data->read_active = true;
 	byte_cntr_data->total_size = 0;
-	byte_cntr_data->offset = tmc_get_rwp_offset(tmcdrvdata);
+	byte_cntr_data->offset = 0;
 	byte_cntr_data->total_irq = 0;
+	coresight_csr_set_byte_cntr(byte_cntr_data->csr, byte_cntr_data->irqctrl_offset,
+			(byte_cntr_data->block_size) / 8);
+
+	if (tmcdrvdata->tmc_id)
+		ret = __tmc_etr_qmi_enable_hw(tmcdrvdata);
+	else
+		ret = __tmc_etr_enable_hw(tmcdrvdata);
+
 	mutex_unlock(&byte_cntr_data->byte_cntr_lock);
-	return 0;
+	return ret;
 }
 
 static const struct file_operations byte_cntr_fops = {
