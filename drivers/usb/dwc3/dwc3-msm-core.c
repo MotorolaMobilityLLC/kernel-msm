@@ -219,9 +219,9 @@
 #define USB30_QDSS_CONFIG_REG	(QSCRATCH_REG_OFFSET + 0x214)
 
 #define DWC3_DEPCFG_EBC_MODE		BIT(15)
+#define DWC3_DEPCFG_TRB_WB		BIT(14)
 
 #define DWC3_DEPCFG_RETRY		BIT(15)
-#define DWC3_DEPCFG_TRB_WB		BIT(14)
 
 /* USB repeater */
 #define USB_REPEATER_V1		0x1
@@ -1915,8 +1915,9 @@ static void dwc3_msm_depcfg_params(struct usb_ep *ep, struct dwc3_gadget_ep_cmd_
 		params->param1 |= DWC3_DEPCFG_XFER_IN_PROGRESS_EN;
 		params->param1 |= DWC3_DEPCFG_FIFO_ERROR_EN;
 	} else if (mdwc->hw_eps[dep->number].mode == USB_EP_EBC) {
-		params->param1 |= DWC3_DEPCFG_RETRY | DWC3_DEPCFG_TRB_WB;
-		params->param0 |= DWC3_DEPCFG_EBC_MODE;
+		/* See DWC3 Programming Guide Ch3.2.2.1 for the DEPCFG layout */
+		params->param1 |= DWC3_DEPCFG_EBC_MODE | DWC3_DEPCFG_TRB_WB;
+		params->param0 |= DWC3_DEPCFG_RETRY;
 	}
 }
 
