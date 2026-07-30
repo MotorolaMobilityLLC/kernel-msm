@@ -22,7 +22,7 @@
 
 #define BCL_DRIVER_NAME       "bcl_soc_peripheral"
 #define RETRY_DELAY msecs_to_jiffies(1000)
-#define BOOT_SOCD_THRESHOLD 97
+#define BOOT_OCV_THRESHOLD 3500000
 #define MAX_STR_LEN 128
 
 static int boot_frequency = INT_MAX;
@@ -160,6 +160,27 @@ static int soc_read_usb_charger_type(void)
 	return ret.intval;
 }
 
+static int soc_read_voltage_ocv(void)
+{
+	union power_supply_propval ret = {0,};
+	int err = 0;
+
+	if (!bcl_perph->batt_psy)
+		bcl_perph->batt_psy = power_supply_get_by_name("battery");
+	if (bcl_perph->batt_psy) {
+		err = power_supply_get_property(bcl_perph->batt_psy,
+				POWER_SUPPLY_PROP_VOLTAGE_OCV, &ret);
+		if (err < 0) {
+			pr_err("usb charger type read error:%d\n",
+				err);
+			return err;
+		}
+	}
+	pr_debug("voltage_ocv:%duV\n", ret.intval);
+
+	return ret.intval;
+}
+
 static int bcl_read_soc(struct thermal_zone_device *tz, int *val)
 {
 	union power_supply_propval ret = {0,};
@@ -236,7 +257,7 @@ static void bcl_soc_remove(struct platform_device *pdev)
 
 static void power_supply_init_work(struct work_struct *work)
 {
-	int battery_depletion = 100, ret;
+	int batt_ocv, ret;
 	static uint8_t retry_cnt = 20;
 	union power_supply_propval rc = {0,};
 	struct bcl_device *bcl_perph = container_of(work,
@@ -285,17 +306,18 @@ static void power_supply_init_work(struct work_struct *work)
 	}
 
 	if (bcl_perph->boot_limit_enabled) {
-		if (bcl_read_soc(NULL, &battery_depletion) < 0)
-			battery_depletion = 100;
+		batt_ocv = soc_read_voltage_ocv();
+		if (batt_ocv  < 0)
+			batt_ocv = BOOT_OCV_THRESHOLD - 1;
 
 		if (soc_read_usb_charger_type() != POWER_SUPPLY_USB_TYPE_SDP ||
-			battery_depletion < BOOT_SOCD_THRESHOLD) {
+			(batt_ocv >= BOOT_OCV_THRESHOLD)) {
 			/* Clear boot limit and exit */
 			bcl_soc_clear_cpu_boot_limit();
 			bcl_perph->boot_limit_enabled = false;
 			pr_debug(
-			"Cleared boot cpu limit,socd:%d charger type:%d\n",
-				battery_depletion, soc_read_usb_charger_type());
+			"Cleared boot cpu limit,volt_ocv:%d charger type:%d\n",
+				batt_ocv, soc_read_usb_charger_type());
 			return;
 		}
 
