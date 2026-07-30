@@ -21,6 +21,7 @@ art_tuivm_config = {
     "CONFIG_GH_SSR_NOTIFICATION": "m",
     "CONFIG_GH_TLMM_VM_MEM_ACCESS": "m",
     "CONFIG_GH_VCPU_MGR": "n",
+    "CONFIG_GH_VIRTIO_PCI_EDGE": "m",
     "CONFIG_GH_VIRT_WATCHDOG": "n",
     "CONFIG_GUNYAH": "m",
     "CONFIG_GUNYAH_CRASH_CLEANER": "m",
