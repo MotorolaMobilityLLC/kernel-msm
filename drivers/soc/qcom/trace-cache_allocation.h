@@ -330,6 +330,27 @@ TRACE_EVENT(cache_alloc_cpu_mpam_value,
 		__entry->slc_partition_id)
 );
 
+TRACE_EVENT(cache_alloc_cpu_mpam_monitor,
+
+	TP_PROTO(bool status, int idx),
+
+	TP_ARGS(status, idx),
+
+	TP_STRUCT__entry(
+		__field(bool, status)
+		__field(int, idx)
+	),
+
+	TP_fast_assign(
+		__entry->status = status;
+		__entry->idx = idx;
+	),
+
+	TP_printk("thread mpam triggered=%d, tt idx=%d",
+		__entry->status,
+		__entry->idx)
+);
+
 #endif /* _TRACE_CACHE_ALLOC_H */
 
 #undef TRACE_INCLUDE_PATH
