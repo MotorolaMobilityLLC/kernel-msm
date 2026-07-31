@@ -585,6 +585,18 @@ static void sahara_parse_dump_table(struct sahara_context *context)
 		return;
 	}
 
+	/*
+	 * Reject a u64 length that would truncate when passed to vzalloc().
+	 * This is a no-op on 64-bit builds where size_t is as wide as u64. It
+	 * guards 32-bit builds where a u64 length can exceed size_t.
+	 */
+	if (dump_length > SIZE_MAX) {
+		dev_err(&context->mhi_dev->dev,
+			"Dump length %llu exceeds SIZE_MAX, discarding\n", dump_length);
+		sahara_send_reset(context);
+		return;
+	}
+
 	context->mem_dump_sz = dump_length;
 	context->mem_dump = vzalloc(dump_length);
 	if (!context->mem_dump) {
