@@ -24,6 +24,13 @@
  *         On write, a uevent is sent to userspace to notify
  *         the update. Notification is triggered even if the
  *         value remains unchanged, to avoid missed updates.
+ *
+ *   low_power_mode
+ *     - Low power mode switch [0, 2]
+ *     - Default value is 0
+ *     - Behavior:
+ *         Configuration is static and does not trigger
+ *         any notification to userspace.
  */
 
 #include <linux/init.h>
@@ -40,8 +47,12 @@
 
 #define FRAME_PERIOD_UTIL_MIN    50
 #define FRAME_PERIOD_UTIL_MAX    90
-#define PERF_BOOST_MIN        (-10)
-#define PERF_BOOST_MAX        10
+
+#define PERF_BOOST_MIN           (-10)
+#define PERF_BOOST_MAX           10
+
+#define LOW_POWER_MODE_MIN       0
+#define LOW_POWER_MODE_MAX       2
 
 static struct kset    *aiff_perf_kset;
 static struct kobject    *param_kobj;
@@ -50,6 +61,7 @@ static DEFINE_MUTEX(aiff_perf_lock);
 
 static int frame_period_util_val;
 static int perf_boost_val;
+static int low_power_mode_val;
 
 static void aiff_send_uevent(struct kobject *kobj,
 				const char *event,
@@ -154,9 +166,48 @@ static ssize_t set_perf_boost(struct kobject *kobj,
 static struct kobj_attribute perf_boost_attr =
 	__ATTR(perf_boost, 0644, get_perf_boost, set_perf_boost);
 
+static ssize_t get_low_power_mode(struct kobject *kobj,
+				struct kobj_attribute *attr,
+				char *buf)
+{
+	int val;
+
+	mutex_lock(&aiff_perf_lock);
+	val = low_power_mode_val;
+	mutex_unlock(&aiff_perf_lock);
+
+	return sysfs_emit(buf, "%d\n", val);
+}
+
+static ssize_t set_low_power_mode(struct kobject *kobj,
+				struct kobj_attribute *attr,
+				const char *buf,
+				size_t count)
+{
+	int val, ret;
+
+	ret = kstrtoint(buf, 10, &val);
+	if (ret)
+		return ret;
+
+	if (val < LOW_POWER_MODE_MIN || val > LOW_POWER_MODE_MAX)
+		return -EINVAL;
+
+	mutex_lock(&aiff_perf_lock);
+	low_power_mode_val = val;
+	mutex_unlock(&aiff_perf_lock);
+
+	return count;
+}
+
+static struct kobj_attribute low_power_mode_attr =
+	__ATTR(low_power_mode, 0644, get_low_power_mode,
+		set_low_power_mode);
+
 static struct attribute *param_attrs[] = {
 	&frame_period_util_attr.attr,
 	&perf_boost_attr.attr,
+	&low_power_mode_attr.attr,
 	NULL,
 };
 
