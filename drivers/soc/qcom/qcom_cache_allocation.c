@@ -67,6 +67,7 @@ struct bw_ratio_config {
 struct cpu_mpam_config {
 	int tp;
 	int mbwu;
+	int bw_ratio;
 };
 
 struct soc_config {
@@ -189,6 +190,7 @@ struct cache_allocation {
 	int l2_tp_per_cache;
 	int l2_mbwu;
 	int cpu_mpam_bw_ratio;
+	int cpu_mpam_bw_ratio_thresh;
 };
 
 struct slc_monitor_cfg {
@@ -778,33 +780,33 @@ static void cpu_mpam_parse_monitor_data(struct cache_allocation *pdev)
 
 static int cpu_mpam_get_tt_index(struct cache_allocation *pdev)
 {
-	int i, j, tl2tp_idx = 0, tp_max = 0, mbwu_sum = 0;
+	int i, j, idx = 0, mbwu_max = 0, l2_tp_sum = 0;
 
-	if (pdev->cpu_mpam_bw_ratio < 55)
+	if (pdev->cpu_mpam_bw_ratio < pdev->cpu_mpam_bw_ratio_thresh)
 		return -EINVAL;
 
 	for (i = 0; i < pdev->cluster_num; i++) {
 		for (j = 0; j < MONITOR_MAX; j++) {
-			if (pdev->cpu_mpam_ref[i].l2_tp[j] > tp_max) {
-				tp_max = pdev->cpu_mpam_ref[i].l2_tp[j];
-				tl2tp_idx = j;
+			if (pdev->cpu_mpam_ref[i].bw_portion[j] > mbwu_max) {
+				mbwu_max = pdev->cpu_mpam_ref[i].bw_portion[j];
+				idx = j;
 			}
 		}
 	}
 
-	if (tp_max < pdev->l2_tp_per_cache)
+	if (mbwu_max < pdev->l2_mbwu)
 		return -EINVAL;
 
 	for (i = 0; i < pdev->cluster_num; i++)
-		mbwu_sum += pdev->cpu_mpam_ref[i].bw_portion[tl2tp_idx];
+		l2_tp_sum += pdev->cpu_mpam_ref[i].l2_tp[idx];
 
-	if (mbwu_sum < pdev->l2_mbwu)
+	if (l2_tp_sum < pdev->l2_tp_per_cache)
 		return -EINVAL;
 
-	trace_cache_alloc_monitor_id_update(tl2tp_idx, tp_max, mbwu_sum,
+	trace_cache_alloc_monitor_id_update(idx, l2_tp_sum, mbwu_max,
 			pdev->l2_tp_per_cache, pdev->l2_mbwu);
 
-	return tl2tp_idx;
+	return idx;
 }
 
 static int cpu_mpam_init_group_config(struct cache_allocation *pdev,
@@ -1312,6 +1314,36 @@ static ssize_t mbwu_proportion_store(struct device *dev,
 }
 static DEVICE_ATTR_RW(mbwu_proportion);
 
+static ssize_t cpu_mpam_bw_ratio_thresh_show(struct device *dev,
+			struct device_attribute *attr, char *buf)
+{
+	struct cache_allocation *pd = dev_get_drvdata(dev);
+
+	return scnprintf(buf, SZ_4K, "%d\n", pd->cpu_mpam_bw_ratio_thresh);
+}
+
+static ssize_t cpu_mpam_bw_ratio_thresh_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct cache_allocation *pd = dev_get_drvdata(dev);
+	int val;
+
+	if (kstrtoint(buf, 0, &val))
+		return -EINVAL;
+
+	if (val < 0 || val > 100) {
+		pr_err("input error\n");
+		return -EINVAL;
+	}
+
+	mutex_lock(&pd->lock);
+	pd->cpu_mpam_bw_ratio_thresh = val;
+	mutex_unlock(&pd->lock);
+
+	return count;
+}
+static DEVICE_ATTR_RW(cpu_mpam_bw_ratio_thresh);
+
 static ssize_t bw_mon_ratio_thresh_show(struct device *dev,
 			struct device_attribute *attr, char *buf)
 {
@@ -1561,6 +1593,7 @@ static struct attribute *cache_allocation_sysfs_attrs[] = {
 	&dev_attr_wt_proportion.attr,
 	&dev_attr_tp_proportion.attr,
 	&dev_attr_mbwu_proportion.attr,
+	&dev_attr_cpu_mpam_bw_ratio_thresh.attr,
 	&dev_attr_bw_mon_ratio_thresh.attr,
 	&dev_attr_current_governor.attr,
 	&dev_attr_available_governors.attr,
@@ -1744,12 +1777,12 @@ static int cache_allocation_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	ret = of_property_read_u32(pdev->dev.of_node, "qcom,cluster-num",
-				   &pd->cluster_num);
+				&pd->cluster_num);
 	if (ret)
 		return -EINVAL;
 
 	ret = of_property_read_u32(pdev->dev.of_node, "qcom,slc-size-kb",
-				   &pd->slc_size_kb);
+				&pd->slc_size_kb);
 	if (ret)
 		return -EINVAL;
 
@@ -1826,6 +1859,7 @@ static int cache_allocation_probe(struct platform_device *pdev)
 	pd->client_input[NSP] = 0;
 	pd->l2_tp_per_cache = config->cpu_mpam_cfg->tp;
 	pd->l2_mbwu = config->cpu_mpam_cfg->mbwu;
+	pd->cpu_mpam_bw_ratio_thresh = config->cpu_mpam_cfg->bw_ratio;
 
 	ret = devm_device_add_group(pd->dev, &cache_allocation_attribute_group);
 	if (ret < 0) {
@@ -1920,6 +1954,7 @@ static struct bw_ratio_config canoe_bw_ratio_cfg = {
 static struct cpu_mpam_config canoe_cpu_mpam_cfg = {
 	.tp = 600,
 	.mbwu = 30,
+	.bw_ratio = 55,
 };
 
 static int alor_bw_mon_ratio_thresh[] = { 10, 50, 150, 1000};
@@ -1941,6 +1976,7 @@ static struct bw_ratio_config alor_bw_ratio_cfg = {
 static struct cpu_mpam_config alor_cpu_mpam_cfg = {
 	.tp = 600,
 	.mbwu = 30,
+	.bw_ratio = 55,
 };
 
 static int art_bw_mon_ratio_thresh[] = { 10, 50, 150, 1000};
@@ -1962,6 +1998,7 @@ static struct bw_ratio_config art_bw_ratio_cfg = {
 static struct cpu_mpam_config art_cpu_mpam_cfg = {
 	.tp = 600,
 	.mbwu = 40,
+	.bw_ratio = 55,
 };
 
 static int pebble_bw_mon_ratio_thresh[] = { 10, 50, 150, 1000};
@@ -1983,6 +2020,7 @@ static struct bw_ratio_config pebble_bw_ratio_cfg = {
 static struct cpu_mpam_config pebble_cpu_mpam_cfg = {
 	.tp = 600,
 	.mbwu = 40,
+	.bw_ratio = 55,
 };
 
 struct soc_config canoe_config = {
