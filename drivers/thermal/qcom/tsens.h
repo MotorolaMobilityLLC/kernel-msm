@@ -109,6 +109,7 @@ struct tsens_sensor {
 	u32				status;
 	int				p1_calib_offset;
 	int				p2_calib_offset;
+	int				cached_temp;
 };
 
 /**
