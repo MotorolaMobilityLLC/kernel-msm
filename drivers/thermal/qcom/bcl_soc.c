@@ -401,6 +401,13 @@ static void power_supply_init_work(struct work_struct *work)
 			batt_ocv = BOOT_OCV_THRESHOLD - 1;
 
 		charger_type = soc_read_usb_charger_type();
+		if (charger_type < 0) {
+			/* Charger backend not ready yet, retry later */
+			queue_delayed_work(system_highpri_wq,
+					   &bcl_perph->register_work, RETRY_DELAY);
+			return;
+		}
+
 		if ((charger_type != POWER_SUPPLY_USB_TYPE_SDP &&
 			charger_type != POWER_SUPPLY_USB_TYPE_CDP &&
 			charger_type != POWER_SUPPLY_USB_TYPE_APPLE_BRICK_ID) ||
