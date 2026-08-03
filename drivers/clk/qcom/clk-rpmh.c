@@ -383,6 +383,7 @@ DEFINE_CLK_RPMH_ARC(bi_tcxo, "xo.lvl", 0x3, 1);
 DEFINE_CLK_RPMH_ARC(bi_tcxo, "xo.lvl", 0x3, 2);
 DEFINE_CLK_RPMH_ARC(bi_tcxo, "xo.lvl", 0x3, 4);
 DEFINE_CLK_RPMH_ARC(qlink, "qphy.lvl", 0x1, 4);
+DEFINE_CLK_RPMH_ARC(xo_pad, "xo.lvl", 0x03, 1);
 DEFINE_CLK_RPMH_ARC(xo_pad, "xo.lvl", 0x03, 2);
 
 DEFINE_CLK_RPMH_VRM(ln_bb_clk1, _a2, "lnbclka1", 2);
@@ -430,14 +431,18 @@ DEFINE_CLK_RPMH_VRM(div_clk1, _div2, "divclka1", 2);
 
 DEFINE_CLK_RPMH_VRM(c1a_e0, _div1, "C1A_E0", 1);
 DEFINE_CLK_RPMH_VRM(c2a_e0, _div1, "C2A_E0", 1);
+DEFINE_CLK_RPMH_VRM(c3a_e0, _div1, "C3A_E0", 1);
 DEFINE_CLK_RPMH_VRM(c3a_e0, _div2, "C3A_E0", 2);
 DEFINE_CLK_RPMH_VRM(c4a_e0, _div2, "C4A_E0", 2);
+DEFINE_CLK_RPMH_VRM(c5a_e0, _div1, "C5A_E0", 1);
 DEFINE_CLK_RPMH_VRM(c5a_e0, _div2, "C5A_E0", 2);
 DEFINE_CLK_RPMH_VRM(c6a_e0, _div2, "C6A_E0", 2);
 DEFINE_CLK_RPMH_VRM(c7a_e0, _div2, "C7A_E0", 2);
 DEFINE_CLK_RPMH_VRM(c7a_e0, _div4, "C7A_E0", 4);
+DEFINE_CLK_RPMH_VRM(c8a_e0, _div1, "C8A_E0", 1);
 DEFINE_CLK_RPMH_VRM(c8a_e0, _div2, "C8A_E0", 2);
 DEFINE_CLK_RPMH_VRM(c9a_e0, _div2, "C9A_E0", 2);
+DEFINE_CLK_RPMH_VRM(c11a_e0, _div2, "C11A_E0", 2);
 DEFINE_CLK_RPMH_VRM(c11a_e0, _div4, "C11A_E0", 4);
 
 DEFINE_CLK_RPMH_BCM(ce, "CE0");
@@ -1051,6 +1056,28 @@ static const struct clk_rpmh_desc clk_rpmh_art = {
 	.num_clks = ARRAY_SIZE(art_rpmh_clocks),
 };
 
+static struct clk_hw *coast_rpmh_clocks[] = {
+	[RPMH_CXO_PAD_CLK]	= &clk_rpmh_xo_pad_div1.hw,
+	[RPMH_CXO_PAD_CLK_A]	= &clk_rpmh_xo_pad_div1_ao.hw,
+	[RPMH_CXO_CLK]		= &pineapple_bi_tcxo.hw,
+	[RPMH_CXO_CLK_A]        = &pineapple_bi_tcxo_ao.hw,
+	[RPMH_DIV_CLK1]		= &clk_rpmh_c11a_e0_div2.hw,
+	[RPMH_LN_BB_CLK2]	= &clk_rpmh_c7a_e0_div2.hw,
+	[RPMH_LN_BB_CLK2_A]	= &clk_rpmh_c7a_e0_div2_ao.hw,
+	[RPMH_LN_BB_CLK3]	= &clk_rpmh_c8a_e0_div1.hw,
+	[RPMH_LN_BB_CLK3_A]	= &clk_rpmh_c8a_e0_div1_ao.hw,
+	[RPMH_RF_CLK3]		= &clk_rpmh_c3a_e0_div1.hw,
+	[RPMH_RF_CLK3_A]	= &clk_rpmh_c3a_e0_div1_ao.hw,
+	[RPMH_RF_CLK5]		= &clk_rpmh_c5a_e0_div1.hw,
+	[RPMH_RF_CLK5_A]	= &clk_rpmh_c5a_e0_div1_ao.hw,
+	[RPMH_IPA_CLK]		= &clk_rpmh_ipa.hw,
+};
+
+static const struct clk_rpmh_desc clk_rpmh_coast = {
+	.clks = coast_rpmh_clocks,
+	.num_clks = ARRAY_SIZE(coast_rpmh_clocks),
+};
+
 static int clk_rpmh_probe(struct platform_device *pdev)
 {
 	struct clk_hw **hw_clks;
@@ -1159,6 +1186,7 @@ static const struct of_device_id clk_rpmh_match_table[] = {
 	{ .compatible = "qcom,alor-rpmh-clk", .data = &clk_rpmh_alor},
 	{ .compatible = "qcom,parrot-rpmh-clk", .data = &clk_rpmh_parrot},
 	{ .compatible = "qcom,art-rpmh-clk", .data = &clk_rpmh_art},
+	{ .compatible = "qcom,coast-rpmh-clk", .data = &clk_rpmh_coast},
 	{ }
 };
 MODULE_DEVICE_TABLE(of, clk_rpmh_match_table);
