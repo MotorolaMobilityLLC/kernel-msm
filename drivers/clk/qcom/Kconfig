@@ -1117,4 +1117,22 @@ config SM_DEBUGCC_PEBBLE
 	  Say Y if you want to support the debug clocks such as clock
 	  measurement functionality.
 
+config SM_GCC_COAST
+	tristate "Coast Global Clock Controller"
+	depends on COMMON_CLK_QCOM
+	help
+	  Support for the global clock controller on Qualcomm Technologies, Inc
+	  Coast devices.
+	  Say Y if you want to use peripheral devices such as UART, SPI, I2C,
+	  USB, SD/UFS, PCIe etc.
+
+config SM_TCSRCC_COAST
+	tristate "COAST Top-Level CSR Clock Controller"
+	depends on SM_GCC_COAST
+	help
+	  Support for the TCSR clock controller on Qualcomm Technologies, Inc
+	  Coast devices.
+	  Say Y if you want to support miscellaneous top-level clocks
+	  such as for the PHY references.
+
 endif

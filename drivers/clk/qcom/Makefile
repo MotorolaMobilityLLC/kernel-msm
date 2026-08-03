@@ -145,6 +145,8 @@ obj-$(CONFIG_SM_GCC_CANOE) += gcc-canoe.o
 
 obj-$(CONFIG_SM_GCC_CHORA) += gcc-chora.o
 
+obj-$(CONFIG_SM_GCC_COAST) += gcc-coast.o
+
 obj-$(CONFIG_SM_GCC_KHAJE) += gcc-khaje.o
 
 obj-$(CONFIG_SM_GCC_MALABAR) += gcc-malabar.o
@@ -178,6 +180,8 @@ obj-$(CONFIG_SM_LPASS_AUDIOCC_KHAJE) += lpassaudiocc-khaje.o
 obj-$(CONFIG_SM_TCSRCC_CANOE) += tcsrcc-canoe.o
 
 obj-$(CONFIG_SM_TCSRCC_CHORA) += tcsrcc-chora.o
+
+obj-$(CONFIG_SM_TCSRCC_COAST) += tcsrcc-coast.o
 
 obj-$(CONFIG_SM_TCSRCC_SUN) += tcsrcc-sun.o
 
