@@ -2,8 +2,8 @@
 ccflags-y += -I$(src)
 
 obj-$(CONFIG_ZRAM) += zram.o
-zram-y += zcomp_qti.o
-zram-y += zram_drv_qti.o
+zram-y += zcomp.o
+zram-y += zram_drv.o
 zram-$(CONFIG_ZRAM_BACKEND_LZO) += backend_lzo.o
 zram-$(CONFIG_ZRAM_BACKEND_LZO) += backend_lzorle.o
 zram-$(CONFIG_ZRAM_BACKEND_LZ4) += backend_lz4.o
