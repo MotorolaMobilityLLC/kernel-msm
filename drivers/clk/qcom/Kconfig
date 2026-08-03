@@ -1135,4 +1135,13 @@ config SM_TCSRCC_COAST
 	  Say Y if you want to support miscellaneous top-level clocks
 	  such as for the PHY references.
 
+config SM_VIDEOCC_COAST
+	tristate "COAST Video Clock Controller"
+	depends on SM_GCC_COAST
+	help
+	  Support for the video clock controller on Qualcomm Technologies, Inc
+	  Coast devices.
+	  Say Y if you want to support video devices and functionality such as
+	  video encode/decode.
+
 endif
