@@ -1162,4 +1162,13 @@ config SM_CAMBISTMCLKCC_COAST
 	  Say Y if you want to support camera devices for a better low-latency
 	  clock.
 
+config SM_GPUCC_COAST
+	tristate "COAST Graphics Clock Controller"
+	depends on SM_GCC_COAST
+	help
+	  Support for the graphics clock controller on Qualcomm Technologies, Inc
+	  Coast devices.
+	  Say Y if you want to support graphics controller devices and
+	  functionality such as 3D graphics.
+
 endif
