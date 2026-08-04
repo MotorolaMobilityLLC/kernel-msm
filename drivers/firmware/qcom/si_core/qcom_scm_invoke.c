@@ -82,6 +82,6 @@ int si_object_invoke_ctx_invoke(struct si_object_invoke_ctx *oic,
 	if (ret)
 		pr_err("QTEE returned with %d!\n", ret);
 
-	trace_si_objcet_do_ctx_invoke_ret(oic->context_id, oic->flags, i, *response_type, ret);
+	trace_si_object_do_ctx_invoke_ret(oic->context_id, oic->flags, i, *response_type, ret);
 	return ret;
 }

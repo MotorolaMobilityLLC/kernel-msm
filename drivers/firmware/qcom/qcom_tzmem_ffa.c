@@ -9,6 +9,7 @@
 #include <linux/scatterlist.h>
 #include <linux/dma-mapping.h>
 #include "qcom_tzmem.h"
+#include "trace_qcom_tzmem.h"
 
 static struct ffa_device *qcom_tzmem_ffa_dev;
 static struct device *qcom_tzmem_dev;
@@ -89,6 +90,7 @@ int qcom_tzmem_ffa_mem_share(const void *vaddr, const dma_addr_t dma_addr,
 		pr_err("Failed to share memory, rc: %d\n", rc);
 
 	sg_free_table(&sgt);
+	trace_qcom_tzmem_shmbridge_create_ret(dma_addr, size, 0, rc ? 0 : *ffa_handle, rc);
 	return rc;
 }
 
@@ -105,6 +107,7 @@ int qcom_tzmem_ffa_mem_reclaim(uint64_t ffa_handle)
 	if (rc)
 		pr_err("mem_reclaim failed: handle: 0x%llx, rc: %d\n", ffa_handle, rc);
 
+	trace_qcom_tzmem_shmbridge_delete_ret(ffa_handle, rc);
 	return rc;
 }
 

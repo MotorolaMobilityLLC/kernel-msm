@@ -16,6 +16,7 @@ def register_modules(registry):
             "drivers/firmware/qcom/qcom_scm.h",
             "drivers/firmware/qcom/qtee_shmbridge_internal.h",
             "drivers/firmware/qcom/lcp-ppddr-internal.h",
+            "drivers/firmware/qcom/trace_qcom_tzmem.h",
         ],
         hdrs = [
             "include/linux/firmware/qcom/qcom_scm.h",
