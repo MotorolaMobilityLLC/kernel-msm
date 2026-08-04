@@ -5,9 +5,8 @@ targets = [
     #"canoe",
     #"gen3auto",
     #"sun",
-    #"vienna",
     #"lahaina",
-    #"vienna",
+    "vienna",
     #"x1p42100",
     #"parrot",
 ]

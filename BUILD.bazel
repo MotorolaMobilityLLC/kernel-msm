@@ -356,7 +356,7 @@ define_art_vms()
 
 define_pebble_le()
 
-#define_vienna()
+define_vienna()
 
 #define_lahaina()
 
