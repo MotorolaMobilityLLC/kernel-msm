@@ -154,6 +154,12 @@ config MOT_DRV_CTLE_FOR_WUKONG
 	  value to improve signal integrity for high data rates, as required
 	  by the hardware design.
 
+config MOT_STABILITY_FIX
+	default n
+	bool "enable stability fixes"
+	help
+	  Enable camera kernel stability issue fixing such as panic.
+
 config MOT_PON_LOG
 	default n
 	bool "enable saving pon log"
