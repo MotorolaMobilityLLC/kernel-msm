@@ -223,6 +223,7 @@ enum smart_freq_legacy_reason {
 	THERMAL_ROTATION_SMART_FREQ,
 	LRPB_SMART_FREQ,
 	ASSIST_SMART_FREQ,
+	IOWAIT_SMART_FREQ,
 	LEGACY_SMART_FREQ,
 };
 
@@ -726,6 +727,7 @@ extern cpumask_t pipeline_config[MAX_PIPELINE_CONFIG][NR_MAX];
 #define CPUFREQ_REASON_SYNC_CLUST2		BIT(24)
 #define CPUFREQ_REASON_SYNC_CLUST3		BIT(25)
 #define CPUFREQ_REASON_SMART_FREQ_FMIN_BIT	BIT(26)
+#define CPUFREQ_REASON_UCLAMP_RAISE_BIT		BIT(27)
 
 enum sched_boost_policy {
 	SCHED_BOOST_NONE,
@@ -1147,6 +1149,10 @@ static inline bool is_min_capacity_cluster(struct walt_sched_cluster *cluster)
 	return cluster->id == min_possible_cluster_id;
 }
 
+static inline bool is_uclamped_cpu(int cpu)
+{
+	return uclamp_rq_get(cpu_rq(cpu), UCLAMP_MAX) < SCHED_CAPACITY_SCALE;
+}
 /*
  * This is only for tracepoints to print the avg irq load. For
  * task placment considerations, use sched_cpu_high_irqload().
@@ -1962,8 +1968,6 @@ extern u8 smart_freq_legacy_reason_hyst_ms[LEGACY_SMART_FREQ][WALT_NR_CPUS];
 extern void update_smart_freq_legacy_reason_hyst_time(struct walt_sched_cluster *cluster);
 extern bool move_storage_load(struct rq *rq);
 
-#define MIN_UTIL_FOR_STORAGE_BALANCING		650
-
 /* frequent yielder */
 #define MAX_YIELD_CNT_PER_TASK_THR		25
 #define	YIELD_INDUCED_SLEEP			BIT(7)
@@ -2281,5 +2285,6 @@ extern bool core_ctl_cluster_has_assist_cpu_mask(int cluster_id);
 extern bool core_ctl_cluster_assist_needed(int cluster_id);
 extern unsigned int sysctl_core_ctl_assist_diff_threshold;
 extern bool cluster_assist_active[MAX_CLUSTERS];
+extern bool any_high_iowait;
 extern void check_assist(u64 window_start);
 #endif /* _WALT_H */
