@@ -132,6 +132,13 @@ config MOT_DRV_STREAMOFF_CHECK
 	help
 	  This is enabling stream off process check for Samsung sensor.
 
+config MOT_DRV_I2C_VMALLOC
+	default n
+	bool "enable QUP I2C vmalloc"
+	help
+		This change replaces the kzalloc allocation of the QUP I2C write
+		buffer with vmalloc and the matching kfree with vfree.
+
 config MOT_DRV_SHAKE_LENS_PROTECTION
         default n
         bool "enable lens protection when shaking"
