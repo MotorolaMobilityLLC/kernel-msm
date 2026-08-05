@@ -806,15 +806,15 @@ static void i2c_gpi_cb_result(void *cb, const struct dmaengine_result *result)
 		 * Send Completion for last message or multiple of
 		 * QCOM_I2C_GPI_NUM_MSGS_PER_IRQ.
 		 */
-		if ((tx_multi_xfer->irq_msg_cnt == gi2c->num_msgs - 1) ||
-		    (!((tx_multi_xfer->irq_msg_cnt + 1) % QCOM_I2C_GPI_NUM_MSGS_PER_IRQ))) {
+		tx_multi_xfer->irq_msg_cnt++;
+		if ((tx_multi_xfer->irq_msg_cnt == gi2c->num_msgs) ||
+		    (!(tx_multi_xfer->irq_msg_cnt % QCOM_I2C_GPI_NUM_MSGS_PER_IRQ))) {
 			tx_multi_xfer->irq_cnt++;
 			I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev,
 				    "Multi descriptor batch completed - irq_cnt=%d\n",
 				    tx_multi_xfer->irq_cnt);
 			complete(&gi2c->done);
 		}
-		tx_multi_xfer->irq_msg_cnt++;
 	}
 }
 

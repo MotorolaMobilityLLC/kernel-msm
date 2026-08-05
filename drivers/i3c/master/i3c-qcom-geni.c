@@ -499,8 +499,9 @@ static void i3c_gpi_cb_result(void *cb, const struct dmaengine_result *result)
 		 * Send Completion for last message or multiple of
 		 * QCOM_I3C_GPI_NUM_MSGS_PER_IRQ.
 		 */
-		if ((tx_multi_xfer->irq_msg_cnt == gi3c->num_msgs - 1) ||
-		    (!((tx_multi_xfer->irq_msg_cnt + 1) % QCOM_I3C_GPI_NUM_MSGS_PER_IRQ))) {
+		tx_multi_xfer->irq_msg_cnt++;
+		if ((tx_multi_xfer->irq_msg_cnt == gi3c->num_msgs) ||
+		    (!(tx_multi_xfer->irq_msg_cnt % QCOM_I3C_GPI_NUM_MSGS_PER_IRQ))) {
 			tx_multi_xfer->irq_cnt++;
 			i3c_trace_log(gi3c->se.dev,
 				      "irq_cnt:%d, irq_msg_cnt:%d, gi3c->num_msgs:%d\n",
@@ -508,7 +509,6 @@ static void i3c_gpi_cb_result(void *cb, const struct dmaengine_result *result)
 				      gi3c->num_msgs);
 			complete(&gi3c->done);
 		}
-		tx_multi_xfer->irq_msg_cnt++;
 	}
 }
 
