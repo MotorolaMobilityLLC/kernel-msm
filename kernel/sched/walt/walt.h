@@ -2012,7 +2012,6 @@ struct votable;
 enum load_sync_client {
 	PIPELINE_SYNC,
 	TRAILBLAZER_SYNC,
-	ASSIST_SYNC,
 };
 extern struct votable *load_sync[MAX_CLUSTERS][MAX_CLUSTERS];
 /* spread_tasks[i][j]: SET_ANY votable indicating whether tasks should be spread
@@ -2021,7 +2020,6 @@ extern struct votable *load_sync[MAX_CLUSTERS][MAX_CLUSTERS];
 enum spread_tasks_client {
 	PIPELINE_SPREAD,
 	TRAILBLAZER_SPREAD,
-	ASSIST_SPREAD,
 };
 extern struct votable *spread_tasks[MAX_CLUSTERS][MAX_CLUSTERS];
 extern unsigned int load_sync_util_thres[MAX_CLUSTERS][MAX_CLUSTERS];
@@ -2064,7 +2062,6 @@ extern u8 trailblazer_sync_cluster_a;
 extern u8 trailblazer_sync_cluster_b;
 extern u8 trailblazer_spread_cluster_a;
 extern u8 trailblazer_spread_cluster_b;
-extern bool assist_sync_cluster[MAX_CLUSTERS][MAX_CLUSTERS];
 
 /*
  * Multiply the pct value by 10 so that division by 100 can be converted

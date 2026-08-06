@@ -5077,21 +5077,9 @@ static u64 cluster_assist_deactivate_ns[MAX_CLUSTERS];
 void check_assist(u64 window_start)
 {
 	struct walt_sched_cluster *cluster;
-	u8 j;
 
 	for_each_sched_cluster(cluster) {
-		bool is_assisting = false;
 		bool current_state;
-
-		/* Only process clusters that are the assisting side */
-		for (j = 0; j < num_sched_clusters; j++) {
-			if (assist_sync_cluster[cluster->id][j]) {
-				is_assisting = true;
-				break;
-			}
-		}
-		if (!is_assisting)
-			continue;
 
 		/* Compute assist state with 100ms deactivation hysteresis */
 		current_state = core_ctl_cluster_assist_needed(cluster->id);
@@ -5110,29 +5098,6 @@ void check_assist(u64 window_start)
 					cluster_assist_active[cluster->id] = false;
 				}
 			}
-		}
-
-		/* Vote for load sync on all pairs where this cluster is the assisting side */
-		for (j = 0; j < num_sched_clusters; j++) {
-			struct votable *v;
-
-			if (!assist_sync_cluster[cluster->id][j])
-				continue;
-
-			v = load_sync[j][cluster->id];
-			if (v && cluster_assist_active[cluster->id] !=
-					get_client_vote_locked(v, ASSIST_SYNC))
-				vote(v, ASSIST_SYNC, cluster_assist_active[cluster->id], 0);
-
-			v = load_sync[cluster->id][j];
-			if (v && cluster_assist_active[cluster->id] !=
-					get_client_vote_locked(v, ASSIST_SYNC))
-				vote(v, ASSIST_SYNC, cluster_assist_active[cluster->id], 0);
-
-			v = spread_tasks[cluster->id][j];
-			if (v && cluster_assist_active[cluster->id] !=
-					get_client_vote_locked(v, ASSIST_SPREAD))
-				vote(v, ASSIST_SPREAD, cluster_assist_active[cluster->id], 0);
 		}
 	}
 }
@@ -6296,7 +6261,6 @@ static void walt_votables_init(void)
 				/* initialize votes from clients */
 				vote(load_sync[i][j], PIPELINE_SYNC, 0, 0);
 				vote(load_sync[i][j], TRAILBLAZER_SYNC, 0, 0);
-				vote(load_sync[i][j], ASSIST_SYNC, 0, 0);
 			}
 		}
 	}
@@ -6314,7 +6278,6 @@ static void walt_votables_init(void)
 				/* initialize votes from clients */
 				vote(spread_tasks[i][j], PIPELINE_SPREAD, 0, 0);
 				vote(spread_tasks[i][j], TRAILBLAZER_SPREAD, 0, 0);
-				vote(spread_tasks[i][j], ASSIST_SPREAD, 0, 0);
 			}
 		}
 	}
