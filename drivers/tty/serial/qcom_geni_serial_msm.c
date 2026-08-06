@@ -144,8 +144,6 @@ static int uart_log_level = -1; /* Default: disabled */
 #define UART_INFO_LOG(level, dev, fmt, ...) UART_LOG(dev_info, level, dev, fmt, ##__VA_ARGS__)
 #define UART_WARN_LOG(level, dev, fmt, ...) UART_LOG(dev_warn, level, dev, fmt, ##__VA_ARGS__)
 
-#define DEFAULT_MAX_DATA_DUMP_SIZE	16
-
 struct qcom_geni_device_data {
 	bool console;
 	enum geni_se_xfer_mode mode;
@@ -196,11 +194,6 @@ struct qcom_geni_serial_port {
 	/* Data dump control */
 	int max_data_dump_size;
 	spinlock_t data_dump_lock; /* Protects data dump operations */
-
-	atomic_t wakeup_ref_held;    /* 1 = wakeup thread claimed this suspend cycle */
-	atomic_t wakeup_irq_enabled; /* 1 = wakeup IRQ currently enabled (balance guard) */
-	atomic_t main_irq_enabled;   /* 1 = uport->irq currently enabled (balance guard) */
-	atomic_t sys_manual_resumed; /* 1 = manually resumed HW in system resume */
 };
 
 static const struct uart_ops qcom_geni_console_pops;
@@ -260,42 +253,6 @@ static inline struct qcom_geni_serial_port *to_dev_port(struct uart_port *uport)
 	return container_of(uport, struct qcom_geni_serial_port, uport);
 }
 
-static inline bool qcom_geni_serial_port_ready(struct qcom_geni_serial_port *port)
-{
-	return port->setup && !port->dev_data->console;
-}
-
-static inline bool qcom_geni_serial_has_wakeup_irq(struct qcom_geni_serial_port *port)
-{
-	return qcom_geni_serial_port_ready(port) && port->wakeup_irq > 0;
-}
-
-/*
- * uport->irq is enabled/disabled from several independent contexts (startup(),
- * runtime_suspend/resume(), system suspend/resume()). Route every enable and
- * disable through these idempotent helpers so a second enable (or disable)
- * racing in from another context is a no-op.
- */
-static void qcom_geni_serial_enable_main_irq(struct uart_port *uport, const char *ctx)
-{
-	struct qcom_geni_serial_port *port = to_dev_port(uport);
-
-	if (atomic_cmpxchg(&port->main_irq_enabled, 0, 1) == 0) {
-		UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev, "IRQ enabled (%s)\n", ctx);
-		enable_irq(uport->irq);
-	}
-}
-
-static void qcom_geni_serial_disable_main_irq(struct uart_port *uport, const char *ctx)
-{
-	struct qcom_geni_serial_port *port = to_dev_port(uport);
-
-	if (atomic_cmpxchg(&port->main_irq_enabled, 1, 0) == 1) {
-		UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev, "IRQ disabled (%s)\n", ctx);
-		disable_irq(uport->irq);
-	}
-}
-
 static void dump_ipc(struct uart_port *uport, char *prefix,
 		     char *string, u64 addr, int size)
 {
@@ -315,7 +272,7 @@ static void dump_ipc(struct uart_port *uport, char *prefix,
 
 	spin_lock(&port->data_dump_lock);
 
-	/* Limit dump size if configured; 0 means no limit */
+	/* Limit dump size if configured */
 	if (port->max_data_dump_size > 0 && size > port->max_data_dump_size)
 		size = port->max_data_dump_size;
 
@@ -477,6 +434,10 @@ static struct qcom_geni_serial_port *get_port_from_line(int line, bool console)
 
 		port = &qcom_geni_uart_ports[line];
 	}
+
+	/* Initialize data dump control */
+	spin_lock_init(&port->data_dump_lock);
+	port->max_data_dump_size = 0; /* 0 = no limit */
 
 	return port;
 }
@@ -689,7 +650,7 @@ __qcom_geni_serial_console_write(struct uart_port *uport, const char *s,
 		 * If the WM bit never set, then the Tx state machine is not
 		 * in a valid state, so break, cancel/abort any existing
 		 * command. Unfortunately the current data being written is
-		 * missed.
+		 * lost.
 		 */
 		if (!qcom_geni_serial_poll_bit(uport, SE_GENI_M_IRQ_STATUS,
 						M_TX_FIFO_WATERMARK_EN, true))
@@ -1398,52 +1359,23 @@ static int setup_fifos(struct qcom_geni_serial_port *port)
 	return 0;
 }
 
+
 static void qcom_geni_serial_shutdown(struct uart_port *uport)
 {
-	struct qcom_geni_serial_port *port = to_dev_port(uport);
-	bool manual_resumed = atomic_read(&port->sys_manual_resumed);
-	bool hw_active = pm_runtime_active(uport->dev) || manual_resumed;
+	UART_INFO_LOG(LOG_LVL_INFO, uport->dev, "Entry - Port shutdown begin\n");
 
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-		     "Entry - Port shutdown begin usage=%d manual_resumed=%d\n",
-		     pm_runtime_active(uport->dev), manual_resumed);
+	disable_irq(uport->irq);
 
-	/*
-	 * IRQ disable is owned by runtime_suspend() for the normal path - do
-	 * not call disable_irq() here to avoid depth imbalance; runtime_suspend()
-	 * disables it after shutdown returns.
-	 *
-	 * Only tear down the HW when it is actually live:
-	 *  - console: never runtime-gated in this driver, so clocks are on and
-	 *    runtime_suspend() never runs to quiesce it - tear down here on close.
-	 *  - HS-UART: live when the framework says runtime-active, or when the
-	 *    Client-idle system-resume path manually resumed it (sys_manual_resumed):
-	 *    there pm_runtime_active() is false even though clocks/IRQ/RX-DMA are on,
-	 *    and no runtime_suspend() will fire to rebalance.
-	 */
-	if (uart_console(uport) || hw_active) {
-		uart_port_lock_irq(uport);
-		qcom_geni_serial_stop_tx(uport);
-		qcom_geni_serial_stop_rx(uport);
-		qcom_geni_serial_cancel_tx_cmd(uport);
-		uart_port_unlock_irq(uport);
+	uart_port_lock_irq(uport);
+	qcom_geni_serial_stop_tx(uport);
+	qcom_geni_serial_stop_rx(uport);
 
-		/*
-		 * Client-idle manual-resume state: the framework stays
-		 * RPM_SUSPENDED, so no runtime_suspend() will fire to quiesce the
-		 * IRQ after close. Disable it here (idempotent cmpxchg guard) and
-		 * clear the flag so RX-DMA and the main IRQ are not left running on
-		 * a closed port, and a later re-open resumes cleanly.
-		 */
-		if (manual_resumed) {
-			qcom_geni_serial_disable_main_irq(uport, "shutdown: manual_resumed");
-			atomic_set(&port->sys_manual_resumed, 0);
-		}
-	}
+	qcom_geni_serial_cancel_tx_cmd(uport);
+	uart_port_unlock_irq(uport);
 
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-		     "Port shutdown complete - tx_count=%u, rx_count=%u\n",
-		     uport->icount.tx, uport->icount.rx);
+	UART_INFO_LOG(LOG_LVL_INFO, uport->dev,
+		      "Port shutdown complete - tx_count=%u, rx_count=%u\n",
+		      uport->icount.tx, uport->icount.rx);
 }
 
 static void qcom_geni_serial_flush_buffer(struct uart_port *uport)
@@ -1474,7 +1406,7 @@ static int qcom_geni_serial_port_setup(struct uart_port *uport)
 	u32 pin_swap;
 	int ret;
 
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev, "Entry - Port setup begin\n");
+	UART_INFO_LOG(LOG_LVL_INFO, uport->dev, "Entry - Port setup begin\n");
 
 	proto = geni_se_read_proto(&port->se);
 	if (proto != GENI_SE_UART) {
@@ -1529,9 +1461,9 @@ static int qcom_geni_serial_port_setup(struct uart_port *uport)
 
 	port->setup = true;
 
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-		     "Port setup complete - mode=%d, rx_wm=%d\n",
-		     port->dev_data->mode, UART_RX_WM);
+	UART_INFO_LOG(LOG_LVL_INFO, uport->dev,
+		      "Port setup complete - mode=%d, rx_wm=%d\n",
+		      port->dev_data->mode, UART_RX_WM);
 
 	return 0;
 }
@@ -1540,72 +1472,28 @@ static int qcom_geni_serial_startup(struct uart_port *uport)
 {
 	int ret;
 	struct qcom_geni_serial_port *port = to_dev_port(uport);
-	bool irq_enabled = false;
-	bool manual_resumed;
 
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev, "Entry - Port startup begin\n");
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-		     "startup: runtime_active=%d suspended=%d setup=%d\n",
-		     pm_runtime_active(uport->dev), uport->suspended, port->setup);
-
-	/*
-	 * Guarantee clocks are on before touching SE registers. This covers
-	 * both the first open (device starts RPM_SUSPENDED since probe no
-	 * longer calls pm_runtime_forbid) and re-opens after runtime suspend.
-	 * put_noidle drops the reference without forcing an immediate suspend
-	 * so the client's echo auto still drives the idle transition.
-	 */
-	manual_resumed = atomic_read(&port->sys_manual_resumed);
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev, "manual_resumed = %d\n", manual_resumed);
-	if (!port->dev_data->console && !manual_resumed) {
-		ret = pm_runtime_resume_and_get(uport->dev);
-		if (ret < 0) {
-			UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
-				     "startup: pm_runtime_resume_and_get failed: %d\n", ret);
-			return ret;
-		}
-		UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-			     "startup: resumed, runtime_active=%d\n",
-			     pm_runtime_active(uport->dev));
-	}
+	UART_INFO_LOG(LOG_LVL_INFO, uport->dev, "Entry - Port startup begin\n");
 
 	if (!port->setup) {
 		ret = qcom_geni_serial_port_setup(uport);
 		if (ret) {
 			UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
 				     "%s: port_setup failed ret=%d\n", __func__, ret);
-			if (!port->dev_data->console && !manual_resumed)
-				pm_runtime_put_noidle(uport->dev);
 			return ret;
-		}
-		/*
-		 * First open: IRQ starts disabled (IRQ_NOAUTOEN at probe).
-		 * enable_irq() here is the first arm. Subsequent opens:
-		 * runtime_resume() handles enable_irq().
-		 */
-		if (atomic_cmpxchg(&port->main_irq_enabled, 0, 1) == 0) {
-			UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev, "IRQ enabled (first open)\n");
-			enable_irq(uport->irq);
-			irq_enabled = true;
 		}
 	}
 
 	uart_port_lock_irq(uport);
-	/*
-	 * Only start RX DMA if not already running -- runtime_resume may have
-	 * already started it (e.g. after wakeup IRQ). Restarting it causes a
-	 * brief gap during which the attached UART device's responses can be missed.
-	 */
-	if (!qcom_geni_serial_secondary_active(uport))
-		qcom_geni_serial_start_rx(uport);
+	qcom_geni_serial_start_rx(uport);
 	uart_port_unlock_irq(uport);
 
-	if (!port->dev_data->console && !manual_resumed)
-		pm_runtime_put_noidle(uport->dev);
+	enable_irq(uport->irq);
 
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-		     "Port startup complete - tx_fifo=%u, rx_fifo=%u, mode=%d\n",
-		     port->tx_fifo_depth, port->rx_fifo_depth, port->dev_data->mode);
+	UART_INFO_LOG(LOG_LVL_INFO, uport->dev,
+		      "Port startup complete - tx_fifo=%u, rx_fifo=%u, mode=%d\n",
+		      port->tx_fifo_depth, port->rx_fifo_depth,
+		      port->dev_data->mode);
 
 	return 0;
 }
@@ -1800,7 +1688,8 @@ static void qcom_geni_serial_set_termios(struct uart_port *uport,
 	/* baud rate */
 	baud = uart_get_baud_rate(uport, termios, old, 300, 10000000);
 
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev, "Entry - Setting termios, baud=%u\n", baud);
+	UART_INFO_LOG(LOG_LVL_INFO, uport->dev,
+		      "Entry - Setting termios, baud=%u\n", baud);
 
 	ret = port->dev_data->geni_serial_set_rate(uport, baud);
 	if (ret) {
@@ -2068,14 +1957,12 @@ static int geni_serial_resources_off(struct uart_port *uport)
 	struct qcom_geni_serial_port *port = to_dev_port(uport);
 	int ret;
 
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev, "Entry Resources Off\n");
 	dev_pm_opp_set_rate(uport->dev, 0);
 	ret = geni_se_resources_off(&port->se);
 	if (ret)
 		return ret;
 
 	geni_icc_disable(&port->se);
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev, "Exit Resources Off ret=%d\n", ret);
 
 	return ret;
 }
@@ -2085,7 +1972,6 @@ static int geni_serial_resources_on(struct uart_port *uport)
 	struct qcom_geni_serial_port *port = to_dev_port(uport);
 	int ret;
 
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev, "Entry Resources On\n");
 	ret = geni_icc_enable(&port->se);
 	if (ret)
 		return ret;
@@ -2098,7 +1984,6 @@ static int geni_serial_resources_on(struct uart_port *uport)
 
 	if (port->clk_rate)
 		dev_pm_opp_set_rate(uport->dev, port->clk_rate);
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev, "Exit Resources On ret=%d\n", ret);
 
 	return ret;
 }
@@ -2169,26 +2054,13 @@ static void qcom_geni_serial_pm(struct uart_port *uport,
 	if (old_state == UART_PM_STATE_UNDEFINED)
 		old_state = UART_PM_STATE_OFF;
 
-	/*
-	 * For non-console ports, power management is always driven by sysfs
-	 * power/control (echo on/auto). The pm() callback is a no-op regardless
-	 * of whether runtime PM is enabled or temporarily disabled (e.g. during
-	 * the manual system-resume sequence). The pm_runtime_resume_and_get()
-	 * fallback below is only valid for console ports which do not use
-	 * runtime PM.
-	 */
-	if (!uart_console(uport)) {
-		UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-			     "pm(%s): no-op (sysfs-driven)\n",
-			     new_state == UART_PM_STATE_ON ? "ON" : "OFF");
-		return;
-	}
-
 	if (new_state == UART_PM_STATE_ON && old_state == UART_PM_STATE_OFF) {
 		int ret = pm_runtime_resume_and_get(uport->dev);
 
-		if (ret < 0)
+		if (ret < 0) {
 			dev_err(uport->dev, "Failed to resume device in pm ops:%d\n", ret);
+			return;
+		}
 	} else if (new_state == UART_PM_STATE_OFF &&
 		   old_state == UART_PM_STATE_ON) {
 		pm_runtime_put_sync(uport->dev);
@@ -2253,77 +2125,6 @@ static const struct uart_ops qcom_geni_uart_pops = {
 	.pm = qcom_geni_serial_pm,
 };
 
-/* Wakeup ISR hardirq - just wake the thread, no PM calls (hardirq can't sleep) */
-static irqreturn_t qcom_geni_serial_wakeup_isr(int irq, void *dev)
-{
-	return IRQ_WAKE_THREAD;
-}
-
-/*
- * Wakeup IRQ thread - runs in process context where pm_runtime_forbid is safe.
- * IRQF_ONESHOT keeps the IRQ masked until this returns, so it fires once per
- * suspend cycle. pm_runtime_forbid resumes the device and holds it active; the
- * app's echo auto (pm_runtime_allow) symmetrically releases it to suspend again.
- */
-static irqreturn_t qcom_geni_serial_wakeup_thread(int irq, void *dev)
-{
-	struct uart_port *uport = dev;
-	struct qcom_geni_serial_port *port = to_dev_port(uport);
-
-	if (atomic_cmpxchg(&port->wakeup_ref_held, 0, 1) != 0)
-		return IRQ_HANDLED;
-
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-		     "Wakeup IRQ thread irq=%d rpm_active=%d\n",
-		     irq, pm_runtime_active(uport->dev));
-
-	/*
-	 * Disable the wakeup IRQ before resuming - it has done its job for
-	 * this suspend cycle. runtime_suspend re-enables it next time.
-	 * Guard with wakeup_irq_enabled so we never unbalance the depth.
-	 */
-	if (atomic_cmpxchg(&port->wakeup_irq_enabled, 1, 0) == 1)
-		disable_irq_nosync(port->wakeup_irq);
-
-	/* Resume + hold device active; app's echo auto releases via pm_runtime_allow */
-	pm_runtime_forbid(uport->dev);
-
-	/* Ready for the next suspend cycle */
-	atomic_set(&port->wakeup_ref_held, 0);
-
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-		     "Wakeup IRQ thread: pm_runtime_forbid done usage=%d\n",
-		     pm_runtime_active(uport->dev));
-
-	return IRQ_HANDLED;
-}
-
-static int qcom_geni_serial_setup_wakeup_irq(struct platform_device *pdev, struct uart_port *uport)
-{
-	struct qcom_geni_serial_port *port = to_dev_port(uport);
-	int ret;
-
-	device_init_wakeup(&pdev->dev, true);
-	irq_set_status_flags(port->wakeup_irq, IRQ_NOAUTOEN);
-	ret = devm_request_threaded_irq(uport->dev, port->wakeup_irq, qcom_geni_serial_wakeup_isr,
-					qcom_geni_serial_wakeup_thread,
-					IRQF_TRIGGER_FALLING | IRQF_ONESHOT, "uart_wakeup", uport);
-	if (ret) {
-		UART_ERR_LOG(LOG_LVL_ERROR, uport->dev, "Failed to request wakeup IRQ: %d\n", ret);
-		goto err_wakeup;
-	}
-
-	ret = dev_pm_set_wake_irq(&pdev->dev, port->wakeup_irq);
-	if (ret)
-		goto err_wakeup;
-
-	return 0;
-
-err_wakeup:
-	device_init_wakeup(&pdev->dev, false);
-	return ret;
-}
-
 static int qcom_geni_serial_probe(struct platform_device *pdev)
 {
 	int ret = 0;
@@ -2334,7 +2135,6 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 	int irq;
 	struct uart_driver *drv;
 	const struct qcom_geni_device_data *data;
-	bool port_added = false;
 
 	data = of_device_get_match_data(&pdev->dev);
 	if (!data)
@@ -2411,16 +2211,6 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 	if (!data->console)
 		port->wakeup_irq = platform_get_irq_optional(pdev, 1);
 
-	atomic_set(&port->wakeup_ref_held, 0);
-	atomic_set(&port->wakeup_irq_enabled, 0);
-	atomic_set(&port->main_irq_enabled, 0);
-	atomic_set(&port->sys_manual_resumed, 0);
-
-	/* Initialize data dump control (non-console/DMA mode only uses it) */
-	spin_lock_init(&port->data_dump_lock);
-	if (!data->console)
-		port->max_data_dump_size = DEFAULT_MAX_DATA_DUMP_SIZE;
-
 	if (of_property_read_bool(pdev->dev.of_node, "rx-tx-swap"))
 		port->rx_tx_swap = true;
 
@@ -2457,12 +2247,16 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 	ret = uart_add_one_port(drv, uport);
 	if (ret)
 		goto error;
-	port_added = true;
 
 	if (port->wakeup_irq > 0) {
-		ret = qcom_geni_serial_setup_wakeup_irq(pdev, uport);
-		if (ret)
+		device_init_wakeup(&pdev->dev, true);
+		ret = dev_pm_set_dedicated_wake_irq(&pdev->dev, port->wakeup_irq);
+		if (ret) {
+			device_init_wakeup(&pdev->dev, false);
+			ida_free(&port_ida, uport->line);
+			uart_remove_one_port(drv, uport);
 			goto error;
+		}
 	}
 
 	ret = device_create_file(&pdev->dev, &dev_attr_uart_log_level);
@@ -2487,10 +2281,6 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 	return 0;
 
 error:
-	if (port_added)
-		uart_remove_one_port(drv, uport);
-	if (!data->console)
-		ida_free(&port_ida, uport->line);
 	if (port->pd_list)
 		dev_pm_domain_detach_list(port->pd_list);
 	return ret;
@@ -2502,13 +2292,14 @@ static void qcom_geni_serial_remove(struct platform_device *pdev)
 	struct uart_port *uport = &port->uport;
 	struct uart_driver *drv = port->private_data.drv;
 
-	UART_DBG_LOG(LOG_LVL_DEBUG, &pdev->dev, "Entry - Remove begin, line=%d\n", uport->line);
+	UART_INFO_LOG(LOG_LVL_INFO, &pdev->dev, "Entry - Remove begin, line=%d\n", uport->line);
 
 	device_remove_file(&pdev->dev, &dev_attr_uart_log_level);
 
 	/* Only remove max_dump_size sysfs for non-console */
 	if (!port->dev_data->console)
 		device_remove_file(&pdev->dev, &dev_attr_uart_max_dump_size);
+
 	if (port->wakeup_irq > 0) {
 		dev_pm_clear_wake_irq(&pdev->dev);
 		device_init_wakeup(&pdev->dev, false);
@@ -2517,7 +2308,7 @@ static void qcom_geni_serial_remove(struct platform_device *pdev)
 	uart_remove_one_port(drv, &port->uport);
 	dev_pm_domain_detach_list(port->pd_list);
 
-	UART_DBG_LOG(LOG_LVL_DEBUG, &pdev->dev, "Remove complete\n");
+	UART_INFO_LOG(LOG_LVL_INFO, &pdev->dev, "Remove complete\n");
 }
 
 static int qcom_geni_serial_runtime_suspend(struct device *dev)
@@ -2525,231 +2316,36 @@ static int qcom_geni_serial_runtime_suspend(struct device *dev)
 	struct qcom_geni_serial_port *port = dev_get_drvdata(dev);
 	struct uart_port *uport = &port->uport;
 	int ret = 0;
-	bool suspended = uport->suspended;
-	bool tx_active = false;
 
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-		     "Entry - Runtime suspend: usage_count=%d suspended=%d setup=%d\n",
-		     atomic_read(&dev->power.usage_count), suspended, port->setup);
-
-	if (qcom_geni_serial_port_ready(port)) {
-		u32 geni_status;
-
-		/*
-		 * Only the register state that needs mutual exclusion (the RFR
-		 * write and the geni_status read/decision, to avoid a race with
-		 * start_tx) is done under the port lock. The poll-heavy
-		 * stop_rx_dma()/stop_tx() calls below -- which busy-wait via
-		 * udelay() loops of up to poll_timeout_us, exceeding a second at
-		 * low baud rates -- run outside the lock so local IRQs are not
-		 * disabled for that long on every autosuspend cycle.
-		 */
-		uart_port_lock_irq(uport);
-		suspended = uport->suspended;
-		if (!suspended) {
-			writel(UART_MANUAL_RFR_EN | UART_RFR_NOT_READY,
-			       uport->membase + SE_UART_MANUAL_RFR);
-			geni_status = readl(uport->membase + SE_GENI_STATUS);
-			tx_active = geni_status & M_GENI_CMD_ACTIVE;
-		}
-		uart_port_unlock_irq(uport);
-
-		if (suspended) {
-			UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-				     "Runtime suspend: skip HW ops (sys-suspend path)\n");
-			goto skip_hw;
-		}
-
-		/*
-		 * Disable the main IRQ FIRST. disable_irq() is synchronous and
-		 * waits for any in-flight ISR to return, so the stop_rx_dma()/
-		 * stop_tx() calls below cannot race the ISR mutating rx_dma_addr
-		 * or issuing SE cancel/abort commands. stop_rx_dma() polls the SE
-		 * status registers directly, so it works with the IRQ disabled.
-		 */
-		qcom_geni_serial_disable_main_irq(uport, "runtime suspend");
-
-		qcom_geni_serial_stop_rx_dma(uport);
-		if (tx_active)
-			qcom_geni_serial_stop_tx(uport);
-
-		/*
-		 * RFR register write is safe without uart_port_lock because
-		 * uport->irq is disabled above - ISR cannot race here.
-		 */
-		writel(UART_MANUAL_RFR_EN | UART_RFR_READY,
-		       uport->membase + SE_UART_MANUAL_RFR);
-		writel(0, uport->membase + SE_UART_MANUAL_RFR);
-
-		/*
-		 * Clear sys_manual_resumed - once runtime_suspend()
-		 * fires, the manual resume state from the previous system resume
-		 * is fully absorbed (IRQ now disabled via the normal path above).
-		 * Leaving it set would cause the next system suspend to call
-		 * disable_irq() again when IRQ is already disabled, pushing the
-		 * IRQ depth to 2 and leaving clocks off when shutdown() runs.
-		 */
-		if (atomic_xchg(&port->sys_manual_resumed, 0))
-			UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-				     "Runtime suspend: cleared manual_resumed flag\n");
-	}
-skip_hw:
+	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev, "Entry - Runtime suspend\n");
 
 	if (port->dev_data->geni_serial_switch_power_state)
 		ret = port->dev_data->geni_serial_switch_power_state(uport, false);
 
-	if (ret) {
-		/* Power state switch failed - undo IRQ changes to stay consistent */
-		if (qcom_geni_serial_port_ready(port) && !suspended) {
-			qcom_geni_serial_enable_main_irq(uport, "runtime suspend failed, restore");
-			/*
-			 * Device stays RPM_ACTIVE on error, so runtime_resume (the
-			 * sole owner of start_rx_dma) will not fire to re-arm RX.
-			 * Restart it here so RX is not left permanently dead.
-			 */
-			uart_port_lock_irq(uport);
-			qcom_geni_serial_start_rx_dma(uport);
-			uart_port_unlock_irq(uport);
-		}
-		UART_ERR_LOG(LOG_LVL_ERROR, uport->dev, "Runtime suspend failed: %d\n", ret);
-		return ret;
-	}
-
-	if (qcom_geni_serial_has_wakeup_irq(port)) {
-		/*
-		 * Only arm the wakeup IRQ when the port is open (BT ON).
-		 * When the port is closed (BT OFF), GPIO27 may float or glitch
-		 * causing spurious falling edges - enabling the IRQ here would
-		 * cause the wakeup thread to fire continuously and incorrectly
-		 * hold the device active via pm_runtime_forbid() with nobody to
-		 * release it via pm_runtime_allow().
-		 */
-		if (tty_port_initialized(&uport->state->port)) {
-			if (atomic_cmpxchg(&port->wakeup_irq_enabled, 0, 1) == 0) {
-				UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev, "Wakeup IRQ enabled\n");
-				enable_irq(port->wakeup_irq);
-			}
-			UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-				     "Runtime suspend: wakeup_irq=%d enabled (runtime wakeup)\n",
-				     port->wakeup_irq);
-		} else {
-			UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-				     "Runtime suspend: wakeup_irq=%d skip (port closed)\n",
-				     port->wakeup_irq);
-		}
-	}
-
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-		     "Runtime suspend complete: clocks off, usage_count=%d\n",
-		     atomic_read(&dev->power.usage_count));
+	if (ret)
+		UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
+			     "Runtime suspend failed: %d\n", ret);
 
 	return ret;
-}
+};
 
 static int qcom_geni_serial_runtime_resume(struct device *dev)
 {
 	struct qcom_geni_serial_port *port = dev_get_drvdata(dev);
 	struct uart_port *uport = &port->uport;
 	int ret = 0;
-	u32 m_irq, s_irq;
-	bool manual_resumed = atomic_read(&port->sys_manual_resumed);
 
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-		     "Entry - Runtime resume: usage_count=%d suspended=%d setup=%d\n",
-		     atomic_read(&dev->power.usage_count), uport->suspended, port->setup);
+	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev, "Entry - Runtime resume\n");
 
-	if (qcom_geni_serial_has_wakeup_irq(port)) {
-		/*
-		 * If the wakeup thread fired, it already disabled the IRQ and
-		 * cleared wakeup_irq_enabled - nothing to do. If this resume was
-		 * from sysfs echo on (thread never ran), the IRQ is still enabled;
-		 * disable it here. cmpxchg guards against the deadlock case where
-		 * the thread's pm_runtime_forbid drove this very resume.
-		 */
-		if (atomic_cmpxchg(&port->wakeup_irq_enabled, 1, 0) == 1) {
-			UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev, "Wakeup IRQ disabled\n");
-			disable_irq(port->wakeup_irq);
-		}
-		UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-			     "Runtime resume: usage=%d ref_held=%d\n",
-			     pm_runtime_active(uport->dev), atomic_read(&port->wakeup_ref_held));
-	}
-
-	if (port->dev_data->geni_serial_switch_power_state && !manual_resumed)
+	if (port->dev_data->geni_serial_switch_power_state)
 		ret = port->dev_data->geni_serial_switch_power_state(uport, true);
-	else if (manual_resumed)
-		UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-			     "Runtime resume: skip RESOURCES ON (manual_resumed already)\n");
 
-	if (ret) {
-		/* Power-on failed - restore wakeup IRQ so device stays wakeable */
-		if (qcom_geni_serial_has_wakeup_irq(port)) {
-			if (atomic_cmpxchg(&port->wakeup_irq_enabled, 0, 1) == 0) {
-				UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev, "Wakeup IRQ enabled\n");
-				enable_irq(port->wakeup_irq);
-			}
-		}
-		UART_ERR_LOG(LOG_LVL_ERROR, uport->dev, "Runtime resume failed: %d\n", ret);
-		return ret;
-	}
-
-	if (qcom_geni_serial_port_ready(port)) {
-		/*
-		 * runtime_resume() is the single owner of enable_irq(uport->irq)
-		 * and RX-DMA restart. This path runs on both pure runtime resumes
-		 * (echo on / wakeup IRQ) and on the manual call from system resume
-		 * when force_resume() skipped the callback (Client-idle case). Run HW
-		 * ops unconditionally here - do not gate on uport->suspended, which
-		 * would mask IRQ and stop RX after system-resume-from-Client-idle.
-		 *
-		 * IRQ status read/clear is safe without uart_port_lock because
-		 * uport->irq is still disabled at this point (runtime_suspend or
-		 * system suspend disabled it before clocks went off).
-		 *
-		 * main_irq_enabled is an atomic cmpxchg guard, so a second call
-		 * to qcom_geni_serial_enable_main_irq() -- e.g. from startup()'s
-		 * pm_runtime_resume_and_get() re-entering here while the system
-		 * resume path already enabled the IRQ manually -- is a no-op
-		 * instead of an "Unbalanced enable for IRQ" warning.
-		 */
-		if (atomic_read(&port->main_irq_enabled)) {
-			UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-				     "Runtime resume: IRQ already enabled (manual_resumed=%d)\n",
-				     manual_resumed);
-		} else {
-			UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-				     "Runtime resume: enable_irq (suspended=%d irq=%d)\n",
-				     uport->suspended, uport->irq);
-
-			m_irq = readl(uport->membase + SE_GENI_M_IRQ_STATUS);
-			s_irq = readl(uport->membase + SE_GENI_S_IRQ_STATUS);
-			if (m_irq)
-				writel(m_irq, uport->membase + SE_GENI_M_IRQ_CLEAR);
-			if (s_irq)
-				writel(s_irq, uport->membase + SE_GENI_S_IRQ_CLEAR);
-
-			qcom_geni_serial_enable_main_irq(uport, "runtime resume");
-		}
-
-		/*
-		 * Tear down any still-active RX DMA before taking the port lock,
-		 * so the lock is only held for the short register writes that
-		 * issue the new start command, not for stop_rx_dma()'s internal
-		 * busy-wait polling.
-		 */
-		if (qcom_geni_serial_secondary_active(uport))
-			qcom_geni_serial_stop_rx_dma(uport);
-		uart_port_lock_irq(uport);
-		qcom_geni_serial_start_rx_dma(uport);
-		uart_port_unlock_irq(uport);
-
-		UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-			     "Runtime resume complete: clocks on, usage_count=%d\n",
-			     atomic_read(&dev->power.usage_count));
-	}
+	if (ret)
+		UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
+			     "Runtime resume failed: %d\n", ret);
 
 	return ret;
-}
+};
 
 static int qcom_geni_serial_suspend(struct device *dev)
 {
@@ -2757,264 +2353,59 @@ static int qcom_geni_serial_suspend(struct device *dev)
 	struct uart_port *uport = &port->uport;
 	struct qcom_geni_private_data *private_data = uport->private_data;
 	int ret;
-	int power_off_ret;
-	bool clocks_turned_on = false;
-	bool was_manual_resumed;
-	bool irq_disabled_here = false;
 
-	was_manual_resumed = atomic_read(&port->sys_manual_resumed);
+	UART_INFO_LOG(LOG_LVL_INFO, uport->dev, "Entry - System suspend\n");
 
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-		     "Entry - System suspend: rpm_active=%d suspended=%d manual_resumed=%d usage_count=%d\n",
-		     pm_runtime_active(dev), uport->suspended,
-		     was_manual_resumed, atomic_read(&dev->power.usage_count));
-
+	/*
+	 * This is done so we can hit the lowest possible state in suspend
+	 * even with no_console_suspend
+	 */
 	if (uart_console(uport))
 		geni_icc_set_bw(&port->se);
 
-	/*
-	 * Disable the IRQ before calling uart_suspend_port() to prevent
-	 * spurious interrupt firing. Only call if device is currently
-	 * runtime-active - if already runtime-suspended, runtime_suspend()
-	 * has already called disable_irq() and we must not double-disable.
-	 *
-	 * Special case: if the previous system resume manually resumed HW
-	 * (Client-idle case, sys_manual_resumed=true) the PM framework
-	 * state is still RPM_SUSPENDED, but the IRQ is enabled. Use the
-	 * flag to detect this and call disable_irq().
-	 */
-	if (!uart_console(uport) && (pm_runtime_active(dev) || was_manual_resumed)) {
-		qcom_geni_serial_disable_main_irq(uport, "system suspend");
-		irq_disabled_here = true;
-		atomic_set(&port->sys_manual_resumed, 0);
-		UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-			     "System suspend: disable_irq (rpm_active=%d manual_resumed=%d)\n",
-			     pm_runtime_active(dev), was_manual_resumed);
-	} else if (!uart_console(uport)) {
-		UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-			     "System suspend: skip disable_irq (rpm_active=%d manual_resumed=%d)\n",
-			     pm_runtime_active(dev), was_manual_resumed);
-	}
-
-	/*
-	 * uart_suspend_port() calls stop_tx(), stop_rx() and tx_empty()
-	 * unconditionally when tty_port_initialized()=true (port is open).
-	 * These access QUP registers.
-	 *
-	 * Ensure QUP resources are in a known-good state before
-	 * uart_suspend_port() runs, and release them after.
-	 *
-	 * Two sub-cases:
-	 * 1. was_manual_resumed=false: clocks are OFF (runtime_suspend gated
-	 *    them) - turn ON now, uart_suspend_port(), turn OFF after.
-	 * 2. was_manual_resumed=true: clocks are already ON from manual
-	 *    runtime_resume() - skip turn-on (avoids double vote), but
-	 *    still turn OFF after to release that existing vote before sleep.
-	 *
-	 * geni_serial_switch_power_state is optional (NULL on e.g. sa8255p);
-	 * only enter this block when it exists, matching every other caller.
-	 */
-	if (!uart_console(uport) && port->setup &&
-	    pm_runtime_status_suspended(dev) &&
-	    port->dev_data->geni_serial_switch_power_state) {
-		if (!was_manual_resumed) {
-			ret = port->dev_data->geni_serial_switch_power_state(uport, true);
-			if (ret) {
-				UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
-					     "System suspend: clock-on failed: %d\n", ret);
-				if (irq_disabled_here)
-					qcom_geni_serial_enable_main_irq
-						(uport, "system suspend clock-on failed");
-				return ret;
-			}
-			UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-				     "System suspend: clocks turned on for uart_suspend_port\n");
-		} else {
-			UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-				     "System suspend: clocks already on (manual_resumed)\n");
-		}
-		clocks_turned_on = true;
-	}
-
 	ret = uart_suspend_port(private_data->drv, uport);
-
-	if (clocks_turned_on) {
-		power_off_ret = port->dev_data->geni_serial_switch_power_state(uport, false);
-		if (power_off_ret)
-			UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
-				     "System suspend: clock-off failed: %d\n", power_off_ret);
-		UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-			     "System suspend: clocks gated after uart_suspend_port\n");
-	}
-
 	if (ret) {
-		UART_ERR_LOG(LOG_LVL_ERROR, uport->dev, "System suspend failed: %d\n", ret);
-		/*
-		 * Undo the disable_irq() called above - disable_irq may have been
-		 * called because sys_manual_resumed was set (device was
-		 * manually resumed, framework still RPM_SUSPENDED).
-		 * pm_runtime_active() would be false in that case and the IRQ
-		 * would be left unbalanced.
-		 */
-		if (irq_disabled_here)
-			qcom_geni_serial_enable_main_irq(uport, "system suspend failed");
+		UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
+			     "System suspend failed: %d\n", ret);
 		return ret;
 	}
 
+	/*
+	 * When no_console_suspend is set the console must remain active
+	 * across system sleep, so skip the force suspend path.
+	 */
 	if (!console_suspend_enabled && uart_console(uport))
 		return 0;
 
-	ret = pm_runtime_force_suspend(dev);
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-		     "System suspend: complete force_suspend=%d rpm_status=%d usage_count=%d\n",
-		     ret, pm_runtime_status_suspended(dev), atomic_read(&dev->power.usage_count));
-	return ret;
+	return pm_runtime_force_suspend(dev);
 }
 
 static int qcom_geni_serial_resume(struct device *dev)
 {
 	int ret;
-	int icc_ret;
 	struct qcom_geni_serial_port *port = dev_get_drvdata(dev);
 	struct uart_port *uport = &port->uport;
 	struct qcom_geni_private_data *private_data = uport->private_data;
-	bool did_manual_resume = false;
 
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-		     "Entry - System resume (rpm_status_suspended=%d manual_resumed=%d)\n",
-		     pm_runtime_status_suspended(dev), atomic_read(&port->sys_manual_resumed));
+	UART_INFO_LOG(LOG_LVL_INFO, uport->dev, "Entry - System resume\n");
 
 	ret = pm_runtime_force_resume(dev);
-	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-		     "System resume: force_resume rpm_status_suspended=%d usage_count=%d\n",
-		     pm_runtime_status_suspended(dev), atomic_read(&dev->power.usage_count));
 	if (ret) {
 		UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
 			     "pm_runtime_force_resume failed: %d\n", ret);
 		return ret;
 	}
 
-	/*
-	 * pm_runtime_force_resume() is a no-op when needs_force_resume=0,
-	 * which happens when the device was already runtime-suspended before
-	 * system suspend (Client-idle case) - pm_runtime_force_suspend() never
-	 * ran, so the flag was never set, and the HW is still gated.
-	 * Resume manually and re-register the device as RPM_ACTIVE.
-	 *
-	 * pm_runtime_set_active() requires disable_depth > 0 to succeed.
-	 * Call pm_runtime_disable() first, then re-enable AFTER
-	 * uart_resume_port() clears uport->suspended. This ensures that
-	 * the idle-triggered runtime_suspend() fires with suspended=0 and
-	 * calls disable_irq(), keeping the IRQ depth balanced across cycles.
-	 */
-	if (pm_runtime_status_suspended(dev)) {
-		UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-			     "System resume: force_resume no-op, manually resuming HW\n");
-		/*
-		 * pm_runtime_force_resume() has already re-enabled runtime PM.
-		 * Disable it now before manually invoking the callbacks so the
-		 * PM core cannot schedule a concurrent runtime_resume() while
-		 * the framework state is still RPM_SUSPENDED but HW is on.
-		 * Without this, a racing startup() -> pm_runtime_resume_and_get()
-		 * would re-enter the runtime_resume() callback concurrently -
-		 * the callbacks are not re-entrant against the PM core.
-		 * pm_runtime_enable() is called after the re-gate so the PM core
-		 * resumes scheduling only once HW and framework state are both OFF.
-		 *
-		 * Guard with !uart_console: console ports never enter the re-gate
-		 * block (did_manual_resume && !uart_console), so pm_runtime_enable
-		 * would never be called, leaving disable_depth stuck at 1.
-		 */
-		if (!uart_console(uport))
-			pm_runtime_disable(dev);
-		ret = qcom_geni_serial_runtime_resume(dev);
-		if (ret) {
-			UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
-				     "System resume: manual runtime_resume failed: %d\n",
-				     ret);
-			if (!uart_console(uport))
-				pm_runtime_enable(dev);
-			return ret;
-		}
-		did_manual_resume = true;
-		/*
-		 * Do NOT call pm_runtime_set_active() here. It internally calls
-		 * rpm_get_suppliers() which votes ICC/interconnect supplier paths
-		 * active outside the normal rpm_resume()/rpm_suspend() pairing.
-		 * These votes persist into the next system suspend and conflict
-		 * with the RSC sleep sequence, causing a NOC fatal error.
-		 *
-		 * Instead, track the manual resume with a driver flag and let
-		 * the PM framework state stay RPM_SUSPENDED. The next system
-		 * suspend will see pm_runtime_active()=false and skip disable_irq
-		 */
-		atomic_set(&port->sys_manual_resumed, 1);
-		UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-			     "System resume: manual resume done, HW active\n");
-	}
-
 	ret = uart_resume_port(private_data->drv, uport);
-	if (uart_console(uport)) {
-		icc_ret = geni_icc_set_bw(&port->se);
-		if (icc_ret)
-			UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
-				     "System resume: geni_icc_set_bw failed: %d\n", icc_ret);
-	}
-
-	/*
-	 * Paired with the disable_irq() in qcom_geni_serial_suspend(). The
-	 * atomic cmpxchg guard in qcom_geni_serial_enable_main_irq() makes
-	 * this a no-op if runtime_resume() (invoked above, either via
-	 * force_resume or the manual Client-idle path) already enabled the IRQ,
-	 * so it is always safe to call here for the non-console case.
-	 */
-	if (!uart_console(uport))
-		qcom_geni_serial_enable_main_irq(uport, "system resume");
-
-	/*
-	 * Client-idle case: the device was runtime-suspended (client 'echo auto')
-	 * before system suspend, and we manually resumed the HW only so
-	 * uart_resume_port() above could do its register access (startup/
-	 * set_mctrl/start_tx). Now that it is done, gate the HW back OFF to honor
-	 * the client's earlier autosuspend request instead of leaving clocks on
-	 * until the next echo toggle.
-	 *
-	 * Invoke the runtime_suspend callback directly (symmetric with the manual
-	 * runtime_resume above). It disables the main IRQ, stops RX/TX, powers the
-	 * SE off, re-arms the wakeup IRQ and clears sys_manual_resumed - landing in
-	 * exactly the same state a normal 'echo auto' leaves behind, with framework
-	 * (RPM_SUSPENDED) and HW (off) now consistent. pm_runtime_set_active() is
-	 * still never called, so no persistent ICC supplier vote / NOC issue.
-	 */
-	if (did_manual_resume && !uart_console(uport)) {
-		int rgret = qcom_geni_serial_runtime_suspend(dev);
-
-		/*
-		 * Re-enable runtime PM now that HW and framework state are
-		 * consistent (both gated OFF by runtime_suspend above). The PM
-		 * core can safely schedule callbacks again from this point.
-		 */
-		pm_runtime_enable(dev);
-		if (rgret) {
-			UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
-				     "System resume: re-gate to autosuspend failed: %d\n", rgret);
-			/*
-			 * Re-gate failed - HW state is uncertain. Propagate the
-			 * error so the caller knows resume did not complete cleanly.
-			 */
-			if (!ret)
-				ret = rgret;
-		} else {
-			UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-				     "System resume: HW gated off, honoring client echo auto\n");
-		}
-	}
+	if (uart_console(uport))
+		geni_icc_set_bw(&port->se);
 
 	if (ret)
 		UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
 			     "System resume failed: %d\n", ret);
 	else
-		UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev, "System resume complete\n");
+		UART_INFO_LOG(LOG_LVL_INFO, uport->dev,
+			      "System resume complete\n");
 
 	return ret;
 }
