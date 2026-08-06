@@ -32,8 +32,6 @@ static const char * const dcvs_hw_names[NUM_DCVS_HW_TYPES] = {
 	[DCVS_L3]		= "L3",
 	[DCVS_DDRQOS]		= "DDRQOS",
 	[DCVS_UBWCP]		= "UBWCP",
-	[DCVS_L2_CLS0]		= "L2_CLS0",
-	[DCVS_L2_CLS1]		= "L2_CLS1",
 };
 
 enum dcvs_type {
@@ -254,10 +252,6 @@ static const struct kobj_type qcom_dcvs_ktype = {
 static const struct kobj_type dcvs_hw_ktype = {
 	.sysfs_ops	= &qcom_dcvs_sysfs_ops,
 	.default_groups	= dcvs_hw_groups,
-};
-
-static const struct kobj_type dcvs_dummy_hw_ktype = {
-	.sysfs_ops	= &qcom_dcvs_sysfs_ops,
 };
 
 static inline struct dcvs_path *get_dcvs_path(enum dcvs_hw_type hw,
@@ -747,10 +741,6 @@ static int qcom_dcvs_hw_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	hw->dev = dev;
 	hw->type = hw_type;
-	hw->is_dummy_hw = of_property_read_bool(dev->of_node, "qcom,dummy-hw");
-
-	if (hw->is_dummy_hw)
-		goto kobj_init;
 
 	hw->num_paths = of_get_available_child_count(dev->of_node);
 	if (!hw->num_paths) {
@@ -780,13 +770,8 @@ static int qcom_dcvs_hw_probe(struct platform_device *pdev)
 		return -EINVAL;
 	}
 
-kobj_init:
-	if (hw->is_dummy_hw)
-		ret = kobject_init_and_add(&hw->kobj, &dcvs_dummy_hw_ktype,
-				&dcvs_data->kobj, dcvs_hw_names[hw_type]);
-	else
-		ret = kobject_init_and_add(&hw->kobj, &dcvs_hw_ktype,
-				&dcvs_data->kobj, dcvs_hw_names[hw_type]);
+	ret = kobject_init_and_add(&hw->kobj, &dcvs_hw_ktype,
+			&dcvs_data->kobj, dcvs_hw_names[hw_type]);
 	if (ret < 0) {
 		dev_err(dev, "failed to init dcvs hw kobj: %d\n", ret);
 		kobject_put(&hw->kobj);
@@ -797,10 +782,6 @@ kobj_init:
 	dev_set_drvdata(dev, hw);
 	dcvs_data->hw_devs[hw_type] = hw;
 	dcvs_data->num_inited_hw++;
-
-	/* dummy hw won't have paths so check if we are fully inited */
-	if (qcom_dcvs_hw_and_paths_inited())
-		dcvs_data->inited = true;
 
 	return ret;
 }

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _QCOM_DCVS_PRIVATE_H
@@ -33,7 +33,6 @@ struct dcvs_hw {
 	struct device		*dev;
 	struct kobject		kobj;
 	enum dcvs_hw_type	type;
-	bool			is_dummy_hw;
 	u32			*freq_table;
 	u32			table_len;
 	u32			width;
