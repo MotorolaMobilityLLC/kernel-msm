@@ -5088,7 +5088,6 @@ adjust_smart_freq_capacities:
 #define ASSIST_HYST_NS         100000000ULL  /* 100ms in nanoseconds */
 #define ASSIST_HYST_SHORT_NS    20000000ULL  /*  20ms in nanoseconds */
 #define IOWAIT_RUNNABLE_SUM_PERCENTAGE  100
-bool any_high_iowait;
 bool cluster_assist_active[MAX_CLUSTERS];
 static u64 cluster_assist_deactivate_ns[MAX_CLUSTERS];
 static u64 cluster_assist_active_ts[MAX_CLUSTERS];
@@ -5099,9 +5098,8 @@ void check_assist(u64 window_start)
 	u8 j;
 	u64 iowait_thresh = (u64)sched_ravg_window *
 			    IOWAIT_RUNNABLE_SUM_PERCENTAGE / 100;
+	bool any_high_iowait = false;
 	int cpu;
-
-	any_high_iowait = false;
 
 	for_each_possible_cpu(cpu) {
 		struct walt_rq *wrq = &per_cpu(walt_rq, cpu);

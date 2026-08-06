@@ -223,7 +223,6 @@ enum smart_freq_legacy_reason {
 	THERMAL_ROTATION_SMART_FREQ,
 	LRPB_SMART_FREQ,
 	ASSIST_SMART_FREQ,
-	IOWAIT_SMART_FREQ,
 	LEGACY_SMART_FREQ,
 };
 
@@ -2282,6 +2281,5 @@ extern bool core_ctl_cluster_has_assist_cpu_mask(int cluster_id);
 extern bool core_ctl_cluster_assist_needed(int cluster_id);
 extern unsigned int sysctl_core_ctl_assist_diff_threshold;
 extern bool cluster_assist_active[MAX_CLUSTERS];
-extern bool any_high_iowait;
 extern void check_assist(u64 window_start);
 #endif /* _WALT_H */
