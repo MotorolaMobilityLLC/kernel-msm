@@ -2606,7 +2606,7 @@ static void update_trailblazer_accounting(struct task_struct *p, struct rq *rq,
 	}
 }
 
-#define MIN_FRAME_FOR_LST	3ULL
+#define MIN_WINDOWS_FOR_LST	3ULL
 #define LST_ACTIVATION_TIMEOUT	250ULL
 #define LST_DELAY_MULTIPLIER	5
 /*
@@ -2623,11 +2623,11 @@ static void update_trailblazer_accounting(struct task_struct *p, struct rq *rq,
  *          1         2         3         4    |  Task in LST state        |
  *								        LST timeout
  */
-static void update_lst(struct walt_task_struct *wts, u64 wallclock, int new_window)
+static void update_lst(struct walt_task_struct *wts, u64 wallclock,
+		       int new_window)
 {
 	u64 lst_delay_factor;
-	u64 activity_target_hyst_ns = MIN_FRAME_FOR_LST * (frame_size_ns ? frame_size_ns :
-										sched_ravg_window);
+	u64 activity_target_hyst_ns = MIN_WINDOWS_FOR_LST * sched_ravg_window;
 
 	if ((wts->mark_start != 0) && ((wts->mark_start + activity_target_hyst_ns) < wallclock)) {
 		/*
@@ -2650,16 +2650,10 @@ static void update_lst(struct walt_task_struct *wts, u64 wallclock, int new_wind
 		wts->lst_state_counter = 0;
 	}
 
-	/* tracking the number of frames where a task has encountered an event. */
-	if (frame_size_ns) {
-		if (wts->active_frame_ns < READ_ONCE(global_frame_ns)) {
-			atomic_inc(&wts->event_windows);
-			wts->active_frame_ns = READ_ONCE(global_frame_ns);
-		}
-	} else {
-		if (new_window)
-			atomic_inc(&wts->event_windows);
-	}
+	/* tracking the number of windows where a task has encountered an event. */
+	if (new_window)
+		atomic_inc(&wts->event_windows);
+
 }
 
 static void update_obet_task(struct task_struct *p, struct rq *rq, u32 demand);
@@ -3416,7 +3410,6 @@ static void init_new_task_load(struct task_struct *p)
 	wts->yield_state = 0;
 	wts->busy_bitmap = 0;
 	wts->period_contrib_run = 0;
-	wts->active_frame_ns = 0;
 
 	for (i = 0; i < NUM_BUSY_BUCKETS; ++i)
 		wts->busy_buckets[i] = 0;
@@ -5353,9 +5346,6 @@ void sched_window_nr_ticks_change(void)
 	spin_lock_irqsave(&sched_ravg_window_lock, flags);
 	new_sched_ravg_window = mult_frac(sysctl_sched_ravg_window_nr_ticks,
 						NSEC_PER_SEC, HZ);
-	if (!frame_size_ns)
-		min_activity_cnt = ((sysctl_pipeline_rearrange_delay_ms[0] * MSEC_TO_NSEC) /
-						new_sched_ravg_window) / 2;
 	spin_unlock_irqrestore(&sched_ravg_window_lock, flags);
 }
 
@@ -5948,10 +5938,6 @@ static void android_vh_scheduler_tick(void *unused, struct rq *rq)
 			set_preferred_cluster(grp, rq->clock);
 		rcu_read_unlock();
 	}
-
-	if (raw_smp_processor_id() == cpumask_first(&current_pipeline_cpus))
-		if (READ_ONCE(global_frame_ns) + frame_size_ns <= rq->clock)
-			WRITE_ONCE(global_frame_ns, rq->clock);
 
 	walt_lb_tick(rq);
 

@@ -173,10 +173,8 @@ struct walt_task_struct {
 	bool				lst;
 	int				pipeline_activity_cnt;
 	atomic_t			event_windows;
-	int				prev_event_windows;
 	u8				lib_app_state;
 	u64				mark_start_lrpb;
-	u64				active_frame_ns;
 	bool				has_adaptive_features;
 	/*
 	 * Smart Freq misfit delay timer (per-task).
