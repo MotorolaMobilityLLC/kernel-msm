@@ -821,7 +821,7 @@ unsigned long util;
 	bool inited;
 };
 
-struct cluster_sync_load max_wl[MAX_CLUSTERS];
+static DEFINE_PER_CPU(struct cluster_sync_load[MAX_CLUSTERS], pcpu_max_wl);
 
 /*
  * should_spread_task_placements - check if task placements should be spread
@@ -840,7 +840,8 @@ bool should_spread_task_placements(int from_cluster, int to_cluster)
 
 static void clear_sync_loads(void)
 {
-	memset(max_wl, 0, sizeof(max_wl));
+	memset(this_cpu_ptr(pcpu_max_wl), 0,
+	       sizeof(struct cluster_sync_load) * MAX_CLUSTERS);
 }
 
 static void prepare_sync(int cpu)
@@ -850,6 +851,7 @@ static void prepare_sync(int cpu)
 	struct walt_cpu_load wl = {0};
 	int i = cpu_cluster(cpu)->id;
 	struct walt_sched_cluster *cluster = cpu_cluster(cpu);
+	struct cluster_sync_load *max_wl = this_cpu_ptr(pcpu_max_wl);
 
 	if (!max_wl[i].inited) {
 		cluster = sched_cluster[i];
@@ -923,6 +925,7 @@ cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load, unsigned int *reaso
 	struct walt_sched_cluster *cluster = cpu_cluster(cpu);
 	unsigned long capacity = cluster_in_smart_lrpb(cluster) ?
 					cluster->pre_smart_freq_capacity : capacity_orig_of(cpu);
+	struct cluster_sync_load *max_wl = this_cpu_ptr(pcpu_max_wl);
 
 	if (enable_load_sync(cpu)) {
 		struct walt_rq *wrq = &per_cpu(walt_rq, cpu);
