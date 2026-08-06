@@ -3982,8 +3982,6 @@ static int qcom_scm_probe(struct platform_device *pdev)
 		pool_config.initial_size = SZ_512K;
 	pool_config.policy = QCOM_TZMEM_POLICY_STATIC;
 	pool_config.max_size = pool_config.initial_size;
-	pool_config.waitQ_allowed = true;
-
 	__scm->mempool = devm_qcom_tzmem_pool_new(__scm->dev, &pool_config);
 	if (IS_ERR(__scm->mempool))
 		return dev_err_probe(__scm->dev, PTR_ERR(__scm->mempool),
