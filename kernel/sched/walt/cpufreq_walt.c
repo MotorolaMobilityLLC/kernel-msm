@@ -1159,7 +1159,6 @@ void cpufreq_walt_gfr_boost(unsigned int cpufreq, unsigned int gfr_cluster_id)
 
 	for_each_sched_cluster(cluster) {
 		unsigned long flags;
-		struct waltgov_callback *cb;
 
 		if (!cpumask_intersects(&cluster->cpus, &mask))
 			target_cpufreq = 0;
@@ -1172,24 +1171,14 @@ void cpufreq_walt_gfr_boost(unsigned int cpufreq, unsigned int gfr_cluster_id)
 			continue;
 		}
 
-		rcu_read_lock();
-
-		cb = rcu_dereference_sched(*per_cpu_ptr(&waltgov_cb_data, cpu));
-		if (!cb) {
-			rcu_read_unlock();
-			continue;
-		}
-
-		wg_cpu = container_of(cb, struct waltgov_cpu, cb);
+		wg_cpu = &per_cpu(waltgov_cpu, cpu);
 		if (!wg_cpu) {
-			rcu_read_unlock();
 			pr_err("%s: wg_cpu is NULL for cluster %d\n", __func__, cluster->id);
 			continue;
 		}
 
 		wg_policy = wg_cpu->wg_policy;
 		if (!wg_policy) {
-			rcu_read_unlock();
 			pr_warn("%s: wg_policy is NULL for cluster %d\n", __func__, cluster->id);
 			continue;
 		}
@@ -1198,15 +1187,12 @@ void cpufreq_walt_gfr_boost(unsigned int cpufreq, unsigned int gfr_cluster_id)
 
 		if (target_cpufreq == wg_policy->gfr_boost_freq) {
 			raw_spin_unlock_irqrestore(&wg_policy->update_lock, flags);
-			rcu_read_unlock();
 			continue;
 		}
 
 		/* Immediately trigger a cpufreq update to apply the new GFR boost. */
 		wg_policy->gfr_boost_freq = target_cpufreq;
 		raw_spin_unlock_irqrestore(&wg_policy->update_lock, flags);
-
-		rcu_read_unlock();
 
 		raw_spin_lock_irqsave(&cpu_rq(cpu)->__lock, flags);
 		waltgov_run_callback(cpu_rq(cpu), WALT_CPUFREQ_GFR_BOOST_BIT, NULL);
