@@ -122,7 +122,6 @@ enum freq_caps {
 #define SOC_ENABLE_LIMIT_PRIME_USAGE			BIT(12)
 #define SOC_ENABLE_SPREADING_BIT			BIT(13)
 #define SOC_ENABLE_RTG_MVP_BOOST_BIT			BIT(14)
-#define SOC_ENABLE_OVERRIDE_CORECTL_ASSIST		BIT(15)
 
 extern int soc_sched_lib_name_capacity;
 
@@ -223,7 +222,6 @@ enum smart_freq_legacy_reason {
 	THERMAL_ROTATION_SMART_FREQ,
 	LRPB_SMART_FREQ,
 	ASSIST_SMART_FREQ,
-	IOWAIT_SMART_FREQ,
 	LEGACY_SMART_FREQ,
 };
 
@@ -327,8 +325,6 @@ struct walt_rq {
 	u64			prev_runnable_sum;
 	u64			nt_curr_runnable_sum;
 	u64			nt_prev_runnable_sum;
-	u64			iowait_curr_runnable_sum;
-	u64			iowait_prev_runnable_sum;
 	struct group_cpu_time	grp_time;
 	struct load_subtractions load_subs[NUM_TRACKED_WINDOWS];
 	DECLARE_BITMAP_ARRAY(top_tasks_bitmap,
@@ -667,9 +663,7 @@ extern unsigned int sysctl_sched_sbt_delay_windows;
 
 extern cpumask_t cpus_for_pipeline, config1_cpus, config2_cpus, current_pipeline_cpus;
 extern int max_pipeline_configs;
-extern int pipeline_max_config_idx;
 extern cpumask_t nonpreferred_cpu_mask;
-extern u32 min_activity_cnt;
 extern unsigned int pipeline_swap_util_th;
 extern int walt_configure_pipeline_configs(cpumask_t *tmp);
 extern void walt_update_pipeline_force_config(int val);
@@ -677,7 +671,7 @@ enum num_pipeline_task {
 	NR_2,
 	NR_3,
 	NR_4,
-	NR_MAX,
+	NR_MAX
 };
 extern cpumask_t pipeline_config[MAX_PIPELINE_CONFIG][NR_MAX];
 
@@ -1016,12 +1010,6 @@ static inline bool pipeline_in_progress(void)
 
 	return false;
 }
-
-static inline bool is_pipeline_cpu(int cpu)
-{
-	return pipeline_in_progress() && cpumask_test_cpu(cpu, &current_pipeline_cpus);
-}
-
 
 static inline enum sched_boost_policy task_boost_policy(struct task_struct *p)
 {
@@ -1728,10 +1716,6 @@ static inline int walt_find_and_choose_cluster_packing_cpu(int start_cpu, struct
 	/* find all unhalted active cpus in this cluster */
 	cpumask_and(&unhalted_cpus, &unhalted_cpus, &cluster->cpus);
 
-	/* skip pipeline cpus */
-	if (pipeline_in_progress())
-		cpumask_andnot(&unhalted_cpus, &unhalted_cpus, &current_pipeline_cpus);
-
 	if (is_compat_thread(task_thread_info(p)))
 		/* try to find a packing cpu within 32 bit subset */
 		cpumask_and(&unhalted_cpus, &unhalted_cpus, system_32bit_el0_cpumask());
@@ -2002,7 +1986,6 @@ extern bool move_storage_load(struct rq *rq);
 extern unsigned int sysctl_frame_rate;
 extern unsigned int frame_lrpb_active_threshold_ms;
 extern u64 frame_size_ns;
-extern u64 global_frame_ns;
 extern unsigned long sysctl_frame_boundary_us;
 extern u8 contiguous_yielding_windows;
 #define NUM_PIPELINE_BUSY_THRES 3
@@ -2029,7 +2012,6 @@ struct votable;
 enum load_sync_client {
 	PIPELINE_SYNC,
 	TRAILBLAZER_SYNC,
-	ASSIST_SYNC,
 };
 extern struct votable *load_sync[MAX_CLUSTERS][MAX_CLUSTERS];
 /* spread_tasks[i][j]: SET_ANY votable indicating whether tasks should be spread
@@ -2038,7 +2020,6 @@ extern struct votable *load_sync[MAX_CLUSTERS][MAX_CLUSTERS];
 enum spread_tasks_client {
 	PIPELINE_SPREAD,
 	TRAILBLAZER_SPREAD,
-	ASSIST_SPREAD,
 };
 extern struct votable *spread_tasks[MAX_CLUSTERS][MAX_CLUSTERS];
 extern unsigned int load_sync_util_thres[MAX_CLUSTERS][MAX_CLUSTERS];
@@ -2081,7 +2062,6 @@ extern u8 trailblazer_sync_cluster_a;
 extern u8 trailblazer_sync_cluster_b;
 extern u8 trailblazer_spread_cluster_a;
 extern u8 trailblazer_spread_cluster_b;
-extern bool assist_sync_cluster[MAX_CLUSTERS][MAX_CLUSTERS];
 
 /*
  * Multiply the pct value by 10 so that division by 100 can be converted
@@ -2291,10 +2271,8 @@ extern struct votable *halt_votable[WALT_NR_CPUS];
 extern struct votable *unhalt_votable[WALT_NR_CPUS];
 extern unsigned int last_nr_big;
 extern int sbt_active_win;
-extern bool core_ctl_cluster_has_assist_cpu_mask(int cluster_id);
 extern bool core_ctl_cluster_assist_needed(int cluster_id);
 extern unsigned int sysctl_core_ctl_assist_diff_threshold;
 extern bool cluster_assist_active[MAX_CLUSTERS];
-extern bool any_high_iowait;
 extern void check_assist(u64 window_start);
 #endif /* _WALT_H */

@@ -137,13 +137,14 @@ int add_pipeline(struct walt_task_struct *wts)
 {
 	int i, pos = -1, ret = -ENOSPC;
 	unsigned long flags;
+	int max_nr_pipeline = cpumask_weight(&current_pipeline_cpus);
 
 	if (unlikely(walt_disabled))
 		return -EAGAIN;
 
 	raw_spin_lock_irqsave(&pipeline_lock, flags);
 
-	for (i = 0; i < MAX_NR_PIPELINE; i++) {
+	for (i = 0; i < max_nr_pipeline; i++) {
 		if (wts == pipeline_wts[i]) {
 			ret = 0;
 			goto out;
@@ -390,7 +391,6 @@ static int load_cmp_func(const void *tsk1, const void *tsk2)
 #define LST_LOW_DEMAND_PENALTY		5
 #define MAX_ACTIVITY_CNT		250
 #define LST_PIPELINE_SKIP_THRESHOLD	25
-u32 min_activity_cnt;
 static int find_heaviest_topapp(u64 window_start)
 {
 	struct walt_related_thread_group *grp;
@@ -428,7 +428,6 @@ static int find_heaviest_topapp(u64 window_start)
 		}
 		last_rearrange_ns = window_start;
 		least_pipeline_demand = 0;
-		min_activity_cnt = 0;
 		return FIND_HEAVY_FAIL;
 	}
 
@@ -444,15 +443,6 @@ static int find_heaviest_topapp(u64 window_start)
 	last_rearrange_ns = window_start;
 	raw_spin_lock_irqsave(&grp->lock, flags);
 	raw_spin_lock(&heavy_lock);
-
-	if (unlikely(!heavy_wts[0])) {
-		if (frame_size_ns)
-			min_activity_cnt = ((sysctl_pipeline_rearrange_delay_ms[0] * MSEC_TO_NSEC) /
-						frame_size_ns) / 2;
-		else
-			min_activity_cnt = ((sysctl_pipeline_rearrange_delay_ms[0] * MSEC_TO_NSEC) /
-						sched_ravg_window) / 2;
-	}
 
 	/* remember the old ones in _to_drop[] */
 	for (i = 0; i < MAX_NR_PIPELINE; i++) {
@@ -477,26 +467,20 @@ static int find_heaviest_topapp(u64 window_start)
 		struct walt_task_struct *to_be_placed_wts = wts;
 		unsigned int win_cnt = 0;
 		int penalty = 0;
-		bool skip = false;
 
-		if (have_heavy_list) {
+		if (have_heavy_list)
 			win_cnt = atomic_read(&to_be_placed_wts->event_windows);
-			to_be_placed_wts->prev_event_windows = win_cnt;
-		} else {
-			to_be_placed_wts->pipeline_activity_cnt = 0;
-			to_be_placed_wts->active_frame_ns = 0;
-			to_be_placed_wts->prev_event_windows = 0;
-		}
 
 		atomic_set(&to_be_placed_wts->event_windows, 0);
 
 		pipeline_demand_to_be = pipeline_demand(to_be_placed_wts);
+
 		/*
 		 * Apply a penalty of DEFAULT_PENALTY to "to_be_placed_wts", assuming it won't
 		 * be selected as a pipeline task.
 		 * If it is later selected as a pipeline task, this penalty will be removed.
 		 */
-		if ((to_be_placed_wts->pipeline_cpu == -1) && (win_cnt < min_activity_cnt))
+		if (to_be_placed_wts->pipeline_cpu == -1)
 			to_be_placed_wts->pipeline_activity_cnt =
 				max(to_be_placed_wts->pipeline_activity_cnt - DEFAULT_PENALTY, 0);
 
@@ -570,18 +554,7 @@ static int find_heaviest_topapp(u64 window_start)
 			continue;
 
 		/* skip tasks which are not active since last 2 windows */
-		if (frame_size_ns) {
-			if (likely(to_be_placed_wts->active_frame_ns > 0))
-				skip = (to_be_placed_wts->active_frame_ns <
-						(READ_ONCE(global_frame_ns) -
-							(2 * frame_size_ns)));
-			else
-				to_be_placed_wts->active_frame_ns = 1;
-		} else {
-			skip = (to_be_placed_wts->mark_start <
-						(window_start - (sched_ravg_window * 2)));
-		}
-		if (skip)
+		if (to_be_placed_wts->mark_start < window_start - (sched_ravg_window * 2))
 			continue;
 
 		/* evaluate task for pipeline based on the pipeline_activity_cnt */
@@ -660,10 +633,9 @@ static int find_heaviest_topapp(u64 window_start)
 		if (reset) {
 			heavy_wts_to_drop[i]->low_latency &= ~WALT_LOW_LATENCY_HEAVY_BIT;
 			heavy_wts_to_drop[i]->pipeline_cpu = -1;
-			if (heavy_wts_to_drop[i]->prev_event_windows < min_activity_cnt)
-				heavy_wts_to_drop[i]->pipeline_activity_cnt =
-					max(heavy_wts_to_drop[i]->pipeline_activity_cnt -
-						DEFAULT_PENALTY, 0);
+			heavy_wts_to_drop[i]->pipeline_activity_cnt =
+				max(heavy_wts_to_drop[i]->pipeline_activity_cnt -
+									DEFAULT_PENALTY, 0);
 		}
 
 	}
@@ -685,8 +657,7 @@ static int find_heaviest_topapp(u64 window_start)
 			 */
 			pipeline_demand_heavy = pipeline_demand(heavy_wts[i]);
 			/* pipeline selection count is only applied if task is big enough */
-			if ((pipeline_demand_heavy > min_demand_for_activity_cnt) &&
-					(heavy_wts[i]->prev_event_windows >= min_activity_cnt))
+			if (pipeline_demand_heavy > min_demand_for_activity_cnt)
 				heavy_wts[i]->pipeline_activity_cnt += DEFAULT_BONUS;
 			if (pipeline_demand_heavy <= least_pipeline_demand)
 				least_pipeline_demand = pipeline_demand_heavy;
@@ -1292,7 +1263,7 @@ void walt_configure_single_thread_pipeline(unsigned int val)
 						cpumask_last(&current_pipeline_cpus))))
 		pipeline_set_unisolation(true, AUTO_PIPELINE);
 	pipeline_update_spread_votes(val && (heavy_wts[0] &&
-			     is_max_possible_cluster_cpu(cpumask_last(&current_pipeline_cpus))));
+			     is_max_possible_cluster_cpu(cpumask_last(&cpus_for_pipeline))));
 
 
 	raw_spin_unlock_irqrestore(&heavy_lock, flags);
