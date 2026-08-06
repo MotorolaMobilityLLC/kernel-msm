@@ -1937,6 +1937,43 @@ static int dwc3_msm_set_ep_config(struct dwc3_ep *dep, unsigned int action)
 	return dwc3_core_send_gadget_ep_cmd(dep, DWC3_DEPCMD_SETEPCONFIG, &params);
 }
 
+/*
+ * Issue set xfer resource for the endpoint.  The core gadget driver does this
+ * from __dwc3_gadget_ep_enable() on every ep enable call since
+ * commit b311048c174d ("usb: dwc3: gadget: Rewrite endpoint allocation flow").
+ * Previously the command was issued for every EP from
+ * dwc3_gadget_start_config().  As the MSM ep ops override ->enable and the GSI
+ * eps are configured behind the core's back, the same operation has to be
+ * performed here, otherwise StartXfer fails with a 'No resource' (transfer
+ * resource not assigned) status.
+ *
+ * dwc3_gadget_start_config() clears DWC3_EP_RESOURCE_ALLOCATED for all eps on
+ * SET_CONFIGURATION, so the command is correctly re-issued after a
+ * re-enumeration.
+ */
+static int dwc3_msm_set_xfer_resource(struct dwc3_ep *dep)
+{
+	struct dwc3_gadget_ep_cmd_params params;
+	int ret;
+
+	/* Transfer resource already allocated for EP */
+	if (dep->flags & DWC3_EP_RESOURCE_ALLOCATED)
+		return 0;
+
+	memset(&params, 0x00, sizeof(params));
+
+	params.param0 = DWC3_DEPXFERCFG_NUM_XFER_RES(1);
+
+	ret = dwc3_core_send_gadget_ep_cmd(dep, DWC3_DEPCMD_SETTRANSFRESOURCE,
+					   &params);
+	if (ret)
+		return ret;
+
+	dep->flags |= DWC3_EP_RESOURCE_ALLOCATED;
+
+	return 0;
+}
+
 static int __dwc3_msm_ep_enable(struct dwc3_ep *dep, unsigned int action)
 {
 	struct dwc3 *dwc = dep->dwc;
@@ -1948,6 +1985,13 @@ static int __dwc3_msm_ep_enable(struct dwc3_ep *dep, unsigned int action)
 	ret = dwc3_msm_set_ep_config(dep, action);
 	if (ret) {
 		dev_err(dwc->dev, "set_ep_config() failed for %s\n", dep->name);
+		return ret;
+	}
+
+	ret = dwc3_msm_set_xfer_resource(dep);
+	if (ret) {
+		dev_err(dwc->dev, "set_xfer_resource() failed for %s\n",
+			dep->name);
 		return ret;
 	}
 
@@ -2428,8 +2472,10 @@ static void gsi_free_trbs(struct usb_ep *ep, struct usb_gsi_request *req)
  *
  * @usb_ep - pointer to usb_ep instance.
  * @request - pointer to GSI request.
+ *
+ * @return int - 0 on success, negative on error.
  */
-static void gsi_configure_ep(struct usb_ep *ep, struct usb_gsi_request *request)
+static int gsi_configure_ep(struct usb_ep *ep, struct usb_gsi_request *request)
 {
 	struct dwc3_ep *dep = to_dwc3_ep(ep);
 	struct dwc3		*dwc = dep->dwc;
@@ -2439,6 +2485,7 @@ static void gsi_configure_ep(struct usb_ep *ep, struct usb_gsi_request *request)
 	const struct usb_ss_ep_comp_descriptor *comp_desc = ep->comp_desc;
 	int n = request->ep_intr_num - 1;
 	u32 reg;
+	int ret;
 
 	/* setup dummy doorbell as IPA connection isn't setup yet */
 	dwc3_msm_write_reg(mdwc->base, GSI_DBL_ADDR_H(mdwc->gsi_reg, n),
@@ -2458,7 +2505,11 @@ static void gsi_configure_ep(struct usb_ep *ep, struct usb_gsi_request *request)
 	dev_dbg(mdwc->dev, "Set EP config to params = %x %x %x, for %s\n",
 	params.param0, params.param1, params.param2, dep->name);
 
-	dwc3_core_send_gadget_ep_cmd(dep, DWC3_DEPCMD_SETEPCONFIG, &params);
+	ret = dwc3_core_send_gadget_ep_cmd(dep, DWC3_DEPCMD_SETEPCONFIG, &params);
+	if (ret) {
+		dev_err(mdwc->dev, "set_ep_config() failed for %s\n", dep->name);
+		return ret;
+	}
 
 	if (!(dep->flags & DWC3_EP_ENABLED)) {
 		dwc3_core_resize_tx_fifos(dep);
@@ -2471,29 +2522,12 @@ static void gsi_configure_ep(struct usb_ep *ep, struct usb_gsi_request *request)
 		dwc3_msm_write_reg(mdwc->base, DWC3_DALEPENA, reg);
 	}
 
-	/* Transfer resource already allocated for EP */
-	if (dep->flags & DWC3_EP_RESOURCE_ALLOCATED)
-		return;
+	ret = dwc3_msm_set_xfer_resource(dep);
+	if (ret)
+		dev_err(mdwc->dev, "set_xfer_resource() failed for %s\n",
+			dep->name);
 
-	/*
-	 * Issue set xfer resource here, as DWC3 gadget modified the sequence
-	 * of commands done during dwc3_gadget_start_config().  Previously,
-	 * when dwc3_gadget_start_config() was called, the set xfer resource
-	 * command was issued for every EP.
-	 *    commit b311048c174d("usb: dwc3: gadget: Rewrite endpoint
-	 *                         allocation flow"
-	 *
-	 * The commit adjusts the sequence to issue set xfer resource on every
-	 * ep enable call instead.  Add this operation to the GSI ep enable call.
-	 */
-	memset(&params, 0x00, sizeof(params));
-
-	params.param0 = DWC3_DEPXFERCFG_NUM_XFER_RES(1);
-
-	dwc3_core_send_gadget_ep_cmd(dep, DWC3_DEPCMD_SETTRANSFRESOURCE,
-			&params);
-
-	dep->flags |= DWC3_EP_RESOURCE_ALLOCATED;
+	return ret;
 }
 
 /**
@@ -2614,7 +2648,7 @@ int usb_gsi_ep_op(struct usb_ep *ep, void *op_data, enum gsi_ep_op op)
 
 		request = (struct usb_gsi_request *)op_data;
 		spin_lock_irqsave(&dwc->lock, flags);
-		gsi_configure_ep(ep, request);
+		ret = gsi_configure_ep(ep, request);
 		spin_unlock_irqrestore(&dwc->lock, flags);
 		break;
 	case GSI_EP_OP_STARTXFER:
