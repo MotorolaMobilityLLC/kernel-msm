@@ -1816,10 +1816,9 @@ void dec_rq_walt_stats(struct rq *rq, struct task_struct *p)
 		wrq->walt_stats.nr_giant_tasks--;
 	if (wrq->walt_stats.nr_giant_tasks < 0)
 		wrq->walt_stats.nr_giant_tasks = 0;
-	if (wrq->walt_stats.nr_trailblazer_tasks < 0)
-		wrq->walt_stats.nr_trailblazer_tasks = 0;
 
 	BUG_ON(wrq->walt_stats.nr_big_tasks < 0);
+	BUG_ON(wrq->walt_stats.nr_trailblazer_tasks < 0);
 }
 
 void walt_cfs_init(void)
