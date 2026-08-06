@@ -26,13 +26,11 @@ static struct measure_clk_data debug_mux_priv = {
 };
 
 static const char *const apss_cc_debug_mux_parent_names[] = {
-	"pi_xo_src",
-	"ncc_cc_debug_mux",
+	"measure_only_ncc0_clk",
 };
 
 static int apss_cc_debug_mux_sels[] = {
-	0x00,		/* pi_xo_src */
-	0x11,		/* ncc_cc_debug_mux */
+	0x11,		/* measure_only_ncc0_clk */
 };
 
 static struct clk_debug_mux apss_cc_debug_mux = {
@@ -52,127 +50,6 @@ static struct clk_debug_mux apss_cc_debug_mux = {
 		.ops = &clk_debug_mux_ops,
 		.parent_names = apss_cc_debug_mux_parent_names,
 		.num_parents = ARRAY_SIZE(apss_cc_debug_mux_parent_names),
-	},
-};
-
-static const char *const ncc_cc_debug_mux_parent_names[] = {
-	"ncc_cc_cg0_debug_mux",
-	"ncc_cc_cg1_debug_mux",
-	"ncc_cc_cg2_debug_mux",
-};
-
-static int ncc_cc_debug_mux_sels[] = {
-	0x0,		/* ncc_cc_cg0_debug_mux */
-	0x2,		/* ncc_cc_cg1_debug_mux */
-	0x4,		/* ncc_cc_cg2_debug_mux */
-};
-
-static struct clk_debug_mux ncc_cc_debug_mux = {
-	.priv = &debug_mux_priv,
-	.debug_offset = 0x199B8060,
-	.post_div_offset = U32_MAX,
-	.cbcr_offset = 0x199B8060,
-	.src_sel_mask = 0xE00,
-	.src_sel_shift = 9,
-	.post_div_mask = 0x1,
-	.post_div_shift = 0,
-	.post_div_val = 16,
-	.en_mask = 0x10,
-	.mux_sels = ncc_cc_debug_mux_sels,
-	.num_mux_sels = ARRAY_SIZE(ncc_cc_debug_mux_sels),
-	.secure_io = true,
-	.hw.init = &(const struct clk_init_data){
-		.name = "ncc_cc_debug_mux",
-		.ops = &clk_debug_mux_ops,
-		.parent_names = ncc_cc_debug_mux_parent_names,
-		.num_parents = ARRAY_SIZE(ncc_cc_debug_mux_parent_names),
-	},
-};
-
-static const char *const ncc_cc_cg0_debug_mux_parent_names[] = {
-	"measure_only_ncc0_cg0_clk",
-};
-
-static int ncc_cc_cg0_debug_mux_sels[] = {
-	0x0,		/* measure_only_ncc0_cg0_clk */
-};
-
-static struct clk_debug_mux ncc_cc_cg0_debug_mux = {
-	.priv = &debug_mux_priv,
-	.debug_offset = 0x199B3830,
-	.post_div_offset = U32_MAX,
-	.cbcr_offset = U32_MAX,
-	.src_sel_mask = 0x40000000,
-	.src_sel_shift = 30,
-	.post_div_mask = 0x1,
-	.post_div_shift = 0,
-	.post_div_val = 1,
-	.mux_sels = ncc_cc_cg0_debug_mux_sels,
-	.num_mux_sels = ARRAY_SIZE(ncc_cc_cg0_debug_mux_sels),
-	.secure_io = true,
-	.hw.init = &(const struct clk_init_data){
-		.name = "ncc_cc_cg0_debug_mux",
-		.ops = &clk_debug_mux_ops,
-		.parent_names = ncc_cc_cg0_debug_mux_parent_names,
-		.num_parents = ARRAY_SIZE(ncc_cc_cg0_debug_mux_parent_names),
-	},
-};
-
-static const char *const ncc_cc_cg1_debug_mux_parent_names[] = {
-	"measure_only_ncc0_cg1_clk",
-};
-
-static int ncc_cc_cg1_debug_mux_sels[] = {
-	0x0,		/* measure_only_ncc0_cg1_clk */
-};
-
-static struct clk_debug_mux ncc_cc_cg1_debug_mux = {
-	.priv = &debug_mux_priv,
-	.debug_offset = 0x199B5030,
-	.post_div_offset = U32_MAX,
-	.cbcr_offset = U32_MAX,
-	.src_sel_mask = 0x40000000,
-	.src_sel_shift = 30,
-	.post_div_mask = 0x1,
-	.post_div_shift = 0,
-	.post_div_val = 1,
-	.mux_sels = ncc_cc_cg1_debug_mux_sels,
-	.num_mux_sels = ARRAY_SIZE(ncc_cc_cg1_debug_mux_sels),
-	.secure_io = true,
-	.hw.init = &(const struct clk_init_data){
-		.name = "ncc_cc_cg1_debug_mux",
-		.ops = &clk_debug_mux_ops,
-		.parent_names = ncc_cc_cg1_debug_mux_parent_names,
-		.num_parents = ARRAY_SIZE(ncc_cc_cg1_debug_mux_parent_names),
-	},
-};
-
-static const char *const ncc_cc_cg2_debug_mux_parent_names[] = {
-	"measure_only_ncc0_cg2_clk",
-};
-
-static int ncc_cc_cg2_debug_mux_sels[] = {
-	0x0,		/* measure_only_ncc0_cg2_clk */
-};
-
-static struct clk_debug_mux ncc_cc_cg2_debug_mux = {
-	.priv = &debug_mux_priv,
-	.debug_offset = 0x199B6830,
-	.post_div_offset = U32_MAX,
-	.cbcr_offset = U32_MAX,
-	.src_sel_mask = 0x40000000,
-	.src_sel_shift = 30,
-	.post_div_mask = 0x1,
-	.post_div_shift = 0,
-	.post_div_val = 1,
-	.mux_sels = ncc_cc_cg2_debug_mux_sels,
-	.num_mux_sels = ARRAY_SIZE(ncc_cc_cg2_debug_mux_sels),
-	.secure_io = true,
-	.hw.init = &(const struct clk_init_data){
-		.name = "ncc_cc_cg2_debug_mux",
-		.ops = &clk_debug_mux_ops,
-		.parent_names = ncc_cc_cg2_debug_mux_parent_names,
-		.num_parents = ARRAY_SIZE(ncc_cc_cg2_debug_mux_parent_names),
 	},
 };
 
@@ -976,10 +853,6 @@ static struct mux_regmap_names mux_list[] = {
 	{ .mux = &eva_cc_debug_mux, .regmap_name = "qcom,evacc" },
 	{ .mux = &cam_cc_debug_mux, .regmap_name = "qcom,camcc" },
 	{ .mux = &cam_bist_mclk_cc_debug_mux, .regmap_name = "qcom,cambistmclkcc" },
-	{ .mux = &ncc_cc_cg2_debug_mux, .regmap_name = "qcom,ncccccg2" },
-	{ .mux = &ncc_cc_cg1_debug_mux, .regmap_name = "qcom,ncccccg1" },
-	{ .mux = &ncc_cc_cg0_debug_mux, .regmap_name = "qcom,ncccccg0" },
-	{ .mux = &ncc_cc_debug_mux, .regmap_name = "qcom,ncccc" },
 	{ .mux = &apss_cc_debug_mux, .regmap_name = "qcom,apsscc" },
 	{ .mux = &gcc_debug_mux, .regmap_name = "qcom,gcc" },
 };
@@ -1344,26 +1217,10 @@ static struct clk_dummy measure_only_memnoc_clk = {
 	},
 };
 
-static struct clk_dummy measure_only_ncc0_cg0_clk = {
+static struct clk_dummy measure_only_ncc0_clk = {
 	.rrate = 1000,
 	.hw.init = &(const struct clk_init_data){
-		.name = "measure_only_ncc0_cg0_clk",
-		.ops = &clk_dummy_ops,
-	},
-};
-
-static struct clk_dummy measure_only_ncc0_cg1_clk = {
-	.rrate = 1000,
-	.hw.init = &(const struct clk_init_data){
-		.name = "measure_only_ncc0_cg1_clk",
-		.ops = &clk_dummy_ops,
-	},
-};
-
-static struct clk_dummy measure_only_ncc0_cg2_clk = {
-	.rrate = 1000,
-	.hw.init = &(const struct clk_init_data){
-		.name = "measure_only_ncc0_cg2_clk",
+		.name = "measure_only_ncc0_clk",
 		.ops = &clk_dummy_ops,
 	},
 };
@@ -1518,9 +1375,7 @@ static struct clk_hw *debugcc_art_hws[] = {
 	&measure_only_ipa_2x_clk.hw,
 	&measure_only_mccc_clk.hw,
 	&measure_only_memnoc_clk.hw,
-	&measure_only_ncc0_cg0_clk.hw,
-	&measure_only_ncc0_cg1_clk.hw,
-	&measure_only_ncc0_cg2_clk.hw,
+	&measure_only_ncc0_clk.hw,
 	&measure_only_pcie_0_pipe_clk.hw,
 	&measure_only_pcie_1_pipe_clk.hw,
 	&measure_only_snoc_clk.hw,
@@ -1548,14 +1403,6 @@ static int clk_debug_art_probe(struct platform_device *pdev)
 
 	BUILD_BUG_ON(ARRAY_SIZE(apss_cc_debug_mux_parent_names) !=
 		ARRAY_SIZE(apss_cc_debug_mux_sels));
-	BUILD_BUG_ON(ARRAY_SIZE(ncc_cc_debug_mux_parent_names) !=
-		ARRAY_SIZE(ncc_cc_debug_mux_sels));
-	BUILD_BUG_ON(ARRAY_SIZE(ncc_cc_cg0_debug_mux_parent_names) !=
-		ARRAY_SIZE(ncc_cc_cg0_debug_mux_sels));
-	BUILD_BUG_ON(ARRAY_SIZE(ncc_cc_cg1_debug_mux_parent_names) !=
-		ARRAY_SIZE(ncc_cc_cg1_debug_mux_sels));
-	BUILD_BUG_ON(ARRAY_SIZE(ncc_cc_cg2_debug_mux_parent_names) !=
-		ARRAY_SIZE(ncc_cc_cg2_debug_mux_sels));
 	BUILD_BUG_ON(ARRAY_SIZE(cam_bist_mclk_cc_debug_mux_parent_names) !=
 		ARRAY_SIZE(cam_bist_mclk_cc_debug_mux_sels));
 	BUILD_BUG_ON(ARRAY_SIZE(cam_cc_debug_mux_parent_names) !=
