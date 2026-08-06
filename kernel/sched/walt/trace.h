@@ -2207,11 +2207,10 @@ TRACE_EVENT(sched_walt_assist,
 
 	TP_PROTO(int cluster_id, bool current_state, bool cluster_assist_active,
 		u64 assist_active_ts, u64 assist_hyst_ns, u64 assist_deactivate_ns,
-		u64 window_start, bool any_high_iowait),
+		u64 window_start),
 
 	TP_ARGS(cluster_id, current_state, cluster_assist_active,
-		assist_active_ts, assist_hyst_ns, assist_deactivate_ns, window_start,
-		any_high_iowait),
+		assist_active_ts, assist_hyst_ns, assist_deactivate_ns, window_start),
 
 	TP_STRUCT__entry(
 		__field(int,	cluster_id)
@@ -2221,7 +2220,6 @@ TRACE_EVENT(sched_walt_assist,
 		__field(u64,	assist_hyst_ns)
 		__field(u64,	assist_deactivate_ns)
 		__field(u64,	window_start)
-		__field(bool,	any_high_iowait)
 	),
 
 	TP_fast_assign(
@@ -2232,14 +2230,12 @@ TRACE_EVENT(sched_walt_assist,
 		__entry->assist_hyst_ns		= assist_hyst_ns;
 		__entry->assist_deactivate_ns	= assist_deactivate_ns;
 		__entry->window_start		= window_start;
-		__entry->any_high_iowait	= any_high_iowait;
 	),
 
-	TP_printk("cluster_id=%d current_state=%d cluster_assist_active=%d cluster_assist_active_ts=%llu cluster_assist_hyst_ns=%llu cluster_assist_deactivate_ns=%llu window_start=%llu any_high_iowait=%d",
+	TP_printk("cluster_id=%d current_state=%d cluster_assist_active=%d cluster_assist_active_ts=%llu cluster_assist_hyst_ns=%llu cluster_assist_deactivate_ns=%llu window_start=%llu",
 		__entry->cluster_id, __entry->current_state, __entry->cluster_assist_active,
 		__entry->assist_active_ts, __entry->assist_hyst_ns,
-		__entry->assist_deactivate_ns, __entry->window_start,
-		__entry->any_high_iowait)
+		__entry->assist_deactivate_ns, __entry->window_start)
 );
 
 #endif /* _TRACE_WALT_H */
