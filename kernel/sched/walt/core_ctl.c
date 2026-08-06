@@ -40,8 +40,6 @@ struct cluster_data {
 	unsigned int		nr_assist;
 	unsigned int		nr_busy;
 	unsigned int		nr_big;
-	int			nr_run_assist;
-	int			nr_misfit_assist;
 	s64			need_ts;
 	struct list_head	lru;
 	bool			enable;
@@ -1009,36 +1007,6 @@ static unsigned int find_cluster_max_util_scale(int index)
 	return max_cpu_util;
 }
 
-bool core_ctl_cluster_assist_needed(int cluster_id)
-{
-	struct cluster_data *cluster = &cluster_state[cluster_id];
-	int nr_assist_need, nr_misfit_assist_need, nr_assist_active;
-	unsigned int target_nr_misfit_assist_need = 0;
-	int cpu, vote, diff;
-
-	/* should_assist check: if any assist CPU is HALT-voted, no assist needed */
-	for_each_cpu(cpu, &cluster->assist_cpu_mask) {
-		vote = get_client_vote_locked(unhalt_votable[cpu], UNHALT_CORECTL);
-		if (vote == HALT)
-			return false;
-	}
-
-	nr_assist_need = cluster->nr_run_assist;
-	nr_misfit_assist_need = cluster->nr_misfit_assist;
-	if (nr_misfit_assist_need > cluster->assist_cpu_min_misfit)
-		target_nr_misfit_assist_need = nr_misfit_assist_need;
-
-	nr_assist_active = get_assist_active_cpu_count(cluster);
-
-	diff = nr_assist_need + (int)target_nr_misfit_assist_need - nr_assist_active;
-
-	if (diff >= (int)sysctl_core_ctl_assist_diff_threshold &&
-	    (nr_assist_need || target_nr_misfit_assist_need))
-		return true;
-
-	return false;
-}
-
 static void update_running_avg(u64 window_start, u32 wakeup_ctr_sum)
 {
 	struct cluster_data *cluster;
@@ -1075,9 +1043,6 @@ static void update_running_avg(u64 window_start, u32 wakeup_ctr_sum)
 		nr_misfit_assist_need = compute_cluster_nr_misfit_assist(index);
 		if (nr_misfit_assist_need > cluster->assist_cpu_min_misfit)
 			target_nr_misfit_assist_need = nr_misfit_assist_need;
-
-		cluster->nr_run_assist = nr_assist_need;
-		cluster->nr_misfit_assist = nr_misfit_assist_need;
 
 		cluster->strict_nrrun = compute_cluster_nr_strict_need(index);
 		nr_assist_active = get_assist_active_cpu_count(cluster);
@@ -1116,7 +1081,6 @@ static void update_running_avg(u64 window_start, u32 wakeup_ctr_sum)
 	last_nr_big = big_avg;
 
 	walt_rotation_checkpoint(window_start, giant);
-	check_assist(window_start);
 	/* Update the SMART freq configuration for NON-IPC reasons. */
 	smart_freq_update_reason_common(window_start, big_avg, wakeup_ctr_sum);
 }

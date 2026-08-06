@@ -5071,37 +5071,6 @@ adjust_smart_freq_capacities:
 	update_smart_freq_capacities();
 }
 
-#define ASSIST_HYST_NS  100000000ULL  /* 100ms in nanoseconds */
-bool cluster_assist_active[MAX_CLUSTERS];
-static u64 cluster_assist_deactivate_ns[MAX_CLUSTERS];
-void check_assist(u64 window_start)
-{
-	struct walt_sched_cluster *cluster;
-
-	for_each_sched_cluster(cluster) {
-		bool current_state;
-
-		/* Compute assist state with 100ms deactivation hysteresis */
-		current_state = core_ctl_cluster_assist_needed(cluster->id);
-
-		if (current_state) {
-			cluster_assist_deactivate_ns[cluster->id] = 0;
-			cluster_assist_active[cluster->id] = true;
-		} else if (cluster_assist_active[cluster->id]) {
-			if (!cluster_assist_deactivate_ns[cluster->id]) {
-				cluster_assist_deactivate_ns[cluster->id] = window_start;
-			} else {
-				u64 delta = window_start -
-					cluster_assist_deactivate_ns[cluster->id];
-				if (delta >= ASSIST_HYST_NS) {
-					cluster_assist_deactivate_ns[cluster->id] = 0;
-					cluster_assist_active[cluster->id] = false;
-				}
-			}
-		}
-	}
-}
-
 void walt_fill_ta_data(struct core_ctl_notif_data *data)
 {
 	struct walt_related_thread_group *grp;
