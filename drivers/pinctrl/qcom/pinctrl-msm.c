@@ -269,15 +269,10 @@ static int msm_pinmux_set_mux(struct pinctrl_dev *pctldev,
 	 * (mask) interrupts on it when we mux away until we mux back.  Note
 	 * that disable_irq() refcounts and interrupts are disabled as long as
 	 * at least one disable_irq() has been called.
-	 *
-	 * Use disable_irq_nosync() to avoid a deadlock when the pinmux
-	 * reconfiguration runs from the wakeup IRQ handler of the same GPIO:
-	 * disable_irq() would synchronize_irq() and wait for the running
-	 * handler (itself) to complete.
 	 */
 	if (d && i != gpio_func &&
 	    !test_and_set_bit(d->hwirq, pctrl->disabled_for_mux))
-		disable_irq_nosync(irq);
+		disable_irq(irq);
 
 	raw_spin_lock_irqsave(&pctrl->lock, flags);
 
