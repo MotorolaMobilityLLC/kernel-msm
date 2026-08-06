@@ -1511,6 +1511,9 @@ static void spel_exit(void)
 	kfree(sh->hierarchy);
 	kfree(sh);
 	sh = NULL;
+
+	if (ipc_log)
+		ipc_log_context_destroy(ipc_log);
 }
 
 static int spel_device_probe(struct platform_device *pdev)
