@@ -161,6 +161,14 @@ static const struct qvadj_device_data qvadj_art = {
 	.support_get_rail_stats = true,
 };
 
+static const struct qvadj_device_data qvadj_pebble = {
+	.sdam_reg = SDAM2_MEM17,
+	.stats_addr = 0x0C30F000,
+	.stats_map_size = 0x400,
+	.stats_offset = 0x3A0,
+	.support_get_rail_stats = true,
+};
+
 static const struct of_device_id qvadj_table[] = {
 	{
 		.compatible = "qcom,vadj-chora",
@@ -175,6 +183,11 @@ static const struct of_device_id qvadj_table[] = {
 	{
 		.compatible = "qcom,vadj-art",
 		.data = &qvadj_art,
+	},
+
+	{
+		.compatible = "qcom,vadj-pebble",
+		.data = &qvadj_pebble,
 	},
 
 	{ .compatible = "qcom,vadj" },

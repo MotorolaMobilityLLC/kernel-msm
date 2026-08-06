@@ -288,6 +288,10 @@ static int ufs_qcom_ber_duration_set(const char *val, const struct kernel_param 
 static void ufs_qcom_ber_mon_init(struct ufs_hba *hba);
 static void ufs_qcom_enable_vccq_proxy_vote(struct ufs_hba *hba);
 
+#ifdef CONFIG_DEBUG_FS
+static const struct file_operations ufs_qcom_dump_regs_fops;
+#endif
+
 static s64 idle_time[UFS_QCOM_BER_MODE_MAX];
 static ktime_t idle_start;
 static bool crash_on_ber;
@@ -1479,6 +1483,13 @@ static int ufs_qcom_hce_enable_notify(struct ufs_hba *hba,
 		/* check if UFS PHY moved from DISABLED to HIBERN8 */
 		err = ufs_qcom_check_hibern8(hba);
 		ufs_qcom_enable_hw_clk_gating(hba);
+		#ifdef CONFIG_DEBUG_FS
+		if (!host->debugfs_node_created && hba->debugfs_root) {
+			debugfs_create_file("dump_regs", 0400, hba->debugfs_root,
+					    hba, &ufs_qcom_dump_regs_fops);
+			host->debugfs_node_created = true;
+		}
+		#endif
 		break;
 	default:
 		dev_err(hba->dev, "%s: invalid status %d\n", __func__, status);
@@ -5662,6 +5673,40 @@ static void ufs_qcom_dump_mcq_dbg_regs(struct ufs_hba *hba)
 			 "HCI MCQ Debug Registers ");
 }
 
+#ifdef CONFIG_DEBUG_FS
+static int ufs_qcom_dump_regs_show(struct seq_file *s, void *data)
+{
+	struct ufs_hba *hba = s->private;
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct ufs_qcom_regs *regs;
+	int err;
+
+	err = pm_runtime_get_sync(hba->dev);
+	if (err < 0) {
+		pm_runtime_put_noidle(hba->dev);
+		return err;
+	}
+	ufshcd_hold(hba);
+
+	ufs_qcom_save_all_regs(host);
+
+	/* printf HCI and testbus registers */
+	list_for_each_entry(regs, &host->regs_list_head, list)
+		seq_hex_dump(s, regs->prefix, DUMP_PREFIX_OFFSET,
+			     16, 4, regs->ptr, regs->len, false);
+
+	/* print PHY registers */
+	ufs_qcom_phy_dbg_register_seq_dump(host->generic_phy, s);
+
+	ufshcd_release(hba);
+	pm_runtime_put_sync(hba->dev);
+
+	return 0;
+}
+
+DEFINE_SHOW_ATTRIBUTE(ufs_qcom_dump_regs);
+#endif /* CONFIG_DEBUG_FS */
+
 static void ufs_qcom_dump_pa_tfs_error_count(struct ufs_hba *hba)
 {
 	struct ufs_pa_layer_attr *pwr_info = &hba->max_pwr_info.info;
@@ -5703,6 +5748,18 @@ static void ufs_qcom_print_pwr_info(struct ufs_hba *hba)
 		 hba->pwr_info.hs_rate == PA_HS_MODE_B ? 'B' : 'A');
 }
 
+static void ufs_qcom_print_clk_freqs(struct ufs_hba *hba)
+{
+	struct ufs_clk_info *clki;
+
+	list_for_each_entry(clki, &hba->clk_list_head, list) {
+		if (!IS_ERR_OR_NULL(clki->clk))
+			dev_err(hba->dev, "clk: %s, curr rate: %lu [min: %u, max: %u] HZ\n",
+				clki->name, clk_get_rate(clki->clk),
+				clki->min_freq, clki->max_freq);
+	}
+}
+
 static void ufs_qcom_dump_dbg_regs(struct ufs_hba *hba)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
@@ -5711,6 +5768,7 @@ static void ufs_qcom_dump_dbg_regs(struct ufs_hba *hba)
 	host->err_occurred = true;
 
 	ufs_qcom_print_pwr_info(hba);
+	ufs_qcom_print_clk_freqs(hba);
 
 	dev_err(hba->dev, "HW_H8_ENTER_CNT=%d\n", ufshcd_readl(hba, REG_UFS_HW_H8_ENTER_CNT));
 	dev_err(hba->dev, "HW_H8_EXIT_CNT=%d\n", ufshcd_readl(hba, REG_UFS_HW_H8_EXIT_CNT));
@@ -7268,6 +7326,48 @@ out:
 	return ret;
 }
 
+/**
+ * ufs_qcom_refresh_device_fom() - Refresh device FOM state during TX EQTR
+ * @hba: per-adapter instance
+ *
+ * Some UFS devices gate RX_FOM updates with an internal control flag.
+ * RX_FOM is updated after the first TX EQTR iteration, then remains
+ * unchanged in later iterations while that flag stays set.
+ *
+ * Ideally, the device sets this flag when TX EQTR starts and clears it
+ * when TX EQTR completes. On some devices, the flag is not cleared
+ * automatically, so software keeps reading the same stale RX_FOM value.
+ *
+ * For affected devices, perform an explicit hibern8 enter/exit sequence
+ * to clear the flag and refresh RX_FOM for the next TX EQTR iteration.
+ *
+ * Return: 0 on success, negative errno on failure.
+ */
+static int ufs_qcom_refresh_device_fom(struct ufs_hba *hba)
+{
+	struct ufs_dev_info *dev_info = &hba->dev_info;
+	int ret;
+
+	if (dev_info->wmanufacturerid != UFS_VENDOR_TOSHIBA &&
+	    strncasecmp(dev_info->model, "THGJFST2E48BATM", 15) &&
+	    strncasecmp(dev_info->model, "THGJFST3E88BATN", 15))
+		return 0;
+
+	ret = ufshcd_uic_hibern8_enter(hba);
+	if (ret) {
+		dev_err(hba->dev, "%s: Failed to enter hibernate: %d\n",
+			__func__, ret);
+		return ret;
+	}
+
+	ret = ufshcd_uic_hibern8_exit(hba);
+	if (ret)
+		dev_err(hba->dev, "%s: Failed to exit hibernate: %d\n",
+			__func__, ret);
+
+	return ret;
+}
+
 static int ufs_qcom_get_rx_fom(struct ufs_hba *hba,
 			       struct ufs_pa_layer_attr *pwr_mode,
 			       struct tx_eqtr_iter *h_iter,
@@ -7276,41 +7376,17 @@ static int ufs_qcom_get_rx_fom(struct ufs_hba *hba,
 	struct ufshcd_tx_eq_params *params __free(kfree) =
 		kzalloc(sizeof(*params), GFP_KERNEL);
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
-	struct ufs_dev_info *dev_info = &hba->dev_info;
 	struct ufs_pa_layer_attr old_pwr_info;
 	u32 fom[UFS_MAX_LANES] = { 0 };
 	u32 gear = pwr_mode->gear_tx;
 	u32 rate = pwr_mode->hs_rate;
 	int lane, ret;
 
-	/*
-	 * Some UFS devices gate RX_FOM updates with an internal control flag.
-	 * RX_FOM is updated after the first TX EQTR iteration, then remains
-	 * unchanged in later iterations while that flag stays set.
-	 *
-	 * Ideally, the device sets this flag when TX EQTR starts and clears it
-	 * when TX EQTR completes. On some devices, the flag is not cleared
-	 * automatically, so software keeps reading the same stale RX_FOM value.
-	 *
-	 * Add an explicit hibern8 enter/exit sequence after reading RX_FOM to
-	 * clear the flag, so RX_FOM is refreshed for the next TX EQTR iteration.
-	 */
-	if (dev_info->wmanufacturerid == UFS_VENDOR_TOSHIBA &&
-	    (!strncasecmp(dev_info->model, "THGJFST2E48BATM", 15) ||
-	     !strncasecmp(dev_info->model, "THGJFST3E88BATN", 15))) {
-		ret = ufshcd_uic_hibern8_enter(hba);
-		if (ret) {
-			dev_err(hba->dev, "%s: Failed to enter hibernate: %d\n",
-				__func__, ret);
-			return ret;
-		}
-
-		ret = ufshcd_uic_hibern8_exit(hba);
-		if (ret) {
-			dev_err(hba->dev, "%s: Failed to exit hibernate: %d\n",
-				__func__, ret);
-			return ret;
-		}
+	ret = ufs_qcom_refresh_device_fom(hba);
+	if (ret) {
+		dev_err(hba->dev, "%s: Failed to refresh device FOM: %d\n",
+			__func__, ret);
+		return ret;
 	}
 
 	if (host->hw_ver.major != 0x7 || host->hw_ver.minor > 0x1 ||
@@ -7375,10 +7451,11 @@ link_recover_and_restore:
 	return 0;
 }
 
-static int ufs_qcom_apply_tx_eqtr_settings(struct ufs_hba *hba,
-					   struct ufs_pa_layer_attr *pwr_mode,
-					   struct tx_eqtr_iter *h_iter,
-					   struct tx_eqtr_iter *d_iter)
+static int
+ufs_qcom_apply_tx_eqtr_settings_hw_ver_7(struct ufs_hba *hba,
+					 struct ufs_pa_layer_attr *pwr_mode,
+					 struct tx_eqtr_iter *h_iter,
+					 struct tx_eqtr_iter *d_iter)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	u32 setting = 0;
@@ -7395,9 +7472,18 @@ static int ufs_qcom_apply_tx_eqtr_settings(struct ufs_hba *hba,
 	return ufshcd_dme_set(hba, UIC_ARG_MIB(PA_TXEQG1SETTING), setting);
 }
 
-static int ufs_qcom_tx_eqtr_notify(struct ufs_hba *hba,
-				   enum ufs_notify_change_status status,
-				   struct ufs_pa_layer_attr *pwr_mode)
+static int ufs_qcom_apply_tx_eqtr_settings(struct ufs_hba *hba,
+					   struct ufs_pa_layer_attr *pwr_mode,
+					   struct tx_eqtr_iter *h_iter,
+					   struct tx_eqtr_iter *d_iter)
+{
+	return ufs_qcom_apply_tx_eqtr_settings_hw_ver_7(hba, pwr_mode, h_iter, d_iter);
+}
+
+static int
+ufs_qcom_tx_eqtr_notify_hw_ver_7(struct ufs_hba *hba,
+				 enum ufs_notify_change_status status,
+				 struct ufs_pa_layer_attr *pwr_mode)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	struct ufs_pa_layer_attr pwr_mode_hs_g1 = {
@@ -7443,6 +7529,13 @@ static int ufs_qcom_tx_eqtr_notify(struct ufs_hba *hba,
 	}
 
 	return ret;
+}
+
+static int ufs_qcom_tx_eqtr_notify(struct ufs_hba *hba,
+				   enum ufs_notify_change_status status,
+				   struct ufs_pa_layer_attr *pwr_mode)
+{
+	return ufs_qcom_tx_eqtr_notify_hw_ver_7(hba, status, pwr_mode);
 }
 
 /*

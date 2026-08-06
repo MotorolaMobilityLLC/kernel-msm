@@ -1089,7 +1089,6 @@ static inline unsigned int capacity_spare_of(int cpu)
 	return capacity_orig_of(cpu) - cpu_util(cpu);
 }
 
-static DEFINE_PER_CPU(cpumask_t, energy_cpus);
 int walt_find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 				     int sync, int sibling_count_hint)
 {
@@ -1098,7 +1097,8 @@ int walt_find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 	int weight, cpu = smp_processor_id(), best_energy_cpu = prev_cpu;
 	struct perf_domain *pd;
 	unsigned long cur_energy;
-	cpumask_t *candidates;
+	cpumask_t candidates_local;
+	cpumask_t *candidates = &candidates_local;
 	bool is_rtg, curr_is_rtg;
 	struct find_best_target_env fbt_env;
 	bool need_idle = wake_to_idle(p);
@@ -1122,7 +1122,6 @@ int walt_find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 		return prev_cpu;
 
 	/* Pre-select a set of candidate CPUs. */
-	candidates = this_cpu_ptr(&energy_cpus);
 	cpumask_clear(candidates);
 
 	wts = (struct walt_task_struct *)android_task_vendor_data(p);

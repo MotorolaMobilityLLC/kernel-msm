@@ -320,6 +320,7 @@
 #define QCOM_ID_ARTL			755
 #define QCOM_ID_ARTH			760
 #define QCOM_ID_COAST			761
+#define QCOM_ID_COASTP			797
 #define QCOM_ID_CQ8928S			793
 #define QCOM_ID_CQ8950S			794
 

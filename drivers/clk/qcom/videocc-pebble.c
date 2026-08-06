@@ -46,11 +46,11 @@ static const struct pll_vco taycan_eha_t_vco[] = {
 	{ 249600000, 2500000000, 0 },
 };
 
-/* 360.0 MHz Configuration */
+/* 250.0 MHz Configuration */
 static const struct alpha_pll_config video_cc_pll0_config = {
-	.l = 0x12,
+	.l = 0xd,
 	.cal_l = 0x42,
-	.alpha = 0xc000,
+	.alpha = 0x555,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a806160,
 	.config_ctl_hi1_val = 0xf51dea20,
@@ -87,11 +87,11 @@ static struct clk_alpha_pll video_cc_pll0 = {
 	},
 };
 
-/* 480.0 MHz Configuration */
+/* 300.0 MHz Configuration */
 static const struct alpha_pll_config video_cc_pll1_config = {
-	.l = 0x19,
+	.l = 0xf,
 	.cal_l = 0x42,
-	.alpha = 0x0,
+	.alpha = 0xa000,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a806160,
 	.config_ctl_hi1_val = 0xf51dea20,
@@ -128,11 +128,11 @@ static struct clk_alpha_pll video_cc_pll1 = {
 	},
 };
 
-/* 480.0 MHz Configuration */
+/* 300.0 MHz Configuration */
 static const struct alpha_pll_config video_cc_pll2_config = {
-	.l = 0x19,
+	.l = 0xf,
 	.cal_l = 0x42,
-	.alpha = 0x0,
+	.alpha = 0xa000,
 	.config_ctl_val = 0xa5c400e7,
 	.config_ctl_hi_val = 0x0a806160,
 	.config_ctl_hi1_val = 0xf51dea20,
@@ -231,12 +231,14 @@ static struct clk_rcg2 video_cc_ahb_clk_src = {
 		.vdd_class = &vdd_mm,
 		.num_rate_max = VDD_NUM,
 		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 19200000},
+			[VDD_LOWER_D1_1] = 19200000},
 	},
 };
 
 static const struct freq_tbl ftbl_video_cc_mvs0_clk_src[] = {
+	F(150000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	F(240000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
+	F(285000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	F(338000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	F(420000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
 	F(444000000, P_VIDEO_CC_PLL1_OUT_MAIN, 2, 0, 0),
@@ -267,6 +269,7 @@ static struct clk_rcg2 video_cc_mvs0_clk_src = {
 		.num_vdd_classes = ARRAY_SIZE(video_cc_pebble_regulators),
 		.num_rate_max = VDD_NUM,
 		.rate_max = (unsigned long[VDD_NUM]) {
+			[VDD_LOWER_D1_1] = 150000000,
 			[VDD_LOWER_D1] = 240000000,
 			[VDD_LOWER] = 338000000,
 			[VDD_LOW] = 420000000,
@@ -279,6 +282,7 @@ static struct clk_rcg2 video_cc_mvs0_clk_src = {
 };
 
 static const struct freq_tbl ftbl_video_cc_mvs0b_clk_src[] = {
+	F(150000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
 	F(240000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
 	F(338000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
 	F(420000000, P_VIDEO_CC_PLL2_OUT_MAIN, 2, 0, 0),
@@ -309,6 +313,7 @@ static struct clk_rcg2 video_cc_mvs0b_clk_src = {
 		.num_vdd_classes = ARRAY_SIZE(video_cc_pebble_regulators),
 		.num_rate_max = VDD_NUM,
 		.rate_max = (unsigned long[VDD_NUM]) {
+			[VDD_LOWER_D1_1] = 150000000,
 			[VDD_LOWER_D1] = 240000000,
 			[VDD_LOWER] = 338000000,
 			[VDD_LOW] = 420000000,
@@ -320,6 +325,7 @@ static struct clk_rcg2 video_cc_mvs0b_clk_src = {
 };
 
 static const struct freq_tbl ftbl_video_cc_mvs0c_clk_src[] = {
+	F(250000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	F(360000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	F(507000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
 	F(630000000, P_VIDEO_CC_PLL0_OUT_MAIN, 1, 0, 0),
@@ -350,6 +356,7 @@ static struct clk_rcg2 video_cc_mvs0c_clk_src = {
 		.num_vdd_classes = ARRAY_SIZE(video_cc_pebble_regulators),
 		.num_rate_max = VDD_NUM,
 		.rate_max = (unsigned long[VDD_NUM]) {
+			[VDD_LOWER_D1_1] = 250000000,
 			[VDD_LOWER_D1] = 360000000,
 			[VDD_LOWER] = 507000000,
 			[VDD_LOW] = 630000000,
@@ -377,7 +384,7 @@ static struct clk_rcg2 video_cc_xo_clk_src = {
 		.vdd_class = &vdd_mm,
 		.num_rate_max = VDD_NUM,
 		.rate_max = (unsigned long[VDD_NUM]) {
-			[VDD_LOWER_D1] = 19200000},
+			[VDD_LOWER_D1_1] = 19200000},
 	},
 };
 

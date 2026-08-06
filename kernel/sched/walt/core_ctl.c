@@ -40,6 +40,8 @@ struct cluster_data {
 	unsigned int		nr_assist;
 	unsigned int		nr_busy;
 	unsigned int		nr_big;
+	int			nr_run_assist;
+	int			nr_misfit_assist;
 	s64			need_ts;
 	struct list_head	lru;
 	bool			enable;
@@ -1007,6 +1009,48 @@ static unsigned int find_cluster_max_util_scale(int index)
 	return max_cpu_util;
 }
 
+bool core_ctl_cluster_has_assist_cpu_mask(int cluster_id)
+{
+	return !cpumask_empty(&cluster_state[cluster_id].assist_cpu_mask);
+}
+
+bool core_ctl_cluster_assist_needed(int cluster_id)
+{
+	struct cluster_data *cluster = &cluster_state[cluster_id];
+	int nr_assist_need, nr_misfit_assist_need, nr_assist_active;
+	unsigned int target_nr_misfit_assist_need = 0;
+	int cpu, vote, diff;
+
+	/* should_assist check: if any assist CPU is HALT-voted, no assist needed */
+	for_each_cpu(cpu, &cluster->assist_cpu_mask) {
+		vote = get_client_vote_locked(unhalt_votable[cpu], UNHALT_CORECTL);
+		if (vote == HALT)
+			return false;
+	}
+
+	nr_assist_need = cluster->nr_run_assist;
+	nr_misfit_assist_need = cluster->nr_misfit_assist;
+	if (nr_misfit_assist_need > cluster->assist_cpu_min_misfit)
+		target_nr_misfit_assist_need = nr_misfit_assist_need;
+
+	nr_assist_active = get_assist_active_cpu_count(cluster);
+
+	diff = nr_assist_need + (int)target_nr_misfit_assist_need - nr_assist_active;
+
+	if (diff >= (int)sysctl_core_ctl_assist_diff_threshold &&
+	    (nr_assist_need || target_nr_misfit_assist_need)) {
+		for_each_cpu(cpu, &cluster->assist_cpu_mask) {
+			if (cpu_partial_halted(cpu))
+				continue;
+			if (!nr_stats[cpu].nr)
+				return false;
+		}
+		return true;
+	}
+
+	return false;
+}
+
 static void update_running_avg(u64 window_start, u32 wakeup_ctr_sum)
 {
 	struct cluster_data *cluster;
@@ -1044,6 +1088,9 @@ static void update_running_avg(u64 window_start, u32 wakeup_ctr_sum)
 		if (nr_misfit_assist_need > cluster->assist_cpu_min_misfit)
 			target_nr_misfit_assist_need = nr_misfit_assist_need;
 
+		cluster->nr_run_assist = nr_assist_need;
+		cluster->nr_misfit_assist = nr_misfit_assist_need;
+
 		cluster->strict_nrrun = compute_cluster_nr_strict_need(index);
 		nr_assist_active = get_assist_active_cpu_count(cluster);
 
@@ -1059,6 +1106,9 @@ static void update_running_avg(u64 window_start, u32 wakeup_ctr_sum)
 			cluster->nr_assist = nr_assist_need +
 					target_nr_misfit_assist_need - nr_assist_active;
 		else
+			cluster->nr_assist = 0;
+
+		if (soc_feat(SOC_ENABLE_OVERRIDE_CORECTL_ASSIST))
 			cluster->nr_assist = 0;
 
 		cluster->nr_busy = compute_cluster_nr_busy(index);
@@ -1081,6 +1131,7 @@ static void update_running_avg(u64 window_start, u32 wakeup_ctr_sum)
 	last_nr_big = big_avg;
 
 	walt_rotation_checkpoint(window_start, giant);
+	check_assist(window_start);
 	/* Update the SMART freq configuration for NON-IPC reasons. */
 	smart_freq_update_reason_common(window_start, big_avg, wakeup_ctr_sum);
 }
@@ -1528,20 +1579,86 @@ static void try_to_partial_resume(struct cluster_data *cluster,
 			cpumask_set_cpu(cpu, part_unpause_cpus);
 }
 
+/*
+ * cpu_externally_unhalted - check if any non-core-ctl client votes UNHALT
+ *
+ * Returns true if at least one client other than UNHALT_CORECTL has voted
+ * UNHALT for this CPU. When true, changing core-ctl's vote to HALT will NOT
+ * make the CPU halted (the external client keeps it active), so halting it
+ * from core-ctl's perspective is pointless and causes ping-pong.
+ *
+ * Must be called with state_lock held.
+ */
+static bool cpu_externally_unhalted(int cpu)
+{
+	int i;
+
+	for (i = UNHALT_BOOST_FT; i < MAX_CORECTL_CLIENT; i++) {
+		if (get_client_vote_locked(unhalt_votable[cpu], i) == UNHALT)
+			return true;
+	}
+	return false;
+}
+
 static void try_to_pause(struct cluster_data *cluster, unsigned int need,
-			 struct cpumask *pause_cpus, struct cpumask *part_pause_cpus)
+			 struct cpumask *pause_cpus, struct cpumask *part_pause_cpus,
+			 struct cpumask *unpause_cpus)
 {
 	struct cpu_data *c, *tmp;
 	unsigned long flags;
 	unsigned int num_cpus;
 	unsigned int nr_pending = 0, active_cpus = cluster->active_cpus;
+	unsigned int owned_active = 0, shared_active = 0, externally_active = 0;
+	unsigned int takeover, halt_count, nr_takeover = 0;
 	bool first_pass;
+	int cpu, vote;
 
 	/*
 	 * Protect against entry being removed (and added at tail) by other
 	 * thread (hotplug).
 	 */
 	spin_lock_irqsave(&state_lock, flags);
+
+	for_each_cpu(cpu, &cluster->cpu_mask) {
+		struct cpu_data *c = &per_cpu(cpu_state, cpu);
+
+		vote = get_client_vote_locked(unhalt_votable[cpu], UNHALT_CORECTL);
+		if (vote == UNHALT && is_active(c)) {
+			if (cpu_externally_unhalted(cpu))
+				shared_active++;
+			else
+				owned_active++;
+		} else if (vote == HALT && !cpu_halted(cpu) && !cpu_partial_halted(cpu)) {
+			externally_active++;
+		}
+	}
+
+	takeover   = min(externally_active, min(need, owned_active));
+	halt_count = min(active_cpus - need, owned_active);
+
+	/*
+	 * Step 1: Take over externally-active CPUs (HALT->UNHALT).
+	 * Change core-ctl's vote from HALT to UNHALT for 'takeover' CPUs that
+	 * are currently active only because of another client's UNHALT vote.
+	 * This guarantees that when the external client later removes its vote,
+	 * core-ctl's own UNHALT vote keeps the CPU active.
+	 */
+	for_each_cpu(cpu, &cluster->cpu_mask) {
+		if (nr_takeover >= takeover)
+			break;
+		vote = get_client_vote_locked(unhalt_votable[cpu], UNHALT_CORECTL);
+		if (vote == HALT && !cpu_halted(cpu) && !cpu_partial_halted(cpu)) {
+			cpumask_set_cpu(cpu, unpause_cpus);
+			nr_takeover++;
+		}
+	}
+
+	/*
+	 * Step 2: Halt 'halt_count' owned_active CPUs.
+	 * Only owned_active CPUs are eligible: shared_active CPUs cannot be
+	 * halted (external vote keeps them up), and taken-over CPUs must not
+	 * be immediately re-halted (that would undo Step 1).
+	 */
 	first_pass = cluster->nr_not_preferred_cpus;
 loop1:
 	num_cpus = cluster->num_cpus;
@@ -1553,9 +1670,14 @@ loop1:
 			continue;
 		if (!is_active(c))
 			continue;
-		if (active_cpus - nr_pending == need)
+		if (get_client_vote_locked(unhalt_votable[c->cpu], UNHALT_CORECTL) != UNHALT)
+			continue;
+		if (nr_pending >= halt_count)
 			break;
-		/* Don't pause busy CPUs. */
+		if (cpumask_test_cpu(c->cpu, unpause_cpus))
+			continue;
+		if (cpu_externally_unhalted(c->cpu))
+			continue;
 		if (c->is_busy)
 			continue;
 		/*
@@ -1572,18 +1694,20 @@ loop1:
 		move_cpu_lru(c);
 	}
 
-	if (first_pass && active_cpus - nr_pending > need) {
+	if (first_pass && nr_pending < halt_count) {
 		first_pass = false;
 		goto loop1;
 	}
 
+	/*
+	 * Step 3 (max_cpus enforcement): if the effective core-ctl UNHALT
+	 * count after Steps 1+2 still exceeds max_cpus, force-halt busy CPUs.
+	 * The effective count is owned_active + shared_active + takeover minus
+	 * CPUs already queued for halting.
+	 */
 	first_pass = cluster->nr_not_preferred_cpus;
 loop2:
-	/*
-	 * If the number of active CPUs is within cluster->max_cpus then
-	 * don't force pause of any busy CPUs.
-	 */
-	if (active_cpus - nr_pending <= cluster->max_cpus)
+	if (owned_active + shared_active + takeover - nr_pending <= cluster->max_cpus)
 		goto unlock;
 
 	num_cpus = cluster->num_cpus;
@@ -1595,9 +1719,10 @@ loop2:
 			continue;
 		if (!is_active(c))
 			continue;
-		if (active_cpus - nr_pending <= cluster->max_cpus)
+		if (owned_active + shared_active + takeover - nr_pending <= cluster->max_cpus)
 			break;
-
+		if (get_client_vote_locked(unhalt_votable[c->cpu], UNHALT_CORECTL) != UNHALT)
+			continue;
 		if (first_pass && !c->not_preferred)
 			continue;
 
@@ -1606,7 +1731,8 @@ loop2:
 		move_cpu_lru(c);
 	}
 
-	if (first_pass && active_cpus - nr_pending > cluster->max_cpus) {
+	if (first_pass &&
+		owned_active + shared_active + takeover - nr_pending > cluster->max_cpus) {
 		first_pass = false;
 		goto loop2;
 	}
@@ -1742,7 +1868,7 @@ static void __ref do_core_ctl(void)
 
 			if (cluster->active_cpus > need)
 				try_to_pause(cluster, need, &cpus_to_pause,
-					     &cpus_to_part_pause);
+					     &cpus_to_part_pause, &cpus_to_unpause);
 
 			else if (cluster->active_cpus < need)
 				try_to_resume(cluster, need, &cpus_to_unpause,

@@ -33,7 +33,7 @@ struct gh_panic_notifier_dev {
 	u64 size;
 	u32 label, peer_name, memparcel;
 	bool primary_vm;
-	bool os_status;
+	bool os_status[GH_VM_MAX];
 	void *tx_dbl;
 	void *rx_dbl;
 	struct wakeup_source *ws;
@@ -360,6 +360,7 @@ static int gh_panic_notifier_handle_vm_exited(struct gh_panic_notifier_dev *gpnd
 					      gh_vmid_t peer_vmid, void *data)
 {
 	struct gh_rm_notif_vm_exited_payload *vm_exited = data;
+	enum gh_vm_names vm_name;
 	struct recovery_vm *vm;
 	gh_vmid_t notify_vmid;
 
@@ -396,7 +397,10 @@ static int gh_panic_notifier_handle_vm_exited(struct gh_panic_notifier_dev *gpnd
 	 */
 	case GH_RM_VM_EXIT_TYPE_SYSTEM_OFF:
 	case GH_RM_VM_EXIT_TYPE_SYSTEM_RESET:
-		if (!vm->recovery && !gpnd->os_status) {
+		if (gh_rm_get_vm_name(notify_vmid, &vm_name))
+			break;
+
+		if (!vm->recovery && !gpnd->os_status[vm_name]) {
 			if (peer_vmid == notify_vmid)
 				atomic_notifier_chain_unregister(&panic_notifier_list,
 					&gpnd->gh_panic_blk);
@@ -413,6 +417,7 @@ static int gh_panic_notifier_handle_vm_status(struct gh_panic_notifier_dev *gpnd
 					      void *data)
 {
 	struct gh_rm_notif_vm_status_payload *vm_status = data;
+	enum gh_vm_names vm_name;
 
 	if (!vm_status)
 		return NOTIFY_DONE;
@@ -422,7 +427,8 @@ static int gh_panic_notifier_handle_vm_status(struct gh_panic_notifier_dev *gpnd
 			vm_status->vmid);
 		panic("Resetting the SoC");
 	} else if (vm_status->os_status == GH_RM_OS_STATUS_BOOT) {
-		gpnd->os_status = true;
+		if (!gh_rm_get_vm_name(vm_status->vmid, &vm_name))
+			gpnd->os_status[vm_name] = true;
 	}
 
 	return NOTIFY_DONE;
@@ -457,6 +463,7 @@ static int gh_panic_notifier_vm_cb(struct notifier_block *nb, unsigned long cmd,
 	gh_vmid_t *notify_vmid;
 	gh_vmid_t peer_vmid;
 	gh_vmid_t self_vmid;
+	enum gh_vm_names vm_name;
 	bool *handle_done;
 
 	gpnd = container_of(nb, struct gh_panic_notifier_dev, vm_nb);
@@ -469,6 +476,9 @@ static int gh_panic_notifier_vm_cb(struct notifier_block *nb, unsigned long cmd,
 
 	switch (cmd) {
 	case GH_VM_BEFORE_POWERUP:
+		if (!gh_rm_get_vm_name(*notify_vmid, &vm_name))
+			gpnd->os_status[vm_name] = false;
+
 		if (peer_vmid == *notify_vmid) {
 			gpnd->base = dma_alloc_coherent(gpnd->dev, gpnd->size,
 							&dma_handle, GFP_KERNEL);
@@ -484,7 +494,6 @@ static int gh_panic_notifier_vm_cb(struct notifier_block *nb, unsigned long cmd,
 				return NOTIFY_DONE;
 			}
 
-			gpnd->os_status = false;
 			gpnd->gh_panic_blk.notifier_call = gh_panic_notifier_notify;
 			gpnd->gh_panic_blk.priority = 0;
 			atomic_notifier_chain_register(&panic_notifier_list, &gpnd->gh_panic_blk);

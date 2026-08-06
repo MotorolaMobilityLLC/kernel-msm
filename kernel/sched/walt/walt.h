@@ -122,6 +122,7 @@ enum freq_caps {
 #define SOC_ENABLE_LIMIT_PRIME_USAGE			BIT(12)
 #define SOC_ENABLE_SPREADING_BIT			BIT(13)
 #define SOC_ENABLE_RTG_MVP_BOOST_BIT			BIT(14)
+#define SOC_ENABLE_OVERRIDE_CORECTL_ASSIST		BIT(15)
 
 extern int soc_sched_lib_name_capacity;
 
@@ -221,6 +222,7 @@ enum smart_freq_legacy_reason {
 	PIPELINE_120FPS_OR_GREATER_SMART_FREQ,
 	THERMAL_ROTATION_SMART_FREQ,
 	LRPB_SMART_FREQ,
+	ASSIST_SMART_FREQ,
 	LEGACY_SMART_FREQ,
 };
 
@@ -324,6 +326,8 @@ struct walt_rq {
 	u64			prev_runnable_sum;
 	u64			nt_curr_runnable_sum;
 	u64			nt_prev_runnable_sum;
+	u64			iowait_curr_runnable_sum;
+	u64			iowait_prev_runnable_sum;
 	struct group_cpu_time	grp_time;
 	struct load_subtractions load_subs[NUM_TRACKED_WINDOWS];
 	DECLARE_BITMAP_ARRAY(top_tasks_bitmap,
@@ -2011,6 +2015,7 @@ struct votable;
 enum load_sync_client {
 	PIPELINE_SYNC,
 	TRAILBLAZER_SYNC,
+	ASSIST_SYNC,
 };
 extern struct votable *load_sync[MAX_CLUSTERS][MAX_CLUSTERS];
 /* spread_tasks[i][j]: SET_ANY votable indicating whether tasks should be spread
@@ -2019,6 +2024,7 @@ extern struct votable *load_sync[MAX_CLUSTERS][MAX_CLUSTERS];
 enum spread_tasks_client {
 	PIPELINE_SPREAD,
 	TRAILBLAZER_SPREAD,
+	ASSIST_SPREAD,
 };
 extern struct votable *spread_tasks[MAX_CLUSTERS][MAX_CLUSTERS];
 extern unsigned int load_sync_util_thres[MAX_CLUSTERS][MAX_CLUSTERS];
@@ -2061,6 +2067,7 @@ extern u8 trailblazer_sync_cluster_a;
 extern u8 trailblazer_sync_cluster_b;
 extern u8 trailblazer_spread_cluster_a;
 extern u8 trailblazer_spread_cluster_b;
+extern bool assist_sync_cluster[MAX_CLUSTERS][MAX_CLUSTERS];
 
 /*
  * Multiply the pct value by 10 so that division by 100 can be converted
@@ -2270,4 +2277,9 @@ extern struct votable *halt_votable[WALT_NR_CPUS];
 extern struct votable *unhalt_votable[WALT_NR_CPUS];
 extern unsigned int last_nr_big;
 extern int sbt_active_win;
+extern bool core_ctl_cluster_has_assist_cpu_mask(int cluster_id);
+extern bool core_ctl_cluster_assist_needed(int cluster_id);
+extern unsigned int sysctl_core_ctl_assist_diff_threshold;
+extern bool cluster_assist_active[MAX_CLUSTERS];
+extern void check_assist(u64 window_start);
 #endif /* _WALT_H */

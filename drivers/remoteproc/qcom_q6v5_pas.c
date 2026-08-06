@@ -3200,6 +3200,32 @@ static const struct adsp_data coast_soccp_resource = {
 	.auto_boot = true,
 };
 
+static const struct adsp_data coast_qca6750_wpss_resource = {
+	.crash_reason_smem = 626,
+	.firmware_name = "wpss.mdt",
+	.pas_id = 6,
+	.minidump_id = 4,
+	.load_state = "wpss",
+	.uses_elf64 = true,
+	.ssr_name = "wpss",
+	.sysmon_name = "wpss",
+	.ssctl_id = 0x19,
+};
+
+static const struct adsp_data coast_wcn7750_wpss_resource = {
+	.crash_reason_smem = 626,
+	.firmware_name = "wpss.mdt",
+	.dtb_firmware_name = "wpss_dtb.mdt",
+	.pas_id = 6,
+	.dtb_pas_id = 85,
+	.minidump_id = 4,
+	.load_state = "wpss",
+	.uses_elf64 = true,
+	.ssr_name = "wpss",
+	.sysmon_name = "wpss",
+	.ssctl_id = 0x19,
+};
+
 static const struct of_device_id adsp_of_match[] = {
 	{ .compatible = "qcom,msm8226-adsp-pil", .data = &adsp_resource_init},
 	{ .compatible = "qcom,msm8953-adsp-pil", .data = &msm8996_adsp_resource},
@@ -3304,6 +3330,8 @@ static const struct of_device_id adsp_of_match[] = {
 	{ .compatible = "qcom,coast-cdsp-pas", .data = &coast_cdsp_resource},
 	{ .compatible = "qcom,coast-modem-pas", .data = &coast_mpss_resource},
 	{ .compatible = "qcom,coast-soccp-pas", .data = &coast_soccp_resource},
+	{ .compatible = "qcom,coast-qca6750-wpss-pas", .data = &coast_qca6750_wpss_resource},
+	{ .compatible = "qcom,coast-wcn7750-wpss-pas", .data = &coast_wcn7750_wpss_resource},
 	{ },
 };
 MODULE_DEVICE_TABLE(of, adsp_of_match);

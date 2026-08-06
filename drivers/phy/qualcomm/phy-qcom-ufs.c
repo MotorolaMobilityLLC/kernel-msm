@@ -5,6 +5,7 @@
  */
 
 #include "phy-qcom-ufs-i.h"
+#include <linux/seq_file.h>
 
 #define MAX_PROP_NAME              32
 #define VDDA_PHY_MIN_UV            880000
@@ -149,14 +150,18 @@ static int ufs_qcom_phy_parse_bsp_tuning(struct platform_device *pdev,
 
 	n = of_property_count_elems_of_size(np,
 			"qcom,ufs-phy-bsp-tuning", sizeof(u32));
+
 	if (n <= 0 || n % 3)
 		return -EINVAL;
+	common_cfg->tuning.count = n / 3;
 
-	common_cfg->tuning.entries = devm_kzalloc(dev, n, GFP_KERNEL);
+	common_cfg->tuning.entries = devm_kcalloc(dev,
+						  common_cfg->tuning.count,
+						  sizeof(*common_cfg->tuning.entries),
+						  GFP_KERNEL);
 	if (!common_cfg->tuning.entries)
 		return -ENOMEM;
 
-	common_cfg->tuning.count = n / 3;
 	of_property_read_u32_array(np, "qcom,ufs-phy-bsp-tuning",
 		(u32 *)common_cfg->tuning.entries, n);
 
@@ -179,18 +184,18 @@ struct phy *ufs_qcom_phy_generic_probe(struct platform_device *pdev,
 		goto out;
 	}
 
-	phy_provider = devm_of_phy_provider_register(dev, of_phy_simple_xlate);
-	if (IS_ERR(phy_provider)) {
-		err = PTR_ERR(phy_provider);
-		dev_err(dev, "%s: failed to register phy %d\n", __func__, err);
-		goto out;
-	}
-
 	generic_phy = devm_phy_create(dev, NULL, ufs_qcom_phy_gen_ops);
 	if (IS_ERR(generic_phy)) {
 		err =  PTR_ERR(generic_phy);
 		dev_err(dev, "%s: failed to create phy %d\n", __func__, err);
 		generic_phy = NULL;
+		goto out;
+	}
+
+	phy_provider = devm_of_phy_provider_register(dev, of_phy_simple_xlate);
+	if (IS_ERR(phy_provider)) {
+		err = PTR_ERR(phy_provider);
+		dev_err(dev, "%s: failed to register phy %d\n", __func__, err);
 		goto out;
 	}
 
@@ -1066,6 +1071,18 @@ void ufs_qcom_phy_dbg_register_save(struct phy *generic_phy)
 
 }
 EXPORT_SYMBOL(ufs_qcom_phy_dbg_register_save);
+
+void ufs_qcom_phy_dbg_register_seq_dump(struct phy *generic_phy,
+					struct seq_file *s)
+{
+	struct ufs_qcom_phy *ufs_qcom_phy = get_ufs_qcom_phy(generic_phy);
+	struct ufs_qcom_phy_regs *regs;
+
+	list_for_each_entry(regs, &ufs_qcom_phy->regs_list_head, list)
+		seq_hex_dump(s, regs->prefix, DUMP_PREFIX_OFFSET,
+			     16, 4, regs->ptr, regs->len, false);
+}
+EXPORT_SYMBOL_GPL(ufs_qcom_phy_dbg_register_seq_dump);
 
 int ufs_qcom_phy_eom_pam4_eye_sel(struct phy *generic_phy, u32 lane, u32 sel)
 {

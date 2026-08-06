@@ -21,6 +21,7 @@ art_tuivm_config = {
     "CONFIG_GH_SSR_NOTIFICATION": "m",
     "CONFIG_GH_TLMM_VM_MEM_ACCESS": "m",
     "CONFIG_GH_VCPU_MGR": "n",
+    "CONFIG_GH_VIRTIO_PCI_EDGE": "m",
     "CONFIG_GH_VIRT_WATCHDOG": "n",
     "CONFIG_GUNYAH": "m",
     "CONFIG_GUNYAH_CRASH_CLEANER": "m",
@@ -101,6 +102,5 @@ art_tuivm_config = {
     "CONFIG_ZRAM_WRITEBACK": "n",
     "CONFIG_ZSMALLOC": "m",
     "CONFIG_ZSMALLOC_CHAIN_SIZE": "8",
-    "CONFIG_ZSMALLOC_NO_ZONE_NORMAL": "y",
     "CONFIG_ZSMALLOC_STAT": "n",
 }

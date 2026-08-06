@@ -2,6 +2,22 @@
 /*
  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
+/*
+ * QCOM SPEL Hardware Limits Settings and Info Driver
+ * Exposes:
+ *   /sys/kernel/power-limits
+ *     +-- priority
+ *         +-- cpu
+ *         +-- gpu
+ *         +-- npu
+ *     +-- active_limits
+ *         +-- apps
+ *         +-- soccp
+ *     +-- constrained_duration
+ *         +-- cpu
+ *         +-- gpu
+ *         +-- npu
+ */
 
 #define pr_fmt(fmt)	"spel: %s: " fmt, __func__
 
@@ -12,12 +28,26 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
+#include <linux/ipc_logging.h>
+#include <linux/kobject.h>
+#include <linux/sysfs.h>
+
+#define SPEL_IPC(msg, args...)      do { \
+			if (ipc_log) { \
+				ipc_log_string(ipc_log, \
+					"[%s]: %s: " msg, \
+					current->comm, __func__, args); \
+			} \
+		} while (0)
 
 #include "spel_internal.h"
 
 #define SPEL_HW "spel-hw"
 
 #define ROOT_NODE "root"
+
+#define IPC_LOGPAGES             10
+#define VERBOSE                  0
 
 #define REPORT_UNITS_OFFSET      4
 #define LIMITS_CAPABILITY_OFFSET 32
@@ -89,6 +119,7 @@ static struct spel_units budget_units;
 static struct spel_units report_units;
 static LIST_HEAD(spel_list);
 static DEFINE_MUTEX(spel_list_lock);
+void *ipc_log;
 
 struct spel_hierarchy {
 	int count;
@@ -97,16 +128,103 @@ struct spel_hierarchy {
 	struct spel_node *hierarchy;
 	struct spel *root;
 };
+
 static struct spel_hierarchy *sh;
 
-static int get_spel_count(void)
+/* ===================== Global sysfs root ===================== */
+
+static struct kobject *spel_root_kobj;
+
+enum spel_priority_idx {
+	SPEL_PRIO_CPU,
+	SPEL_PRIO_GPU,
+	SPEL_PRIO_NSP,
+	SPEL_PRIO_MAX,
+};
+
+enum spel_limit_idx {
+	SPEL_LIMIT_PM,
+	SPEL_LIMIT_SOCCP,
+	SPEL_LIMIT_MAX,
+};
+
+enum spel_duration_idx {
+	SPEL_DUR_CPU,
+	SPEL_DUR_GPU,
+	SPEL_DUR_NSP,
+	SPEL_DUR_MAX,
+};
+
+struct spel_kobj_attr {
+	struct kobj_attribute kattr;
+	int index;
+};
+
+struct spel_sysfs_data {
+	struct mutex lock;
+
+	/* names for logging */
+	const char *priority_name[SPEL_PRIO_MAX];
+	const char *active_limits_name[SPEL_LIMIT_MAX];
+	const char *constrained_duration_name[SPEL_DUR_MAX];
+
+	/* cached values */
+	u32 priority[SPEL_PRIO_MAX];
+	u32 active_limits[SPEL_LIMIT_MAX];
+	u32 constrained_duration[SPEL_DUR_MAX];
+
+	/* priority group */
+	struct spel_kobj_attr priority_attrs[SPEL_PRIO_MAX];
+	struct attribute *priority_group_attrs[SPEL_PRIO_MAX + 1];
+	struct attribute_group priority_group;
+
+	/* active_limits group */
+	struct spel_kobj_attr active_limit_attrs[SPEL_LIMIT_MAX];
+	struct attribute *active_limit_group_attrs[SPEL_LIMIT_MAX + 1];
+	struct attribute_group active_limit_group;
+
+	/* constrained_duration group */
+	struct spel_kobj_attr duration_attrs[SPEL_DUR_MAX];
+	struct attribute *duration_group_attrs[SPEL_DUR_MAX + 1];
+	struct attribute_group duration_group;
+};
+
+static const uintptr_t priority_offset[SPEL_PRIO_MAX] = {
+	0x130, 0x134, 0x138
+};
+
+static const uintptr_t active_limits_offset[SPEL_LIMIT_MAX] = {
+	0x6C, 0x70
+};
+
+static const uintptr_t constrained_duration_offset[SPEL_DUR_MAX] = {
+	0x80, 0x84, 0x88
+};
+
+static struct spel_sysfs_data *spel_sysfs;
+
+static int __init spel_root_create(void)
 {
-	return ARRAY_SIZE(children_nodes);
+	spel_root_kobj =
+		kobject_create_and_add("power-limits", kernel_kobj);
+
+	if (!spel_root_kobj)
+		return -ENOMEM;
+
+	return 0;
 }
 
-static int get_constraint_count(void)
+static void spel_root_destroy(void)
 {
-	return ARRAY_SIZE(constraints);
+	if (spel_root_kobj) {
+		kobject_put(spel_root_kobj);
+		spel_root_kobj = NULL;
+	}
+}
+
+static inline struct spel_kobj_attr *to_spel_attr(struct kobj_attribute *attr)
+{
+	return container_of(attr, struct spel_kobj_attr, kattr);
 }
 
 static u32 spel_readl(void __iomem *addr)
@@ -122,7 +240,10 @@ static u32 spel_readl(void __iomem *addr)
 	if (val == SUSPICIOUS_VALUE)
 		pr_warn("Suspicious register read value 0x%X\n", SUSPICIOUS_VALUE);
 
-	pr_debug("reading from address: %p=%d (0x%x)\n", addr, val, val);
+	if (VERBOSE) {
+		pr_debug("reading from address: %p=%u (0x%x)\n", addr, val, val);
+		SPEL_IPC("reading from address: %p=%u (0x%x)\n", addr, val, val);
+	}
 
 	return val;
 }
@@ -134,9 +255,235 @@ static void spel_writel(u32 val, void __iomem *addr)
 		return;
 	}
 
-	pr_debug("writing %d (0x%x) to address: %p\n", val, val, addr);
+	pr_debug("writing %u (0x%x) to address: %p\n", val, val, addr);
+	SPEL_IPC("writing %u (0x%x) to address: %p\n", val, val, addr);
 
 	writel(val, addr);
+}
+
+static ssize_t priority_show(struct kobject *kobj,
+			struct kobj_attribute *attr,
+			char *buf)
+{
+	struct spel_kobj_attr *sattr = to_spel_attr(attr);
+	u32 val;
+
+	mutex_lock(&spel_sysfs->lock);
+	spel_sysfs->priority[sattr->index] =
+		spel_readl(MMIO_OFFSET(base_address.constraints,
+			priority_offset[sattr->index]));
+	val = spel_sysfs->priority[sattr->index];
+	mutex_unlock(&spel_sysfs->lock);
+
+	/* Cap the given value at the max */
+	if (val > MAX_PRIORITY)
+		val = MAX_PRIORITY;
+
+	pr_debug("%s priority is %u (0x%x)\n",
+		spel_sysfs->priority_name[sattr->index], val, val);
+	SPEL_IPC("%s priority is %u (0x%x)\n",
+		spel_sysfs->priority_name[sattr->index], val, val);
+
+	return sysfs_emit(buf, "%u\n", val);
+}
+
+static ssize_t priority_store(struct kobject *kobj,
+			struct kobj_attribute *attr,
+			const char *buf,
+			size_t count)
+{
+	struct spel_kobj_attr *sattr = to_spel_attr(attr);
+	u32 val;
+
+	if (kstrtou32(buf, 0, &val))
+		return -EINVAL;
+
+	/* Cap the given value at the max */
+	if (val > MAX_PRIORITY)
+		val = MAX_PRIORITY;
+
+	mutex_lock(&spel_sysfs->lock);
+	spel_sysfs->priority[sattr->index] = val;
+
+	/*
+	 * Program HW register corresponding to CPU/GPU/NSP priority.
+	 */
+	spel_writel(val, MMIO_OFFSET(base_address.constraints,
+		priority_offset[sattr->index]));
+
+	mutex_unlock(&spel_sysfs->lock);
+
+	pr_debug("Setting %s priority to %u (0x%x)\n",
+		spel_sysfs->priority_name[sattr->index], val, val);
+	SPEL_IPC("Setting %s priority to %u (0x%x)\n",
+		spel_sysfs->priority_name[sattr->index], val, val);
+
+	return count;
+}
+
+static ssize_t active_limits_show(struct kobject *kobj,
+			struct kobj_attribute *attr,
+			char *buf)
+{
+	struct spel_kobj_attr *sattr = to_spel_attr(attr);
+	u32 val;
+
+	mutex_lock(&spel_sysfs->lock);
+	spel_sysfs->active_limits[sattr->index] =
+		spel_readl(MMIO_OFFSET(base_address.nodes,
+			active_limits_offset[sattr->index]));
+	val = spel_sysfs->active_limits[sattr->index];
+	mutex_unlock(&spel_sysfs->lock);
+
+	pr_debug("%s active_limits is %u (0x%x)\n",
+		spel_sysfs->active_limits_name[sattr->index], val, val);
+	SPEL_IPC("%s active_limits is %u (0x%x)\n",
+		spel_sysfs->active_limits_name[sattr->index], val, val);
+
+	return sysfs_emit(buf, "%u\n", val);
+}
+
+static ssize_t duration_show(struct kobject *kobj,
+			struct kobj_attribute *attr,
+			char *buf)
+{
+	struct spel_kobj_attr *sattr = to_spel_attr(attr);
+	u32 val;
+
+	mutex_lock(&spel_sysfs->lock);
+	spel_sysfs->constrained_duration[sattr->index] =
+		spel_readl(MMIO_OFFSET(base_address.nodes,
+			constrained_duration_offset[sattr->index]));
+	val = spel_sysfs->constrained_duration[sattr->index];
+	mutex_unlock(&spel_sysfs->lock);
+
+	pr_debug("%s constrained_duration is %u (0x%x)\n",
+		spel_sysfs->constrained_duration_name[sattr->index], val, val);
+	SPEL_IPC("%s constrained_duration is %u (0x%x)\n",
+		spel_sysfs->constrained_duration_name[sattr->index], val, val);
+
+	return sysfs_emit(buf, "%u\n", val);
+}
+
+static int spel_init_sysfs(struct device *dev)
+{
+	static const char * const prio_names[] = {
+		"cpu", "gpu", "npu"
+	};
+
+	static const char * const limit_names[] = {
+		"apps", "soccp"
+	};
+
+	static const char * const duration_names[] = {
+		"cpu", "gpu", "npu"
+	};
+
+	int ret, i;
+
+	spel_sysfs = devm_kzalloc(dev, sizeof(*spel_sysfs), GFP_KERNEL);
+	if (!spel_sysfs)
+		return -ENOMEM;
+
+	mutex_init(&spel_sysfs->lock);
+
+	for (i = 0; i < SPEL_PRIO_MAX; i++) {
+		sysfs_attr_init(&spel_sysfs->priority_attrs[i].kattr.attr);
+
+		spel_sysfs->priority_attrs[i].kattr.attr.name =	prio_names[i];
+		spel_sysfs->priority_attrs[i].kattr.attr.mode = 0644;
+
+		spel_sysfs->priority_attrs[i].kattr.show = priority_show;
+		spel_sysfs->priority_attrs[i].kattr.store = priority_store;
+
+		spel_sysfs->priority_attrs[i].index = i;
+
+		spel_sysfs->priority_group_attrs[i] =
+			&spel_sysfs->priority_attrs[i].kattr.attr;
+
+		spel_sysfs->priority_name[i] = prio_names[i];
+	}
+
+	spel_sysfs->priority_group_attrs[SPEL_PRIO_MAX] = NULL;
+
+	spel_sysfs->priority_group.name = "priority";
+	spel_sysfs->priority_group.attrs = spel_sysfs->priority_group_attrs;
+
+	ret = sysfs_create_group(spel_root_kobj, &spel_sysfs->priority_group);
+	if (ret)
+		return ret;
+
+	for (i = 0; i < SPEL_LIMIT_MAX; i++) {
+		sysfs_attr_init(&spel_sysfs->active_limit_attrs[i].kattr.attr);
+
+		spel_sysfs->active_limit_attrs[i].kattr.attr.name = limit_names[i];
+		spel_sysfs->active_limit_attrs[i].kattr.attr.mode = 0444;
+
+		spel_sysfs->active_limit_attrs[i].kattr.show = active_limits_show;
+
+		spel_sysfs->active_limit_attrs[i].index = i;
+
+		spel_sysfs->active_limit_group_attrs[i] =
+			&spel_sysfs->active_limit_attrs[i].kattr.attr;
+
+		spel_sysfs->active_limits_name[i] = limit_names[i];
+	}
+
+	spel_sysfs->active_limit_group_attrs[SPEL_LIMIT_MAX] = NULL;
+
+	spel_sysfs->active_limit_group.name = "active_limits";
+	spel_sysfs->active_limit_group.attrs = spel_sysfs->active_limit_group_attrs;
+
+	ret = sysfs_create_group(spel_root_kobj, &spel_sysfs->active_limit_group);
+	if (ret)
+		goto remove_priority;
+
+	for (i = 0; i < SPEL_DUR_MAX; i++) {
+		sysfs_attr_init(&spel_sysfs->duration_attrs[i].kattr.attr);
+
+		spel_sysfs->duration_attrs[i].kattr.attr.name = duration_names[i];
+		spel_sysfs->duration_attrs[i].kattr.attr.mode = 0444;
+
+		spel_sysfs->duration_attrs[i].kattr.show = duration_show;
+
+		spel_sysfs->duration_attrs[i].index = i;
+
+		spel_sysfs->duration_group_attrs[i] =
+			&spel_sysfs->duration_attrs[i].kattr.attr;
+
+		spel_sysfs->constrained_duration_name[i] = duration_names[i];
+	}
+
+	spel_sysfs->duration_group_attrs[SPEL_DUR_MAX] = NULL;
+
+	spel_sysfs->duration_group.name = "constrained_duration";
+	spel_sysfs->duration_group.attrs = spel_sysfs->duration_group_attrs;
+
+	ret = sysfs_create_group(spel_root_kobj, &spel_sysfs->duration_group);
+	if (ret)
+		goto remove_active;
+
+	return 0;
+
+remove_active:
+	sysfs_remove_group(spel_root_kobj, &spel_sysfs->active_limit_group);
+
+remove_priority:
+	sysfs_remove_group(spel_root_kobj, &spel_sysfs->priority_group);
+
+	spel_sysfs = NULL;
+
+	return ret;
+}
+
+static int get_spel_count(void)
+{
+	return ARRAY_SIZE(children_nodes);
+}
+
+static int get_constraint_count(void)
+{
+	return ARRAY_SIZE(constraints);
 }
 
 /******************************************************************************
@@ -183,12 +530,18 @@ static int spel_get_units(void __iomem *address)
 	report_units.time   = time_units;
 	report_units.power  = power_units;
 
-	pr_debug("budget_units.energy: %d\n", budget_units.energy);
-	pr_debug("budget_units.time: %d\n", budget_units.time);
-	pr_debug("budget_units.power: %d\n", budget_units.power);
-	pr_debug("report_units.energy: %d\n", report_units.energy);
-	pr_debug("report_units.time: %d\n", report_units.time);
-	pr_debug("report_units.power: %d\n", report_units.power);
+	pr_debug("budget_units.energy: %u\n", budget_units.energy);
+	pr_debug("budget_units.time: %u\n", budget_units.time);
+	pr_debug("budget_units.power: %u\n", budget_units.power);
+	pr_debug("report_units.energy: %u\n", report_units.energy);
+	pr_debug("report_units.time: %u\n", report_units.time);
+	pr_debug("report_units.power: %u\n", report_units.power);
+	SPEL_IPC("budget_units.energy: %u\n", budget_units.energy);
+	SPEL_IPC("budget_units.time: %u\n", budget_units.time);
+	SPEL_IPC("budget_units.power: %u\n", budget_units.power);
+	SPEL_IPC("report_units.energy: %u\n", report_units.energy);
+	SPEL_IPC("report_units.time: %u\n", report_units.time);
+	SPEL_IPC("report_units.power: %u\n", report_units.power);
 
 	return 0;
 }
@@ -238,6 +591,8 @@ static int hw_spel_set_enable(bool enable)
 
 	pr_debug("setting SPEL to %s\n",
 		enable ? "enabled" : "disabled");
+	SPEL_IPC("setting SPEL to %s\n",
+		enable ? "enabled" : "disabled");
 
 	return 0;
 }
@@ -251,6 +606,8 @@ static int hw_spel_get_enable(bool *enable)
 	*enable = (bool)((val & ENABLE_SPEL_BIT_MASK) != 0);
 
 	pr_debug("enabled state for SPEL is %s\n",
+		*enable ? "enabled" : "disabled");
+	SPEL_IPC("enabled state for SPEL is %s\n",
 		*enable ? "enabled" : "disabled");
 
 	return 0;
@@ -287,6 +644,9 @@ static int hw_zone_set_enable(struct spel *spel, bool enable)
 	pr_debug("setting %s to %s\n",
 		spel->name,
 		enable ? "enabled" : "disabled");
+	SPEL_IPC("setting %s to %s\n",
+		spel->name,
+		enable ? "enabled" : "disabled");
 
 	return 0;
 }
@@ -300,6 +660,9 @@ static int hw_zone_get_enable(struct spel *spel, bool *enable)
 	*enable = (bool)((val & spel->enable_bitmask) != 0);
 
 	pr_debug("enabled state for %s is %s\n",
+		spel->name,
+		*enable ? "enabled" : "disabled");
+	SPEL_IPC("enabled state for %s is %s\n",
 		spel->name,
 		*enable ? "enabled" : "disabled");
 
@@ -344,9 +707,13 @@ static int get_time_window_us(struct powercap_zone *pcz, int cid, u64 *time_wind
 			if (ret)
 				return ret;
 			*time_window = (u64)window;
-			pr_debug("time_window for %s.%s is %d us\n",
+			pr_debug("time_window for %s.%s is %u us\n",
 				pcz->name,
-				constraints[i].zone_name,
+				constraints[i].constraint_name,
+				window);
+			SPEL_IPC("time_window for %s.%s is %u us\n",
+				pcz->name,
+				constraints[i].constraint_name,
 				window);
 			return 0;
 		}
@@ -362,12 +729,12 @@ static int encode_time_window(u32 *time_window)
 	window = (u32)div_u64(*time_window, 1000U);	/* convert from usec to msec */
 
 	if (window < MIN_TIME_WINDOW) {
-		pr_err("time window is lower than the minimum value of %d msec\n",
+		pr_err("time window is lower than the minimum value of %u msec\n",
 			MIN_TIME_WINDOW);
 		return -EINVAL;
 	}
 	if (window > MAX_TIME_WINDOW) {
-		pr_err("time window exceeds maximum value of %d msec\n",
+		pr_err("time window exceeds maximum value of %u msec\n",
 			MAX_TIME_WINDOW);
 		return -EINVAL;
 	}
@@ -392,9 +759,13 @@ static int set_time_window_us(struct powercap_zone *pcz, int cid, u64 time_windo
 			spel_writel(window,
 				MMIO_OFFSET(base_address.constraints,
 				constraints[i].time_window_offset));
-			pr_debug("setting time_window for %s.%s to %d ms\n",
+			pr_debug("setting time_window for %s.%s to %u ms\n",
 				pcz->name,
-				constraints[i].zone_name,
+				constraints[i].constraint_name,
+				window);
+			SPEL_IPC("setting time_window for %s.%s to %u ms\n",
+				pcz->name,
+				constraints[i].constraint_name,
 				window);
 			return 0;
 		}
@@ -430,7 +801,11 @@ static int get_power_limit_uw(struct powercap_zone *pcz,
 			*power_limit_uw = limit;
 			pr_debug("power limit for %s.%s is %llu uw\n",
 				pcz->name,
-				constraints[i].zone_name,
+				constraints[i].constraint_name,
+				limit);
+			SPEL_IPC("power limit for %s.%s is %llu uw\n",
+				pcz->name,
+				constraints[i].constraint_name,
 				limit);
 			return 0;
 		}
@@ -447,7 +822,7 @@ static int encode_power_limit(u64 power_limit_uw, u32 *power_limit)
 				1000000ULL);
 
 	if (temp > MAX_POWER_LIMIT) {
-		pr_err("power limit exceeds maximum value: %d\n",
+		pr_err("power limit exceeds maximum value: %u\n",
 			MAX_POWER_LIMIT);
 		return -EINVAL;
 	}
@@ -473,9 +848,13 @@ static int set_power_limit_uw(struct powercap_zone *pcz,
 			spel_writel(limit,
 				MMIO_OFFSET(base_address.constraints,
 				constraints[i].limit_offset));
-			pr_debug("setting power_limit for %s.%s to %d uw\n",
+			pr_debug("setting power_limit for %s.%s to %u uw\n",
 				pcz->name,
-				constraints[i].zone_name,
+				constraints[i].constraint_name,
+				limit);
+			SPEL_IPC("setting power_limit for %s.%s to %u uw\n",
+				pcz->name,
+				constraints[i].constraint_name,
 				limit);
 			return 0;
 		}
@@ -505,6 +884,9 @@ static int spel_zone_set_enable(struct powercap_zone *pcz, bool mode)
 	pr_debug("setting %s to %s\n",
 		spel->name,
 		mode ? "enabled" : "disabled");
+	SPEL_IPC("setting %s to %s\n",
+		spel->name,
+		mode ? "enabled" : "disabled");
 
 	if (spel->ops && spel->ops->set_enable)
 		return spel->ops->set_enable(spel, mode);
@@ -521,6 +903,7 @@ static int spel_zone_get_enable(struct powercap_zone *pcz, bool *mode)
 	struct spel *spel = to_spel(pcz);
 
 	pr_debug("getting enabled state for %s\n", spel->name);
+	SPEL_IPC("getting enabled state for %s\n", spel->name);
 
 	if (spel->ops && spel->ops->get_enable)
 		return spel->ops->get_enable(spel, mode);
@@ -635,6 +1018,7 @@ static void spel_unregister(struct spel *spel)
 		return;
 
 	pr_debug("Unregistered spel node '%s'\n", spel->zone.name);
+	SPEL_IPC("Unregistered spel node '%s'\n", spel->zone.name);
 
 	powercap_unregister_zone(sh->pct, &spel->zone);
 }
@@ -643,6 +1027,7 @@ static int spel_add_constraint(struct spel *spel, int constraint_id)
 {
 	struct spel_constraints *constraints_list;
 	struct powercap_zone_constraint *pzc;
+	int i = constraint_id;
 
 	constraints_list = kzalloc(sizeof(*constraints_list), GFP_KERNEL);
 	if (!constraints_list)
@@ -668,7 +1053,11 @@ static int spel_add_constraint(struct spel *spel, int constraint_id)
 		list_add(&constraints_list->pzc_list, &spel->constraints_list->pzc_list);
 	mutex_unlock(&spel_list_lock);
 
-	pr_debug("added constraint %d for %s\n", constraint_id, spel->name);
+	if (!strcmp(spel->name, CHILD_NODE_SOC_NAME))
+		i += 4;
+
+	pr_debug("added constraint %s.%s\n", spel->name, constraints[i].constraint_name);
+	SPEL_IPC("added constraint %s.%s\n", spel->name, constraints[i].constraint_name);
 
 	return 0;
 }
@@ -726,6 +1115,7 @@ static int spel_register(const char *name, struct spel *spel, struct spel *paren
 	spel->enabled = true;
 
 	pr_debug("Registered spel node '%s'\n", spel->zone.name);
+	SPEL_IPC("Registered spel node '%s'\n", spel->zone.name);
 
 	return 0;
 }
@@ -990,6 +1380,8 @@ static int spel_get_mem_resource(struct platform_device *pdev)
 
 		pr_debug("mem@0x%llx size:%lld\n", res->start,
 				resource_size(res));
+		SPEL_IPC("mem@0x%llx size:%lld\n", res->start,
+				resource_size(res));
 
 		switch (i) {
 		case 0:
@@ -1009,6 +1401,7 @@ static int spel_get_mem_resource(struct platform_device *pdev)
 		*dest = devm_ioremap_resource(dev, res);
 
 		pr_debug("mem@%p\n", *dest);
+		SPEL_IPC("mem@%p\n", *dest);
 
 		if (IS_ERR(*dest)) {
 			pr_err("Cannot get regmap for resource #%d\n", i);
@@ -1022,6 +1415,11 @@ static int spel_get_mem_resource(struct platform_device *pdev)
 static int spel_init(struct platform_device *pdev)
 {
 	int ret;
+
+	ipc_log = ipc_log_context_create(IPC_LOGPAGES, SPEL_HW, 0);
+	if (!ipc_log)
+		pr_err("%s: unable to create IPC Logging for %s\n",
+			__func__, SPEL_HW);
 
 	global_enable_mask = 0;
 
@@ -1067,8 +1465,18 @@ static int spel_init(struct platform_device *pdev)
 	if (ret < 0)
 		goto release_root;
 
+	ret = spel_root_create();
+	if (ret)
+		goto release_root;
+
+	ret = spel_init_sysfs(&pdev->dev);
+	if (ret)
+		goto destroy_root;
+
 	return 0;
 
+destroy_root:
+	spel_root_destroy();
 release_root:
 	mutex_lock(&spel_list_lock);
 	list_del(&sh->root->node);
@@ -1084,6 +1492,18 @@ release_sh:
 
 static void spel_exit(void)
 {
+	if (spel_sysfs) {
+		sysfs_remove_group(spel_root_kobj, &spel_sysfs->duration_group);
+
+		sysfs_remove_group(spel_root_kobj, &spel_sysfs->active_limit_group);
+
+		sysfs_remove_group(spel_root_kobj, &spel_sysfs->priority_group);
+
+		spel_sysfs = NULL;
+	}
+
+	spel_root_destroy();
+
 	if (!sh)
 		return;
 

@@ -1246,12 +1246,13 @@ config AIFF_PERF
 	tristate "AIFF Performance sysfs driver"
 	depends on SYSFS
 	help
-	  Exposes two sysfs nodes under /sys/kernel/aiff_perf/parameters:
+	  Exposes sysfs nodes under /sys/kernel/aiff_perf/parameters:
 	    frame_period_util  - static NPU runtime percentage
 	    perf_boost         - dynamic performance level index override
+	    low_power_mode     - static low power mode switch
 
-	  On write perf_boost, sends a uevent to userspace so that these
-	  values can be notified to clients.
+	  On write to perf_boost, a uevent is sent to userspace so that
+	  the value can be notified to clients.
 	  If not sure, say N.
 
 source "$(KCONFIG_EXT_PREFIX)drivers/soc/qcom/sahara/Kconfig"

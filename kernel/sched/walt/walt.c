@@ -2145,23 +2145,27 @@ static void rollover_cpu_window(struct rq *rq, bool full_window)
 	u64 nt_curr_sum = wrq->nt_curr_runnable_sum;
 	u64 grp_curr_sum = wrq->grp_time.curr_runnable_sum;
 	u64 grp_nt_curr_sum = wrq->grp_time.nt_curr_runnable_sum;
+	u64 iowait_curr_sum = wrq->iowait_curr_runnable_sum;
 
 	if (unlikely(full_window)) {
 		curr_sum = 0;
 		nt_curr_sum = 0;
 		grp_curr_sum = 0;
 		grp_nt_curr_sum = 0;
+		iowait_curr_sum = 0;
 	}
 
 	wrq->prev_runnable_sum = curr_sum;
 	wrq->nt_prev_runnable_sum = nt_curr_sum;
 	wrq->grp_time.prev_runnable_sum = grp_curr_sum;
 	wrq->grp_time.nt_prev_runnable_sum = grp_nt_curr_sum;
+	wrq->iowait_prev_runnable_sum = iowait_curr_sum;
 
 	wrq->curr_runnable_sum = 0;
 	wrq->nt_curr_runnable_sum = 0;
 	wrq->grp_time.curr_runnable_sum = 0;
 	wrq->grp_time.nt_curr_runnable_sum = 0;
+	wrq->iowait_curr_runnable_sum = 0;
 }
 
 /*
@@ -2288,6 +2292,10 @@ static void update_cpu_busy_time(struct task_struct *p, struct rq *rq,
 		if (new_task)
 			*nt_curr_runnable_sum += delta;
 
+		/* Track iowait time: idle task spinning while IO is pending */
+		if (walt_is_idle_task(p) && cpu_is_waiting_on_io(rq))
+			wrq->iowait_curr_runnable_sum += delta;
+
 		if (!walt_is_idle_task(p)) {
 			wts->curr_window += delta;
 			wts->curr_window_cpu[cpu] += delta;
@@ -2395,12 +2403,18 @@ static void update_cpu_busy_time(struct task_struct *p, struct rq *rq,
 		*prev_runnable_sum += delta;
 		if (new_task)
 			*nt_prev_runnable_sum += delta;
+		/* Track iowait prev window portion */
+		if (walt_is_idle_task(p) && cpu_is_waiting_on_io(rq))
+			wrq->iowait_prev_runnable_sum += delta;
 
 		/* Account piece of busy time in the current window. */
 		delta = scale_exec_time(wallclock - window_start, rq, wts);
 		*curr_runnable_sum += delta;
 		if (new_task)
 			*nt_curr_runnable_sum += delta;
+		/* Track iowait curr window portion */
+		if (walt_is_idle_task(p) && cpu_is_waiting_on_io(rq))
+			wrq->iowait_curr_runnable_sum += delta;
 
 		if (!walt_is_idle_task(p)) {
 			wts->curr_window = delta;
@@ -5071,6 +5085,116 @@ adjust_smart_freq_capacities:
 	update_smart_freq_capacities();
 }
 
+#define ASSIST_HYST_NS         100000000ULL  /* 100ms in nanoseconds */
+#define ASSIST_HYST_SHORT_NS    20000000ULL  /*  20ms in nanoseconds */
+#define IOWAIT_RUNNABLE_SUM_PERCENTAGE  100
+bool cluster_assist_active[MAX_CLUSTERS];
+static u64 cluster_assist_deactivate_ns[MAX_CLUSTERS];
+static u64 cluster_assist_active_ts[MAX_CLUSTERS];
+static u64 cluster_assist_hyst_ns[MAX_CLUSTERS];
+void check_assist(u64 window_start)
+{
+	struct walt_sched_cluster *cluster;
+	u8 j;
+	u64 iowait_thresh = (u64)sched_ravg_window *
+			    IOWAIT_RUNNABLE_SUM_PERCENTAGE / 100;
+	bool any_high_iowait = false;
+	int cpu;
+
+	for_each_possible_cpu(cpu) {
+		struct walt_rq *wrq = &per_cpu(walt_rq, cpu);
+
+		if (wrq->iowait_prev_runnable_sum > iowait_thresh) {
+			any_high_iowait = true;
+			break;
+		}
+	}
+
+	for_each_sched_cluster(cluster) {
+		bool is_assisting = false;
+		bool current_state;
+
+		/* Only process clusters that are the assisting side */
+		for (j = 0; j < num_sched_clusters; j++) {
+			if (assist_sync_cluster[cluster->id][j]) {
+				is_assisting = true;
+				break;
+			}
+		}
+		if (!is_assisting)
+			continue;
+
+		if (!core_ctl_cluster_has_assist_cpu_mask(cluster->id))
+			continue;
+
+		/* Compute assist state with adaptive deactivation hysteresis */
+		current_state = core_ctl_cluster_assist_needed(cluster->id) ||
+				any_high_iowait;
+
+		if (current_state) {
+			u64 last_ts = cluster_assist_active_ts[cluster->id];
+
+			/*
+			 * Determine hysteresis for the next deactivation based on
+			 * the interval since the previous activation. If the interval
+			 * is >= 100ms (sparse assist), use a short 20ms hysteresis to
+			 * allow faster deactivation. If the interval is < 100ms
+			 * (frequent assist), use a longer 100ms hysteresis to avoid
+			 * rapid toggling.
+			 */
+			if (last_ts && (window_start - last_ts) >= ASSIST_HYST_NS)
+				cluster_assist_hyst_ns[cluster->id] = ASSIST_HYST_SHORT_NS;
+			else
+				cluster_assist_hyst_ns[cluster->id] = ASSIST_HYST_NS;
+
+			cluster_assist_active_ts[cluster->id] = window_start;
+			cluster_assist_deactivate_ns[cluster->id] = 0;
+			cluster_assist_active[cluster->id] = true;
+		} else if (cluster_assist_active[cluster->id]) {
+			if (!cluster_assist_deactivate_ns[cluster->id]) {
+				cluster_assist_deactivate_ns[cluster->id] = window_start;
+			} else {
+				u64 delta = window_start -
+					cluster_assist_deactivate_ns[cluster->id];
+				if (delta >= cluster_assist_hyst_ns[cluster->id]) {
+					cluster_assist_deactivate_ns[cluster->id] = 0;
+					cluster_assist_active[cluster->id] = false;
+				}
+			}
+		}
+
+		trace_sched_walt_assist(cluster->id, current_state,
+				cluster_assist_active[cluster->id],
+				cluster_assist_active_ts[cluster->id],
+				cluster_assist_hyst_ns[cluster->id],
+				cluster_assist_deactivate_ns[cluster->id],
+				window_start, any_high_iowait);
+
+		/* Vote for load sync on all pairs where this cluster is the assisting side */
+		for (j = 0; j < num_sched_clusters; j++) {
+			struct votable *v;
+
+			if (!assist_sync_cluster[cluster->id][j])
+				continue;
+
+			v = load_sync[j][cluster->id];
+			if (v && cluster_assist_active[cluster->id] !=
+					get_client_vote_locked(v, ASSIST_SYNC))
+				vote(v, ASSIST_SYNC, cluster_assist_active[cluster->id], 0);
+
+			v = load_sync[cluster->id][j];
+			if (v && cluster_assist_active[cluster->id] !=
+					get_client_vote_locked(v, ASSIST_SYNC))
+				vote(v, ASSIST_SYNC, cluster_assist_active[cluster->id], 0);
+
+			v = spread_tasks[cluster->id][j];
+			if (v && cluster_assist_active[cluster->id] !=
+					get_client_vote_locked(v, ASSIST_SPREAD))
+				vote(v, ASSIST_SPREAD, cluster_assist_active[cluster->id], 0);
+		}
+	}
+}
+
 void walt_fill_ta_data(struct core_ctl_notif_data *data)
 {
 	struct walt_related_thread_group *grp;
@@ -5179,6 +5303,7 @@ static void walt_sched_init_rq(struct rq *rq)
 
 	wrq->curr_runnable_sum = wrq->prev_runnable_sum = 0;
 	wrq->nt_curr_runnable_sum = wrq->nt_prev_runnable_sum = 0;
+	wrq->iowait_curr_runnable_sum = wrq->iowait_prev_runnable_sum = 0;
 	memset(&wrq->grp_time, 0, sizeof(struct group_cpu_time));
 	wrq->old_busy_time = 0;
 	wrq->old_estimated_time = 0;
@@ -5257,12 +5382,18 @@ static void android_rvh_wake_up_new_task(void *unused, struct task_struct *new)
 static void walt_cpu_frequency_limits(void *unused, struct cpufreq_policy *policy)
 {
 	int cpu;
+	struct walt_sched_cluster *cluster;
 
 	if (unlikely(walt_disabled))
 		return;
 
 	get_entry_instr(CPU_FREQUENCY_LIMITS);
-	cpu_cluster(policy->cpu)->max_freq = policy->max;
+	cluster = cpu_cluster(policy->cpu);
+	cluster->max_freq = policy->max;
+	if (policy->cpuinfo.max_freq > cluster->max_possible_freq)
+		cluster->max_possible_freq = policy->cpuinfo.max_freq;
+	if (policy->cpuinfo.max_freq > cpuinfo_max_freq_cached)
+		cpuinfo_max_freq_cached = policy->cpuinfo.max_freq;
 	for_each_cpu(cpu, policy->related_cpus)
 		update_cpu_capacity_helper(cpu);
 	update_instruction_data(CPU_FREQUENCY_LIMITS);
@@ -6230,6 +6361,7 @@ static void walt_votables_init(void)
 				/* initialize votes from clients */
 				vote(load_sync[i][j], PIPELINE_SYNC, 0, 0);
 				vote(load_sync[i][j], TRAILBLAZER_SYNC, 0, 0);
+				vote(load_sync[i][j], ASSIST_SYNC, 0, 0);
 			}
 		}
 	}
@@ -6247,6 +6379,7 @@ static void walt_votables_init(void)
 				/* initialize votes from clients */
 				vote(spread_tasks[i][j], PIPELINE_SPREAD, 0, 0);
 				vote(spread_tasks[i][j], TRAILBLAZER_SPREAD, 0, 0);
+				vote(spread_tasks[i][j], ASSIST_SPREAD, 0, 0);
 			}
 		}
 	}

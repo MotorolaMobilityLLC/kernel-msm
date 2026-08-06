@@ -1673,12 +1673,18 @@ static int gpi_reset_chan(struct gchan *gchan, enum gpi_cmd gpi_cmd)
 		    gpii->gpii_id, gchan->chid, TO_GPI_CMD_STR(gpi_cmd));
 
 	ret = gpi_send_cmd(gpii, gchan, gpi_cmd);
-	if (ret) {
+	if (ret)
 		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
 			    "Error with cmd:%s ret:%d\n",
 			    TO_GPI_CMD_STR(gpi_cmd), ret);
-		return ret;
-	}
+
+	/*
+	 * Always reclaim SW-side ring/descriptor state, even if the HW
+	 * command timed out - these are host-memory only and are the
+	 * only place they get freed. Leaving them on failure leaks the
+	 * descriptors and risks a stale vchan descriptor being matched
+	 * against a later completion after the channel is realloc'd.
+	 */
 
 	/* initialize the local ring ptrs */
 	ch_ring->rp = ch_ring->base;
@@ -1698,7 +1704,7 @@ static int gpi_reset_chan(struct gchan *gchan, enum gpi_cmd gpi_cmd)
 	write_unlock_irq(&gpii->pm_lock);
 	vchan_dma_desc_free_list(&gchan->vc, &list);
 
-	return 0;
+	return ret;
 }
 
 static int gpi_start_chan(struct gchan *gchan)
@@ -2116,6 +2122,15 @@ static int gpi_pause(struct dma_chan *chan)
 			if (ret) {
 				GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
 					    "Error resetting channel: %d\n", ret);
+				mutex_unlock(&gpii->ctrl_lock);
+				return ret;
+			}
+
+			/* reprogram channel CNTXT */
+			ret = gpi_alloc_chan(&gpii->gchan[i], false);
+			if (ret) {
+				GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+					    "Error alloc_channel ret : %d\n", ret);
 				mutex_unlock(&gpii->ctrl_lock);
 				return ret;
 			}

@@ -390,7 +390,8 @@ static const int qti_to_kernel_health_map[] = {
 /* Standard usb_type definitions similar to power_supply_sysfs.c */
 static const char * const power_supply_usb_type_text[] = {
 	"Unknown", "SDP", "DCP", "CDP", "ACA", "C",
-	"PD", "PD_DRP", "PD_PPS", "BrickID"
+	"PD", "PD_DRP", "PD_PPS", "PD_SPR_AVS",
+	"PD_PPS_SPR_AVS", "BrickID"
 };
 
 /* Custom usb_type definitions */
@@ -1213,15 +1214,17 @@ static struct power_supply_desc usb_psy_desc = {
 	.num_properties		= ARRAY_SIZE(usb_props),
 	.get_property		= usb_psy_get_prop,
 	.set_property		= usb_psy_set_prop,
-	.usb_types = BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN) |
-		     BIT(POWER_SUPPLY_USB_TYPE_SDP)     |
-		     BIT(POWER_SUPPLY_USB_TYPE_DCP)     |
-		     BIT(POWER_SUPPLY_USB_TYPE_CDP)     |
-		     BIT(POWER_SUPPLY_USB_TYPE_ACA)     |
-		     BIT(POWER_SUPPLY_USB_TYPE_C)       |
-		     BIT(POWER_SUPPLY_USB_TYPE_PD)      |
-		     BIT(POWER_SUPPLY_USB_TYPE_PD_DRP)  |
-		     BIT(POWER_SUPPLY_USB_TYPE_PD_PPS)  |
+	.usb_types = BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN)        |
+		     BIT(POWER_SUPPLY_USB_TYPE_SDP)            |
+		     BIT(POWER_SUPPLY_USB_TYPE_DCP)            |
+		     BIT(POWER_SUPPLY_USB_TYPE_CDP)            |
+		     BIT(POWER_SUPPLY_USB_TYPE_ACA)            |
+		     BIT(POWER_SUPPLY_USB_TYPE_C)              |
+		     BIT(POWER_SUPPLY_USB_TYPE_PD)             |
+		     BIT(POWER_SUPPLY_USB_TYPE_PD_DRP)         |
+		     BIT(POWER_SUPPLY_USB_TYPE_PD_PPS)         |
+		     BIT(POWER_SUPPLY_USB_TYPE_PD_SPR_AVS)     |
+		     BIT(POWER_SUPPLY_USB_TYPE_PD_PPS_SPR_AVS) |
 		     BIT(POWER_SUPPLY_USB_TYPE_APPLE_BRICK_ID),
 	.property_is_writeable	= usb_psy_prop_is_writeable,
 };

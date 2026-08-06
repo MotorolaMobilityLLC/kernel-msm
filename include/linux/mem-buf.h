@@ -148,6 +148,10 @@ int mem_buf_dma_buf_set_destructor(struct dma_buf *dmabuf,
 				   mem_buf_dma_buf_destructor dtor,
 				   void *dtor_data);
 
+int mem_buf_dma_buf_set_destructor_smmu_proxy(struct dma_buf *dmabuf,
+					      mem_buf_dma_buf_destructor dtor,
+					      void *dtor_data);
+
 #else
 
 static inline int mem_buf_current_vmid(void)
@@ -206,6 +210,13 @@ static inline int mem_buf_dma_buf_get_memparcel_hdl(struct dma_buf *dmabuf,
 static inline int mem_buf_dma_buf_set_destructor(struct dma_buf *dmabuf,
 				   mem_buf_dma_buf_destructor dtor,
 				   void *dtor_data)
+{
+	return -EINVAL;
+}
+
+static inline int mem_buf_dma_buf_set_destructor_smmu_proxy(struct dma_buf *dmabuf,
+					      mem_buf_dma_buf_destructor dtor,
+					      void *dtor_data)
 {
 	return -EINVAL;
 }
