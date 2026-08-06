@@ -7368,10 +7368,11 @@ static int ufs_qcom_refresh_device_fom(struct ufs_hba *hba)
 	return ret;
 }
 
-static int ufs_qcom_get_rx_fom(struct ufs_hba *hba,
-			       struct ufs_pa_layer_attr *pwr_mode,
-			       struct tx_eqtr_iter *h_iter,
-			       struct tx_eqtr_iter *d_iter)
+static int
+ufs_qcom_get_host_rx_fom_hw_ver_7(struct ufs_hba *hba,
+				  struct ufs_pa_layer_attr *pwr_mode,
+				  struct tx_eqtr_iter *h_iter,
+				  struct tx_eqtr_iter *d_iter)
 {
 	struct ufshcd_tx_eq_params *params __free(kfree) =
 		kzalloc(sizeof(*params), GFP_KERNEL);
@@ -7381,13 +7382,6 @@ static int ufs_qcom_get_rx_fom(struct ufs_hba *hba,
 	u32 gear = pwr_mode->gear_tx;
 	u32 rate = pwr_mode->hs_rate;
 	int lane, ret;
-
-	ret = ufs_qcom_refresh_device_fom(hba);
-	if (ret) {
-		dev_err(hba->dev, "%s: Failed to refresh device FOM: %d\n",
-			__func__, ret);
-		return ret;
-	}
 
 	if (host->hw_ver.major != 0x7 || host->hw_ver.minor > 0x1 ||
 	    gear <= UFS_HS_G5 || !d_iter || !d_iter->is_updated)
@@ -7449,6 +7443,29 @@ link_recover_and_restore:
 		d_iter->fom[lane] = fom[lane];
 
 	return 0;
+}
+
+static int ufs_qcom_get_rx_fom(struct ufs_hba *hba,
+			       struct ufs_pa_layer_attr *pwr_mode,
+			       struct tx_eqtr_iter *h_iter,
+			       struct tx_eqtr_iter *d_iter)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	int ret;
+
+	ret = ufs_qcom_refresh_device_fom(hba);
+	if (ret) {
+		dev_err(hba->dev, "%s: Failed to refresh device FOM: %d\n",
+			__func__, ret);
+		return ret;
+	}
+
+	ret = ufs_qcom_get_host_rx_fom_hw_ver_7(hba, pwr_mode, h_iter, d_iter);
+	if (ret)
+		dev_err(hba->dev, "%s: Failed to get Host (HW ver major %d, minor %d) RX FOM: %d\n",
+			__func__, host->hw_ver.major, host->hw_ver.minor, ret);
+
+	return ret;
 }
 
 static int
