@@ -160,6 +160,7 @@ unsigned int sysctl_topapp_weight_pct;
 unsigned int sysctl_core_ctl_assist_diff_threshold;
 unsigned int sysctl_walt_migration_filter_khz;
 unsigned int sysctl_sched_min_energy_util;
+unsigned int sysctl_sf_misfit_low_wakeup_threshold = 45;
 
 /* range is [1 .. INT_MAX] */
 static int sysctl_task_read_pid = 1;
@@ -2609,6 +2610,15 @@ static struct ctl_table walt_table[] = {
 		.proc_handler	= proc_douintvec_minmax,
 		.extra1		= SYSCTL_ZERO,
 		.extra2		= &one_thousand_twenty_four,
+	},
+	{
+		.procname	= "sf_misfit_low_wakeup_threshold",
+		.data		= &sysctl_sf_misfit_low_wakeup_threshold,
+		.maxlen		= sizeof(unsigned int),
+		.mode		= 0644,
+		.proc_handler	= proc_douintvec_minmax,
+		.extra1		= SYSCTL_ZERO,
+		.extra2		= SYSCTL_INT_MAX,
 	},
 };
 
