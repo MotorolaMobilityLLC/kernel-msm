@@ -161,6 +161,12 @@ config MOT_DRV_CTLE_FOR_WUKONG
 	  value to improve signal integrity for high data rates, as required
 	  by the hardware design.
 
+config MOT_DRV_PROBE_SUB_DEVICE
+	default n
+	bool "enable PROBE SUB DEVICE"
+	help
+	  This is enabling PROBE SUB DEVICE.
+
 config MOT_STABILITY_FIX
 	default n
 	bool "enable stability fixes"
