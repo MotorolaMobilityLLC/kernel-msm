@@ -32,8 +32,6 @@ enum qcom_tzmem_policy {
  * @increment: Used with policies that allow pool growth.
  * @max_size: Size above which the pool will never grow.
  * @is_cached: Specify memory required is cached
- * @waitQ_allowed: Allow threads to be placed on wait queue when pool is exhausted.
- *                 Only enabled by qcom_scm driver.
  */
 struct qcom_tzmem_pool_config {
 	size_t initial_size;
@@ -41,7 +39,6 @@ struct qcom_tzmem_pool_config {
 	size_t increment;
 	size_t max_size;
 	bool is_cached;
-	bool waitQ_allowed;
 };
 
 struct qcom_tzmem_pool *
