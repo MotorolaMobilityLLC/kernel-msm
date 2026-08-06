@@ -522,6 +522,8 @@ extern unsigned int sysctl_sched_cluster_util_thres_pct;
 extern unsigned int sysctl_sched_idle_enough_clust[MAX_CLUSTERS];
 extern unsigned int sysctl_sched_cluster_util_thres_pct_clust[MAX_CLUSTERS];
 extern unsigned int sysctl_sched_sf_misfit_delay_ms_clust[MAX_CLUSTERS];
+extern unsigned int sysctl_sf_misfit_low_wakeup_threshold;
+extern u32 last_wakeup_ctr_sum;
 
 /* 1ms default for 20ms window size scaled to 1024 */
 extern unsigned int sysctl_sched_min_task_util_for_boost;
@@ -1415,6 +1417,15 @@ static inline bool task_fits_capacity(struct task_struct *p,
 	 */
 	fits = __task_fits_capacity(p, dst_cpu, pre_cap);
 	if (!fits)
+		return false;
+
+	/*
+	 * Low wakeup count indicates a large single-thread scenario.
+	 * In this performance-oriented case, skip the smart_freq misfit
+	 * delay and upmigrate immediately without waiting for the delay
+	 * window to expire.
+	 */
+	if (last_wakeup_ctr_sum < sysctl_sf_misfit_low_wakeup_threshold)
 		return false;
 
 	/*
