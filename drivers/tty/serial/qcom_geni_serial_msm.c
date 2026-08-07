@@ -1140,6 +1140,7 @@ static void qcom_geni_serial_stop_rx_dma(struct uart_port *uport)
 static void qcom_geni_serial_start_rx_dma(struct uart_port *uport)
 {
 	struct qcom_geni_serial_port *port = to_dev_port(uport);
+	u32 irq_en;
 	int ret;
 
 	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev, "Starting RX DMA mode\n");
@@ -1150,6 +1151,22 @@ static void qcom_geni_serial_start_rx_dma(struct uart_port *uport)
 	geni_se_setup_s_cmd(&port->se, UART_START_READ,
 			    UART_PARAM_RFR_OPEN | UART_PARAM_SKIP_BREAK_CHAR |
 			    UART_PARAM_SKIP_FRAME_ERR_CHAR);
+
+	/*
+	 * DMA-mode RX completes via RX_DMA_DONE/RX_EOT. The GENI HW layer
+	 * leaves the FIFO-watermark IRQ enables set for UART proto, but the
+	 * ISR services S_RX_FIFO_WATERMARK only in its FIFO branch, which is
+	 * never taken while DMA_MODE_EN is set. Clear the watermark enables
+	 * so a byte landing in the RX FIFO cannot raise a level-triggered
+	 * interrupt the ISR can never drain (IRQ storm).
+	 */
+	irq_en = readl(uport->membase + SE_GENI_S_IRQ_EN);
+	irq_en &= ~(S_RX_FIFO_WATERMARK_EN | S_RX_FIFO_LAST_EN);
+	writel(irq_en, uport->membase + SE_GENI_S_IRQ_EN);
+
+	irq_en = readl(uport->membase + SE_GENI_M_IRQ_EN);
+	irq_en &= ~(M_RX_FIFO_WATERMARK_EN | M_RX_FIFO_LAST_EN);
+	writel(irq_en, uport->membase + SE_GENI_M_IRQ_EN);
 
 	ret = geni_se_rx_dma_prep(&port->se, port->rx_buf,
 				  DMA_RX_BUF_SIZE,
