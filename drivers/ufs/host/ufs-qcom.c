@@ -3577,20 +3577,9 @@ static int ufs_qcom_update_qos_constraints(struct qos_cpu_group *qcg,
 	return 0;
 }
 
-static void ufs_qcom_qos(struct ufs_hba *hba, int tag)
+static void ufs_qcom_qos_vote_group(struct qos_cpu_group *qcg, struct ufs_hba *hba, int cpu)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
-	struct qos_cpu_group *qcg;
-	int cpu;
-
-	if (!host->ufs_qos)
-		return;
-	cpu = tag_to_cpu(hba, tag);
-	if (cpu < 0)
-		return;
-	qcg = cpu_to_group(host->ufs_qos, cpu);
-	if (!qcg)
-		return;
 
 	if (qcg->perf_core && !host->cpufreq_dis)
 		atomic_inc(&host->num_reqs_threshold);
@@ -3602,6 +3591,51 @@ static void ufs_qcom_qos(struct ufs_hba *hba, int tag)
 	}
 	queue_work(host->ufs_qos->workq, &qcg->vwork);
 	dev_dbg(hba->dev, "Queued QoS work- cpu: %d\n", cpu);
+}
+
+/*
+ * Vote QoS for the calling CPU's group.
+ */
+static void ufs_qcom_qos_vote_current_cpu(struct ufs_hba *hba)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct qos_cpu_group *qcg;
+	int cpu;
+
+	if (!host->ufs_qos)
+		return;
+
+	cpu = raw_smp_processor_id();
+	qcg = cpu_to_group(host->ufs_qos, cpu);
+	if (!qcg)
+		return;
+
+	ufs_qcom_qos_vote_group(qcg, hba, cpu);
+}
+
+static void ufs_qcom_qos(struct ufs_hba *hba, int tag)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct ufshcd_lrb *lrbp = &hba->lrb[tag];
+	struct qos_cpu_group *qcg;
+	int cpu;
+
+	if (!host->ufs_qos)
+		return;
+
+	if (!lrbp->cmd) {
+		ufs_qcom_qos_vote_current_cpu(hba);
+		return;
+	}
+
+	cpu = tag_to_cpu(hba, tag);
+	if (cpu < 0)
+		return;
+	qcg = cpu_to_group(host->ufs_qos, cpu);
+	if (!qcg)
+		return;
+
+	ufs_qcom_qos_vote_group(qcg, hba, cpu);
 }
 
 static void ufs_qcom_vote_work(struct work_struct *work)
@@ -8765,11 +8799,12 @@ static void ufs_qcom_hook_send_command(void *param, struct ufs_hba *hba,
 		spin_unlock_irqrestore(hba->host->host_lock, flags);
 	}
 
+	if (lrbp)
+		ufs_qcom_qos(hba, lrbp->task_tag);
+
 	if (lrbp && lrbp->cmd && lrbp->cmd->cmnd[0]) {
 		struct request *rq = scsi_cmd_to_rq(lrbp->cmd);
 		int sz = rq ? blk_rq_sectors(rq) : 0;
-
-		ufs_qcom_qos(hba, lrbp->task_tag);
 
 		if (!hba->mcq_enabled) {
 			ufs_qcom_log_str(host, "<,%x,%d,%x,%d\n",
@@ -8882,6 +8917,7 @@ static void ufs_qcom_hook_send_uic_command(void *param, struct ufs_hba *hba,
 	char ch;
 
 	if (str_t == UFS_CMD_SEND) {
+		ufs_qcom_qos_vote_current_cpu(hba);
 		a = ucmd->argument1;
 		b = ucmd->argument2;
 		c = ucmd->argument3;
