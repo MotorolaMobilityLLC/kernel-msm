@@ -7586,7 +7586,29 @@ static int ufs_qcom_tx_eqtr_notify(struct ufs_hba *hba,
 				   enum ufs_notify_change_status status,
 				   struct ufs_pa_layer_attr *pwr_mode)
 {
-	return ufs_qcom_tx_eqtr_notify_hw_ver_7(hba, status, pwr_mode);
+	int ret;
+	u32 val;
+
+	if (status == PRE_CHANGE) {
+		ret = ufs_qcom_tx_eqtr_notify_hw_ver_7(hba, status, pwr_mode);
+		if (ret)
+			return ret;
+
+		if (ufshcd_is_auto_hibern8_supported(hba)) {
+			/* Stop AH8 idle timer */
+			ufshcd_writel(hba, 0, REG_AUTO_HIBERNATE_IDLE_TIMER);
+			/* Do a DME peer get to activate the link to be on the safe side */
+			ret = ufshcd_dme_peer_get(hba, UIC_ARG_MIB(PA_CONNECTEDTXDATALANES), &val);
+		}
+	} else {
+		/* Recover AH8 idle timer */
+		if (ufshcd_is_auto_hibern8_supported(hba))
+			ufshcd_writel(hba, hba->ahit, REG_AUTO_HIBERNATE_IDLE_TIMER);
+
+		ret = ufs_qcom_tx_eqtr_notify_hw_ver_7(hba, status, pwr_mode);
+	}
+
+	return ret;
 }
 
 /*
