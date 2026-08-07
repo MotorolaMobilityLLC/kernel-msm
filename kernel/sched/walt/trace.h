@@ -1828,7 +1828,7 @@ TRACE_EVENT(sched_pipeline_tasks,
 		__entry->pipeline_pinning = pipeline_pinning;
 		__entry->pipeline_activity_cnt = heavy_wts->pipeline_activity_cnt;
 		__entry->lst		= heavy_wts->lst;
-		__entry->event_windows	= atomic_read(&heavy_wts->event_windows);
+		__entry->event_windows	= heavy_wts->prev_event_windows;
 		__entry->scaled_demand = pipeline_demand(heavy_wts);
 		__entry->config		= config;
 	),
