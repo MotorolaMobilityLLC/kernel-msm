@@ -50,6 +50,26 @@ int walt_hbpm_mitigation_read(int clkdom)
 	return hbpm_mitigation_cb(clkdom);
 }
 
+/*
+ * qcom_cpuctl registers its hint writer here once its adpt_hint
+ * fastchannel register is mapped; until then the hint is a no-op.
+ */
+static int (*cpuctl_hint_cb)(u8 enable);
+
+void walt_register_cpuctl_hint_cb(int (*cb)(u8 enable))
+{
+	cpuctl_hint_cb = cb;
+}
+EXPORT_SYMBOL_GPL(walt_register_cpuctl_hint_cb);
+
+int walt_invoke_cpuctl_hint(u8 enable)
+{
+	if (!cpuctl_hint_cb)
+		return -ENODEV;
+
+	return cpuctl_hint_cb(enable);
+}
+
 const char *task_event_names[] = {
 	"PUT_PREV_TASK",
 	"PICK_NEXT_TASK",
