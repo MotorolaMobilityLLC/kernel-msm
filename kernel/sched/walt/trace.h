@@ -1825,7 +1825,7 @@ TRACE_EVENT(sched_pipeline_tasks,
 		__entry->pipeline_pinning = pipeline_pinning;
 		__entry->pipeline_activity_cnt = heavy_wts->pipeline_activity_cnt;
 		__entry->lst		= heavy_wts->lst;
-		__entry->event_windows	= atomic_read(&heavy_wts->event_windows);
+		__entry->event_windows	= heavy_wts->prev_event_windows;
 		__entry->scaled_demand = pipeline_demand(heavy_wts);
 		__entry->config		= config;
 	),
@@ -2240,6 +2240,30 @@ TRACE_EVENT(sched_walt_assist,
 		__entry->assist_active_ts, __entry->assist_hyst_ns,
 		__entry->assist_deactivate_ns, __entry->window_start,
 		__entry->any_high_iowait)
+);
+
+TRACE_EVENT(sched_walt_sme_boost,
+
+	TP_PROTO(struct task_struct *p, const char *instr),
+
+	TP_ARGS(p, instr),
+
+	TP_STRUCT__entry(
+		__array(char,	comm, TASK_COMM_LEN)
+		__field(pid_t,	pid)
+		__field(int,	cpu)
+		__string(instr,	instr)
+	),
+
+	TP_fast_assign(
+		memcpy(__entry->comm, p->comm, TASK_COMM_LEN);
+		__entry->pid	= p->pid;
+		__entry->cpu	= task_cpu(p);
+		__assign_str(instr);
+	),
+
+	TP_printk("pid=%d comm=%s cpu=%d instr=%s",
+		__entry->pid, __entry->comm, __entry->cpu, __get_str(instr))
 );
 
 #endif /* _TRACE_WALT_H */

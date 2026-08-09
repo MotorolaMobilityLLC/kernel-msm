@@ -2606,7 +2606,7 @@ static void update_trailblazer_accounting(struct task_struct *p, struct rq *rq,
 	}
 }
 
-#define MIN_WINDOWS_FOR_LST	3ULL
+#define MIN_FRAME_FOR_LST	3ULL
 #define LST_ACTIVATION_TIMEOUT	250ULL
 #define LST_DELAY_MULTIPLIER	5
 /*
@@ -2623,11 +2623,11 @@ static void update_trailblazer_accounting(struct task_struct *p, struct rq *rq,
  *          1         2         3         4    |  Task in LST state        |
  *								        LST timeout
  */
-static void update_lst(struct walt_task_struct *wts, u64 wallclock,
-		       int new_window)
+static void update_lst(struct walt_task_struct *wts, u64 wallclock, int new_window)
 {
 	u64 lst_delay_factor;
-	u64 activity_target_hyst_ns = MIN_WINDOWS_FOR_LST * sched_ravg_window;
+	u64 activity_target_hyst_ns = MIN_FRAME_FOR_LST * (sysctl_frame_rate ? frame_size_ns :
+										sched_ravg_window);
 
 	if ((wts->mark_start != 0) && ((wts->mark_start + activity_target_hyst_ns) < wallclock)) {
 		/*
@@ -2650,10 +2650,16 @@ static void update_lst(struct walt_task_struct *wts, u64 wallclock,
 		wts->lst_state_counter = 0;
 	}
 
-	/* tracking the number of windows where a task has encountered an event. */
-	if (new_window)
-		atomic_inc(&wts->event_windows);
-
+	/* tracking the number of frames where a task has encountered an event. */
+	if (sysctl_frame_rate) {
+		if (wts->active_frame_ns < READ_ONCE(global_frame_ns)) {
+			atomic_inc(&wts->event_windows);
+			wts->active_frame_ns = READ_ONCE(global_frame_ns);
+		}
+	} else {
+		if (new_window)
+			atomic_inc(&wts->event_windows);
+	}
 }
 
 static void update_obet_task(struct task_struct *p, struct rq *rq, u32 demand);
@@ -3410,6 +3416,7 @@ static void init_new_task_load(struct task_struct *p)
 	wts->yield_state = 0;
 	wts->busy_bitmap = 0;
 	wts->period_contrib_run = 0;
+	wts->active_frame_ns = 0;
 
 	for (i = 0; i < NUM_BUSY_BUCKETS; ++i)
 		wts->busy_buckets[i] = 0;
@@ -5088,6 +5095,7 @@ adjust_smart_freq_capacities:
 #define ASSIST_HYST_NS         100000000ULL  /* 100ms in nanoseconds */
 #define ASSIST_HYST_SHORT_NS    20000000ULL  /*  20ms in nanoseconds */
 #define IOWAIT_RUNNABLE_SUM_PERCENTAGE  100
+bool any_high_iowait;
 bool cluster_assist_active[MAX_CLUSTERS];
 static u64 cluster_assist_deactivate_ns[MAX_CLUSTERS];
 static u64 cluster_assist_active_ts[MAX_CLUSTERS];
@@ -5098,8 +5106,9 @@ void check_assist(u64 window_start)
 	u8 j;
 	u64 iowait_thresh = (u64)sched_ravg_window *
 			    IOWAIT_RUNNABLE_SUM_PERCENTAGE / 100;
-	bool any_high_iowait = false;
 	int cpu;
+
+	any_high_iowait = false;
 
 	for_each_possible_cpu(cpu) {
 		struct walt_rq *wrq = &per_cpu(walt_rq, cpu);
@@ -5344,6 +5353,9 @@ void sched_window_nr_ticks_change(void)
 	spin_lock_irqsave(&sched_ravg_window_lock, flags);
 	new_sched_ravg_window = mult_frac(sysctl_sched_ravg_window_nr_ticks,
 						NSEC_PER_SEC, HZ);
+	if (!sysctl_frame_rate)
+		min_activity_cnt = (((u64)sysctl_pipeline_rearrange_delay_ms[0] * NSEC_PER_MSEC) /
+					new_sched_ravg_window) / 2;
 	spin_unlock_irqrestore(&sched_ravg_window_lock, flags);
 }
 
@@ -5943,6 +5955,15 @@ static void android_vh_scheduler_tick(void *unused, struct rq *rq)
 		rcu_read_unlock();
 	}
 
+	if (frame_size_ns) {
+		u64 old;
+
+		old = READ_ONCE(global_frame_ns);
+		if (old + frame_size_ns <= rq->clock) {
+			cmpxchg64(&global_frame_ns, old, old + frame_size_ns);
+		}
+	}
+
 	walt_lb_tick(rq);
 
 	/* IPC based smart FMAX */
@@ -6532,6 +6553,8 @@ static void walt_init(struct work_struct *work)
 	topology_clear_scale_freq_source(SCALE_FREQ_SOURCE_ARCH, cpu_online_mask);
 
 	walt_stats_sysctl_init();
+	min_activity_cnt = (((u64)sysctl_pipeline_rearrange_delay_ms[0] * NSEC_PER_MSEC) /
+			    sched_ravg_window) / 2;
 }
 
 static DECLARE_WORK(walt_init_work, walt_init);

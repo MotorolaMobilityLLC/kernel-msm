@@ -681,34 +681,69 @@ static irqreturn_t tsens_irq_thread(int irq, void *data)
 {
 	struct tsens_priv *priv = data;
 	struct tsens_irq_data d;
-	bool disable = false;
+	bool enable = true, disable = false;
 	unsigned long flags;
-	int i;
+	int temp, ret, i;
 
 	TSENS_DBG_1(priv, "irq count:%d", ++priv->ul_irq_cnt);
 
 	for (i = 0; i < priv->num_sensors; i++) {
-		const struct tsens_sensor *s = &priv->sensor[i];
+		bool trigger = false;
+		struct tsens_sensor *s = &priv->sensor[i];
 		u32 hw_id = s->hw_id;
 
 		if (!s->tzd)
 			continue;
 		if (!tsens_threshold_violated(priv, hw_id, &d))
 			continue;
+		ret = get_temp_tsens_valid(s, &temp);
+		if (ret) {
+			dev_err(priv->dev, "[%u] %s: error reading sensor\n",
+				hw_id, __func__);
+			continue;
+		}
 
 		spin_lock_irqsave(&priv->ul_lock, flags);
 
 		tsens_read_irq_state(priv, hw_id, s, &d);
+
 		if (d.up_viol &&
-		    !masked_irq(hw_id, d.up_irq_mask, tsens_version(priv)))
+		    !masked_irq(hw_id, d.up_irq_mask, tsens_version(priv))) {
 			tsens_set_interrupt(priv, hw_id, UPPER, disable);
-		else if (d.low_viol &&
-			   !masked_irq(hw_id, d.low_irq_mask, tsens_version(priv)))
+			if (d.up_thresh > temp) {
+				dev_dbg(priv->dev, "[%u] %s: re-arm upper\n",
+					hw_id, __func__);
+				tsens_set_interrupt(priv, hw_id, UPPER, enable);
+			} else {
+				trigger = true;
+				/* Keep irq masked */
+			}
+		} else if (d.low_viol &&
+			   !masked_irq(hw_id, d.low_irq_mask, tsens_version(priv))) {
 			tsens_set_interrupt(priv, hw_id, LOWER, disable);
+			if (d.low_thresh < temp) {
+				dev_dbg(priv->dev, "[%u] %s: re-arm low\n",
+					hw_id, __func__);
+				tsens_set_interrupt(priv, hw_id, LOWER, enable);
+			} else {
+				trigger = true;
+				/* Keep irq masked */
+			}
+		}
 
 		spin_unlock_irqrestore(&priv->ul_lock, flags);
 
-		thermal_zone_device_update(s->tzd, THERMAL_EVENT_UNSPECIFIED);
+		if (trigger) {
+			s->cached_temp = temp;
+			dev_dbg(priv->dev, "[%u] %s: TZ update trigger (%d mC)\n",
+				hw_id, __func__, temp);
+			thermal_zone_device_update(s->tzd,
+						   THERMAL_EVENT_UNSPECIFIED);
+			s->cached_temp = INT_MIN;
+		} else {
+			dev_dbg(priv->dev, "[%u] %s: no violation:  %d\n",
+				hw_id, __func__, temp);
+		}
 
 		if (tsens_version(priv) < VER_0_1) {
 			/* Constraint: There is only 1 interrupt control register for all
@@ -822,6 +857,11 @@ int get_temp_tsens_valid(const struct tsens_sensor *s, int *temp)
 	struct tsens_priv *priv = s->priv;
 	int hw_id = s->hw_id;
 	u32 temp_idx = LAST_TEMP_0 + hw_id;
+
+	if (s->cached_temp != INT_MIN) {
+		*temp = s->cached_temp;
+		return 0;
+	}
 
 	*temp = tsens_hw_to_mC(s, temp_idx);
 
@@ -1587,6 +1627,7 @@ static int tsens_probe(struct platform_device *pdev)
 			priv->sensor[i].hw_id = data->hw_ids[i];
 		else
 			priv->sensor[i].hw_id = i;
+		priv->sensor[i].cached_temp = INT_MIN;
 	}
 	priv->feat = data->feat;
 	priv->fields = data->fields;

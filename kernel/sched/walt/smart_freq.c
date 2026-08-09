@@ -827,6 +827,15 @@ void smart_freq_update_reason_common(u64 wallclock, int nr_big, u32 wakeup_ctr_s
 				cluster_reasons |= BIT(ASSIST_SMART_FREQ);
 		}
 
+		/*
+		 * IOWAIT
+		 */
+		if (cluster_participation_mask & BIT(IOWAIT_SMART_FREQ)) {
+			current_state = any_high_iowait;
+			if (current_state)
+				cluster_reasons |= BIT(IOWAIT_SMART_FREQ);
+		}
+
 		cluster_active_reason = cluster->smart_freq_info->cluster_active_reason;
 out:
 		/* update the reasons for all the clusters */
@@ -899,6 +908,10 @@ void smart_freq_init(const char *name)
 					300000000;
 				cluster->smart_freq_info->legacy_reason_config[11].freq_allowed =
 					2400000;
+				cluster->smart_freq_info->legacy_reason_config[12].fmin_freq =
+					806400;
+				cluster->smart_freq_info->legacy_reason_config[12].freq_allowed =
+					2400000;
 				cluster->smart_freq_info->smart_freq_participation_mask |=
 					BIT(BOOST_SMART_FREQ) |
 					BIT(SUSTAINED_HIGH_UTIL_SMART_FREQ) |
@@ -909,7 +922,8 @@ void smart_freq_init(const char *name)
 					BIT(PIPELINE_90FPS_SMART_FREQ) |
 					BIT(PIPELINE_120FPS_OR_GREATER_SMART_FREQ) |
 					BIT(THERMAL_ROTATION_SMART_FREQ) |
-					BIT(ASSIST_SMART_FREQ);
+					BIT(ASSIST_SMART_FREQ) |
+					BIT(IOWAIT_SMART_FREQ);
 
 				/* IPC */
 				sysctl_ipc_levels_cluster0[0] = 120;
@@ -925,6 +939,32 @@ void smart_freq_init(const char *name)
 					BIT(IPC_A) | BIT(IPC_B) | BIT(IPC_C) | BIT(IPC_D) |
 					BIT(IPC_E);
 				cluster->smart_freq_info->min_cycles = 5806080;
+
+				/* FMIN LEGACY */
+				cluster->smart_freq_info->legacy_reason_config[0].fmin_freq =
+					384000;
+				cluster->smart_freq_info->legacy_reason_config[1].fmin_freq =
+					384000;
+				cluster->smart_freq_info->legacy_reason_config[2].fmin_freq =
+					806400;
+				cluster->smart_freq_info->legacy_reason_config[3].fmin_freq =
+					806400;
+				cluster->smart_freq_info->legacy_reason_config[4].fmin_freq =
+					806400;
+				cluster->smart_freq_info->legacy_reason_config[5].fmin_freq =
+					806400;
+				cluster->smart_freq_info->legacy_reason_config[6].fmin_freq =
+					384000;
+				cluster->smart_freq_info->legacy_reason_config[7].fmin_freq =
+					384000;
+				cluster->smart_freq_info->legacy_reason_config[8].fmin_freq =
+					384000;
+				cluster->smart_freq_info->legacy_reason_config[9].fmin_freq =
+					384000;
+				cluster->smart_freq_info->legacy_reason_config[10].fmin_freq =
+					384000;
+				cluster->smart_freq_info->legacy_reason_config[11].fmin_freq =
+					384000;
 			} else if (cluster->id == 1) {
 				/* Legacy */
 				cluster->smart_freq_info->legacy_reason_config[0].freq_allowed =
@@ -935,6 +975,10 @@ void smart_freq_init(const char *name)
 					1000000000;
 				cluster->smart_freq_info->legacy_reason_config[4].hyst_ns =
 					300000000;
+				cluster->smart_freq_info->legacy_reason_config[12].fmin_freq =
+					806400;
+				cluster->smart_freq_info->legacy_reason_config[12].freq_allowed =
+					2400000;
 				cluster->smart_freq_info->smart_freq_participation_mask |=
 					BIT(BOOST_SMART_FREQ) |
 					BIT(SUSTAINED_HIGH_UTIL_SMART_FREQ) |
@@ -944,7 +988,8 @@ void smart_freq_init(const char *name)
 					BIT(PIPELINE_60FPS_OR_LESSER_SMART_FREQ) |
 					BIT(PIPELINE_90FPS_SMART_FREQ) |
 					BIT(PIPELINE_120FPS_OR_GREATER_SMART_FREQ) |
-					BIT(THERMAL_ROTATION_SMART_FREQ);
+					BIT(THERMAL_ROTATION_SMART_FREQ) |
+					BIT(IOWAIT_SMART_FREQ);
 
 				/* IPC */
 				sysctl_ipc_levels_cluster1[0] = 120;
@@ -960,6 +1005,32 @@ void smart_freq_init(const char *name)
 					BIT(IPC_A) | BIT(IPC_B) | BIT(IPC_C) | BIT(IPC_D) |
 					BIT(IPC_E);
 				cluster->smart_freq_info->min_cycles = 5806080;
+
+				/* FMIN LEGACY */
+				cluster->smart_freq_info->legacy_reason_config[0].fmin_freq =
+					384000;
+				cluster->smart_freq_info->legacy_reason_config[1].fmin_freq =
+					384000;
+				cluster->smart_freq_info->legacy_reason_config[2].fmin_freq =
+					806400;
+				cluster->smart_freq_info->legacy_reason_config[3].fmin_freq =
+					806400;
+				cluster->smart_freq_info->legacy_reason_config[4].fmin_freq =
+					806400;
+				cluster->smart_freq_info->legacy_reason_config[5].fmin_freq =
+					806400;
+				cluster->smart_freq_info->legacy_reason_config[6].fmin_freq =
+					384000;
+				cluster->smart_freq_info->legacy_reason_config[7].fmin_freq =
+					384000;
+				cluster->smart_freq_info->legacy_reason_config[8].fmin_freq =
+					384000;
+				cluster->smart_freq_info->legacy_reason_config[9].fmin_freq =
+					384000;
+				cluster->smart_freq_info->legacy_reason_config[10].fmin_freq =
+					384000;
+				cluster->smart_freq_info->legacy_reason_config[11].fmin_freq =
+					384000;
 			} else if (cluster->id == 2) {
 				/* Legacy */
 				cluster->smart_freq_info->legacy_reason_config[0].freq_allowed =
@@ -979,7 +1050,8 @@ void smart_freq_init(const char *name)
 					BIT(PIPELINE_60FPS_OR_LESSER_SMART_FREQ) |
 					BIT(PIPELINE_90FPS_SMART_FREQ) |
 					BIT(PIPELINE_120FPS_OR_GREATER_SMART_FREQ) |
-					BIT(THERMAL_ROTATION_SMART_FREQ);
+					BIT(THERMAL_ROTATION_SMART_FREQ) |
+					BIT(IOWAIT_SMART_FREQ);
 
 				/* IPC */
 				sysctl_ipc_levels_cluster2[0] = 220;
