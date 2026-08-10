@@ -2089,6 +2089,7 @@ extern bool assist_sync_cluster[MAX_CLUSTERS][MAX_CLUSTERS];
  * to a simple bit shift operation, ie., divide by 1024 or shift right by 10.
  */
 #define GIANT_UTIL_THRESH_PCT 700
+#define WALT_ROTATION_STOP_HYST_SEC	10
 extern u64 walt_rotation_stop_hyst_start_ts;
 
 DECLARE_PER_CPU(int, aff_nr_running);
