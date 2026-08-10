@@ -7363,6 +7363,7 @@ out:
 /**
  * ufs_qcom_refresh_device_fom() - Refresh device FOM state during TX EQTR
  * @hba: per-adapter instance
+ * @pwr_mode: negotiated target power mode
  *
  * Some UFS devices gate RX_FOM updates with an internal control flag.
  * RX_FOM is updated after the first TX EQTR iteration, then remains
@@ -7377,15 +7378,40 @@ out:
  *
  * Return: 0 on success, negative errno on failure.
  */
-static int ufs_qcom_refresh_device_fom(struct ufs_hba *hba)
+static int ufs_qcom_refresh_device_fom(struct ufs_hba *hba,
+				       struct ufs_pa_layer_attr *pwr_mode)
 {
 	struct ufs_dev_info *dev_info = &hba->dev_info;
+	struct ufs_pa_layer_attr pwr_mode_hs_g1 = {
+		.gear_rx = UFS_HS_G1,
+		.gear_tx = UFS_HS_G1,
+		.lane_rx = pwr_mode->lane_rx,
+		.lane_tx = pwr_mode->lane_tx,
+		.pwr_rx = FAST_MODE,
+		.pwr_tx = FAST_MODE,
+		.hs_rate = pwr_mode->hs_rate,
+	};
+	struct ufs_pa_layer_attr old_pwr_info;
+	bool recover_pwr_mode = false;
 	int ret;
 
 	if (dev_info->wmanufacturerid != UFS_VENDOR_TOSHIBA &&
 	    strncasecmp(dev_info->model, "THGJFST2E48BATM", 15) &&
 	    strncasecmp(dev_info->model, "THGJFST3E88BATN", 15))
 		return 0;
+
+	if (hba->pwr_info.gear_tx != UFS_HS_G1) {
+		memcpy(&old_pwr_info, &hba->pwr_info, sizeof(struct ufs_pa_layer_attr));
+
+		ret = ufshcd_change_power_mode(hba, &pwr_mode_hs_g1, UFSHCD_PMC_POLICY_FORCE);
+		if (ret) {
+			dev_err(hba->dev, "%s: Failed to change power mode to HS-G1, Rate-%s before H8 enter: %d\n",
+				__func__, ufs_hs_rate_to_str(pwr_mode->hs_rate), ret);
+			return ret;
+		}
+
+		recover_pwr_mode = true;
+	}
 
 	ret = ufshcd_uic_hibern8_enter(hba);
 	if (ret) {
@@ -7395,9 +7421,19 @@ static int ufs_qcom_refresh_device_fom(struct ufs_hba *hba)
 	}
 
 	ret = ufshcd_uic_hibern8_exit(hba);
-	if (ret)
+	if (ret) {
 		dev_err(hba->dev, "%s: Failed to exit hibernate: %d\n",
 			__func__, ret);
+		return ret;
+	}
+
+	if (recover_pwr_mode) {
+		ret = ufshcd_change_power_mode(hba, &old_pwr_info, UFSHCD_PMC_POLICY_FORCE);
+		if (ret)
+			dev_err(hba->dev, "%s: Failed to retore power mode to HS-G%u, Rate-%s post H8 exit: %d\n",
+				__func__, old_pwr_info.gear_tx,
+				ufs_hs_rate_to_str(old_pwr_info.hs_rate), ret);
+	}
 
 	return ret;
 }
@@ -7487,7 +7523,7 @@ static int ufs_qcom_get_rx_fom(struct ufs_hba *hba,
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	int ret;
 
-	ret = ufs_qcom_refresh_device_fom(hba);
+	ret = ufs_qcom_refresh_device_fom(hba, pwr_mode);
 	if (ret) {
 		dev_err(hba->dev, "%s: Failed to refresh device FOM: %d\n",
 			__func__, ret);
