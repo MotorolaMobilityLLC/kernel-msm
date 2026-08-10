@@ -658,6 +658,7 @@ static void waltgov_update_smart_freq(struct waltgov_callback *cb, u64 time,
 
 	if (!next_f)
 		goto out;
+	wg_policy->last_util_based_freq = next_f;
 
 	if (wg_policy->policy->fast_switch_enabled)
 		waltgov_fast_switch(wg_policy, time, next_f);
@@ -740,7 +741,7 @@ static void waltgov_update_freq(struct waltgov_callback *cb, u64 time,
 
 		if (!next_f)
 			goto out;
-
+		wg_policy->last_util_based_freq = next_f;
 		if (wg_policy->policy->fast_switch_enabled)
 			waltgov_fast_switch(wg_policy, time, next_f);
 		else
@@ -1725,7 +1726,7 @@ static void waltgov_limits(struct cpufreq_policy *policy)
 	} else {
 		raw_spin_lock_irqsave(&wg_policy->update_lock, flags);
 		if (!wg_policy->thermal_isolated) {
-			freq = policy->cur;
+			freq = wg_policy->last_util_based_freq;
 			now = walt_sched_clock();
 			/*
 			 * cpufreq_driver_resolve_freq() has a clamp, so we do not need
