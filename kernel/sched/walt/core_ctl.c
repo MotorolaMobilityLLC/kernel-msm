@@ -1235,7 +1235,7 @@ static bool adjustment_possible(const struct cluster_data *cluster,
 						cluster_paused_cpus(cluster)));
 }
 
-#define GIANT_TASK_OFFLINE_DELAY_NS 300000000
+#define GIANT_TASK_OFFLINE_DELAY_NS (WALT_ROTATION_STOP_HYST_SEC * (u64)NSEC_PER_SEC)
 static bool eval_need(struct cluster_data *cluster, u64 window_start)
 {
 	unsigned long flags;
