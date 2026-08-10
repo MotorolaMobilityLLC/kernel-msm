@@ -761,6 +761,9 @@ static void i2c_gpi_cb_result(void *cb, const struct dmaengine_result *result)
 {
 	struct geni_i2c_dev *gi2c = cb;
 	struct geni_i2c_gpi_multi_desc_xfer *tx_multi_xfer;
+	unsigned long flags;
+
+	spin_lock_irqsave(&gi2c->lock, flags);
 
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "Entry - GPI callback result=%d residue=%d\n",
 		    result->result, result->residue);
@@ -816,6 +819,15 @@ static void i2c_gpi_cb_result(void *cb, const struct dmaengine_result *result)
 			complete(&gi2c->done);
 		}
 	}
+
+	/*
+	 * Ensure complete() above is visible to all CPUs before the
+	 * unlock, so that a rendezvous on gi2c->lock in geni_i2c_xfer()
+	 * cannot observe reinit_completion() as having happened before
+	 * this completion.
+	 */
+	smp_mb();
+	spin_unlock_irqrestore(&gi2c->lock, flags);
 }
 
 static void geni_i2c_gpi_unmap(struct geni_i2c_dev *gi2c, struct i2c_msg *msg,
@@ -1331,9 +1343,22 @@ static int geni_i2c_xfer(struct i2c_adapter *adap,
 {
 	struct geni_i2c_dev *gi2c = i2c_get_adapdata(adap);
 	int ret;
+	unsigned long flags;
 
 	I2C_DBG_LOG(LOG_LVL_DEBUG, gi2c->se.dev, "Entry - I2C transfer with %d messages mode:%s\n",
 		    num, gi2c->gpi_mode ? "GPI" : "FIFO");
+
+	/*
+	 * Rendezvous with i2c_gpi_cb_result(): if a completion callback for
+	 * the previous transfer is still executing, block here until it
+	 * releases gi2c->lock. This guarantees reinit_completion() below can
+	 * never run concurrently with, or be reordered ahead of, a
+	 * complete(&gi2c->done) that belongs to the transfer that just
+	 * ended - closing the window where a late completion from transfer
+	 * N is consumed by transfer N+1's wait_for_completion_timeout().
+	 */
+	spin_lock_irqsave(&gi2c->lock, flags);
+	spin_unlock_irqrestore(&gi2c->lock, flags);
 
 	gi2c->err = 0;
 	gi2c->cnt = 0;
