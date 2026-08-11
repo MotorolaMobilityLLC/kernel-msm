@@ -834,6 +834,15 @@ static int gic_intr_routing_probe(struct platform_device *pdev)
 		of_node_put(dev_phandle);
 	}
 
+	if (cpumask_empty(&gic_routing_data.gic_routing_class0_cpus)) {
+		pr_err("no class0 CPUs present after DT resolution; refusing to register\n");
+		return -ENODEV;
+	}
+
+	if (cpumask_weight(&gic_routing_data.gic_routing_class0_cpus) == 1)
+		pr_warn("class0 has only one CPU (%*pbl); 1-of-N spreading is disabled for class0\n",
+			cpumask_pr_args(&gic_routing_data.gic_routing_class0_cpus));
+
 	cpus_len = of_count_phandle_with_args(pdev->dev.of_node, "qcom,gic-class1-cpus", NULL);
 	if (cpus_len <= 0) {
 		pr_err("%s: Failed to get qcom,gic-class1-cpus DT property\n",
@@ -857,6 +866,15 @@ static int gic_intr_routing_probe(struct platform_device *pdev)
 		}
 		of_node_put(dev_phandle);
 	}
+
+	if (cpumask_empty(&gic_routing_data.gic_routing_class1_cpus)) {
+		pr_err("no class1 CPUs present after DT resolution; refusing to register\n");
+		return -ENODEV;
+	}
+
+	if (cpumask_weight(&gic_routing_data.gic_routing_class1_cpus) == 1)
+		pr_warn("class1 has only one CPU (%*pbl); 1-of-N spreading is disabled for class1\n",
+			cpumask_pr_args(&gic_routing_data.gic_routing_class1_cpus));
 
 	if (gic_routing_data.runtime_cpu_class_en) {
 		rc = debugfs_init(pdev);
