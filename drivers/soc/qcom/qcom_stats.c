@@ -387,6 +387,7 @@ static int qcom_stats_ddr_freq_sync(int *modes, struct sleep_stats *stat)
 	u32 entry_count, name;
 	ktime_t now;
 	int i, j, ret;
+	u64 accumulated_duration = 0;
 
 	if (drv->config->read_ddr_votes) {
 		ret = qcom_stats_ddr_freqsync_msg();
@@ -401,7 +402,9 @@ static int qcom_stats_ddr_freq_sync(int *modes, struct sleep_stats *stat)
 	}
 
 	reg = drv->base + drv->config->ddr_stats_offset;
-	qcom_stats_fill_ddr_stats(reg, stat, &entry_count);
+	accumulated_duration = qcom_stats_fill_ddr_stats(reg, stat, &entry_count);
+	if (!accumulated_duration)
+		return -EINVAL;
 
 	if (drv->config->read_ddr_votes) {
 		for (i = 0, j = 0; i < entry_count; i++) {
@@ -528,8 +531,11 @@ static long qcom_stats_device_ioctl(struct file *file, unsigned int cmd,
 
 		ret = qcom_stats_copy_to_user(arg, stat, size);
 	} else {
+		if (cmd != DDR_STATS_IOCTL) {
+			ret = -EINVAL;
+			goto exit;
+		}
 		int modes = DDR_STATS_MAX_NUM_MODES;
-
 		ret = qcom_stats_ddr_freq_sync(&modes, stat);
 		if (ret)
 			goto exit;
@@ -588,6 +594,7 @@ int ddr_stats_get_residency(int freq_count, struct ddr_freq_residency *data)
 	u32 name, entry_count;
 	ktime_t now;
 	int i, j;
+	u64 accumulated_duration = 0;
 
 	if (freq_count < 0 || !data)
 		return -EINVAL;
@@ -604,7 +611,11 @@ int ddr_stats_get_residency(int freq_count, struct ddr_freq_residency *data)
 	mutex_lock(&drv->lock);
 
 	reg = drv->base + drv->config->ddr_stats_offset;
-	qcom_stats_fill_ddr_stats(reg, stat, &entry_count);
+	accumulated_duration = qcom_stats_fill_ddr_stats(reg, stat, &entry_count);
+	if (!accumulated_duration) {
+		mutex_unlock(&drv->lock);
+		return -EINVAL;
+	}
 
 	for (i = 0, j = 0; i < entry_count; i++) {
 		name = stat[i].stat_type;
@@ -920,6 +931,10 @@ static int ddr_stats_show(struct seq_file *s, void *d)
 	int i, lpm_count = 0;
 
 	accumulated_duration = qcom_stats_fill_ddr_stats(reg, data, &entry_count);
+	if (!accumulated_duration) {
+		seq_puts(s, "ddr_stats: Freq update failed.\n");
+		return 0;
+	}
 
 	for (i = 0; i < DDR_STATS_NUM_MODES_ADDR; i++)
 		accumulated_duration_ddr_mode += data[i].accumulated;
@@ -927,12 +942,10 @@ static int ddr_stats_show(struct seq_file *s, void *d)
 	for (i = 0; i < DDR_STATS_NUM_MODES_ADDR; i++)
 		print_ddr_stats(s, &lpm_count, &data[i], accumulated_duration_ddr_mode);
 
-	if (!accumulated_duration) {
-		seq_puts(s, "ddr_stats: Freq update failed.\n");
-		return 0;
-	}
-
-	accumulated_duration -= accumulated_duration_ddr_mode;
+	if (accumulated_duration > accumulated_duration_ddr_mode)
+		accumulated_duration -= accumulated_duration_ddr_mode;
+	else
+		accumulated_duration = 0;
 	for (i = DDR_STATS_NUM_MODES_ADDR; i < entry_count; i++)
 		print_ddr_stats(s, &lpm_count, &data[i], accumulated_duration);
 
