@@ -1608,6 +1608,14 @@ static void qcom_geni_serial_flush_buffer(struct uart_port *uport)
 	struct qcom_geni_serial_port *port = to_dev_port(uport);
 
 	atomic_set(&port->flush_buffers, 1);
+
+	/*
+	 * Userspace reaches here through TCFLSH -> uart_flush_buffer(),
+	 * check if the client have gated the SE clocks on a still-open port.
+	 */
+	if (!qcom_geni_serial_hw_active(port))
+		return;
+
 	qcom_geni_serial_cancel_tx_cmd(uport);
 }
 
