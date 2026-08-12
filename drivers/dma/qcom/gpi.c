@@ -653,6 +653,7 @@ static irqreturn_t gpi_handle_irq(int irq, void *data);
 static void gpi_ring_recycle_ev_element(struct gpi_ring *ring);
 static int gpi_ring_add_element(struct gpi_ring *ring, void **wp);
 static void gpi_process_events(struct gpii *gpii);
+static void gpi_noop_chan_group(struct gpii *gpii, int schid, int echid);
 
 static int log_level = -1; /* Default: disable geni_trace_log unless set */
 
@@ -1011,6 +1012,44 @@ static int gpi_config_interrupts(struct gpii *gpii, enum gpii_irq_settings setti
 	return 0;
 }
 
+/*
+ * A CH_CTRL interrupt delayed past the command timeout leaves the hardware having already
+ * executed the command while the wait expired. Read the channel state directly and accept
+ * the command when the hardware reached the state the command targets, consuming the
+ * interrupt status the handler never saw.
+ */
+static bool gpi_cmd_done_in_hw(struct gpii *gpii, struct gchan *gchan, enum gpi_cmd gpi_cmd)
+{
+	u32 ch_irq, offset, state = MAX_CH_STATES;
+
+	/* an event command does not settle into a channel state to read back */
+	if (!IS_CHAN_CMD(gpi_cmd) || gpi_cmd_info[gpi_cmd].state == STATE_IGNORE)
+		return false;
+
+	offset = GPII_n_CNTXT_TYPE_IRQ_OFFS(gpii->gpii_id);
+	if (!(gpi_read_reg(gpii, gpii->regs + offset) & GPII_n_CNTXT_TYPE_IRQ_MSK_CH_CTRL))
+		return false;
+
+	if (gchan) {
+		state = gpi_read_ch_state(gchan);
+		if (state != gpi_cmd_info[gpi_cmd].state)
+			return false;
+	}
+
+	/* consume the status the interrupt handler never got to */
+	offset = GPII_n_CNTXT_SRC_GPII_CH_IRQ_OFFS(gpii->gpii_id);
+	ch_irq = gpi_read_reg(gpii, gpii->regs + offset);
+	offset = GPII_n_CNTXT_SRC_CH_IRQ_CLR_OFFS(gpii->gpii_id);
+	gpi_write_reg(gpii, gpii->regs + offset, ch_irq);
+
+	if (gchan)
+		gchan->ch_state = state;
+	else
+		return false;
+
+	return true;
+}
+
 /* Sends gpii event or channel command */
 static int gpi_send_cmd(struct gpii *gpii, struct gchan *gchan,
 			enum gpi_cmd gpi_cmd)
@@ -1044,12 +1083,17 @@ static int gpi_send_cmd(struct gpii *gpii, struct gchan *gchan,
 
 	timeout = wait_for_completion_timeout(&gpii->cmd_completion,
 					      msecs_to_jiffies(CMD_TIMEOUT_MS));
-	if (!timeout) {
+	if (!timeout && !gpi_cmd_done_in_hw(gpii, gchan, gpi_cmd)) {
 		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
 			    "cmd: %s completion timeout:%u\n", TO_GPI_CMD_STR(gpi_cmd), chid);
 		gpi_dump_debug_reg(gpii);
 		return -EIO;
 	}
+
+	if (!timeout)
+		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
+			    "cmd: %s done in hw, ch ctrl irq was delayed:%u\n",
+			    TO_GPI_CMD_STR(gpi_cmd), chid);
 
 	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev, "Command completed successfully\n");
 
@@ -1999,6 +2043,7 @@ static int gpi_terminate_all(struct dma_chan *chan)
 	struct gpii *gpii = gchan->gpii;
 	int schid, echid, i;
 	int ret = 0;
+	bool ring_dirty = false;
 
 	mutex_lock(&gpii->ctrl_lock);
 
@@ -2020,6 +2065,12 @@ static int gpi_terminate_all(struct dma_chan *chan)
 
 		/* send command to Stop the channel */
 		ret = gpi_stop_chan(gchan);
+		/*
+		 * A channel that did not stop leaves the hardware ring pointer
+		 * unknown until it has been reset and reprogrammed below.
+		 */
+		if (ret)
+			ring_dirty = true;
 	}
 
 	/* reset the channels (clears any pending tre) */
@@ -2030,6 +2081,7 @@ static int gpi_terminate_all(struct dma_chan *chan)
 		if (ret) {
 			GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
 				    "Error resetting channel ret:%d\n", ret);
+			ring_dirty = true;
 			goto terminate_exit;
 		}
 
@@ -2038,12 +2090,20 @@ static int gpi_terminate_all(struct dma_chan *chan)
 		if (ret) {
 			GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
 				    "Error alloc_channel ret:%d\n", ret);
+			ring_dirty = true;
 			goto terminate_exit;
 		}
 	}
 
-	/* restart the channels */
-	for (i = schid; i < echid; i++) {
+	/* hardware and software ring views are aligned again */
+	ring_dirty = false;
+
+	/*
+	 * Restart in reverse order so the RX channel is armed before the TX
+	 * channel starts clocking a transfer, otherwise data can arrive at a
+	 * channel that has not been started yet.
+	 */
+	for (i = echid - 1; i >= schid; i--) {
 		gchan = &gpii->gchan[i];
 
 		ret = gpi_start_chan(gchan);
@@ -2055,6 +2115,13 @@ static int gpi_terminate_all(struct dma_chan *chan)
 	}
 
 terminate_exit:
+	/*
+	 * The hardware may still fetch descriptors from wherever its ring
+	 * pointer was left, so make them harmless before releasing the lock.
+	 */
+	if (ring_dirty)
+		gpi_noop_chan_group(gpii, schid, echid);
+
 	mutex_unlock(&gpii->ctrl_lock);
 	return ret;
 }
@@ -2099,6 +2166,19 @@ static void gpi_noop_tre(struct gchan *gchan)
 }
 
 /* pause dma transfer for all channels */
+/*
+ * Convert every descriptor the hardware can still reach into a no-op. Used
+ * when a teardown could neither stop nor reset the channels, so that a later
+ * resume cannot replay a transfer whose buffers the client has released.
+ */
+static void gpi_noop_chan_group(struct gpii *gpii, int schid, int echid)
+{
+	int i;
+
+	for (i = schid; i < echid; i++)
+		gpi_noop_tre(&gpii->gchan[i]);
+}
+
 static int gpi_pause(struct dma_chan *chan)
 {
 	struct gchan *gchan = to_gchan(chan);
@@ -2182,7 +2262,7 @@ static int gpi_resume(struct dma_chan *chan)
 	enable_irq(gpii->irq);
 
 	/* send start command to start the channels */
-	for (i = 0; i < MAX_CHANNELS_PER_GPII; i++) {
+	for (i = MAX_CHANNELS_PER_GPII - 1; i >= 0; i--) {
 		ret = gpi_send_cmd(gpii, &gpii->gchan[i], GPI_CH_CMD_START);
 		if (ret) {
 			GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
