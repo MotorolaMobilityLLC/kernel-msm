@@ -33,11 +33,15 @@ struct qcom_dload {
 	bool in_panic;
 	bool in_reboot;
 	void __iomem *dload_dest_addr;
+	void __iomem *edl_cookie_addr;
 };
 
 #define to_qcom_dload(o) container_of(o, struct qcom_dload, kobj)
 
 #define QCOM_DOWNLOAD_BOTHDUMP (QCOM_DOWNLOAD_FULLDUMP | QCOM_DOWNLOAD_MINIDUMP)
+
+/* "edl" in ASCII, matched byte-exactly by XBL */
+#define QCOM_EDL_COOKIE		0x006c6465
 
 static int enable_dump =
 	IS_ENABLED(CONFIG_POWER_RESET_QCOM_DOWNLOAD_MODE_DEFAULT);
@@ -94,6 +98,16 @@ static enum qcom_download_dest get_download_dest(struct qcom_dload *poweroff)
 		return __raw_readl(poweroff->dload_dest_addr);
 	else
 		return QCOM_DOWNLOAD_DEST_UNKNOWN;
+}
+
+static u32 set_edl_cookie(struct qcom_dload *poweroff, u32 cookie)
+{
+	if (poweroff->edl_cookie_addr) {
+		writel(cookie, poweroff->edl_cookie_addr);
+		return readl(poweroff->edl_cookie_addr);
+	}
+
+	return 0;
 }
 
 static int param_set_download_mode(const char *val,
@@ -283,10 +297,20 @@ static int qcom_dload_reboot(struct notifier_block *this, unsigned long event,
 
 	poweroff->in_reboot = true;
 	set_download_mode(QCOM_DOWNLOAD_NODUMP);
+	/*
+	 * XBL clears the cookie once it acts on it, but a boot that never got
+	 * that far would leave a stale one behind and send every later boot
+	 * into EDL.
+	 */
+	set_edl_cookie(poweroff, 0);
 	if (cmd) {
-		if (!strcmp(cmd, "edl"))
+		if (!strcmp(cmd, "edl")) {
+			u32 cookie;
+
 			set_download_mode(QCOM_DOWNLOAD_EDL);
-		else if (!strcmp(cmd, "qcom_dload"))
+			cookie = set_edl_cookie(poweroff, QCOM_EDL_COOKIE);
+			pr_info("EDL cookie set to 0x%x\n", cookie);
+		} else if (!strcmp(cmd, "qcom_dload"))
 			msm_enable_dump_mode(true);
 	}
 
@@ -296,13 +320,14 @@ static int qcom_dload_reboot(struct notifier_block *this, unsigned long event,
 	return NOTIFY_OK;
 }
 
-static void __iomem *map_prop_mem(const char *propname)
+static void __iomem *map_prop_mem(const char *propname, bool optional)
 {
 	struct device_node *np = of_find_compatible_node(NULL, NULL, propname);
 	void __iomem *addr;
 
 	if (!np) {
-		pr_err("Unable to find DT property: %s\n", propname);
+		if (!optional)
+			pr_err("Unable to find DT property: %s\n", propname);
 		return NULL;
 	}
 
@@ -339,7 +364,11 @@ static int qcom_dload_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	poweroff->dload_dest_addr = map_prop_mem("qcom,msm-imem-dload-type");
+	poweroff->dload_dest_addr =
+		map_prop_mem("qcom,msm-imem-dload-type", false);
+	poweroff->edl_cookie_addr =
+		map_prop_mem("qcom,msm-imem-edl-cookie", true);
+
 	msm_enable_dump_mode(enable_dump);
 	dump_mode = qcom_scm_get_download_mode(&temp) ? dump_mode : temp;
 	pr_info("%s: Current dump mode: 0x%x\n", __func__, dump_mode);
@@ -377,6 +406,9 @@ static void qcom_dload_remove(struct platform_device *pdev)
 
 	if (poweroff->dload_dest_addr)
 		iounmap(poweroff->dload_dest_addr);
+
+	if (poweroff->edl_cookie_addr)
+		iounmap(poweroff->edl_cookie_addr);
 }
 
 static const struct platform_device_id qcom_dload_id_match[] = {
