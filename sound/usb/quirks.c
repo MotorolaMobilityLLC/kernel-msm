@@ -44,7 +44,7 @@ static const struct usb_audio_quirk_flags_table snd_quirk_flags_table[] = {
 		DEVICE_FLG(0x12d1, 0x3a07,	/* AM33/CM33 HeadSet */
 		   QUIRK_FLAG_CTL_MSG_DELAY),
 		DEVICE_FLG(0x1532, 0x0504,
-		   QUIRK_FLAG_CTL_MSG_DELAY),
+		   QUIRK_FLAG_CTL_MSG_DELAY | QUIRK_FLAG_DISABLE_AUTOSUSPEND),
 		DEVICE_FLG(0xbe57, 0x0238,
 		   QUIRK_FLAG_CTL_MSG_DELAY_5M),
 		{} /* terminator */
