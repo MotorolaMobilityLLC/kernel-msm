@@ -329,10 +329,23 @@ static int walt_proc_pipeline_cpus_handler(const struct ctl_table *table,
 	bitmap_copy(sysctl_bitmap, bitmaskp, WALT_NR_CPUS);
 	cpumask_copy(&tmp, to_cpumask(sysctl_bitmap));
 
+	/* drop any bits that do not map to a present cpu before configuring */
+	cpumask_and(&tmp, &tmp, cpu_present_mask);
+
 	if (!walt_configure_pipeline_configs(&tmp)) {
 		cpumask_copy(&cpus_for_pipeline, &tmp);
+		/*
+		 * reflect the effective (present-cpu-filtered) mask back so a
+		 * read returns the cpus actually in effect, not the raw input
+		 */
+		sysctl_sched_pipeline_cpus = cpumask_bits(&tmp)[0];
 		written_once = true;
 	} else {
+		/*
+		 * invalid mask: restore the old value so a read reflects
+		 * the value actually in effect, not the rejected input
+		 */
+		sysctl_sched_pipeline_cpus = old_value;
 		ret = -EINVAL;
 	}
 
