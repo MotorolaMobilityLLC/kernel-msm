@@ -7469,6 +7469,8 @@ static int dwc3_otg_start_host(struct dwc3_msm *mdwc, int on)
 			dev_err(mdwc->dev, "unable to enable vbus_reg\n");
 			return ret;
 		}
+		phy_set_mode(mdwc->usb2_phy, PHY_MODE_USB_HOST);
+		phy_set_mode(mdwc->usb3_phy, PHY_MODE_USB_HOST);
 		dwc3_msm_set_usbphy_flags(mdwc->hs_phy, PHY_HOST_MODE);
 		dbg_event(0xFF, "hs_phy_flag:", dwc3_msm_get_usbphy_flags(mdwc->hs_phy));
 
@@ -7681,6 +7683,8 @@ static int dwc3_otg_start_peripheral(struct dwc3_msm *mdwc, int on)
 	if (on) {
 		dev_info(mdwc->dev, "%s: turn on gadget\n", __func__);
 
+		phy_set_mode(mdwc->usb2_phy, PHY_MODE_USB_DEVICE);
+		phy_set_mode(mdwc->usb3_phy, PHY_MODE_USB_DEVICE);
 		if (mdwc->wcd_usbss)
 			wcd_usbss_switch_update(WCD_USBSS_USB, WCD_USBSS_CABLE_CONNECT);
 
