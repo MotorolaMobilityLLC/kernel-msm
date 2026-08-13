@@ -1134,6 +1134,15 @@ static void update_running_avg(u64 window_start, u32 wakeup_ctr_sum)
 	check_assist(window_start);
 	/* Update the SMART freq configuration for NON-IPC reasons. */
 	smart_freq_update_reason_common(window_start, big_avg, wakeup_ctr_sum);
+	/*
+	 * Evaluated right here so the prefetcher sees the identical view of the
+	 * window as smart_freq_update_reason_common() above: last_nr_big and
+	 * plenty_giant_tasks are already updated for this window, while
+	 * prev_is_sbt (sbt_ctl_check(), later in core_ctl_check()) and
+	 * trailblazer_boost_state_ns (expiry clear, later in walt_irq_work())
+	 * are still the same values smart_freq consumed.
+	 */
+	prefetcher_window_rollover();
 }
 
 #define MAX_NR_THRESHOLD	4
