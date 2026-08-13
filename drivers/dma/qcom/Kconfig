@@ -41,3 +41,11 @@ config MSM_GPI_DMA_DEBUG
 	  bus drivers can use a standardize interface that is protocol independent
 	  to transfer data between DDR and peripheral.
 
+config QCOM_GPI_DMA_EXTENDED_TIMEOUT
+	bool "Enable extended GPI command timeout for high GPI DMA IRQ latency"
+	depends on QCOM_GPI_DMA
+	help
+	  On some platforms, GPI DMA interrupt latency can exceed the default
+	  250 ms command timeout. Enable this option to increase the command
+	  completion timeout to 1000 ms.
+	  Say Y if GPI DMA transfers are timing out on your platform.
