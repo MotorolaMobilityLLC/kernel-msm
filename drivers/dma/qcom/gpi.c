@@ -301,7 +301,11 @@ enum msm_gpi_tce_code {
 	MSM_GPI_TCE_UNEXP_ERR = 16,
 };
 
+#if IS_ENABLED(CONFIG_QCOM_GPI_DMA_EXTENDED_TIMEOUT)
+#define CMD_TIMEOUT_MS		(1000)
+#else
 #define CMD_TIMEOUT_MS		(250)
+#endif
 
 #define MAX_CHANNELS_PER_GPII	(2)
 #define GPI_TX_CHAN		(0)
