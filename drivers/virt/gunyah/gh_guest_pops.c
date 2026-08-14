@@ -165,11 +165,39 @@ static ssize_t gh_guest_set_app_status(struct kobject *kobj,
 	return count;
 }
 
+static ssize_t gh_guest_set_os_boot(struct kobject *kobj,
+	struct kobj_attribute *attr,
+	const char *buf,
+	size_t count)
+{
+	int ret = 0;
+	u8 os_boot;
+
+	ret = kstrtou8(buf, 0, &os_boot);
+	if (ret)
+		return -EINVAL;
+
+	if (os_boot != 1)
+		return -EINVAL;
+
+	ret = gh_rm_vm_set_os_status(GH_RM_OS_STATUS_BOOT);
+	if (ret) {
+		pr_err("Failed to set the OS status to BOOT\n");
+		return -EINVAL;
+	}
+
+	return count;
+}
+
 static struct kobj_attribute gh_guest_attribute =
 __ATTR(app_status, 0220, NULL, gh_guest_set_app_status);
 
+static struct kobj_attribute gh_guest_os_boot_attribute =
+__ATTR(os_boot, 0220, NULL, gh_guest_set_os_boot);
+
 static struct attribute *attrs[] = {
 	&gh_guest_attribute.attr,
+	&gh_guest_os_boot_attribute.attr,
 	NULL,
 };
 
@@ -237,13 +265,6 @@ static int __init gh_guest_pops_init(void)
 		pr_err("Failed to init sysfs of guest_pops\n");
 		gh_guest_pops_exit_poff();
 		return 0;
-	}
-
-	ret = gh_rm_vm_set_os_status(GH_RM_OS_STATUS_BOOT);
-	if (ret) {
-		pr_err("Failed to set the OS status\n");
-		gh_guest_pops_exit_poff();
-		gh_guest_sysfs_cleanup();
 	}
 
 	return 0;
