@@ -1852,6 +1852,7 @@ extern int walt_get_mvp_task_prio(struct task_struct *p);
 
 #if IS_ENABLED(CONFIG_SCHED_MOTO_UNFAIR)
 extern void walt_cfs_deactivate_mvp_task(struct rq *rq, struct task_struct *p, unsigned int reason); // Moto huangzq2: debugging enhancement.
+extern void walt_cfs_update_mvp_prio(struct rq *rq, struct task_struct *p);
 #else
 extern void walt_cfs_deactivate_mvp_task(struct rq *rq, struct task_struct *p);
 #endif
