@@ -121,13 +121,13 @@ static void qcom_cpucp_fast_rx(struct mbox_client *cl, void *msg)
 		if (cpu_id == FAST_MBOX_CPUMASK) {
 			logical_cpu = FAST_MBOX_CPUMASK;
 		} else {
-			int phys_cpu = get_cpu_logical_index(mpidr);
+			int logical_cpu_idx = get_cpu_logical_index(mpidr);
 
-			if (phys_cpu < 0) {
+			if (logical_cpu_idx < 0) {
 				dev_err(cl->dev, "Invalid MPIDR=0x%llx\n", mpidr);
 				return;
 			}
-			logical_cpu = cpu_phys_to_logical(phys_cpu);
+			logical_cpu = logical_cpu_idx;
 		}
 
 	} else if (data->version == FAST_VERSION_MIN) {
