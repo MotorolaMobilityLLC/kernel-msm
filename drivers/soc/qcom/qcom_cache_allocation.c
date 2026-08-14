@@ -171,7 +171,6 @@ struct cache_allocation {
 	int sampling_time_ms;
 	struct delayed_work work;
 	struct mutex lock;
-	void __iomem *mon_base;
 	struct monitors_value *cpu_mon_base;
 	struct slc_msc_info *slc_msc_info;
 	struct slc_mon_value *slc_mon_value;
@@ -1660,18 +1659,6 @@ static int cache_allocation_init_hw(struct platform_device *pdev,
 	ret = qcom_mpam_get_version(&mpam_version);
 	if (ret || mpam_version.version < 0x10000) {
 		dev_err(&pdev->dev, "Platform MPAM is not available\n");
-		return -ENODEV;
-	}
-
-	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "mon-base");
-	if (!res) {
-		dev_err(&pdev->dev, "Error getting mon-base resource\n");
-		return -ENODEV;
-	}
-
-	pd->mon_base = devm_ioremap(&pdev->dev, res->start, resource_size(res));
-	if (IS_ERR_OR_NULL(pd->mon_base)) {
-		dev_err(&pdev->dev, "Error ioremap mpam_mon_base\n");
 		return -ENODEV;
 	}
 
