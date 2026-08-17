@@ -711,59 +711,81 @@ static void qcom_geni_i3c_conf(struct geni_i3c_dev *gi3c, enum i3c_bus_phase bus
 
 static void geni_i3c_handle_err(struct geni_i3c_dev *gi3c, u32 status)
 {
+	const char *reason = NULL;
+
 	dev_dbg(gi3c->se.dev, "len:%d, %s\n",
 		gi3c->cur_len, gi3c->cur_is_write ? "write" : "read");
 
 	if (status & M_GP_IRQ_0_EN) {
 		gi3c->err = -ENODATA;
+		reason = "slave early read termination";
 		dev_dbg(gi3c->se.dev, "I3C slave early read termination\n");
 	}
 
 	if (status & M_GP_IRQ_1_EN) {
 		gi3c->err = -ENOTCONN;
+		reason = "NACK: slave unresponsive";
 		dev_dbg(gi3c->se.dev, "NACK: slave unresponsive, check power/reset\n");
 	}
 
 	if (status & M_GP_IRQ_2_EN) {
 		gi3c->err = -EINVAL;
+		reason = "CRC or parity error";
 		dev_dbg(gi3c->se.dev, "CRC or parity error\n");
 	}
 
 	if (status & M_GP_IRQ_3_EN) {
 		gi3c->err = -EPROTO;
+		reason = "bus proto error, noisy/unexpected start/stop";
 		dev_dbg(gi3c->se.dev, "Bus proto Error, noisy/unexpected start/stop\n");
 	}
 
 	if (status & M_GP_IRQ_4_EN) {
 		gi3c->err = -EBUSY;
+		reason = "NACK on 7E";
 		dev_dbg(gi3c->se.dev, "NACK on 7E, unexpected protocol error\n");
 	}
 
 	if (status & M_GP_IRQ_5_EN) {
 		gi3c->err = -EINVAL;
+		reason = "NACK on IBI";
 		dev_dbg(gi3c->se.dev, "NACK on IBI\n");
 	}
 
 	if (status & M_CMD_OVERRUN_EN) {
 		gi3c->err = -EIO;
+		reason = "cmd overrun";
 		dev_dbg(gi3c->se.dev, "Cmd overrun, check GENI cmd-state machine\n");
 	}
 
 	if (status & M_ILLEGAL_CMD_EN) {
 		gi3c->err = -EILSEQ;
+		reason = "illegal cmd";
 		dev_dbg(gi3c->se.dev, "Illegal cmd, check GENI cmd-state machine\n");
 	}
 
 	if (status & M_CMD_ABORT_EN) {
 		gi3c->err = -ETIMEDOUT;
+		reason = "cmd abort after timeout";
 		dev_dbg(gi3c->se.dev, "Abort after timeout successful\n");
 	}
 
 	if (status == GENI_TIMEOUT) {
 		gi3c->err = -ETIMEDOUT;
+		reason = "transaction timeout";
 		dev_dbg(gi3c->se.dev, "I3C transaction timed out\n");
 	}
-	i3c_trace_log(gi3c->se.dev, "status:0x%x gi3c_>err:%d\n", status, gi3c->err);
+	/*
+	 * The checks above are not mutually exclusive, so reason names the
+	 * condition that decided gi3c->err. When more than one bit is set the
+	 * raw status still carries the rest.
+	 */
+	if (reason)
+		i3c_trace_log(gi3c->se.dev, "status:0x%x gi3c_>err:%d reason:%s\n",
+			      status, gi3c->err, reason);
+	else
+		i3c_trace_log(gi3c->se.dev, "status:0x%x gi3c_>err:%d\n",
+			      status, gi3c->err);
 }
 
 static void geni_i3c_disable_free_running_clock(struct geni_i3c_dev *gi3c)
