@@ -919,7 +919,7 @@ static void update_initial_pipeline_alloc(void)
 					num_cpus--;
 				} else {
 					status[i].cluster_id = cluster_id;
-					status[i].action = UPGRADE,
+					status[i].action = UPGRADE;
 					num_cpus--;
 				}
 			} else {
