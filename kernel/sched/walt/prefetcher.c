@@ -20,7 +20,9 @@
  *
  * Each reason is a client of a single VOTE_SET_ANY votable, so the
  * aggregate (any reason active) is maintained by the voter framework
- * instead of a hand-rolled bitmask.
+ * instead of a hand-rolled bitmask, and cpucp's adaptive prefetch
+ * throttle hint is pushed out through walt_invoke_cpuctl_hint() only
+ * when that aggregate actually changes.
  */
 enum prefetch_reason {
 	PREFETCH_GPU_BOOST,
@@ -88,6 +90,20 @@ static void prefetcher_update_window_votes(void)
 }
 
 /*
+ * cpucp only wants to know whether to engage its adaptive prefetch throttle,
+ * not why, so the whole set of reasons collapses to one boolean via
+ * VOTE_SET_ANY: enabled if any reason is active. vote() only invokes this
+ * callback when that effective result changes, so the hint push below is
+ * already de-duplicated.
+ */
+static int prefetch_vote_unlocked_cb(struct votable *votable, void *data,
+		int eff_result, int eff_client)
+{
+	walt_invoke_cpuctl_hint(eff_result ? 0 : 1);
+	return 0;
+}
+
+/*
  * Called from walt_module_init() rather than from walt_init(), which is the
  * deferred walt_init_work worker: that worker blocks on
  * tick_sched_clock_completion, i.e. on the first scheduler tick, so anything
@@ -100,7 +116,7 @@ static void prefetcher_update_window_votes(void)
 void prefetcher_init(void)
 {
 	prefetch_votable = create_votable("prefetch", VOTE_SET_ANY, NULL,
-					   NULL, NULL);
+					   prefetch_vote_unlocked_cb, NULL);
 	if (IS_ERR(prefetch_votable)) {
 		pr_crit("Unable to get votable for prefetch %ld\n",
 			PTR_ERR(prefetch_votable));
