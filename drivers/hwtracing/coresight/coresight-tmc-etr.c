@@ -307,7 +307,8 @@ EXPORT_SYMBOL_GPL(tmc_free_sg_table);
 
 static long tmc_flat_get_rwp_offset(struct tmc_drvdata *drvdata)
 {
-	dma_addr_t paddr = drvdata->sysfs_buf->hwaddr;
+	struct etr_buf *etr_buf = drvdata->sysfs_buf;
+	dma_addr_t paddr = etr_buf->hwaddr;
 	u64 rwp;
 	int ret;
 
@@ -319,8 +320,18 @@ static long tmc_flat_get_rwp_offset(struct tmc_drvdata *drvdata)
 	} else
 		rwp = tmc_read_rwp(drvdata);
 
-	if (rwp < (u64)paddr)
+	/*
+	 * Make sure the RWP points into the memory allocated for the ETR
+	 * buffer, i.e [hwaddr, hwaddr + size). Otherwise the value read
+	 * back is not trustworthy and must not be used to compute an
+	 * offset into the buffer.
+	 */
+	if (rwp < (u64)paddr || rwp >= (u64)paddr + etr_buf->size) {
+		dev_err_ratelimited(&drvdata->csdev->dev,
+			"RWP 0x%llx is outside of ETR buffer [0x%llx - 0x%llx)\n",
+			rwp, (u64)paddr, (u64)paddr + etr_buf->size);
 		return -EINVAL;
+	}
 
 	return (long)(rwp - (u64)paddr);
 }
@@ -341,7 +352,20 @@ static long tmc_sg_get_rwp_offset(struct tmc_drvdata *drvdata)
 			return ret;
 	} else
 		rwp = tmc_read_rwp(drvdata);
+
+	/*
+	 * In scatter-gather mode the buffer is made of discontiguous pages,
+	 * so the only way to validate the RWP is to look it up in the list
+	 * of the data pages allocated for this ETR buffer. A negative
+	 * return value means the RWP doesn't belong to any of them.
+	 */
 	w_offset = tmc_sg_get_data_page_offset(table, rwp);
+	if (w_offset < 0 || w_offset >= (long)etr_buf->size) {
+		dev_err_ratelimited(&drvdata->csdev->dev,
+			"Invalid RWP 0x%llx: offset 0x%lx not within ETR SG buffer size 0x%llx\n",
+			rwp, w_offset, (u64)etr_buf->size);
+		return -EINVAL;
+	}
 
 	return w_offset;
 }

@@ -94,6 +94,14 @@ static long tmc_etr_flush_remaining_bytes(struct tmc_drvdata *tmcdrvdata, long o
 	if (!byte_cntr_data)
 		return -EINVAL;
 
+	/*
+	 * rwp_offset is captured from hardware by tmc_etr_byte_cntr_stop().
+	 * A negative value indicates an invalid read pointer, so bail out
+	 * with -EINVAL instead of computing a bogus req_size.
+	 */
+	if (byte_cntr_data->rwp_offset < 0)
+		return -EINVAL;
+
 	etr_buf = tmcdrvdata->sysfs_buf;
 	/*
 	 * sysfs_buf may have been freed and NULL'd by tmc_etr_sync_sysfs_buf
