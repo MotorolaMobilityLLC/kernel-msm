@@ -248,6 +248,17 @@ static char *read_symbol_file(struct qcom_q6v5 *q6v5, const char *path, size_t *
 	return buf;
 }
 
+static void free_symbol_tree(struct qcom_q6v5 *q6v5)
+{
+	struct symbol_entry *pos, *n;
+
+	rbtree_postorder_for_each_entry_safe(pos, n, &q6v5->symbol_tree, node) {
+		kfree(pos->name);
+		kfree(pos);
+	}
+	q6v5->symbol_tree = RB_ROOT;
+}
+
 static int parse_symbols(struct qcom_q6v5 *q6v5, const char *buf, size_t size)
 {
 	const char *cur = buf;
@@ -278,12 +289,12 @@ static int parse_symbols(struct qcom_q6v5 *q6v5, const char *buf, size_t size)
 		if (sscanf(line, "%x %63s", &addr, name) == 2) {
 			entry = kzalloc(sizeof(*entry), GFP_KERNEL);
 			if (!entry)
-				return -ENOMEM;
+				goto err_free_tree;
 			entry->addr = addr;
 			entry->name = kstrdup(name, GFP_KERNEL);
 			if (!entry->name) {
 				kfree(entry);
-				return -ENOMEM;
+				goto err_free_tree;
 			}
 			new = &q6v5->symbol_tree.rb_node;
 			parent = NULL;
@@ -301,6 +312,10 @@ static int parse_symbols(struct qcom_q6v5 *q6v5, const char *buf, size_t size)
 	}
 
 	return 0;
+
+err_free_tree:
+	free_symbol_tree(q6v5);
+	return -ENOMEM;
 }
 
 static const char *match_function(struct qcom_q6v5 *q6v5, u32 addr)
@@ -864,6 +879,7 @@ void qcom_q6v5_deinit(struct qcom_q6v5 *q6v5)
 {
 #ifdef CONFIG_QCOM_CRASH_SYMBOL_MATCH
 	cancel_work_sync(&q6v5->symbol_loader);
+	free_symbol_tree(q6v5);
 #endif
 	qmp_put(q6v5->qmp);
 }
