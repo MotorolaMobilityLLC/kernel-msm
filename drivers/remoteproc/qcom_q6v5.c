@@ -373,15 +373,20 @@ static void symbol_loader_work(struct work_struct *work)
 	memcpy(uuid, msg + (len - (UUID_LEN + 1)), UUID_LEN);
 	uuid[UUID_LEN] = '\0';
 
-	snprintf(path, sizeof(path), "%s_symtab.txt", uuid);
-	buf = read_symbol_file(q6v5, path, &size);
-	if (IS_ERR(buf))
-		return;
-	ret = parse_symbols(q6v5, buf, size);
-	kvfree(buf);
-	if (ret) {
-		dev_err(q6v5->dev, "Failed to parse symbols\n");
-		return;
+	if (memcmp(uuid, q6v5->symtab_uuid, UUID_LEN)) {
+		snprintf(path, sizeof(path), "%s_symtab.txt", uuid);
+		buf = read_symbol_file(q6v5, path, &size);
+		if (IS_ERR(buf))
+			return;
+		free_symbol_tree(q6v5);
+		q6v5->symtab_uuid[0] = '\0';
+		ret = parse_symbols(q6v5, buf, size);
+		kvfree(buf);
+		if (ret) {
+			dev_err(q6v5->dev, "Failed to parse symbols\n");
+			return;
+		}
+		memcpy(q6v5->symtab_uuid, uuid, UUID_LEN + 1);
 	}
 
 	if (q6v5->crash_stack) {
@@ -865,6 +870,7 @@ int qcom_q6v5_init(struct qcom_q6v5 *q6v5, struct platform_device *pdev,
 
 #ifdef CONFIG_QCOM_CRASH_SYMBOL_MATCH
 	q6v5->symbol_tree = RB_ROOT;
+	q6v5->symtab_uuid[0] = '\0';
 	INIT_WORK(&q6v5->symbol_loader, symbol_loader_work);
 #endif
 	return 0;
