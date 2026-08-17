@@ -9,6 +9,7 @@
 #include <linux/kernel.h>
 #include <linux/atomic.h>
 #include <linux/completion.h>
+#include <linux/rbtree.h>
 #include <linux/soc/qcom/qcom_aoss.h>
 
 struct icc_path;
@@ -50,6 +51,7 @@ struct qcom_q6v5 {
 
 	struct work_struct crash_handler;
 	struct work_struct symbol_loader;
+	struct rb_root symbol_tree;
 
 	bool handover_issued;
 
