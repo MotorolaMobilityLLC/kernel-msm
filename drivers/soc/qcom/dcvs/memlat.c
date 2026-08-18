@@ -89,6 +89,7 @@ enum scmi_memlat_protocol_cmd {
 	MEMLAT_SET_EFFICIENCY_MODE_THROTTLE,
 	MEMLAT_SET_BALANCED_MODE_THROTTLE,
 	MEMLAT_SET_PERFORMANCE_MODE_THROTTLE,
+	MEMLAT_SET_BALANCED_MODE_CFG,
 	MEMLAT_MAX_MSG
 };
 
@@ -233,6 +234,7 @@ struct memlat_group {
 	u32				efficiency_mode_throttle;
 	u32				balanced_mode_throttle;
 	u32				performance_mode_throttle;
+	u32				balanced_mode_cfg;
 	bool				fp_voting_enabled;
 	u32				fp_freq;
 	u32				*fp_votes;
@@ -1053,6 +1055,8 @@ show_grp_attr(balanced_mode_throttle);
 store_grp_attr(balanced_mode_throttle, 0U, 10U, MEMLAT_SET_BALANCED_MODE_THROTTLE);
 show_grp_attr(performance_mode_throttle);
 store_grp_attr(performance_mode_throttle, 0U, 10U, MEMLAT_SET_PERFORMANCE_MODE_THROTTLE);
+show_grp_attr(balanced_mode_cfg);
+store_grp_attr(balanced_mode_cfg, 0U, 1U, MEMLAT_SET_BALANCED_MODE_CFG);
 
 show_attr(min_freq);
 show_attr(max_freq);
@@ -1110,6 +1114,7 @@ MEMLAT_ATTR_RW(balanced_mode_min_freq);
 MEMLAT_ATTR_RW(efficiency_mode_throttle);
 MEMLAT_ATTR_RW(balanced_mode_throttle);
 MEMLAT_ATTR_RW(performance_mode_throttle);
+MEMLAT_ATTR_RW(balanced_mode_cfg);
 
 static struct attribute *memlat_settings_attrs[] = {
 	&sample_ms.attr,
@@ -1145,6 +1150,7 @@ static struct attribute *memlat_dummy_grp_attrs[] = {
 	&efficiency_mode_throttle.attr,
 	&balanced_mode_throttle.attr,
 	&performance_mode_throttle.attr,
+	&balanced_mode_cfg.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(memlat_dummy_grp);
