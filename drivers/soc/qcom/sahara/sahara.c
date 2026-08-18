@@ -5,9 +5,11 @@
 #include <linux/devcoredump.h>
 #include <linux/firmware.h>
 #include <linux/limits.h>
+#include <linux/list.h>
 #include <linux/mhi.h>
 #include <linux/minmax.h>
 #include <linux/mod_devicetable.h>
+#include <linux/mutex.h>
 #include <linux/overflow.h>
 #include <linux/sahara_image_table_ops.h>
 #include <linux/string.h>
@@ -515,8 +517,7 @@ static void sahara_memory_debug64(struct sahara_context *context)
 		SAHARA_ERR(context,
 			   "Memory dump table length %llu exceeds supported size. Discarding dump\n",
 			context->dump_table_length);
-		sahara_send_reset(context);
-		return;
+		goto error;
 	}
 
 	context->tx[0]->cmd = cpu_to_le32(SAHARA_MEM_READ64_CMD);
@@ -530,6 +531,10 @@ static void sahara_memory_debug64(struct sahara_context *context)
 			    SAHARA_MEM_READ64_LENGTH, MHI_EOT);
 	if (ret)
 		SAHARA_ERR(context, "Unable to send read for dump table %d\n", ret);
+	return;
+
+error:
+	sahara_send_reset(context);
 }
 
 static void sahara_processing(struct work_struct *work)
@@ -568,6 +573,17 @@ static void sahara_processing(struct work_struct *work)
 		SAHARA_ERR(context, "Unable to requeue rx buf %d\n", ret);
 }
 
+static void sahara_discard_reset(struct sahara_context *context)
+{
+	SAHARA_WARN(context, "Canceling sahara coredump collection and issuing reset on device\n");
+	vfree(context->mem_dump);
+	context->mem_dump = NULL;
+	context->mem_dump_sz = 0;
+	context->dump_image = NULL;
+	context->mem_dump_freespace = NULL;
+	sahara_send_reset(context);
+}
+
 static void sahara_parse_dump_table(struct sahara_context *context)
 {
 	struct sahara_dump_table_entry *image_out_table;
@@ -592,9 +608,9 @@ static void sahara_parse_dump_table(struct sahara_context *context)
 		if (check_add_overflow(dump_length,
 				       le64_to_cpu(dev_table[i].length),
 				       &dump_length)) {
-			/* Discard the dump */
-			sahara_send_reset(context);
-			return;
+			SAHARA_ERR(context,
+				"Dump length overflow at entry %llu, discarding\n", i);
+			goto error;
 		}
 
 		SAHARA_DBG(context,
@@ -608,19 +624,22 @@ static void sahara_parse_dump_table(struct sahara_context *context)
 	}
 
 	if (check_add_overflow(dump_length, (u64)sizeof(*dump_meta), &dump_length)) {
-		/* Discard the dump */
-		sahara_send_reset(context);
-		return;
+		SAHARA_ERR(context,
+			"Dump metadata overhead overflow (table_nents=%llu), discarding\n",
+			table_nents);
+		goto error;
 	}
 	if (check_mul_overflow((u64)sizeof(*image_out_table), table_nents, &mul_bytes)) {
-		/* Discard the dump */
-		sahara_send_reset(context);
-		return;
+		SAHARA_ERR(context,
+			"Dump image table size overflow (table_nents=%llu), discarding\n",
+			table_nents);
+		goto error;
 	}
 	if (check_add_overflow(dump_length, mul_bytes, &dump_length)) {
-		/* Discard the dump */
-		sahara_send_reset(context);
-		return;
+		SAHARA_ERR(context,
+			"Dump total length overflow (table_nents=%llu), discarding\n",
+			table_nents);
+		goto error;
 	}
 
 	/*
@@ -631,16 +650,16 @@ static void sahara_parse_dump_table(struct sahara_context *context)
 	if (dump_length > SIZE_MAX) {
 		SAHARA_ERR(context,
 			"Dump length %llu exceeds SIZE_MAX, discarding\n", dump_length);
-		sahara_send_reset(context);
-		return;
+		goto error;
 	}
 
 	context->mem_dump_sz = dump_length;
 	context->mem_dump = vzalloc(dump_length);
 	if (!context->mem_dump) {
-		/* Discard the dump */
-		sahara_send_reset(context);
-		return;
+		/* vzalloc() already warns, so just note the discarded dump */
+		SAHARA_WARN(context,
+			 "Discarding coredump of %llu bytes, out of memory\n", dump_length);
+		goto error;
 	}
 
 	/* Populate the dump metadata and table for userspace */
@@ -687,6 +706,10 @@ static void sahara_parse_dump_table(struct sahara_context *context)
 			    SAHARA_MEM_READ64_LENGTH, MHI_EOT);
 	if (ret)
 		SAHARA_ERR(context, "Unable to send read for dump content %d\n", ret);
+	return;
+
+error:
+	sahara_discard_reset(context);
 }
 
 static ssize_t sahara_coredump_read(char *buffer, loff_t offset, size_t count, void *data,
@@ -827,9 +850,7 @@ static void sahara_dump_processing(struct work_struct *work)
 	return;
 
 error:
-	vfree(context->mem_dump);
-	context->mem_dump = NULL;
-	sahara_send_reset(context);
+	sahara_discard_reset(context);
 }
 
 
@@ -841,37 +862,91 @@ static void sahara_read_data_processing(struct work_struct *work)
 }
 
 #if IS_ENABLED(CONFIG_IPC_LOGGING)
-static void sahara_ipc_log_destroy(void *data)
+
+/*
+ * Track IPC logs at the driver level, then clean up their context on driver exit. This will keep
+ * the logs persistent after the sahara channel has been destroyed. In addition, this avoids any
+ * blocking that occurs on ipc log context destroy during device removal when a userspace process
+ * is actively reading the file. IPC log creation will always de-duplicate context on the same
+ * channel, so the number of elements will be bounded reasonably.
+ */
+struct sahara_ipc_log_entry {
+	void			*ipc_log;
+	struct list_head	list;
+};
+
+static LIST_HEAD(sahara_ipc_log_list);
+static DEFINE_MUTEX(sahara_ipc_log_list_lock);
+
+static int sahara_ipc_log_add(void *ipc_log)
 {
-	struct sahara_context *context = data;
+	int ret = 0;
+	struct sahara_ipc_log_entry *entry;
 
-	ipc_log_context_destroy(context->ipc_log);
-	context->ipc_log = NULL;
-}
-
-static int sahara_ipc_log_init(struct sahara_context *context, struct mhi_device *mhi_dev)
-{
-	int ret;
-
-	context->ipc_log = ipc_log_context_create(SAHARA_IPC_LOG_PAGES,
-						  dev_name(&mhi_dev->dev), 0);
-	if (!context->ipc_log) {
-		/* This is a non-fatal error. The IPC log API handles NULL context safely */
-		dev_warn(&mhi_dev->dev, "Unable to create the IPC log context\n");
+	mutex_lock(&sahara_ipc_log_list_lock);
+	list_for_each_entry(entry, &sahara_ipc_log_list, list) {
+		if (entry->ipc_log == ipc_log)
+			goto out_unlock;
 	}
 
-	ret = devm_add_action_or_reset(&mhi_dev->dev, sahara_ipc_log_destroy, context);
-	if (ret)
-		SAHARA_ERR(context, "Unable to add the ipc log resource cleanup action %d\n", ret);
+	entry = kzalloc(sizeof(*entry), GFP_KERNEL);
+	if (!entry) {
+		ret = -ENOMEM;
+		goto out_unlock;
+	}
 
+	entry->ipc_log = ipc_log;
+	list_add(&entry->list, &sahara_ipc_log_list);
+
+out_unlock:
+	mutex_unlock(&sahara_ipc_log_list_lock);
 	return ret;
+}
+
+static void sahara_ipc_log_destroy_all(void)
+{
+	struct sahara_ipc_log_entry *entry, *tmp;
+
+	mutex_lock(&sahara_ipc_log_list_lock);
+	list_for_each_entry_safe(entry, tmp, &sahara_ipc_log_list, list) {
+		list_del(&entry->list);
+		ipc_log_context_destroy(entry->ipc_log);
+		kfree(entry);
+	}
+	mutex_unlock(&sahara_ipc_log_list_lock);
+}
+
+static void sahara_ipc_log_init(struct sahara_context *context, struct mhi_device *mhi_dev)
+{
+	int ret;
+	void *ipc_log = NULL;
+
+	ipc_log = ipc_log_context_create(SAHARA_IPC_LOG_PAGES, dev_name(&mhi_dev->dev), 0);
+	if (!ipc_log) {
+		/* This is a non-fatal error. The IPC log API handles NULL context safely */
+		dev_warn(&mhi_dev->dev, "Unable to create the IPC log context\n");
+		return;
+	}
+
+	ret = sahara_ipc_log_add(ipc_log);
+	if (ret) {
+		/* This is a non-fatal error. The IPC log API handles NULL context safely */
+		dev_warn(&mhi_dev->dev, "Unable to track the IPC log context %d\n", ret);
+		ipc_log_context_destroy(ipc_log);
+		return;
+	}
+
+	context->ipc_log = ipc_log;
 }
 
 #else
 
-static int sahara_ipc_log_init(struct sahara_context *context, struct mhi_device *mhi_dev)
+static void sahara_ipc_log_init(struct sahara_context *context, struct mhi_device *mhi_dev)
 {
-	return 0;
+}
+
+static void sahara_ipc_log_destroy_all(void)
+{
 }
 
 #endif /* IS_ENABLED(CONFIG_IPC_LOGGING) */
@@ -892,9 +967,7 @@ static int sahara_mhi_probe(struct mhi_device *mhi_dev, const struct mhi_device_
 		return -ENOMEM;
 
 	context->mhi_dev = mhi_dev;
-	ret = sahara_ipc_log_init(context, mhi_dev);
-	if (ret)
-		return ret;
+	sahara_ipc_log_init(context, mhi_dev);
 
 	table_provider = sahara_get_image_table_provider(mhi_dev->mhi_cntrl->name);
 	if (table_provider == NULL) {
@@ -1038,6 +1111,7 @@ module_init(sahara_register);
 static void sahara_unregister(void)
 {
 	mhi_driver_unregister(&sahara_mhi_driver);
+	sahara_ipc_log_destroy_all();
 }
 module_exit(sahara_unregister);
 
