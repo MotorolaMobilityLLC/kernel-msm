@@ -142,6 +142,7 @@
 #define PM_STATE_L2    3
 #define PCIE_LINK_PM_STATE(val) ((val & (7 << 7)) >> 7)
 #define PCIE_LINK_IN_L2_STATE(val) ((PCIE_LINK_PM_STATE(val)) == PM_STATE_L2)
+#define PARF_PM_STTS_LINKST_IN_L1SUB BIT(8)
 #define PCIE20_PARF_L1SS_SLEEP_MODE_HANDLER_STATUS (0x4D0)
 #define PCIE20_PARF_L1SS_SLEEP_MODE_HANDLER_CFG (0x4D4)
 #define PCIE20_PARF_CORE_ERRORS (0x3C0)
@@ -3675,6 +3676,12 @@ static bool msm_pcie_check_ltssm_state(struct msm_pcie_dev_t *dev, u32 state)
 		return true;
 
 	return false;
+}
+
+static u32 msm_pcie_get_ltssm_state(struct msm_pcie_dev_t *dev)
+{
+	return readl_relaxed(dev->parf + PCIE20_PARF_LTSSM) &
+		MSM_PCIE_LTSSM_MASK;
 }
 
 static void msm_pcie_clk_dump(struct msm_pcie_dev_t *pcie_dev)
@@ -9475,13 +9482,82 @@ out:
 }
 EXPORT_SYMBOL(msm_pcie_allow_l1);
 
+static void msm_pcie_dump_regs(struct msm_pcie_dev_t *dev)
+{
+	PCIE_ERR(dev, "PCIe: RC%d: dump PCIe registers\n", dev->rc_idx);
+	msm_pcie_clk_dump(dev);
+	pcie_parf_dump(dev);
+	pcie_dm_core_dump(dev);
+	pcie_phy_dump(dev);
+	pcie_sm_dump(dev);
+	pcie_crm_dump(dev);
+}
+
+/*
+ * Returns true when the LTSSM has reached a state indicating the link has
+ * exited L1SS — L0, L0s, or Recovery.Config (transitioning back to L0).
+ */
+static bool msm_pcie_check_link_exiting_l1ss(struct msm_pcie_dev_t *dev)
+{
+	u32 ltssm = msm_pcie_get_ltssm_state(dev);
+
+	return ltssm == MSM_PCIE_LTSSM_L0 ||
+		ltssm == MSM_PCIE_LTSSM_L0S ||
+		ltssm == MSM_PCIE_LTSSM_RCVRY_RCVRCFG;
+}
+
+static bool msm_pcie_check_link_l0(struct msm_pcie_dev_t *dev)
+{
+	u32 ltssm = msm_pcie_get_ltssm_state(dev);
+
+	return (ltssm == MSM_PCIE_LTSSM_L0) ||
+		(ltssm == MSM_PCIE_LTSSM_L0S);
+}
+
+/*
+ * Poll cond() until it reports true, bailing out early on linkdown or
+ * after cnt_max * 20-30us. On timeout, a full register dump is captured.
+ * Returns 0 on success, -EIO on linkdown or timeout.
+ */
+static int msm_pcie_poll_until(struct msm_pcie_dev_t *pcie_dev,
+			struct pci_dev *pci_dev,
+			bool (*cond)(struct msm_pcie_dev_t *dev),
+			u32 cnt_max)
+{
+	u32 cnt = 0;
+
+	while (!cond(pcie_dev)) {
+		if (pcie_dev->link_status == MSM_PCIE_LINK_DOWN) {
+			PCIE_ERR(pcie_dev,
+				"PCIe: RC%d: %02x:%02x.%01x: linkdown during poll\n",
+				pcie_dev->rc_idx, pci_dev->bus->number,
+				PCI_SLOT(pci_dev->devfn),
+				PCI_FUNC(pci_dev->devfn));
+			return -EIO;
+		}
+
+		if (unlikely(cnt++ >= cnt_max)) {
+			PCIE_ERR(pcie_dev,
+				"PCIe: RC%d: %02x:%02x.%01x: poll timed out\n",
+				pcie_dev->rc_idx, pci_dev->bus->number,
+				PCI_SLOT(pci_dev->devfn),
+				PCI_FUNC(pci_dev->devfn));
+			msm_pcie_dump_regs(pcie_dev);
+			return -EIO;
+		}
+
+		usleep_range(20, 30);
+	}
+
+	return 0;
+}
+
 int msm_pcie_prevent_l1(struct pci_dev *pci_dev)
 {
 	struct pci_dev *root_pci_dev;
 	struct msm_pcie_dev_t *pcie_dev;
-	uint32_t val;
-	u32 cnt = 0;
-	u32 cnt_max = 1000; /* 100ms timeout */
+	u32 val;
+	u32 cnt_max = 5000; /* ~100ms timeout: 5000 x usleep_range(20, 30) */
 	int ret = 0;
 
 	root_pci_dev = pcie_find_root_port(pci_dev);
@@ -9524,56 +9600,110 @@ int msm_pcie_prevent_l1(struct pci_dev *pci_dev)
 	if (pcie_dev->prevent_l1++)
 		goto out;
 
-	val =  readl_relaxed(pcie_dev->elbi + PCIE20_ELBI_SYS_STTS);
-	PCIE_DBG2(pcie_dev,  "PCIe: RC%d: %02x:%02x.%01x: request l1 exit (LTSSM: %s)\n",
+	val = readl_relaxed(pcie_dev->elbi + PCIE20_ELBI_SYS_STTS);
+	PCIE_DBG2(pcie_dev, "PCIe: RC%d: %02x:%02x.%01x: request l1 exit (LTSSM: %s)\n",
 		pcie_dev->rc_idx, pci_dev->bus->number,
 		PCI_SLOT(pci_dev->devfn), PCI_FUNC(pci_dev->devfn),
 		TO_LTSSM_STR((val >> 12) & 0x3f));
+	/*
+	 * REQ_NOT_ENTER_L1 (PARF_PM_CTRL[5]) asserts app_xfer_pending into
+	 * the Synopsys PCIe controller. This disables L1 entry only within
+	 * the Synopsys controller — it does not operate at the PCIe link
+	 * level. As a result:
+	 *
+	 *  - It does not disable PCI-PM L1 or ASPM L1 in the Link Control
+	 *    register of either the RC or EP, so protocol-level L1 negotiation
+	 *    remains active.
+	 *
+	 *  - It does not act as a generic PM_Active_State_Nak override. The
+	 *    link can still enter L1 (but not L1SS) if the endpoint continues
+	 *    to assert ASPM L1 requests.
+	 *
+	 *  - When asserted only on the RC side, this may allow visible
+	 *    L1/Recovery/L0 cycling driven by the endpoint, which is why
+	 *    polling for a stable L0/L0s immediately after setting this bit
+	 *    can produce false failures.
+	 *
+	 * The correct sequence is therefore:
+	 *   1. Assert REQ_NOT_ENTER_L1 to initiate L1SS exit.
+	 *   2. Poll LTSSM until L0, L0s, or Recovery.Config — confirming the
+	 *      link has exited L1SS. On timeout, check PM_LINKST_IN_L1SUB in
+	 *      PARF_PM_STTS to detect false positives where the LTSSM has not
+	 *      yet advanced but L1SS has already been exited.
+	 *   3. Disable ASPM L1 on EP and RP to prevent re-entry into L1SS,
+	 *      avoiding latency janks from repeated L1SS exit cycles during
+	 *      an active data transfer.
+	 */
 	msm_pcie_write_mask(pcie_dev->parf + PCIE20_PARF_PM_CTRL, 0, BIT(5));
 
-	/* Disable L1 on EP and RP for LTSSM stability during link state poll */
-	msm_pcie_config_l1_disable_all(pcie_dev, pcie_dev->dev->bus);
+	/* Poll until the link has exited L1SS */
+	ret = msm_pcie_poll_until(pcie_dev, pci_dev, msm_pcie_check_link_exiting_l1ss, cnt_max);
+	if (ret) {
+		u32 pm_stts;
 
-	/* confirm link is in L0/L0s */
-	while (!msm_pcie_check_ltssm_state(pcie_dev, MSM_PCIE_LTSSM_L0) &&
-		!msm_pcie_check_ltssm_state(pcie_dev, MSM_PCIE_LTSSM_L0S)) {
-		/* Exiting early if linkdown happens */
-		if (pcie_dev->link_status == MSM_PCIE_LINK_DOWN) {
-			PCIE_ERR(pcie_dev,
-				"PCIe RC%d: %02x:%02x.%01x: failed on linkdown\n",
-				pcie_dev->rc_idx, pci_dev->bus->number,
-				PCI_SLOT(pci_dev->devfn),
-				PCI_FUNC(pci_dev->devfn));
-			ret = -EIO;
+		if (pcie_dev->link_status == MSM_PCIE_LINK_DOWN)
 			goto err;
-		}
 
-		if (unlikely(cnt++ >= cnt_max)) {
-			PCIE_ERR(pcie_dev,
-				"PCIe: RC%d: %02x:%02x.%01x: failed to transition to L0\n",
-				pcie_dev->rc_idx, pci_dev->bus->number,
-				PCI_SLOT(pci_dev->devfn),
-				PCI_FUNC(pci_dev->devfn));
+		/*
+		 * Timeout — check PM_LINKST_IN_L1SUB to distinguish a genuine
+		 * L1SS stall from a false positive where the LTSSM has not yet
+		 * advanced to L0/L0s/Recovery but L1SS has already been exited.
+		 */
+		pm_stts = readl_relaxed(pcie_dev->parf + PCIE20_PARF_PM_STTS);
 
-			PCIE_ERR(pcie_dev,
-				"PCIe: RC%d: dump PCIe registers\n",
-				pcie_dev->rc_idx);
-			msm_pcie_clk_dump(pcie_dev);
-			pcie_parf_dump(pcie_dev);
-			pcie_dm_core_dump(pcie_dev);
-			pcie_phy_dump(pcie_dev);
-			pcie_sm_dump(pcie_dev);
-			pcie_crm_dump(pcie_dev);
-			ret = -EIO;
+		PCIE_ERR(pcie_dev,
+			"PCIe: RC%d: %02x:%02x.%01x: LTSSM poll timeout (LTSSM: %s, PM_STTS: 0x%x, L1SUB: %s)\n",
+			pcie_dev->rc_idx, pci_dev->bus->number,
+			PCI_SLOT(pci_dev->devfn), PCI_FUNC(pci_dev->devfn),
+			TO_LTSSM_STR(msm_pcie_get_ltssm_state(pcie_dev)),
+			pm_stts,
+			pm_stts & PARF_PM_STTS_LINKST_IN_L1SUB ? "yes" : "no");
+
+		if (pm_stts & PARF_PM_STTS_LINKST_IN_L1SUB)
 			goto err;
-		}
 
-		usleep_range(100, 105);
+		PCIE_DBG2(pcie_dev,
+			"PCIe: RC%d: %02x:%02x.%01x: L1SUB clear, assuming L1SS exited — continuing\n",
+			pcie_dev->rc_idx, pci_dev->bus->number,
+			PCI_SLOT(pci_dev->devfn), PCI_FUNC(pci_dev->devfn));
+		/*
+		 * PM_LINKST_IN_L1SUB is clear — the link has already exited
+		 * L1SS even though the LTSSM poll timed out. Proceed to disable
+		 * ASPM L1 on both RC and EP to prevent the link from re-entering
+		 * L1SS, which would cause latency janks due to repeated L1SS exit
+		 * cycles during an active data transfer.
+		 */
+		ret = 0;
 	}
 
-	PCIE_DBG2(pcie_dev, "PCIe: RC%d: %02x:%02x.%01x: exit\n",
+	PCIE_DBG2(pcie_dev, "PCIe: RC%d: %02x:%02x.%01x: link exited L1SS, disabling ASPM L1\n",
 		pcie_dev->rc_idx, pci_dev->bus->number,
 		PCI_SLOT(pci_dev->devfn), PCI_FUNC(pci_dev->devfn));
+
+	/* Disable ASPM L1 on EP and RP now that the link has exited L1SS */
+	msm_pcie_config_l1_disable_all(pcie_dev, pcie_dev->dev->bus);
+
+	/*
+	 * As the link may have already reached L0 with ASPM disabled on EP and RC side,
+	 * poll for ~10ms timeout: 500 x usleep_range(20, 30), to confirm L0 state.
+	 */
+	cnt_max = 500;
+
+	/* confirm link is in L0/L0s */
+	ret = msm_pcie_poll_until(pcie_dev, pci_dev, msm_pcie_check_link_l0, cnt_max);
+	if (ret) {
+		PCIE_ERR(pcie_dev,
+			"PCIe: RC%d: %02x:%02x.%01x: failed to reach L0/L0s\n",
+			pcie_dev->rc_idx, pci_dev->bus->number,
+			PCI_SLOT(pci_dev->devfn), PCI_FUNC(pci_dev->devfn));
+		goto err;
+	}
+
+	val = readl_relaxed(pcie_dev->elbi + PCIE20_ELBI_SYS_STTS);
+	PCIE_DBG2(pcie_dev, "PCIe: RC%d: %02x:%02x.%01x: exit (LTSSM: %s)\n",
+		pcie_dev->rc_idx, pci_dev->bus->number,
+		PCI_SLOT(pci_dev->devfn), PCI_FUNC(pci_dev->devfn),
+		TO_LTSSM_STR((val >> 12) & 0x3f));
 out:
 	mutex_unlock(&pcie_dev->aspm_lock);
 	mutex_unlock(&pcie_dev->setup_lock);
