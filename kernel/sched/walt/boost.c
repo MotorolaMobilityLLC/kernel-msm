@@ -363,13 +363,3 @@ void walt_boost_init(void)
 	/* force call the callbacks for default boost */
 	sched_set_boost(FULL_THROTTLE_BOOST);
 }
-
-/*
- * walt_gpu_boost takes a mutex lock via sched_set_boost.
- * Should not be called from atomic context.
- */
-int walt_gpu_boost(bool enable)
-{
-	return sched_set_boost(enable ? RESTRAINED_BOOST : RESTRAINED_BOOST_DISABLE);
-}
-EXPORT_SYMBOL_GPL(walt_gpu_boost);
