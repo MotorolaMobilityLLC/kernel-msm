@@ -111,7 +111,6 @@ static void walt_rt_energy_aware_wake_cpu(struct task_struct *task,
 	int end_index = 0;
 	bool best_cpu_lt = true;
 	int best_tier = INT_MAX;
-	bool pipeline_active = pipeline_in_progress();
 
 	if (unlikely(walt_disabled))
 		return;
@@ -160,8 +159,7 @@ static void walt_rt_energy_aware_wake_cpu(struct task_struct *task,
 			 * identical to the old two-pass behaviour.
 			 */
 			in_reduce   = cpumask_test_cpu(cpu, reduce_mask);
-			is_pipeline = pipeline_active &&
-				      cpumask_test_cpu(cpu, &cpus_for_pipeline);
+			is_pipeline = is_pipeline_cpu(cpu);
 			tier = (in_reduce ? 0 : 1) | (is_pipeline ? 2 : 0);
 
 			/* A strictly better tier wins unconditionally. */
@@ -276,7 +274,41 @@ enum rt_fastpaths {
 	NON_WAKEUP,
 	SYNC_WAKEUP,
 	CLUSTER_PACKING_FASTPATH,
+	PIPELINE_FASTPATH,
 };
+
+/*
+ * If @p is a pipeline low-latency task and a pipeline is in progress, return
+ * the CPU it should run on: its assigned pipeline CPU, or, if that CPU is
+ * already running another pipeline task, the first pipeline CPU that is not.
+ * Returns -1 when the pipeline fastpath does not apply.
+ */
+static int walt_rt_find_pipeline_cpu(struct task_struct *p)
+{
+	struct walt_task_struct *wts =
+		(struct walt_task_struct *)android_task_vendor_data(p);
+	int pipeline_cpu = wts->pipeline_cpu;
+
+	if (!pipeline_in_progress() || !walt_pipeline_low_latency_task(p) ||
+	    pipeline_cpu == -1 || !cpumask_test_cpu(pipeline_cpu, p->cpus_ptr) ||
+	    !cpu_active(pipeline_cpu) || cpu_halted(pipeline_cpu))
+		return -1;
+
+	if (walt_pipeline_low_latency_task(cpu_rq(pipeline_cpu)->curr)) {
+		int itr_cpu;
+
+		for_each_cpu(itr_cpu, &current_pipeline_cpus) {
+			if (itr_cpu == pipeline_cpu)
+				continue;
+			if (!walt_pipeline_low_latency_task(cpu_rq(itr_cpu)->curr)) {
+				pipeline_cpu = itr_cpu;
+				break;
+			}
+		}
+	}
+
+	return pipeline_cpu;
+}
 
 static void walt_select_task_rq_rt(void *unused, struct task_struct *task, int cpu,
 					int sd_flag, int wake_flags, int *new_cpu)
@@ -290,6 +322,7 @@ static void walt_select_task_rq_rt(void *unused, struct task_struct *task, int c
 	int packing_cpu = -1;
 	int fastpath = NONE;
 	struct walt_task_struct *wts;
+	int pipeline_cpu;
 
 	if (unlikely(walt_disabled))
 		return;
@@ -307,6 +340,13 @@ static void walt_select_task_rq_rt(void *unused, struct task_struct *task, int c
 	this_cpu = raw_smp_processor_id();
 	this_cpu_rq = cpu_rq(this_cpu);
 	wts = (struct walt_task_struct *)android_task_vendor_data(task);
+
+	pipeline_cpu = walt_rt_find_pipeline_cpu(task);
+	if (pipeline_cpu != -1) {
+		*new_cpu = pipeline_cpu;
+		fastpath = PIPELINE_FASTPATH;
+		goto out;
+	}
 
 	/*
 	 * Respect the sync flag as long as the task can run on this CPU.
@@ -411,6 +451,7 @@ static void walt_rt_find_lowest_rq(void *unused, struct task_struct *sched_ctx,
 	int packing_cpu = -1;
 	int fastpath = 0;
 	struct walt_task_struct *wts;
+	int pipeline_cpu;
 
 	if (unlikely(walt_disabled))
 		return;
@@ -420,6 +461,13 @@ static void walt_rt_find_lowest_rq(void *unused, struct task_struct *sched_ctx,
 
 	get_entry_instr(WALT_RT_FIND_LOWEST_RQ);
 	wts = (struct walt_task_struct *)android_task_vendor_data(sched_ctx);
+
+	pipeline_cpu = walt_rt_find_pipeline_cpu(sched_ctx);
+	if (pipeline_cpu != -1) {
+		*best_cpu = pipeline_cpu;
+		fastpath = PIPELINE_FASTPATH;
+		goto out;
+	}
 
 	packing_cpu = walt_find_and_choose_cluster_packing_cpu(0, sched_ctx);
 	if (packing_cpu >= 0) {

@@ -130,9 +130,9 @@ static void android_rvh_cpu_capacity_show(void *unused,
 	if ((is_sched_lib_based_app(current->pid) || is_sched_lib_task()) &&
 							(cpu < soc_sched_lib_name_capacity)) {
 		fake_capacity = true;
-
 		if ((sysctl_sched_heavy_nr || sysctl_sched_pipeline_util_thres) &&
-						cpumask_test_cpu(cpu, &cpus_for_pipeline))
+			cpumask_test_cpu(cpu,
+			&pipeline_config[sysctl_pipeline_force_config][pipeline_max_config_idx]))
 			fake_capacity = false;
 	}
 

@@ -13,6 +13,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/sched/clock.h>
 #include <linux/ipc_logging.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/interconnect.h>
 #include <linux/soc/qcom/geni-se.h>
@@ -78,6 +79,7 @@ if (print) { \
 #define SE_GSI_EVENT_EN			(0xe18)
 #define SE_IRQ_EN			(0xe1c)
 #define DMA_GENERAL_CFG			(0xe30)
+#define SE_DMA_QSB_TRANS_CFG           (0xe38)
 #define SE_DMA_DEBUG_REG0		(0xE40)
 #define SE_DMA_TX_PTR_L			(0xC30)
 #define SE_DMA_TX_PTR_H			(0xC34)
@@ -149,6 +151,12 @@ if (print) { \
 #define MAX_CLKS		2
 
 static const char * const icc_path_names[] = {"qup-core", "qup-config", "qup-memory"};
+#define TOTAL_VOTE_INDEX		3
+#define VOTE_INDEX_PROP_NAME		"qcom,vote-index"
+#define GENI_TO_CORE_VOTE_PROP_NAME	"qcom,geni-to-core-vote"
+#define CPU_TO_GENI_VOTE_PROP_NAME	"qcom,cpu-to-geni-vote"
+#define GENI_TO_DDR_VOTE_PROP_NAME	"qcom,geni-to-ddr-vote"
+#define INVALID_VOTE			0xFFFFFFFF
 
 /**
  * struct geni_wrapper - Data structure to represent the QUP Wrapper Core
@@ -774,6 +782,125 @@ static inline void geni_common_dump_dbg_regs(void __iomem *base,
 	       se_dma_tx_irq_stat, se_dma_rx_irq_stat, se_gsi_event_en);
 	log_fn(dev, "geni_output_ctrl:0x%x, dma_general_cfg:0x%x, dma_debug_reg0:0x%x\n",
 	       geni_output_ctrl, dma_general_cfg, dma_debug_reg0);
+}
+
+/**
+ * geni_se_read_vote: Function to read vote values set using dt property.
+ * @wrapper_node: wrapper device node.
+ * @path: path value describing geni to core, cpu to geni, or geni to ddr.
+ * @vote_index_value: index values for the respective path.
+ * @dev: Associated device.
+ *
+ * This function reads vote values corresponding to the path.
+ *
+ * return: vote value read from dtsi or Invalid vote value 0xFFFFFFFF in case of failure.
+ */
+static u32 geni_se_read_vote(struct device_node *wrapper_node, enum geni_icc_path_index path,
+			     u32  *vote_index_value, struct device *dev)
+{
+	char *vote_property_name[TOTAL_VOTE_INDEX] = {
+		GENI_TO_CORE_VOTE_PROP_NAME,
+		CPU_TO_GENI_VOTE_PROP_NAME,
+		GENI_TO_DDR_VOTE_PROP_NAME
+	};
+	const __be32 *perf_values;
+	int len, i, no_of_entries;
+	u32 vote_value = INVALID_VOTE;
+
+	if (path >= TOTAL_VOTE_INDEX)
+		return vote_value;
+
+	perf_values = of_get_property(wrapper_node, vote_property_name[path], &len);
+	if (!perf_values || len % sizeof(u32)) {
+		dev_err(dev, "Property %s not found or invalid\n", vote_property_name[path]);
+		return vote_value;
+	}
+
+	no_of_entries = len / sizeof(u32);
+	dev_dbg(dev, "no_of_entries: %d Property: %s\n", no_of_entries, vote_property_name[path]);
+	if (vote_index_value[path] >= no_of_entries) {
+		dev_err(dev, "Invalid Index: %d Number of values: %d property: %s\n",
+			vote_index_value[path], no_of_entries, vote_property_name[path]);
+		return vote_value;
+	}
+
+	for (i = 0; i < no_of_entries; i++) {
+		if (i == vote_index_value[path]) {
+			vote_value = be32_to_cpup(perf_values + i);
+			dev_dbg(dev, "Index %d: vote_value value: %u\n", i, vote_value);
+			break;
+		}
+	}
+
+	return vote_value;
+}
+
+/**
+ * geni_se_get_common_resources: Function to read dt properties
+ * from dtsi and set respective vote values.
+ * @pdev: structure to platform driver.
+ * @se_rsc: structure to geni_se.
+ *
+ * This function reads all possible clock vote values for Geni
+ * to Core, CPU to Geni, and Geni to DDR, as per hardware support.
+ * It also reads the vote index property and selects the respective
+ * vote values from the list of values based on the index passed.
+ * If these properties are not mentioned or are only partially
+ * mentioned in the device tree source (DTSI), it will initialize
+ * them with default vote values. Once it finds the correct value
+ * for each property, it will initialize those values using the
+ * geni_se_common_resources_init function.
+ *
+ * return: 0 on Success and negative value on Failure.
+ */
+static inline int geni_se_get_common_resources(struct platform_device *pdev,
+					       struct geni_se *se_rsc)
+{
+	u32 vote_index_value[TOTAL_VOTE_INDEX] = {0};
+	const __be32 *vote_index_list;
+	int len, i, no_of_entries;
+	u32 geni_to_core, cpu_to_geni, geni_to_ddr;
+	struct device_node *wrapper_node = pdev->dev.parent->of_node;
+
+	vote_index_list = of_get_property(pdev->dev.of_node, VOTE_INDEX_PROP_NAME, &len);
+	if (!vote_index_list || len % sizeof(u32)) {
+		dev_err(&pdev->dev, "Property %s not found or invalid, len: %d\n",
+			VOTE_INDEX_PROP_NAME, len);
+		goto dts_err;
+	}
+
+	no_of_entries = len / sizeof(u32);
+	dev_dbg(&pdev->dev, "no_of_entries: %d VOTE_INDEX_PROP_NAME: %s\n",
+		no_of_entries, VOTE_INDEX_PROP_NAME);
+	if (no_of_entries != TOTAL_VOTE_INDEX) {
+		dev_err(&pdev->dev, "Invalid Index list Number of entries: %d property: %s\n",
+			no_of_entries, VOTE_INDEX_PROP_NAME);
+		goto dts_err;
+	}
+
+	for (i = 0; i < no_of_entries; i++)
+		vote_index_value[i] = be32_to_cpup(vote_index_list + i);
+
+	geni_to_core = geni_se_read_vote(wrapper_node, GENI_TO_CORE, vote_index_value, &pdev->dev);
+	if (geni_to_core == INVALID_VOTE)
+		goto dts_err;
+
+	cpu_to_geni = geni_se_read_vote(wrapper_node, CPU_TO_GENI, vote_index_value, &pdev->dev);
+	if (cpu_to_geni == INVALID_VOTE)
+		goto dts_err;
+
+	geni_to_ddr = geni_se_read_vote(wrapper_node, GENI_TO_DDR, vote_index_value, &pdev->dev);
+	if (geni_to_ddr == INVALID_VOTE)
+		goto dts_err;
+
+	dev_dbg(&pdev->dev, "Voting with geni_to_core: %u cpu_to_geni: %u geni_to_ddr: %u\n",
+		geni_to_core, cpu_to_geni, geni_to_ddr);
+
+	return geni_se_common_resources_init(se_rsc, geni_to_core, cpu_to_geni, geni_to_ddr);
+
+dts_err:
+	dev_dbg(&pdev->dev, "vote property not found, will load default vote\n");
+	return -EINVAL;
 }
 
 #endif

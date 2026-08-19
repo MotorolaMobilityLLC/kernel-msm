@@ -7,6 +7,7 @@
 
 #include "si_core.h"
 #include "si_core_adci.h"
+#include "trace_si_core.h"
 
 static struct task_struct *adci_task;
 
@@ -39,6 +40,8 @@ static int adci_fn(void *unused)
 
 	pr_debug("exited.\n");
 
+	trace_si_core_adci_invoke_ret(false, ret, result);
+
 	/* Let's wait for someone to collect our result. */
 	if (!kthread_should_stop())
 		wait_to_die();
@@ -53,6 +56,8 @@ void adci_start(void)
 	/* Who cares if it fails?! */
 	if (IS_ERR(adci_task))
 		pr_err("failed (%ld).\n", PTR_ERR(adci_task));
+
+	trace_si_core_adci_start_ret(IS_ERR(adci_task) ? (int)PTR_ERR(adci_task) : 0);
 }
 
 int adci_shutdown(void)
@@ -66,6 +71,8 @@ int adci_shutdown(void)
 
 	if (ret || result)
 		pr_err("failed (ret = %d, %d).\n", ret, result);
+
+	trace_si_core_adci_invoke_ret(true, ret, result);
 
 	/* If IClientEnv_OP_adciShutdown fails, we may stuck here. */
 	kthread_stop(adci_task);

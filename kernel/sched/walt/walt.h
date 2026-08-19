@@ -223,6 +223,7 @@ enum smart_freq_legacy_reason {
 	THERMAL_ROTATION_SMART_FREQ,
 	LRPB_SMART_FREQ,
 	ASSIST_SMART_FREQ,
+	IOWAIT_SMART_FREQ,
 	LEGACY_SMART_FREQ,
 };
 
@@ -666,7 +667,9 @@ extern unsigned int sysctl_sched_sbt_delay_windows;
 
 extern cpumask_t cpus_for_pipeline, config1_cpus, config2_cpus, current_pipeline_cpus;
 extern int max_pipeline_configs;
+extern int pipeline_max_config_idx;
 extern cpumask_t nonpreferred_cpu_mask;
+extern u32 min_activity_cnt;
 extern unsigned int pipeline_swap_util_th;
 extern int walt_configure_pipeline_configs(cpumask_t *tmp);
 extern void walt_update_pipeline_force_config(int val);
@@ -674,7 +677,7 @@ enum num_pipeline_task {
 	NR_2,
 	NR_3,
 	NR_4,
-	NR_MAX
+	NR_MAX,
 };
 extern cpumask_t pipeline_config[MAX_PIPELINE_CONFIG][NR_MAX];
 
@@ -726,6 +729,7 @@ extern cpumask_t pipeline_config[MAX_PIPELINE_CONFIG][NR_MAX];
 #define CPUFREQ_REASON_SYNC_CLUST2		BIT(24)
 #define CPUFREQ_REASON_SYNC_CLUST3		BIT(25)
 #define CPUFREQ_REASON_SMART_FREQ_FMIN_BIT	BIT(26)
+#define CPUFREQ_REASON_UCLAMP_RAISE_BIT		BIT(27)
 
 enum sched_boost_policy {
 	SCHED_BOOST_NONE,
@@ -1008,11 +1012,18 @@ static inline bool pipeline_in_progress(void)
 	if (pipeline_nr)
 		return true;
 
+	//TODO: have_heavy_list > 1
 	if ((sysctl_sched_heavy_nr || sysctl_sched_pipeline_util_thres) && have_heavy_list)
 		return true;
 
 	return false;
 }
+
+static inline bool is_pipeline_cpu(int cpu)
+{
+	return pipeline_in_progress() && cpumask_test_cpu(cpu, &current_pipeline_cpus);
+}
+
 
 static inline enum sched_boost_policy task_boost_policy(struct task_struct *p)
 {
@@ -1147,6 +1158,10 @@ static inline bool is_min_capacity_cluster(struct walt_sched_cluster *cluster)
 	return cluster->id == min_possible_cluster_id;
 }
 
+static inline bool is_uclamped_cpu(int cpu)
+{
+	return uclamp_rq_get(cpu_rq(cpu), UCLAMP_MAX) < SCHED_CAPACITY_SCALE;
+}
 /*
  * This is only for tracepoints to print the avg irq load. For
  * task placment considerations, use sched_cpu_high_irqload().
@@ -1719,6 +1734,10 @@ static inline int walt_find_and_choose_cluster_packing_cpu(int start_cpu, struct
 	/* find all unhalted active cpus in this cluster */
 	cpumask_and(&unhalted_cpus, &unhalted_cpus, &cluster->cpus);
 
+	/* skip pipeline cpus */
+	if (pipeline_in_progress())
+		cpumask_andnot(&unhalted_cpus, &unhalted_cpus, &current_pipeline_cpus);
+
 	if (is_compat_thread(task_thread_info(p)))
 		/* try to find a packing cpu within 32 bit subset */
 		cpumask_and(&unhalted_cpus, &unhalted_cpus, system_32bit_el0_cpumask());
@@ -1962,8 +1981,6 @@ extern u8 smart_freq_legacy_reason_hyst_ms[LEGACY_SMART_FREQ][WALT_NR_CPUS];
 extern void update_smart_freq_legacy_reason_hyst_time(struct walt_sched_cluster *cluster);
 extern bool move_storage_load(struct rq *rq);
 
-#define MIN_UTIL_FOR_STORAGE_BALANCING		650
-
 /* frequent yielder */
 #define MAX_YIELD_CNT_PER_TASK_THR		25
 #define	YIELD_INDUCED_SLEEP			BIT(7)
@@ -1989,6 +2006,7 @@ extern bool move_storage_load(struct rq *rq);
 extern unsigned int sysctl_frame_rate;
 extern unsigned int frame_lrpb_active_threshold_ms;
 extern u64 frame_size_ns;
+extern u64 global_frame_ns;
 extern unsigned long sysctl_frame_boundary_us;
 extern u8 contiguous_yielding_windows;
 #define NUM_PIPELINE_BUSY_THRES 3
@@ -2281,5 +2299,6 @@ extern bool core_ctl_cluster_has_assist_cpu_mask(int cluster_id);
 extern bool core_ctl_cluster_assist_needed(int cluster_id);
 extern unsigned int sysctl_core_ctl_assist_diff_threshold;
 extern bool cluster_assist_active[MAX_CLUSTERS];
+extern bool any_high_iowait;
 extern void check_assist(u64 window_start);
 #endif /* _WALT_H */

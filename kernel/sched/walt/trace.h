@@ -735,8 +735,9 @@ TRACE_EVENT(waltgov_util_update,
 	    TP_PROTO(int cpu,
 		     unsigned long util, unsigned long avg_cap,
 		     unsigned long max_cap, unsigned long nl, unsigned long pl,
-		     unsigned int rtgb, unsigned int flags, int boost, bool pl_on),
-	    TP_ARGS(cpu, util, avg_cap, max_cap, nl, pl, rtgb, flags, boost, pl_on),
+		     unsigned int rtgb, unsigned int flags, int boost, bool pl_on,
+		     unsigned long uclamp_util),
+	    TP_ARGS(cpu, util, avg_cap, max_cap, nl, pl, rtgb, flags, boost, pl_on, uclamp_util),
 	    TP_STRUCT__entry(
 		    __field(int, cpu)
 		    __field(unsigned long, util)
@@ -748,6 +749,7 @@ TRACE_EVENT(waltgov_util_update,
 		    __field(unsigned int, flags)
 		    __field(int, boost)
 		    __field(bool, pl_on)
+		    __field(unsigned long, uclamp_util)
 	    ),
 	    TP_fast_assign(
 		    __entry->cpu	= cpu;
@@ -760,12 +762,13 @@ TRACE_EVENT(waltgov_util_update,
 		    __entry->flags	= flags;
 		    __entry->boost	= boost;
 		    __entry->pl_on	= pl_on;
+		    __entry->uclamp_util = uclamp_util;
 	    ),
-	    TP_printk("cpu=%d util=%lu avg_cap=%lu max_cap=%lu nl=%lu pl=%lu rtgb=%u flags=0x%x boost_to_apply=%d pl_on=%d",
+	    TP_printk("cpu=%d util=%lu avg_cap=%lu max_cap=%lu nl=%lu pl=%lu rtgb=%u flags=0x%x boost_to_apply=%d pl_on=%d uclamp_util=%lu",
 		      __entry->cpu, __entry->util, __entry->avg_cap,
 		      __entry->max_cap, __entry->nl,
 		      __entry->pl, __entry->rtgb, __entry->flags,
-		      __entry->boost, __entry->pl_on)
+		      __entry->boost, __entry->pl_on, __entry->uclamp_util)
 );
 
 TRACE_EVENT(waltgov_next_freq,
@@ -1825,7 +1828,7 @@ TRACE_EVENT(sched_pipeline_tasks,
 		__entry->pipeline_pinning = pipeline_pinning;
 		__entry->pipeline_activity_cnt = heavy_wts->pipeline_activity_cnt;
 		__entry->lst		= heavy_wts->lst;
-		__entry->event_windows	= atomic_read(&heavy_wts->event_windows);
+		__entry->event_windows	= heavy_wts->prev_event_windows;
 		__entry->scaled_demand = pipeline_demand(heavy_wts);
 		__entry->config		= config;
 	),
@@ -2240,6 +2243,30 @@ TRACE_EVENT(sched_walt_assist,
 		__entry->assist_active_ts, __entry->assist_hyst_ns,
 		__entry->assist_deactivate_ns, __entry->window_start,
 		__entry->any_high_iowait)
+);
+
+TRACE_EVENT(sched_walt_sme_boost,
+
+	TP_PROTO(struct task_struct *p, const char *instr),
+
+	TP_ARGS(p, instr),
+
+	TP_STRUCT__entry(
+		__array(char,	comm, TASK_COMM_LEN)
+		__field(pid_t,	pid)
+		__field(int,	cpu)
+		__string(instr,	instr)
+	),
+
+	TP_fast_assign(
+		memcpy(__entry->comm, p->comm, TASK_COMM_LEN);
+		__entry->pid	= p->pid;
+		__entry->cpu	= task_cpu(p);
+		__assign_str(instr);
+	),
+
+	TP_printk("pid=%d comm=%s cpu=%d instr=%s",
+		__entry->pid, __entry->comm, __entry->cpu, __get_str(instr))
 );
 
 #endif /* _TRACE_WALT_H */

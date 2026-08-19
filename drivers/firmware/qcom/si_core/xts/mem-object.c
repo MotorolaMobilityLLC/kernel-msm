@@ -14,6 +14,7 @@
 #include <linux/firmware/qcom/qcom_scm.h>
 #include "si_core.h"
 #include "mem-object.h"
+#include "trace_si_core.h"
 
 /* Memory object operations. */
 /* ... */
@@ -408,20 +409,25 @@ static int register_tz_shm(struct mem_object *mo)
 
 static void deregister_tz_shm(struct mem_object *mo)
 {
+	u64 handle = mo->handle;
+	int ret = 0;
+
 	if (!mo->handle)
 		return;
 
 	switch (mo->handle_type) {
 	case MO_HANDLE_SHMBRIDGE:
-		qcom_scm_shm_bridge_delete(mo->handle);
+		ret = qcom_scm_shm_bridge_delete(mo->handle);
 		break;
 	case MO_HANDLE_FFA:
-		qtee_ffa_mem_reclaim(mo->handle);
+		ret = qtee_ffa_mem_reclaim(mo->handle);
 		break;
 	default:
 		/* nothing */
 		break;
 	}
+
+	trace_mem_object_reclaim_ret(si_object_name(&mo->object), handle, ret);
 
 	mo->handle = 0;
 	mo->handle_type = MO_HANDLE_NONE;
@@ -525,8 +531,13 @@ static int register_tz_shm(struct mem_object *mo)
 
 static void deregister_tz_shm(struct mem_object *mo)
 {
+	u64 handle = mo->handle;
+	int ret = 0;
+
 	if (mo->handle)
-		qtee_shmbridge_deregister(mo->handle);
+		ret = qtee_shmbridge_deregister(mo->handle);
+
+	trace_mem_object_reclaim_ret(si_object_name(&mo->object), handle, ret);
 
 	mo->handle = 0;
 }
@@ -638,6 +649,8 @@ static int map_memory_obj(struct mem_object *mo, int advisory)
 
 	mutex_unlock(&mo->map.lock);
 
+	trace_mem_object_map_ret(si_object_name(&mo->object), !!mo->dma_buf, mo->handle, ret);
+
 	return ret;
 }
 
@@ -747,6 +760,7 @@ static unsigned long mo_prepare(struct si_object *object, struct si_arg args[])
 static void mo_release(struct si_object *object)
 {
 	struct mem_object *mo = to_mem_object(object);
+	bool had_dma_buf = !!mo->dma_buf;
 
 	release_memory_obj(mo);
 
@@ -763,6 +777,8 @@ static void mo_release(struct si_object *object)
 	mutex_unlock(&mo_list_mutex);
 
 	pr_info("%s unmapped.\n", si_object_name(object));
+
+	trace_mem_object_destroy(si_object_name(object), had_dma_buf);
 
 	kfree(mo);
 }
@@ -820,9 +836,14 @@ static int map_memory_obj_ffa(struct si_arg args[])
 
 		pr_info("%s ffa-mapped %llx %lx\n",
 			si_object_name(object), ffa->ffa_handle, ffa->size);
+
+		trace_mem_object_accept_ret(si_object_name(object), ffa->ffa_handle,
+			ffa->size, ret);
 	} else {
 		pr_err("mapping memory object via ffa %s failed.\n",
 			si_object_name(object));
+
+		trace_mem_object_accept_ret(si_object_name(object), 0, 0, ret);
 
 		put_si_object(object);
 	}
@@ -891,9 +912,14 @@ static int map_memory_obj_shm(struct si_arg args[])
 
 		pr_info("%s shm-mapped %llx %llx\n",
 			si_object_name(object), shm->p_addr, shm->len);
+
+		trace_mem_object_accept_ret(si_object_name(object), shm->p_addr,
+			shm->len, ret);
 	} else {
 		pr_err("mapping memory object via shmb %s failed.\n",
 			si_object_name(object));
+
+		trace_mem_object_accept_ret(si_object_name(object), 0, 0, ret);
 
 		put_si_object(object);
 	}
@@ -947,12 +973,17 @@ struct si_object *init_si_mem_object_user(struct dma_buf *dma_buf,
 	if (!mem_ops.release) {
 		pr_err("memory object type is unknown.\n");
 
+		trace_mem_object_create_ret("mem-object", 0, 0, dma_buf->size, -EOPNOTSUPP);
+
 		return NULL_SI_OBJECT;
 	}
 
 	mo = kzalloc(sizeof(*mo), GFP_KERNEL);
-	if (!mo)
+	if (!mo) {
+		trace_mem_object_create_ret("mem-object", 0, 0, dma_buf->size, -ENOMEM);
+
 		return NULL_SI_OBJECT;
+	}
 
 	mutex_init(&mo->map.lock);
 
@@ -968,6 +999,9 @@ struct si_object *init_si_mem_object_user(struct dma_buf *dma_buf,
 	mutex_lock(&mo_list_mutex);
 	list_add_tail(&mo->node, &mo_list);
 	mutex_unlock(&mo_list_mutex);
+
+	trace_mem_object_create_ret(si_object_name(&mo->object), mo->tag, mo->flags,
+		dma_buf->size, 0);
 
 	return &mo->object;
 }
@@ -1042,11 +1076,13 @@ struct si_object *init_si_mem_object_pages(size_t *size, uint64_t tag,
 
 	if (!size || *size == 0) {
 		pr_err("invalid size input!\n");
+		trace_mem_object_create_ret("kernel-mem-object", tag, flags, 0, -EINVAL);
 		return NULL_SI_OBJECT;
 	}
 
 	if (!mem_ops.release) {
 		pr_err("memory object type is unknown.\n");
+		trace_mem_object_create_ret("kernel-mem-object", tag, flags, *size, -EOPNOTSUPP);
 		return NULL_SI_OBJECT;
 	}
 
@@ -1056,16 +1092,21 @@ struct si_object *init_si_mem_object_pages(size_t *size, uint64_t tag,
 	count = si_core_alloc_page_policy(&page_list, *size, GFP_KERNEL);
 	if (!count) {
 		pr_err("si_core_alloc_page_policy failed.\n");
+		trace_mem_object_create_ret("kernel-mem-object", tag, flags, *size, -ENOMEM);
 		goto err_si_core_alloc_pages;
 	}
 
 	sgt = kzalloc(sizeof(*sgt), GFP_KERNEL);
-	if (!sgt)
+	if (!sgt) {
+		trace_mem_object_create_ret("kernel-mem-object", tag, flags, *size, -ENOMEM);
 		goto err_sgt_alloc;
+	}
 
 	rc = sg_alloc_table(sgt, count, GFP_KERNEL);
-	if (rc)
+	if (rc) {
+		trace_mem_object_create_ret("kernel-mem-object", tag, flags, *size, rc);
 		goto err_sg_alloc;
+	}
 
 	/* Transfer page_list to sg_table. */
 	sg = sgt->sgl;
@@ -1077,8 +1118,10 @@ struct si_object *init_si_mem_object_pages(size_t *size, uint64_t tag,
 	}
 
 	mo = kzalloc(sizeof(*mo), GFP_KERNEL);
-	if (!mo)
+	if (!mo) {
+		trace_mem_object_create_ret("kernel-mem-object", tag, flags, *size, -ENOMEM);
 		goto err_mo_alloc;
+	}
 
 	mutex_init(&mo->map.lock);
 
@@ -1096,6 +1139,8 @@ struct si_object *init_si_mem_object_pages(size_t *size, uint64_t tag,
 	mutex_lock(&mo_list_mutex);
 	list_add_tail(&mo->node, &mo_list);
 	mutex_unlock(&mo_list_mutex);
+
+	trace_mem_object_create_ret(si_object_name(&mo->object), tag, flags, *size, 0);
 
 	return &mo->object;
 
@@ -1116,11 +1161,18 @@ struct si_object *init_si_mem_object_sg(struct sg_table *sgt, uint64_t tag,
 					void *private)
 {
 	struct mem_object *mo;
+	struct scatterlist *sg;
+	size_t size = 0;
+	int i;
 
 	if (!sgt) {
 		pr_err("sgt not initialized!\n");
+		trace_mem_object_create_ret("kernel-mem-object", tag, flags, 0, -EINVAL);
 		return NULL_SI_OBJECT;
 	}
+
+	for_each_sg(sgt->sgl, sg, sgt->nents, i)
+		size += sg->length;
 
 #if !IS_ENABLED(CONFIG_QCOM_SI_CORE_MEM_FFA)
 	/* Better to fail early here to avoid failuring during memory object
@@ -1128,18 +1180,22 @@ struct si_object *init_si_mem_object_sg(struct sg_table *sgt, uint64_t tag,
 	 */
 	if (sgt->nents > 1) {
 		pr_err("SHM bridge only maps continuous memory!\n");
+		trace_mem_object_create_ret("kernel-mem-object", tag, flags, size, -EINVAL);
 		return NULL_SI_OBJECT;
 	}
 #endif
 
 	if (!mem_ops.release) {
 		pr_err("memory object type is unknown.\n");
+		trace_mem_object_create_ret("kernel-mem-object", tag, flags, size, -EOPNOTSUPP);
 		return NULL_SI_OBJECT;
 	}
 
 	mo = kzalloc(sizeof(*mo), GFP_KERNEL);
-	if (!mo)
+	if (!mo) {
+		trace_mem_object_create_ret("kernel-mem-object", tag, flags, size, -ENOMEM);
 		return NULL_SI_OBJECT;
+	}
 
 	mutex_init(&mo->map.lock);
 
@@ -1158,6 +1214,8 @@ struct si_object *init_si_mem_object_sg(struct sg_table *sgt, uint64_t tag,
 	mutex_lock(&mo_list_mutex);
 	list_add_tail(&mo->node, &mo_list);
 	mutex_unlock(&mo_list_mutex);
+
+	trace_mem_object_create_ret(si_object_name(&mo->object), tag, flags, size, 0);
 
 	return &mo->object;
 }

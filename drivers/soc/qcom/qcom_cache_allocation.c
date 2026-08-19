@@ -171,9 +171,7 @@ struct cache_allocation {
 	int sampling_time_ms;
 	struct delayed_work work;
 	struct mutex lock;
-	void __iomem *mon_base;
 	struct monitors_value *cpu_mon_base;
-	struct bw_monitor_data *bw_monitor_data;
 	struct slc_msc_info *slc_msc_info;
 	struct slc_mon_value *slc_mon_value;
 	struct cpu_mpam_mon_value *cpu_mon_value;
@@ -191,12 +189,6 @@ struct cache_allocation {
 	int l2_mbwu;
 	int cpu_mpam_bw_ratio;
 	int cpu_mpam_bw_ratio_thresh;
-};
-
-struct slc_monitor_cfg {
-	int msc_id;
-	int client_id;
-	int monitor_index;
 };
 
 enum slc_mon_function {
@@ -281,29 +273,6 @@ static struct msc_query msc_queries[] = {
 		.qcom_msc_id = {0, 0, 2},
 		.part_id = 0,
 		.client_id = 5,
-	},
-};
-
-static struct slc_monitor_cfg slc_config[] = {
-	[0] = {
-		.msc_id = 3,
-		.client_id = 0x1,
-		.monitor_index = 0,
-	},
-	[1] = {
-		.msc_id = 3,
-		.client_id = 0x2,
-		.monitor_index = 1,
-	},
-	[2] = {
-		.msc_id = 3,
-		.client_id = 0x10,
-		.monitor_index = 2,
-	},
-	[3] = {
-		.msc_id = 3,
-		.client_id = 0x100,
-		.monitor_index = 3,
 	},
 };
 
@@ -427,12 +396,14 @@ static int cache_allocation_configure(struct cache_allocation *pdev, int client_
 		ret = msc_system_set_partition(SLC, &msc_queries[i], &pdev->client_input[i]);
 		if (ret < 0) {
 			if (ret == -EREMOTEIO) {
-				for (int i = 0; i < RETRY_COUNT; i++) {
+				int retry;
+
+				for (retry = 0; retry < RETRY_COUNT; retry++) {
 					ret = msc_system_set_partition(SLC, &msc_queries[i],
 								&pdev->client_input[i]);
 					if (ret < 0)
 						pr_warn("set APPS Retry %d failed, ret=%d\n",
-										i + 1, ret);
+									retry + 1, ret);
 					else
 						break;
 				}
@@ -445,64 +416,6 @@ static int cache_allocation_configure(struct cache_allocation *pdev, int client_
 	}
 
 	return ret;
-}
-
-static void module_bw_monitor(struct cache_allocation *pdev,
-				struct slc_monitor_cfg *cfg, u64 *mbps, int idx)
-{
-	int index;
-	union platform_monitor_value data, *pdata;
-
-	index = cfg->monitor_index;
-	pdata = pdev->mon_base + index * ((mpam_version.version >= 0x10002) ?
-				sizeof(data.V2) : sizeof(data.V1));
-
-	pdev->bw_monitor_data[idx].last_timestamp = pdev->bw_monitor_data[idx].timestamp;
-	pdev->bw_monitor_data[idx].last_byte_cnt = pdev->bw_monitor_data[idx].byte_cnt;
-	pdev->bw_monitor_data[idx].timestamp = cache_get(pdata, last_capture_time);
-	pdev->bw_monitor_data[idx].byte_cnt = cache_get(pdata, bwmon_byte_count);
-
-	trace_cache_alloc_timestamp(pdev->bw_monitor_data[idx].timestamp, idx);
-	trace_cache_alloc_byte_cnt(pdev->bw_monitor_data[idx].byte_cnt, idx);
-
-	if (pdev->bw_monitor_data[idx].timestamp ==
-			pdev->bw_monitor_data[idx].last_timestamp) {
-		*mbps = 0;
-		return;
-	}
-
-	*mbps = (pdev->bw_monitor_data[idx].byte_cnt -
-				pdev->bw_monitor_data[idx].last_byte_cnt) * K_F /
-				((pdev->bw_monitor_data[idx].timestamp -
-					pdev->bw_monitor_data[idx].last_timestamp) * 100);
-}
-
-static void platform_bw_thresh_monitor(struct cache_allocation *pdev, u64 *ratio)
-{
-	u64 m_mbps = 0;
-	u64 l_mbps = 0;
-	u64 cpu_mbps = 0;
-	u64 gpu_mbps = 0;
-
-	pdev->win_count++;
-	if (pdev->win_count_config == pdev->win_count) {
-		module_bw_monitor(pdev, &slc_config[0], &m_mbps, 0);
-		module_bw_monitor(pdev, &slc_config[1], &l_mbps, 1);
-		cpu_mbps = m_mbps + l_mbps;
-		module_bw_monitor(pdev, &slc_config[2], &gpu_mbps, 2);
-
-		if (gpu_mbps == 0)
-			*ratio = pdev->config->bw_ratio_cfg->bw_mon_ratio_thresh[3] + 1;
-		else
-			*ratio = 100 * cpu_mbps / gpu_mbps;
-		trace_cache_alloc_bw_ratio(m_mbps, l_mbps, cpu_mbps, gpu_mbps, *ratio);
-		pdev->win_count = 0;
-		pdev->win_active = true;
-
-		return;
-	}
-
-	pdev->win_active = false;
 }
 
 static void freq_mon_prefer_cpu_gov(struct cache_allocation *pdev)
@@ -590,56 +503,6 @@ static void freq_mon_gov(struct cache_allocation *pdev)
 		freq_mon_prefer_cpu_gov(pdev);
 	else if (pdev->gpu_freq_curr > pdev->config->freq_cfg[1].gpu_instant_thresh)
 		freq_mon_prefer_gpu_gov(pdev);
-}
-
-static void bw_mon_ratio_gov(struct cache_allocation *pdev)
-{
-	int ret = 0;
-	u64 ratio = 0;
-
-	platform_bw_thresh_monitor(pdev, &ratio);
-	if (!pdev->win_active)
-		return;
-
-	if (pdev->bw_mon_ratio_status != 1 &&
-			ratio < pdev->config->bw_ratio_cfg->bw_mon_ratio_thresh[0]) {
-		pdev->bw_mon_ratio_status = 1;
-		pdev->client_input[APPS] = pdev->config->bw_ratio_cfg->bw_gear[0].cpu_gear;
-		pdev->client_input[GPU] = pdev->config->bw_ratio_cfg->bw_gear[0].gpu_gear;
-		ret = cache_allocation_configure(pdev, CLIENT_NUM_2);
-	} else if (pdev->bw_mon_ratio_status != 2 &&
-			ratio >= pdev->config->bw_ratio_cfg->bw_mon_ratio_thresh[0] &&
-			ratio < pdev->config->bw_ratio_cfg->bw_mon_ratio_thresh[1]) {
-		pdev->bw_mon_ratio_status = 2;
-		pdev->client_input[APPS] = pdev->config->bw_ratio_cfg->bw_gear[1].cpu_gear;
-		pdev->client_input[GPU] = pdev->config->bw_ratio_cfg->bw_gear[1].gpu_gear;
-		ret = cache_allocation_configure(pdev, CLIENT_NUM_2);
-	} else if (pdev->bw_mon_ratio_status != 3 &&
-			ratio >= pdev->config->bw_ratio_cfg->bw_mon_ratio_thresh[1] &&
-			ratio < pdev->config->bw_ratio_cfg->bw_mon_ratio_thresh[2]) {
-		pdev->bw_mon_ratio_status = 3;
-		pdev->client_input[APPS] = pdev->config->bw_ratio_cfg->bw_gear[2].cpu_gear;
-		pdev->client_input[GPU] = pdev->config->bw_ratio_cfg->bw_gear[2].gpu_gear;
-		ret = cache_allocation_configure(pdev, CLIENT_NUM_2);
-	} else if (pdev->bw_mon_ratio_status != 4 &&
-			ratio >= pdev->config->bw_ratio_cfg->bw_mon_ratio_thresh[2] &&
-			ratio < pdev->config->bw_ratio_cfg->bw_mon_ratio_thresh[3]) {
-		pdev->bw_mon_ratio_status = 4;
-		pdev->client_input[APPS] = pdev->config->bw_ratio_cfg->bw_gear[3].cpu_gear;
-		pdev->client_input[GPU] = pdev->config->bw_ratio_cfg->bw_gear[3].gpu_gear;
-		ret = cache_allocation_configure(pdev, CLIENT_NUM_2);
-	} else if (pdev->bw_mon_ratio_status != 5 &&
-			ratio >= pdev->config->bw_ratio_cfg->bw_mon_ratio_thresh[3]) {
-		pdev->bw_mon_ratio_status = 5;
-		pdev->client_input[APPS] = pdev->config->bw_ratio_cfg->bw_gear[4].cpu_gear;
-		pdev->client_input[GPU] = pdev->config->bw_ratio_cfg->bw_gear[4].gpu_gear;
-		ret = cache_allocation_configure(pdev, CLIENT_NUM_2);
-	}
-
-	if (ret < 0) {
-		WARN_ON(1);
-		return;
-	}
 }
 
 static void cpu_mpam_get_monitor_data(struct cache_allocation *pdev)
@@ -832,7 +695,7 @@ static int cpu_mpam_init_group_config(struct cache_allocation *pdev,
 	} else {
 		apps_gear = pdev->client_input[APPS];
 		gpu_gear = pdev->client_input[GPU];
-		slc_id = (thread_mpam_triggered ? 0x3 : 0x1);
+		slc_id = (thread_mpam_triggered ? 0x3 : 0x0);
 		dspri = 0;
 	}
 
@@ -964,14 +827,14 @@ static int cpu_mpam_update_config(struct cache_allocation *pdev, int tt_idx)
 	return tt_idx;
 }
 
-static void slc_get_monitor_data(struct cache_allocation *pdev)
+static void slc_get_monitor_data(struct cache_allocation *pdev, int monitor_client_num)
 {
 	union mon_values monitor_data;
 	int i;
 
 	monitor_data.ref.slc_mon_function = CACHE_MON_STATS_READ;
 
-	for (i = 0; i < CLIENT_MAX; i++) {
+	for (i = 0; i < monitor_client_num; i++) {
 		memcpy(pdev->slc_mon_value[i].prev, pdev->slc_mon_value[i].curr,
 					sizeof(struct slc_mon_stats));
 
@@ -989,12 +852,12 @@ static void slc_get_monitor_data(struct cache_allocation *pdev)
 	}
 }
 
-static void slc_parse_monitor_data(struct cache_allocation *pdev)
+static void slc_parse_monitor_data(struct cache_allocation *pdev, int monitor_client_num)
 {
 	int i;
 	u64 time_delta;
 
-	for (i = 0; i < CLIENT_MAX; i++) {
+	for (i = 0; i < monitor_client_num; i++) {
 		time_delta = (pdev->slc_mon_value[i].curr->last_capture_time -
 					pdev->slc_mon_value[i].prev->last_capture_time) * 100;
 		client_ref[i].cap_kb = pdev->slc_mon_value[i].curr->num_cache_lines / 16;
@@ -1007,7 +870,7 @@ static void slc_parse_monitor_data(struct cache_allocation *pdev)
 	}
 }
 
-static void platform_slc_monitor(struct cache_allocation *pdev)
+static void platform_slc_monitor(struct cache_allocation *pdev, int monitor_client_num)
 {
 	pdev->win_count++;
 	if (pdev->win_count_config != pdev->win_count) {
@@ -1017,17 +880,17 @@ static void platform_slc_monitor(struct cache_allocation *pdev)
 
 	int i;
 
-	slc_get_monitor_data(pdev);
+	slc_get_monitor_data(pdev, monitor_client_num);
 
 	if (pdev->enable_thread_mpam)
 		cpu_mpam_get_monitor_data(pdev);
 
-	slc_parse_monitor_data(pdev);
+	slc_parse_monitor_data(pdev, monitor_client_num);
 
 	if (pdev->enable_thread_mpam)
 		cpu_mpam_parse_monitor_data(pdev);
 
-	for (i = 0; i < CLIENT_MAX; i++)
+	for (i = 0; i < monitor_client_num; i++)
 		trace_cache_alloc_cap_fe_be(client[i], client_ref[i].cap_kb,
 						client_ref[i].fe_mbps, client_ref[i].be_mbps);
 
@@ -1094,6 +957,75 @@ static bool client_input_aggregation(struct cache_allocation *pdev,
 	return config_changed;
 }
 
+static void platform_bw_thresh_monitor(struct cache_allocation *pdev,
+					int monitor_client_num, u64 *ratio)
+{
+	u64 cpu_mbps = 0;
+	u64 gpu_mbps = 0;
+
+	platform_slc_monitor(pdev, monitor_client_num);
+
+	cpu_mbps = client_ref[APPS].fe_mbps;
+	gpu_mbps = client_ref[GPU].fe_mbps;
+
+	if (gpu_mbps == 0)
+		*ratio = pdev->config->bw_ratio_cfg->bw_mon_ratio_thresh[3] + 1;
+	else
+		*ratio = 100 * cpu_mbps / gpu_mbps;
+
+	trace_cache_alloc_bw_ratio(cpu_mbps, gpu_mbps, *ratio);
+}
+
+static void bw_mon_ratio_gov(struct cache_allocation *pdev)
+{
+	int ret = 0;
+	u64 ratio = 0;
+
+	platform_bw_thresh_monitor(pdev, CLIENT_NUM_2, &ratio);
+	if (!pdev->win_active)
+		return;
+
+	if (pdev->bw_mon_ratio_status != 1 &&
+			ratio < pdev->config->bw_ratio_cfg->bw_mon_ratio_thresh[0]) {
+		pdev->bw_mon_ratio_status = 1;
+		pdev->client_input[APPS] = pdev->config->bw_ratio_cfg->bw_gear[0].cpu_gear;
+		pdev->client_input[GPU] = pdev->config->bw_ratio_cfg->bw_gear[0].gpu_gear;
+		ret = cache_allocation_configure(pdev, CLIENT_NUM_2);
+	} else if (pdev->bw_mon_ratio_status != 2 &&
+			ratio >= pdev->config->bw_ratio_cfg->bw_mon_ratio_thresh[0] &&
+			ratio < pdev->config->bw_ratio_cfg->bw_mon_ratio_thresh[1]) {
+		pdev->bw_mon_ratio_status = 2;
+		pdev->client_input[APPS] = pdev->config->bw_ratio_cfg->bw_gear[1].cpu_gear;
+		pdev->client_input[GPU] = pdev->config->bw_ratio_cfg->bw_gear[1].gpu_gear;
+		ret = cache_allocation_configure(pdev, CLIENT_NUM_2);
+	} else if (pdev->bw_mon_ratio_status != 3 &&
+			ratio >= pdev->config->bw_ratio_cfg->bw_mon_ratio_thresh[1] &&
+			ratio < pdev->config->bw_ratio_cfg->bw_mon_ratio_thresh[2]) {
+		pdev->bw_mon_ratio_status = 3;
+		pdev->client_input[APPS] = pdev->config->bw_ratio_cfg->bw_gear[2].cpu_gear;
+		pdev->client_input[GPU] = pdev->config->bw_ratio_cfg->bw_gear[2].gpu_gear;
+		ret = cache_allocation_configure(pdev, CLIENT_NUM_2);
+	} else if (pdev->bw_mon_ratio_status != 4 &&
+			ratio >= pdev->config->bw_ratio_cfg->bw_mon_ratio_thresh[2] &&
+			ratio < pdev->config->bw_ratio_cfg->bw_mon_ratio_thresh[3]) {
+		pdev->bw_mon_ratio_status = 4;
+		pdev->client_input[APPS] = pdev->config->bw_ratio_cfg->bw_gear[3].cpu_gear;
+		pdev->client_input[GPU] = pdev->config->bw_ratio_cfg->bw_gear[3].gpu_gear;
+		ret = cache_allocation_configure(pdev, CLIENT_NUM_2);
+	} else if (pdev->bw_mon_ratio_status != 5 &&
+			ratio >= pdev->config->bw_ratio_cfg->bw_mon_ratio_thresh[3]) {
+		pdev->bw_mon_ratio_status = 5;
+		pdev->client_input[APPS] = pdev->config->bw_ratio_cfg->bw_gear[4].cpu_gear;
+		pdev->client_input[GPU] = pdev->config->bw_ratio_cfg->bw_gear[4].gpu_gear;
+		ret = cache_allocation_configure(pdev, CLIENT_NUM_2);
+	}
+
+	if (ret < 0) {
+		WARN_ON(1);
+		return;
+	}
+}
+
 static void fe_be_weight_gov(struct cache_allocation *pdev)
 {
 	uint64_t client_bw_wgt[CLIENT_MAX] = {0};
@@ -1103,7 +1035,7 @@ static void fe_be_weight_gov(struct cache_allocation *pdev)
 	uint64_t sum_fe = 0, sum_be = 0, sum_bw = 0, client_total_bw = 0;
 	int i, ret;
 
-	platform_slc_monitor(pdev);
+	platform_slc_monitor(pdev, CLIENT_MAX);
 	if (!pdev->win_active)
 		return;
 
@@ -1674,11 +1606,6 @@ static int cache_allocation_alloc_mon_buffers(struct platform_device *pdev,
 {
 	int i, j;
 
-	pd->bw_monitor_data = devm_kcalloc(&pdev->dev, ARRAY_SIZE(slc_config),
-					sizeof(*pd->bw_monitor_data), GFP_KERNEL);
-	if (!pd->bw_monitor_data)
-		return -ENOMEM;
-
 	pd->slc_mon_value = devm_kcalloc(&pdev->dev, ARRAY_SIZE(msc_queries),
 					sizeof(*pd->slc_mon_value), GFP_KERNEL);
 	if (!pd->slc_mon_value)
@@ -1732,18 +1659,6 @@ static int cache_allocation_init_hw(struct platform_device *pdev,
 	ret = qcom_mpam_get_version(&mpam_version);
 	if (ret || mpam_version.version < 0x10000) {
 		dev_err(&pdev->dev, "Platform MPAM is not available\n");
-		return -ENODEV;
-	}
-
-	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "mon-base");
-	if (!res) {
-		dev_err(&pdev->dev, "Error getting mon-base resource\n");
-		return -ENODEV;
-	}
-
-	pd->mon_base = devm_ioremap(&pdev->dev, res->start, resource_size(res));
-	if (IS_ERR_OR_NULL(pd->mon_base)) {
-		dev_err(&pdev->dev, "Error ioremap mpam_mon_base\n");
 		return -ENODEV;
 	}
 

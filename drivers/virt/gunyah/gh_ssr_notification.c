@@ -185,6 +185,7 @@ fail_tx_err:
 static int gh_ssr_notification_svm_probe(struct device_node *node,
 					struct gh_ssr_notif_dev *ssr_dev)
 {
+	gh_dbl_flags_t dbl_mask;
 	int ret = 0;
 
 	/* svm has rx notification and tx ack */
@@ -204,6 +205,15 @@ static int gh_ssr_notification_svm_probe(struct device_node *node,
 			__func__, ret);
 		goto fail_rx_err;
 	}
+
+	/*
+	 * The rx latch may already hold flag bits from PVM sends that landed
+	 * before this driver bound.  The vIRQ is requested edge-triggered so
+	 * a pre-asserted level is not delivered as an IRQ at request time and
+	 * would OR into the first live event.  Drain it once here.
+	 */
+	dbl_mask = DBL_MASK;
+	gh_dbl_read_and_clean(ssr_dev->rx_dbl, &dbl_mask, GH_DBL_NONBLOCK);
 
 	return ret;
 

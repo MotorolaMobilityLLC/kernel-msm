@@ -8,6 +8,7 @@
 #include <linux/mutex.h>
 
 #include "si_core.h"
+#include "trace_si_core.h"
 
 /* Processing of the async messges happens without any ordering. */
 
@@ -363,6 +364,8 @@ void __append__async_reqs(struct si_object_invoke_ctx *oic)
 	/* Processe RELEASE requests first. */
 	size = async_release_provider(oic, async_buffer.addr, async_buffer.size);
 
+	trace_si_core_async_append(oic->context_id, size);
+
 	/* Let's use whatever buffer left for remaining of async messages. */
 
 	async_buffer.addr += align_offset(size);
@@ -386,6 +389,8 @@ void __revive__async_queued_reqs(struct si_object_invoke_ctx *oic)
 	}
 
 	INIT_LIST_HEAD(&oic->objects_head);
+
+	trace_si_core_async_revive(oic->context_id);
 }
 
 void __release__async_queued_reqs(struct si_object_invoke_ctx *oic)
@@ -399,6 +404,8 @@ void __release__async_queued_reqs(struct si_object_invoke_ctx *oic)
 
 		destroy_user_object(object);
 	}
+
+	trace_si_core_async_release(oic->context_id);
 }
 
 static size_t async_release_handler(struct si_object_invoke_ctx *oic,
@@ -465,6 +472,8 @@ void __fetch__async_reqs(struct si_object_invoke_ctx *oic)
 				async_buffer.addr,	/* Address of beginning of async buffer. */
 				async_buffer.size,	/* Available size of async buffer. */
 				used);				/* Processed async buffer. */
+
+			trace_si_core_async_fetch_drop(oic->context_id, async_buffer.size, used);
 
 			/* Dump a couple of lines from the buffer. */
 			print_hex_dump(KERN_INFO, "si-core: ", DUMP_PREFIX_OFFSET, 16, 4,

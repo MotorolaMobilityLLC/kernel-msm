@@ -57,11 +57,6 @@ KCONFIG_EXT_PREFIX := $(SOC_STAGING)/
 COMMON_PATCH_FILES := \
 drivers/regulator/qti_fixed_regulator.c|drivers/regulator/fixed.c|drivers/regulator/fixed.diff \
 drivers/net/virtio_net_fixed.c|drivers/net/virtio_net.c|drivers/net/virtio_net_fix.diff \
-drivers/block/zram/zram_drv_qti.c|drivers/block/zram/zram_drv.c|drivers/block/zram/zram_drv.diff \
-drivers/block/zram/zram_drv_qti.h|drivers/block/zram/zram_drv.h|drivers/block/zram/zram_drv_header.diff \
-mm/qti_zsmalloc.c|mm/zsmalloc.c|mm/zsmalloc.diff \
-include/linux/zsmalloc_qti.h|include/linux/zsmalloc.h|include/linux/zsmalloc_header.diff \
-drivers/block/zram/zcomp_qti.c|drivers/block/zram/zcomp.c|drivers/block/zram/zcomp.diff
 # -------------------------------------------------
 # Helpers
 # -------------------------------------------------

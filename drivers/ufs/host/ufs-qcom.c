@@ -2052,7 +2052,7 @@ static int ufs_qcom_cpu_online(unsigned int cpu)
 	return 0;
 }
 
-static void ufs_qcom_toggle_pri_affinity(struct ufs_hba *hba, bool on)
+static void ufs_qcom_set_sched_boost(struct ufs_hba *hba, bool on)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 
@@ -2081,8 +2081,10 @@ static void ufs_qcom_toggle_pri_affinity(struct ufs_hba *hba, bool on)
 	}
 #endif
 
-	atomic_set(&host->hi_pri_en, on);
-	ufs_qcom_set_affinity_hint(hba, on);
+	if (host->irq_affinity_support) {
+		atomic_set(&host->hi_pri_en, on);
+		ufs_qcom_set_affinity_hint(hba, on);
+	}
 }
 
 static void ufs_qcom_cpufreq_dwork(struct work_struct *work)
@@ -2106,12 +2108,10 @@ static void ufs_qcom_cpufreq_dwork(struct work_struct *work)
 
 	if (cur_thres > host->max_boost_thres && !host->cur_freq_vote) {
 		scale_up = 1;
-		if (host->irq_affinity_support)
-			ufs_qcom_toggle_pri_affinity(host->hba, true);
+		ufs_qcom_set_sched_boost(host->hba, true);
 	} else if (cur_thres < host->min_boost_thres && host->cur_freq_vote) {
 		scale_up = 0;
-		if (host->irq_affinity_support)
-			ufs_qcom_toggle_pri_affinity(host->hba, false);
+		ufs_qcom_set_sched_boost(host->hba, false);
 	} else
 		goto out;
 
@@ -2365,13 +2365,13 @@ static int ufs_qcom_icc_set_bw(struct ufs_qcom_host *host, u32 mem_bw, u32 cfg_b
 	struct device *dev = host->hba->dev;
 	int ret;
 
-	ret = icc_set_bw(host->icc_ddr, 0, mem_bw);
+	ret = icc_set_bw(host->icc_ddr, mem_bw, mem_bw);
 	if (ret < 0) {
 		dev_err(dev, "failed to set bandwidth request: %d\n", ret);
 		return ret;
 	}
 
-	ret = icc_set_bw(host->icc_cpu, 0, cfg_bw);
+	ret = icc_set_bw(host->icc_cpu, cfg_bw, cfg_bw);
 	if (ret < 0) {
 		dev_err(dev, "failed to set bandwidth request: %d\n", ret);
 		return ret;
@@ -3577,20 +3577,9 @@ static int ufs_qcom_update_qos_constraints(struct qos_cpu_group *qcg,
 	return 0;
 }
 
-static void ufs_qcom_qos(struct ufs_hba *hba, int tag)
+static void ufs_qcom_qos_vote_group(struct qos_cpu_group *qcg, struct ufs_hba *hba, int cpu)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
-	struct qos_cpu_group *qcg;
-	int cpu;
-
-	if (!host->ufs_qos)
-		return;
-	cpu = tag_to_cpu(hba, tag);
-	if (cpu < 0)
-		return;
-	qcg = cpu_to_group(host->ufs_qos, cpu);
-	if (!qcg)
-		return;
 
 	if (qcg->perf_core && !host->cpufreq_dis)
 		atomic_inc(&host->num_reqs_threshold);
@@ -3602,6 +3591,51 @@ static void ufs_qcom_qos(struct ufs_hba *hba, int tag)
 	}
 	queue_work(host->ufs_qos->workq, &qcg->vwork);
 	dev_dbg(hba->dev, "Queued QoS work- cpu: %d\n", cpu);
+}
+
+/*
+ * Vote QoS for the calling CPU's group.
+ */
+static void ufs_qcom_qos_vote_current_cpu(struct ufs_hba *hba)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct qos_cpu_group *qcg;
+	int cpu;
+
+	if (!host->ufs_qos)
+		return;
+
+	cpu = raw_smp_processor_id();
+	qcg = cpu_to_group(host->ufs_qos, cpu);
+	if (!qcg)
+		return;
+
+	ufs_qcom_qos_vote_group(qcg, hba, cpu);
+}
+
+static void ufs_qcom_qos(struct ufs_hba *hba, int tag)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct ufshcd_lrb *lrbp = &hba->lrb[tag];
+	struct qos_cpu_group *qcg;
+	int cpu;
+
+	if (!host->ufs_qos)
+		return;
+
+	if (!lrbp->cmd) {
+		ufs_qcom_qos_vote_current_cpu(hba);
+		return;
+	}
+
+	cpu = tag_to_cpu(hba, tag);
+	if (cpu < 0)
+		return;
+	qcg = cpu_to_group(host->ufs_qos, cpu);
+	if (!qcg)
+		return;
+
+	ufs_qcom_qos_vote_group(qcg, hba, cpu);
 }
 
 static void ufs_qcom_vote_work(struct work_struct *work)
@@ -4107,8 +4141,7 @@ static int ufs_qcom_set_cur_therm_state(struct thermal_cooling_device *tcd,
 		/* Stop setting hi-pri to requests and set irq affinity to default value */
 		atomic_set(&host->therm_mitigation, 1);
 		cancel_dwork_unvote_cpufreq(hba);
-		if (host->irq_affinity_support)
-			ufs_qcom_toggle_pri_affinity(hba, false);
+		ufs_qcom_set_sched_boost(hba, false);
 
 		/* Set the default auto-hiberate idle timer to 1 ms */
 		ufshcd_auto_hibern8_update(hba, ufs_qcom_us_to_ahit(1000));
@@ -7329,6 +7362,7 @@ out:
 /**
  * ufs_qcom_refresh_device_fom() - Refresh device FOM state during TX EQTR
  * @hba: per-adapter instance
+ * @pwr_mode: negotiated target power mode
  *
  * Some UFS devices gate RX_FOM updates with an internal control flag.
  * RX_FOM is updated after the first TX EQTR iteration, then remains
@@ -7343,15 +7377,40 @@ out:
  *
  * Return: 0 on success, negative errno on failure.
  */
-static int ufs_qcom_refresh_device_fom(struct ufs_hba *hba)
+static int ufs_qcom_refresh_device_fom(struct ufs_hba *hba,
+				       struct ufs_pa_layer_attr *pwr_mode)
 {
 	struct ufs_dev_info *dev_info = &hba->dev_info;
+	struct ufs_pa_layer_attr pwr_mode_hs_g1 = {
+		.gear_rx = UFS_HS_G1,
+		.gear_tx = UFS_HS_G1,
+		.lane_rx = pwr_mode->lane_rx,
+		.lane_tx = pwr_mode->lane_tx,
+		.pwr_rx = FAST_MODE,
+		.pwr_tx = FAST_MODE,
+		.hs_rate = pwr_mode->hs_rate,
+	};
+	struct ufs_pa_layer_attr old_pwr_info;
+	bool recover_pwr_mode = false;
 	int ret;
 
 	if (dev_info->wmanufacturerid != UFS_VENDOR_TOSHIBA &&
 	    strncasecmp(dev_info->model, "THGJFST2E48BATM", 15) &&
 	    strncasecmp(dev_info->model, "THGJFST3E88BATN", 15))
 		return 0;
+
+	if (hba->pwr_info.gear_tx != UFS_HS_G1) {
+		memcpy(&old_pwr_info, &hba->pwr_info, sizeof(struct ufs_pa_layer_attr));
+
+		ret = ufshcd_change_power_mode(hba, &pwr_mode_hs_g1, UFSHCD_PMC_POLICY_FORCE);
+		if (ret) {
+			dev_err(hba->dev, "%s: Failed to change power mode to HS-G1, Rate-%s before H8 enter: %d\n",
+				__func__, ufs_hs_rate_to_str(pwr_mode->hs_rate), ret);
+			return ret;
+		}
+
+		recover_pwr_mode = true;
+	}
 
 	ret = ufshcd_uic_hibern8_enter(hba);
 	if (ret) {
@@ -7361,17 +7420,28 @@ static int ufs_qcom_refresh_device_fom(struct ufs_hba *hba)
 	}
 
 	ret = ufshcd_uic_hibern8_exit(hba);
-	if (ret)
+	if (ret) {
 		dev_err(hba->dev, "%s: Failed to exit hibernate: %d\n",
 			__func__, ret);
+		return ret;
+	}
+
+	if (recover_pwr_mode) {
+		ret = ufshcd_change_power_mode(hba, &old_pwr_info, UFSHCD_PMC_POLICY_FORCE);
+		if (ret)
+			dev_err(hba->dev, "%s: Failed to retore power mode to HS-G%u, Rate-%s post H8 exit: %d\n",
+				__func__, old_pwr_info.gear_tx,
+				ufs_hs_rate_to_str(old_pwr_info.hs_rate), ret);
+	}
 
 	return ret;
 }
 
-static int ufs_qcom_get_rx_fom(struct ufs_hba *hba,
-			       struct ufs_pa_layer_attr *pwr_mode,
-			       struct tx_eqtr_iter *h_iter,
-			       struct tx_eqtr_iter *d_iter)
+static int
+ufs_qcom_get_host_rx_fom_hw_ver_7(struct ufs_hba *hba,
+				  struct ufs_pa_layer_attr *pwr_mode,
+				  struct tx_eqtr_iter *h_iter,
+				  struct tx_eqtr_iter *d_iter)
 {
 	struct ufshcd_tx_eq_params *params __free(kfree) =
 		kzalloc(sizeof(*params), GFP_KERNEL);
@@ -7381,13 +7451,6 @@ static int ufs_qcom_get_rx_fom(struct ufs_hba *hba,
 	u32 gear = pwr_mode->gear_tx;
 	u32 rate = pwr_mode->hs_rate;
 	int lane, ret;
-
-	ret = ufs_qcom_refresh_device_fom(hba);
-	if (ret) {
-		dev_err(hba->dev, "%s: Failed to refresh device FOM: %d\n",
-			__func__, ret);
-		return ret;
-	}
 
 	if (host->hw_ver.major != 0x7 || host->hw_ver.minor > 0x1 ||
 	    gear <= UFS_HS_G5 || !d_iter || !d_iter->is_updated)
@@ -7449,6 +7512,29 @@ link_recover_and_restore:
 		d_iter->fom[lane] = fom[lane];
 
 	return 0;
+}
+
+static int ufs_qcom_get_rx_fom(struct ufs_hba *hba,
+			       struct ufs_pa_layer_attr *pwr_mode,
+			       struct tx_eqtr_iter *h_iter,
+			       struct tx_eqtr_iter *d_iter)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	int ret;
+
+	ret = ufs_qcom_refresh_device_fom(hba, pwr_mode);
+	if (ret) {
+		dev_err(hba->dev, "%s: Failed to refresh device FOM: %d\n",
+			__func__, ret);
+		return ret;
+	}
+
+	ret = ufs_qcom_get_host_rx_fom_hw_ver_7(hba, pwr_mode, h_iter, d_iter);
+	if (ret)
+		dev_err(hba->dev, "%s: Failed to get Host (HW ver major %d, minor %d) RX FOM: %d\n",
+			__func__, host->hw_ver.major, host->hw_ver.minor, ret);
+
+	return ret;
 }
 
 static int
@@ -7535,7 +7621,29 @@ static int ufs_qcom_tx_eqtr_notify(struct ufs_hba *hba,
 				   enum ufs_notify_change_status status,
 				   struct ufs_pa_layer_attr *pwr_mode)
 {
-	return ufs_qcom_tx_eqtr_notify_hw_ver_7(hba, status, pwr_mode);
+	int ret;
+	u32 val;
+
+	if (status == PRE_CHANGE) {
+		ret = ufs_qcom_tx_eqtr_notify_hw_ver_7(hba, status, pwr_mode);
+		if (ret)
+			return ret;
+
+		if (ufshcd_is_auto_hibern8_supported(hba)) {
+			/* Stop AH8 idle timer */
+			ufshcd_writel(hba, 0, REG_AUTO_HIBERNATE_IDLE_TIMER);
+			/* Do a DME peer get to activate the link to be on the safe side */
+			ret = ufshcd_dme_peer_get(hba, UIC_ARG_MIB(PA_CONNECTEDTXDATALANES), &val);
+		}
+	} else {
+		/* Recover AH8 idle timer */
+		if (ufshcd_is_auto_hibern8_supported(hba))
+			ufshcd_writel(hba, hba->ahit, REG_AUTO_HIBERNATE_IDLE_TIMER);
+
+		ret = ufs_qcom_tx_eqtr_notify_hw_ver_7(hba, status, pwr_mode);
+	}
+
+	return ret;
 }
 
 /*
@@ -8748,11 +8856,12 @@ static void ufs_qcom_hook_send_command(void *param, struct ufs_hba *hba,
 		spin_unlock_irqrestore(hba->host->host_lock, flags);
 	}
 
+	if (lrbp)
+		ufs_qcom_qos(hba, lrbp->task_tag);
+
 	if (lrbp && lrbp->cmd && lrbp->cmd->cmnd[0]) {
 		struct request *rq = scsi_cmd_to_rq(lrbp->cmd);
 		int sz = rq ? blk_rq_sectors(rq) : 0;
-
-		ufs_qcom_qos(hba, lrbp->task_tag);
 
 		if (!hba->mcq_enabled) {
 			ufs_qcom_log_str(host, "<,%x,%d,%x,%d\n",
@@ -8865,6 +8974,7 @@ static void ufs_qcom_hook_send_uic_command(void *param, struct ufs_hba *hba,
 	char ch;
 
 	if (str_t == UFS_CMD_SEND) {
+		ufs_qcom_qos_vote_current_cpu(hba);
 		a = ucmd->argument1;
 		b = ucmd->argument2;
 		c = ucmd->argument3;
