@@ -34,7 +34,6 @@ u32 least_pipeline_demand;
 #define FIND_HEAVY_SUCCESS 1
 #define CONFIG1 1
 #define CONFIG2 2
-#define PIPELINE_DEMOTION_HYST_MAX 5
 
 enum pipeline_cpu_action {
 	CPU_ALLOCATED, /* pipeline cpu is allocated for task */
@@ -206,7 +205,6 @@ void remove_heavy(struct walt_task_struct *wts)
 	for (i = 0; i < MAX_NR_PIPELINE; i++) {
 		if (wts == heavy_wts[i]) {
 			wts->low_latency &= ~WALT_LOW_LATENCY_HEAVY_BIT;
-			wts->pipeline_demotion_hyst = 0;
 			if (wts->pipeline_cpu > -1)
 				have_heavy_list--;
 			heavy_wts[i] = NULL;
@@ -425,7 +423,6 @@ static int find_heaviest_topapp(u64 window_start)
 				if (heavy_wts[i]) {
 					heavy_wts[i]->low_latency &= ~WALT_LOW_LATENCY_HEAVY_BIT;
 					heavy_wts[i]->pipeline_cpu = -1;
-					heavy_wts[i]->pipeline_demotion_hyst = 0;
 					heavy_wts[i] = NULL;
 				}
 			}
@@ -659,7 +656,6 @@ static int find_heaviest_topapp(u64 window_start)
 		if (reset) {
 			heavy_wts_to_drop[i]->low_latency &= ~WALT_LOW_LATENCY_HEAVY_BIT;
 			heavy_wts_to_drop[i]->pipeline_cpu = -1;
-			heavy_wts_to_drop[i]->pipeline_demotion_hyst = 0;
 			if (heavy_wts_to_drop[i]->prev_event_windows < min_activity_cnt)
 				heavy_wts_to_drop[i]->pipeline_activity_cnt =
 					max(heavy_wts_to_drop[i]->pipeline_activity_cnt -
@@ -915,9 +911,6 @@ static void update_initial_pipeline_alloc(void)
 						status[i].action = CPU_ALLOCATED;
 						cpumask_clear_cpu(cpu,
 							  &available_pipeline_cpus[cluster_id]);
-						if (heavy_wts[i]->pipeline_demotion_hyst <
-						    PIPELINE_DEMOTION_HYST_MAX)
-							heavy_wts[i]->pipeline_demotion_hyst++;
 					} else {
 						// treat task as new as cpu is not available in
 						// desired cluster.
@@ -1007,23 +1000,6 @@ static void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 					status[i].action = CPU_ALLOCATED;
 					cpumask_clear_cpu(cpu,
 							  &available_pipeline_cpus[prev_cluster]);
-					if (heavy_wts[i]->pipeline_demotion_hyst <
-								    PIPELINE_DEMOTION_HYST_MAX)
-						heavy_wts[i]->pipeline_demotion_hyst++;
-				}
-			}
-
-			/* hysteresis: defer demotion while counter > 0 */
-			if (status[i].action == DOWNGRADE) {
-				if (heavy_wts[i]->pipeline_demotion_hyst > 0) {
-					if (cpumask_test_cpu(cpu,
-						     &available_pipeline_cpus[prev_cluster])) {
-						heavy_wts[i]->pipeline_demotion_hyst--;
-						status[i].cluster_id = prev_cluster;
-						status[i].action = CPU_ALLOCATED;
-						cpumask_clear_cpu(cpu,
-							  &available_pipeline_cpus[prev_cluster]);
-					}
 				}
 			}
 		}
