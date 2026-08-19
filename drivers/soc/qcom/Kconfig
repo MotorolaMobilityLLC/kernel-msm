@@ -1147,17 +1147,6 @@ config QTI_DMOF_SCMI
 	  It is intended to be used by clients familiar with
 	  Memcpy Optimization Feature on Qualcomm Technologies, Inc. SOCs.
 
-config QCOM_CPUCTL
-	tristate "QCOM CPU Control driver"
-	depends on QTI_SCMI_VENDOR_PROTOCOL
-	default n
-	help
-	  Driver to expose CPU control configuration APIs to userspace
-
-	  This driver gathers configuration parameters (CPU prefetch
-	  throttle gears and L2 write-back control) from sysfs userspace
-	  and relays them to CPUCP via SCMI communication.
-
 config QCOM_CACHE_ALLOCATION
 	tristate "Qualcomm Technologies Inc. Cache Allocation"
 	default n
