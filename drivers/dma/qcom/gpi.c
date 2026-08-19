@@ -12,7 +12,6 @@
 #include <linux/dmaengine.h>
 #include <linux/gpi.h>
 #include <linux/kernel.h>
-#include <linux/mempool.h>
 #include <linux/module.h>
 #include <linux/of_dma.h>
 #include <linux/platform_device.h>
@@ -563,14 +562,6 @@ struct gpi_dev {
 	u32 ev_factor; /* ev ring length factor */
 	bool is_le_vm;
 	struct gpii *gpiis;
-	/*
-	 * Shared slab cache backing every channel's gpi_desc mempool
-	 * (see gchan->desc_pool). One cache per gpi_dev; each channel's
-	 * mempool draws from it so gpi_desc allocation on the transfer
-	 * submission path (GFP_NOWAIT) does not fail under transient
-	 * memory pressure.
-	 */
-	struct kmem_cache *gpi_desc_cache;
 };
 
 struct gchan {
@@ -587,8 +578,6 @@ struct gchan {
 	u32 dir;
 	struct gpi_ring ch_ring;
 	void *config;
-	/* pre-reserved pool for gpi_desc, sized to the channel's ring depth */
-	mempool_t *desc_pool;
 };
 
 struct gpii {
@@ -1389,7 +1378,7 @@ gpi_free_desc:
 	spin_lock_irqsave(&gchan->vc.lock, flags);
 	list_del(&vd->node);
 	spin_unlock_irqrestore(&gchan->vc.lock, flags);
-	mempool_free(gpi_desc, gchan->desc_pool);
+	kfree(gpi_desc);
 	gpi_desc = NULL;
 }
 
@@ -1538,7 +1527,7 @@ gpi_free_desc:
 	spin_lock_irqsave(&gchan->vc.lock, flags);
 	list_del(&vd->node);
 	spin_unlock_irqrestore(&gchan->vc.lock, flags);
-	mempool_free(gpi_desc, gchan->desc_pool);
+	kfree(gpi_desc);
 	gpi_desc = NULL;
 }
 
@@ -2208,12 +2197,12 @@ static int gpi_resume(struct dma_chan *chan)
 static void gpi_desc_free(struct virt_dma_desc *vd)
 {
 	struct gpi_desc *gpi_desc = to_gpi_desc(vd);
-	struct gchan *gchan = gpi_desc->gchan;
 
-	GPI_DBG_LOG(LOG_LVL_DEBUG, gchan->gpii->gpi_dev->dev,
+	GPI_DBG_LOG(LOG_LVL_DEBUG, gpi_desc->gchan->gpii->gpi_dev->dev,
 		    "freeing descriptor: len=%zu, num_tre=%u\n", gpi_desc->len, gpi_desc->num_tre);
 
-	mempool_free(gpi_desc, gchan->desc_pool);
+	kfree(gpi_desc);
+	gpi_desc = NULL;
 }
 
 static int
@@ -2690,10 +2679,9 @@ gpi_prep_slave_sg(struct dma_chan *chan, struct scatterlist *sgl,
 		return NULL;
 	}
 
-	gpi_desc = mempool_alloc(gchan->desc_pool, GFP_NOWAIT);
+	gpi_desc = kzalloc(sizeof(*gpi_desc), GFP_NOWAIT);
 	if (!gpi_desc)
 		return NULL;
-	memset(gpi_desc, 0, sizeof(*gpi_desc));
 
 	/* create TREs for xfer */
 	if (gchan->protocol == QCOM_GPI_SPI || gchan->protocol == 9) {
@@ -2704,7 +2692,7 @@ gpi_prep_slave_sg(struct dma_chan *chan, struct scatterlist *sgl,
 		i = gpi_create_i3c_tre(gchan, gpi_desc, sgl, direction);
 	} else {
 		GPI_ERR_LOG(LOG_LVL_ERROR, dev, "invalid peripheral: %d\n", gchan->protocol);
-		mempool_free(gpi_desc, gchan->desc_pool);
+		kfree(gpi_desc);
 		return NULL;
 	}
 
@@ -2904,17 +2892,6 @@ static void gpi_free_chan_resources(struct dma_chan *chan)
 	vchan_free_chan_resources(&gchan->vc);
 	kfree(gchan->config);
 
-	/*
-	 * vchan_free_chan_resources() above drains all outstanding
-	 * descriptors on this channel, so none is still in flight.
-	 * Destroy the pool only now: doing it any earlier would let a
-	 * later completion mempool_free() into a freed pool (a
-	 * use-after-free). desc_pool is set NULL right after so that any
-	 * stray free degrades to a NULL-pool free rather than a UAF.
-	 */
-	mempool_destroy(gchan->desc_pool);
-	gchan->desc_pool = NULL;
-
 	write_lock_irq(&gpii->pm_lock);
 	gchan->pm_state = DISABLE_STATE;
 	write_unlock_irq(&gpii->pm_lock);
@@ -2970,31 +2947,11 @@ static int gpi_alloc_chan_resources(struct dma_chan *chan)
 	if (ret)
 		goto xfer_alloc_err;
 
-	/*
-	 * Reserve enough gpi_desc elements to cover every TRE the ring
-	 * can hold in flight, so gpi_prep_slave_sg()'s GFP_NOWAIT
-	 * allocation cannot fail due to transient memory pressure.
-	 */
-	gchan->desc_pool = mempool_create_slab_pool(CHAN_TRES, gpii->gpi_dev->gpi_desc_cache);
-	if (!gchan->desc_pool) {
-		GPI_ERR_LOG(LOG_LVL_ERROR, gpii->gpi_dev->dev,
-			    "Failed to create desc mempool for chid:%d\n", gchan->chid);
-		ret = -ENOMEM;
-		goto ring_free_err;
-	}
-
 	ret = gpi_ch_init(gchan);
-	if (ret) {
-		mempool_destroy(gchan->desc_pool);
-		gchan->desc_pool = NULL;
-		goto ring_free_err;
-	}
 
 	mutex_unlock(&gpii->ctrl_lock);
 
 	return ret;
-ring_free_err:
-	gpi_free_ring(&gchan->ch_ring, gpii);
 xfer_alloc_err:
 	mutex_unlock(&gpii->ctrl_lock);
 
@@ -3143,17 +3100,10 @@ static struct dma_chan *gpi_of_dma_xlate(struct of_phandle_args *args,
 	return dma_get_slave_channel(&gchan->vc.chan);
 }
 
-/* devm_add_action_or_reset() callback wrapper: exact void (*)(void *) signature */
-static void gpi_desc_cache_destroy(void *cache)
-{
-	kmem_cache_destroy(cache);
-}
-
 static int gpi_probe(struct platform_device *pdev)
 {
 	struct gpi_dev *gpi_dev;
 	struct gpi_data_desc *desc;
-	const char *cache_name;
 	unsigned int i;
 	u32 ee_offset = 0;
 	int ret;
@@ -3204,36 +3154,6 @@ static int gpi_probe(struct platform_device *pdev)
 				      gpi_dev->max_gpii, GFP_KERNEL);
 	if (!gpi_dev->gpiis)
 		return -ENOMEM;
-
-	/*
-	 * Use a per-device unique cache name. A board may have more than
-	 * one gpi-dma controller, so gpi_probe() can run several times;
-	 * with a fixed name the second kmem_cache_create() collides on the
-	 * /sys/kernel/slab entry on kernels where slab merging is disabled
-	 * (slab_nomerge/slub_debug/KASAN), triggering a duplicate-name WARN
-	 * and possibly failing the probe. dev_name() keeps it attributable.
-	 */
-	cache_name = devm_kasprintf(gpi_dev->dev, GFP_KERNEL, "gpi_desc-%s",
-				    dev_name(gpi_dev->dev));
-	if (!cache_name)
-		return -ENOMEM;
-
-	gpi_dev->gpi_desc_cache = kmem_cache_create(cache_name,
-						    sizeof(struct gpi_desc),
-						    0, SLAB_HWCACHE_ALIGN, NULL);
-	if (!gpi_dev->gpi_desc_cache)
-		return -ENOMEM;
-
-	/*
-	 * gpi_driver has no .remove callback; tie the cache lifetime to
-	 * the device via devm so it is destroyed on probe-failure unwind
-	 * and on unbind, once every channel's mempool (which draws from
-	 * this cache) has already been torn down in gpi_free_chan_resources().
-	 */
-	ret = devm_add_action_or_reset(gpi_dev->dev, gpi_desc_cache_destroy,
-				       gpi_dev->gpi_desc_cache);
-	if (ret)
-		return ret;
 
 	/* setup all the supported gpii */
 	INIT_LIST_HEAD(&gpi_dev->dma_device.channels);
