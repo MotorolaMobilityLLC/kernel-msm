@@ -1801,8 +1801,7 @@ TRACE_EVENT(sched_pipeline_tasks,
 		__field(int, special_pid)
 		__field(unsigned int, util_thres)
 		__field(u32, total_util)
-		__field(int, pipeline_activity_cnt)
-		__field(int, pipeline_demotion_hyst)
+		__field(unsigned int, pipeline_activity_cnt)
 		__field(int, event_windows)
 		__field(bool, pipeline_pinning)
 		__field(bool, lst)
@@ -1825,21 +1824,21 @@ TRACE_EVENT(sched_pipeline_tasks,
 		__entry->total_util	= total_util;
 		__entry->pipeline_pinning = pipeline_pinning;
 		__entry->pipeline_activity_cnt = heavy_wts->pipeline_activity_cnt;
-		__entry->pipeline_demotion_hyst = heavy_wts->pipeline_demotion_hyst;
 		__entry->lst		= heavy_wts->lst;
 		__entry->event_windows	= heavy_wts->prev_event_windows;
 		__entry->scaled_demand = pipeline_demand(heavy_wts);
 		__entry->config		= config;
 	),
 
-	TP_printk("type=%d index=%d pid=%d comm=%s demand=%d coloc_demand=%d pipeline_cpu=%d low_latency=0x%x nr_pipeline=%d special_pid=%d util_thres=%u total_util=%u pipeline_pin=%d event_windows=%d pipeline_activity_cnt=%d pipeline_hyst_cnt=%d lst=%d pipeline_scaled_demand=%u config=%d",
+	TP_printk("type=%d index=%d pid=%d comm=%s demand=%d coloc_demand=%d pipeline_cpu=%d low_latency=0x%x nr_pipeline=%d special_pid=%d util_thres=%u total_util=%u pipeline_pin=%d event_windows=%d pipeline_activity_cnt=%u lst=%d pipeline_scaled_demand=%u config=%d",
 			__entry->type, __entry->index, __entry->pid,
 			__entry->comm, __entry->demand_scaled, __entry->coloc_demand,
 			__entry->pipeline_cpu, __entry->low_latency, __entry->nr,
 			__entry->special_pid, __entry->util_thres, __entry->total_util,
 			__entry->pipeline_pinning, __entry->event_windows,
-			__entry->pipeline_activity_cnt, __entry->pipeline_demotion_hyst,
-			__entry->lst, __entry->scaled_demand, __entry->config)
+			__entry->pipeline_activity_cnt, __entry->lst,
+			__entry->scaled_demand,
+			__entry->config)
 );
 
 TRACE_EVENT(sched_pipeline_swapped,

@@ -4904,7 +4904,6 @@ static void walt_core_utilization(int cpu)
 }
 
 DEFINE_PER_CPU(u32, wakeup_ctr);
-u32 last_wakeup_ctr_sum;
 
 void waltgov_run_callback(struct rq *rq, unsigned int flags, struct cpumask *cpus)
 {
@@ -5034,7 +5033,6 @@ static void walt_irq_work(struct irq_work *irq_work)
 		}
 
 		check_obet();
-		last_wakeup_ctr_sum = wakeup_ctr_sum;
 	}
 
 	for_each_cpu(cpu, &lock_cpus)
@@ -5161,7 +5159,7 @@ void check_assist(u64 window_start)
 
 	for_each_sched_cluster(cluster) {
 		bool is_assisting = false;
-		bool current_state = false;
+		bool current_state;
 
 		/* Only process clusters that are the assisting side */
 		for (j = 0; j < num_sched_clusters; j++) {
@@ -5173,51 +5171,41 @@ void check_assist(u64 window_start)
 		if (!is_assisting)
 			continue;
 
-		if (!core_ctl_cluster_has_assist_cpu_mask(cluster->id)) {
-			if (!cluster_assist_active[cluster->id])
-				continue;
+		if (!core_ctl_cluster_has_assist_cpu_mask(cluster->id))
+			continue;
+
+		/* Compute assist state with adaptive deactivation hysteresis */
+		current_state = core_ctl_cluster_assist_needed(cluster->id) ||
+				any_high_iowait;
+
+		if (current_state) {
+			u64 last_ts = cluster_assist_active_ts[cluster->id];
+
 			/*
-			 * Assist mask was cleared while assist was active.
-			 * Force immediate deactivation to avoid being stuck
-			 * in assist state forever.
+			 * Determine hysteresis for the next deactivation based on
+			 * the interval since the previous activation. If the interval
+			 * is >= 100ms (sparse assist), use a short 20ms hysteresis to
+			 * allow faster deactivation. If the interval is < 100ms
+			 * (frequent assist), use a longer 100ms hysteresis to avoid
+			 * rapid toggling.
 			 */
+			if (last_ts && (window_start - last_ts) >= ASSIST_HYST_NS)
+				cluster_assist_hyst_ns[cluster->id] = ASSIST_HYST_SHORT_NS;
+			else
+				cluster_assist_hyst_ns[cluster->id] = ASSIST_HYST_NS;
+
+			cluster_assist_active_ts[cluster->id] = window_start;
 			cluster_assist_deactivate_ns[cluster->id] = 0;
-			cluster_assist_active_ts[cluster->id] = 0;
-			cluster_assist_active[cluster->id] = false;
-		} else {
-			/* Compute assist state with adaptive deactivation hysteresis */
-			current_state = core_ctl_cluster_assist_needed(cluster->id) ||
-					any_high_iowait;
-
-			if (current_state) {
-				u64 last_ts = cluster_assist_active_ts[cluster->id];
-
-				/*
-				 * Determine hysteresis for the next deactivation based on
-				 * the interval since the previous activation. If the interval
-				 * is >= 100ms (sparse assist), use a short 20ms hysteresis to
-				 * allow faster deactivation. If the interval is < 100ms
-				 * (frequent assist), use a longer 100ms hysteresis to avoid
-				 * rapid toggling.
-				 */
-				if (last_ts && (window_start - last_ts) >= ASSIST_HYST_NS)
-					cluster_assist_hyst_ns[cluster->id] = ASSIST_HYST_SHORT_NS;
-				else
-					cluster_assist_hyst_ns[cluster->id] = ASSIST_HYST_NS;
-
-				cluster_assist_active_ts[cluster->id] = window_start;
-				cluster_assist_deactivate_ns[cluster->id] = 0;
-				cluster_assist_active[cluster->id] = true;
-			} else if (cluster_assist_active[cluster->id]) {
-				if (!cluster_assist_deactivate_ns[cluster->id]) {
-					cluster_assist_deactivate_ns[cluster->id] = window_start;
-				} else {
-					u64 delta = window_start -
-						cluster_assist_deactivate_ns[cluster->id];
-					if (delta >= cluster_assist_hyst_ns[cluster->id]) {
-						cluster_assist_deactivate_ns[cluster->id] = 0;
-						cluster_assist_active[cluster->id] = false;
-					}
+			cluster_assist_active[cluster->id] = true;
+		} else if (cluster_assist_active[cluster->id]) {
+			if (!cluster_assist_deactivate_ns[cluster->id]) {
+				cluster_assist_deactivate_ns[cluster->id] = window_start;
+			} else {
+				u64 delta = window_start -
+					cluster_assist_deactivate_ns[cluster->id];
+				if (delta >= cluster_assist_hyst_ns[cluster->id]) {
+					cluster_assist_deactivate_ns[cluster->id] = 0;
+					cluster_assist_active[cluster->id] = false;
 				}
 			}
 		}
