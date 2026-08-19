@@ -33,7 +33,7 @@ static bool is_sched_lib_based_app(pid_t pid)
 	if (strnlen(sched_lib_name, LIB_PATH_LENGTH) == 0)
 		return false;
 
-	tmp_lib_name = kmalloc(LIB_PATH_LENGTH, GFP_ATOMIC);
+	tmp_lib_name = kmalloc(LIB_PATH_LENGTH, GFP_KERNEL);
 	if (!tmp_lib_name)
 		return false;
 
@@ -61,12 +61,7 @@ static bool is_sched_lib_based_app(pid_t pid)
 	mm = get_task_mm(p);
 	if (mm) {
 		MA_STATE(mas, &mm->mm_mt, 0, 0);
-		if (!down_read_trylock(&mm->mmap_lock)) {
-			mmput(mm);
-			put_task_struct(p);
-			kfree(tmp_lib_name);
-			return !!(wts->lib_app_state & 0x80);
-		}
+		down_read(&mm->mmap_lock);
 
 		mas_for_each(&mas, vma, ULONG_MAX) {
 			if (vma->vm_file && vma->vm_flags & VM_EXEC) {
@@ -100,12 +95,12 @@ release_sem:
 	return found;
 }
 
-static bool is_sched_lib_task(struct task_struct *p)
+static bool is_sched_lib_task(void)
 {
 	if (strnlen(sched_lib_task, LIB_PATH_LENGTH) == 0)
 		return false;
 
-	if (strnstr(p->comm, sched_lib_task, strnlen(p->comm, LIB_PATH_LENGTH)))
+	if (strnstr(current->comm, sched_lib_task, strnlen(current->comm, LIB_PATH_LENGTH)))
 		return true;
 
 	return false;
@@ -120,7 +115,7 @@ static void android_rvh_show_max_freq(void *unused, struct cpufreq_policy *polic
 	if (!(BIT(policy->cpu) & sched_lib_mask_force))
 		return;
 
-	if (is_sched_lib_based_app(current->pid) || is_sched_lib_task(current))
+	if (is_sched_lib_based_app(current->pid) || is_sched_lib_task())
 		*max_freq = cpuinfo_max_freq_cached << 1;
 }
 
@@ -132,7 +127,7 @@ static void android_rvh_cpu_capacity_show(void *unused,
 	if (!soc_sched_lib_name_capacity)
 		return;
 
-	if ((is_sched_lib_based_app(current->pid) || is_sched_lib_task(current)) &&
+	if ((is_sched_lib_based_app(current->pid) || is_sched_lib_task()) &&
 							(cpu < soc_sched_lib_name_capacity)) {
 		fake_capacity = true;
 		if ((sysctl_sched_heavy_nr || sysctl_sched_pipeline_util_thres) &&
@@ -318,26 +313,9 @@ static void walt_do_sched_yield_before(void *unused, long *skip)
 	}
 }
 
-/*
- * Prevent sched_setaffinity() from taking effect for lib-based tasks.
- * Setting *skip = true causes sched_setaffinity() to return 0 immediately
- * without applying the new affinity mask, keeping the task on its
- * current allowed CPUs.
- */
-static void walt_sched_setaffinity_early(void *unused,
-					 struct task_struct *p,
-					 const struct cpumask *new_mask,
-					 bool *skip)
-{
-	if (task_in_related_thread_group(p) &&
-				(is_sched_lib_task(p) || is_sched_lib_based_app(p->pid)))
-		*skip = true;
-}
-
 void walt_fixup_init(void)
 {
 	register_trace_android_rvh_show_max_freq(android_rvh_show_max_freq, NULL);
 	register_trace_android_rvh_cpu_capacity_show(android_rvh_cpu_capacity_show, NULL);
 	register_trace_android_rvh_before_do_sched_yield(walt_do_sched_yield_before, NULL);
-	register_trace_android_vh_sched_setaffinity_early(walt_sched_setaffinity_early, NULL);
 }
