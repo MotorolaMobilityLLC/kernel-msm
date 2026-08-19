@@ -111,6 +111,7 @@ static void walt_rt_energy_aware_wake_cpu(struct task_struct *task,
 	int end_index = 0;
 	bool best_cpu_lt = true;
 	int best_tier = INT_MAX;
+	bool pipeline_active = pipeline_in_progress();
 
 	if (unlikely(walt_disabled))
 		return;
@@ -159,7 +160,8 @@ static void walt_rt_energy_aware_wake_cpu(struct task_struct *task,
 			 * identical to the old two-pass behaviour.
 			 */
 			in_reduce   = cpumask_test_cpu(cpu, reduce_mask);
-			is_pipeline = is_pipeline_cpu(cpu);
+			is_pipeline = pipeline_active &&
+				      cpumask_test_cpu(cpu, &cpus_for_pipeline);
 			tier = (in_reduce ? 0 : 1) | (is_pipeline ? 2 : 0);
 
 			/* A strictly better tier wins unconditionally. */

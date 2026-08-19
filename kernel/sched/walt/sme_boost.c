@@ -18,10 +18,10 @@
 #include <linux/init.h>
 #include <linux/sched.h>
 #include <linux/sched/task.h>
+#include <trace/hooks/fpsimd.h>
 #include <trace/hooks/traps.h>
 #include <asm/esr.h>
 #include "walt.h"
-#include "trace.h"
 
 /*
  * IMP_DEF (EC=0x1f) ESR field accessors.
@@ -150,18 +150,33 @@ static void walt_sme_remove_task_boost(struct task_struct *task)
 /* ------------------------------------------------------------------ */
 
 /*
+ * sme_smstart_handler - android_rvh_sme_smstart hook.
+ *
+ * Called from do_sme_acc() after TIF_SME is set and SME state is
+ * fully initialised. Sets the sme_boost flag to keep the task on
+ * high-capacity CPUs and triggers immediate migration if needed.
+ * Fired exactly once per task on the first SME access trap (EC=0x1D).
+ */
+static void sme_smstart_handler(void *data, struct task_struct *task)
+{
+	walt_sme_set_task_boost(task);
+}
+
+/*
  * el0_impdef_exception_handler - android_rvh_el0_impdef_exception hook.
  *
  * Called from el0_inv() for every IMP_DEF (EC=0x1f, IL=1) exception.
  * Decodes ESR_ELx[63:32] | 0x600 (CRm normalisation) and dispatches:
  *   0xD503477F -> SMSTART: set sme_boost flag and migrate to large CPU.
+ *                          Handles all SMSTART traps after the first
+ *                          (do_sme_acc fires android_rvh_sme_smstart
+ *                          for the first enable via EC=0x1D).
  *   0xD503467F -> SMSTOP:  clear sme_boost flag.
  */
 static void el0_impdef_exception_handler(void *data, struct pt_regs *regs,
 				    unsigned long esr, bool *handled)
 {
 	u32 opcode;
-	const char *instr;
 
 	/*
 	 * The hook fires for all unrecognised EL0 sync exceptions.
@@ -173,18 +188,12 @@ static void el0_impdef_exception_handler(void *data, struct pt_regs *regs,
 	opcode = SME_IMP_DEF_OPCODE(esr) | SME_OPCODE_CRM_MASK;
 
 	if (opcode == SME_OPCODE_SMSTART) {
-		instr = "SMSTART";
 		walt_sme_set_task_boost(current);
 		*handled = true;
 	} else if (opcode == SME_OPCODE_SMSTOP) {
-		instr = "SMSTOP";
 		walt_sme_remove_task_boost(current);
 		*handled = true;
-	} else {
-		instr = "UNKNOWN";
 	}
-
-	trace_sched_walt_sme_boost(current, instr);
 }
 
 /* ------------------------------------------------------------------ */
@@ -193,6 +202,7 @@ static void el0_impdef_exception_handler(void *data, struct pt_regs *regs,
 
 void sme_boost_init(void)
 {
+	register_trace_android_rvh_sme_smstart(sme_smstart_handler, NULL);
 	register_trace_android_rvh_el0_impdef_exception(
 					el0_impdef_exception_handler, NULL);
 }
