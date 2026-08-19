@@ -2068,7 +2068,6 @@ extern unsigned long walt_map_util_freq(unsigned long util,
 		struct waltgov_policy *wg_policy, unsigned long cap, int cpu);
 extern void early_walt_config(void);
 extern unsigned int sysctl_topapp_weight_pct;
-extern unsigned int sysctl_walt_migration_filter_khz;
 extern u64 trailblazer_boost_state_ns;
 extern void walt_set_trailblazer_boost_state(u64 ns);
 extern unsigned int trailblazer_boost_thresh_ipc;
