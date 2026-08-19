@@ -1611,42 +1611,6 @@ skip_src_rq_sub:
 		raw_spin_rq_unlock(src_rq);
 }
 
-/* Convert busy time to frequency equivalent
- * Assumes load is scaled to 1024
- */
-static inline unsigned int load_to_freq(struct rq *rq, unsigned int load)
-{
-	return mult_frac(cpu_max_possible_freq(cpu_of(rq)), load,
-		 (unsigned int)arch_scale_cpu_capacity(cpu_of(rq)));
-}
-
-static bool do_ic_notif(struct rq *rq)
-{
-	struct walt_rq *wrq = &per_cpu(walt_rq, cpu_of(rq));
-	u64 prev = wrq->old_busy_time;
-	u64 curr, tt_load, delta;
-
-	if (sched_ravg_window < SCHED_RAVG_16MS_WINDOW)
-		return true;
-
-	if (wrq->cluster->notif_pending)
-		return false;
-
-	curr = wrq->prev_runnable_sum;
-	if (sched_freq_aggr_en)
-		curr += wrq->grp_time.prev_runnable_sum;
-	else
-		curr += mult_frac(wrq->grp_time.prev_runnable_sum,
-				 sysctl_topapp_weight_pct, 100);
-
-	tt_load = top_task_load(rq);
-	curr = max(curr, tt_load);
-	curr = scale_time_to_util(curr);
-	delta = curr > prev ? curr - prev : prev - curr;
-
-	return load_to_freq(rq, (unsigned int)delta) > sysctl_walt_migration_filter_khz;
-}
-
 static void migrate_busy_time_addition(struct task_struct *p, int new_cpu, u64 wallclock)
 {
 	struct rq *dest_rq = cpu_rq(new_cpu);
@@ -1655,7 +1619,6 @@ static void migrate_busy_time_addition(struct task_struct *p, int new_cpu, u64 w
 	struct walt_rq *dest_wrq = &per_cpu(walt_rq, new_cpu);
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
 	int src_cpu = wts->prev_cpu;
-	struct rq *src_rq = cpu_rq(src_cpu);
 	struct walt_rq *src_wrq = &per_cpu(walt_rq, src_cpu);
 
 	walt_lockdep_assert_rq(dest_rq, p);
@@ -1696,19 +1659,9 @@ static void migrate_busy_time_addition(struct task_struct *p, int new_cpu, u64 w
 	migrate_top_tasks_addition(p, dest_rq);
 
 	if (wts->enqueue_after_migration == 2) {
-		bool queue = false;
-
-		if (do_ic_notif(src_rq)) {
-			src_wrq->cluster->notif_pending = true;
-			queue = true;
-		}
-
-		if (do_ic_notif(dest_rq)) {
-			dest_wrq->cluster->notif_pending = true;
-			queue = true;
-		}
-
-		if (queue && !walt_quiet_state)
+		src_wrq->cluster->notif_pending = true;
+		dest_wrq->cluster->notif_pending = true;
+		if (!walt_quiet_state)
 			walt_irq_work_queue(&walt_migration_irq_work);
 	}
 
@@ -2157,6 +2110,15 @@ static inline u64 scale_exec_time(u64 delta, struct rq *rq, struct walt_task_str
 		delta = (delta * (1024 + wts->boosted_task_load) >> 10);
 
 	return delta;
+}
+
+/* Convert busy time to frequency equivalent
+ * Assumes load is scaled to 1024
+ */
+static inline unsigned int load_to_freq(struct rq *rq, unsigned int load)
+{
+	return mult_frac(cpu_max_possible_freq(cpu_of(rq)), load,
+		 (unsigned int)arch_scale_cpu_capacity(cpu_of(rq)));
 }
 
 static bool do_pl_notif(struct rq *rq)

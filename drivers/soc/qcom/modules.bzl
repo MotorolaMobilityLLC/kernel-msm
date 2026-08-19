@@ -1282,20 +1282,6 @@ def register_modules(registry):
     )
 
     registry.register(
-        name = "drivers/soc/qcom/qcom_cpuctl",
-        out = "qcom_cpuctl.ko",
-        config = "CONFIG_QCOM_CPUCTL",
-        srcs = [
-            # do not sort
-            "drivers/soc/qcom/qcom_cpuctl.c",
-        ],
-        deps = [
-            # do not sort
-            "drivers/soc/qcom/dcvs/qcom_scmi_client",
-        ],
-    )
-
-    registry.register(
         name = "drivers/soc/qcom/qti_pmic_glink",
         out = "qti_pmic_glink.ko",
         config = "CONFIG_QTI_PMIC_GLINK",

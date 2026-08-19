@@ -114,8 +114,6 @@ obj-$(CONFIG_QCOM_CPUCP) += qcom_cpucp.o
 
 obj-$(CONFIG_QCOM_CPUCP_FAST) += cpucp_fast.o
 
-obj-$(CONFIG_QCOM_CPUCTL) += qcom_cpuctl.o
-
 obj-$(CONFIG_QCOM_CPUSS_SLEEP_STATS_V4) += qcom_cpuss_sleep_stats_v4.o
 
 obj-$(CONFIG_QCOM_CPUSS_SLEEP_STATS) += qcom_cpuss_sleep_stats.o
