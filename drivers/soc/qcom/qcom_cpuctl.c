@@ -31,8 +31,6 @@
 enum cpuctl_set_param {
 	PARAM_SET_PREFETCH_THROTTLE = 1,
 	PARAM_SET_LLCWB_CTL         = 2,
-	PARAM_SET_L2CG_MIN_FREQ     = 3,
-	PARAM_SET_L2CG_MAX_FREQ     = 4,
 };
 
 struct cpuctl_scmi_req {
@@ -145,82 +143,12 @@ static ssize_t show_llcwb_ctl(struct kobject *kobj, struct attribute *attr,
 	return scnprintf(buf, SZ_4K, "%u\n", le32_to_cpu(value));
 }
 
-static ssize_t store_l2cg_min_freq(struct kobject *kobj, struct attribute *attr,
-				    const char *buf, size_t count)
-{
-	u32 freq;
-	int ret;
-
-	if (kstrtou32(buf, 0, &freq) < 0)
-		return -EINVAL;
-
-	ret = cpuctl_set_param(PARAM_SET_L2CG_MIN_FREQ, freq, U32_MAX);
-
-	return (ret < 0) ? ret : count;
-}
-
-static ssize_t show_l2cg_min_freq(struct kobject *kobj, struct attribute *attr,
-				   char *buf)
-{
-	struct cpuctl_scmi_req req = {
-		.mpidr = CPUCTL_MPIDR_BROADCAST,
-	};
-	u32 value;
-	int ret;
-
-	ret = ops->get_param(ph, &req, CPUCTL_ALGO_STR, PARAM_SET_L2CG_MIN_FREQ,
-			      sizeof(req), sizeof(value));
-	if (ret < 0)
-		return ret;
-
-	memcpy(&value, &req, sizeof(value));
-
-	return scnprintf(buf, SZ_4K, "%u\n", le32_to_cpu(value));
-}
-
-static ssize_t store_l2cg_max_freq(struct kobject *kobj, struct attribute *attr,
-				    const char *buf, size_t count)
-{
-	u32 freq;
-	int ret;
-
-	if (kstrtou32(buf, 0, &freq) < 0)
-		return -EINVAL;
-
-	ret = cpuctl_set_param(PARAM_SET_L2CG_MAX_FREQ, freq, U32_MAX);
-
-	return (ret < 0) ? ret : count;
-}
-
-static ssize_t show_l2cg_max_freq(struct kobject *kobj, struct attribute *attr,
-				   char *buf)
-{
-	struct cpuctl_scmi_req req = {
-		.mpidr = CPUCTL_MPIDR_BROADCAST,
-	};
-	u32 value;
-	int ret;
-
-	ret = ops->get_param(ph, &req, CPUCTL_ALGO_STR, PARAM_SET_L2CG_MAX_FREQ,
-			      sizeof(req), sizeof(value));
-	if (ret < 0)
-		return ret;
-
-	memcpy(&value, &req, sizeof(value));
-
-	return scnprintf(buf, SZ_4K, "%u\n", le32_to_cpu(value));
-}
-
 CPUCTL_ATTR_RW(prefetch_ctl);
 CPUCTL_ATTR_RW(llcwb_ctl);
-CPUCTL_ATTR_RW(l2cg_min_freq);
-CPUCTL_ATTR_RW(l2cg_max_freq);
 
 static struct attribute *cpuctl_settings_attrs[] = {
 	&prefetch_ctl.attr,
 	&llcwb_ctl.attr,
-	&l2cg_min_freq.attr,
-	&l2cg_max_freq.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(cpuctl_settings);
