@@ -117,7 +117,6 @@ struct qrtr_genpool_pipe {
  * @irq_setup_label: IRQ name for irq_setup
  * @setup_work: worker to maintain shared memory between edges
  * @setup_lock: lock for setup and cleanup
- * @rebooting: one-way latch set on reboot; blocks any further start
  * @irq_xfer: IRQ for incoming transfers
  * @irq_xfer_label: IRQ name for irq_xfer
  * @state: current state of the local side
@@ -152,7 +151,6 @@ struct qrtr_genpool_dev {
 	char irq_setup_label[LABEL_SIZE];
 	struct work_struct setup_work;
 	struct mutex setup_lock; /* lock for setup and cleanup */
-	bool rebooting;
 
 	int irq_xfer;
 	char irq_xfer_label[LABEL_SIZE];
@@ -780,7 +778,7 @@ static int qrtr_genpool_start(struct qrtr_genpool_dev *qdev)
 	mutex_lock(&qdev->setup_lock);
 	spin_lock_irqsave(&qdev->lock, flags);
 
-	if (qdev->state == GENPOOL_STATE_START || qdev->rebooting)
+	if (qdev->state == GENPOOL_STATE_START)
 		goto unlock;
 
 	spin_unlock_irqrestore(&qdev->lock, flags);
@@ -859,11 +857,10 @@ static void qrtr_genpool_stop(struct qrtr_genpool_dev *qdev, u32 mode)
 				 "timed out waiting for %s to acknowledge stop\n",
 				 qdev->ss_name);
 
-		spin_unlock_irqrestore(&qdev->lock, flags);
 		mutex_lock(&qdev->setup_lock);
-	} else {
-		spin_unlock_irqrestore(&qdev->lock, flags);
 	}
+
+	spin_unlock_irqrestore(&qdev->lock, flags);
 
 	disable_irq(qdev->irq_xfer);
 
@@ -932,10 +929,6 @@ static int qrtr_genpool_reboot_cb(struct notifier_block *nb,
 				  unsigned long action, void *data)
 {
 	struct qrtr_genpool_dev *qdev = container_of(nb, struct qrtr_genpool_dev, reboot_handler);
-
-	mutex_lock(&qdev->setup_lock);
-	qdev->rebooting = true;
-	mutex_unlock(&qdev->setup_lock);
 
 	cancel_work_sync(&qdev->setup_work);
 	qrtr_genpool_stop(qdev, GENPOOL_STOP_SLEEP_WAIT);
