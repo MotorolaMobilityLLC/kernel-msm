@@ -89,6 +89,14 @@
 #define UART_RFR_NOT_READY		BIT(1)
 #define UART_RFR_READY			BIT(0)
 
+/* Additional DMA and debug registers (not in geni-se.h) */
+#define SE_DMA_IF_EN                    0x004
+#define SE_GENI_GENERAL_CFG             0x010
+#define M_CMD_ERR_STATUS                0x624
+#define M_FW_ERR_STATUS                 0x628
+#define SE_DMA_TX_MAX_BURST             0xC5C
+#define SE_DMA_RX_MAX_BURST             0xD5C
+
 /* UART M_CMD OP codes */
 #define UART_START_TX			0x1
 /* UART S_CMD OP codes */
@@ -147,6 +155,64 @@ static int uart_log_level = -1; /* Default: disabled */
 
 #define DEFAULT_MAX_DATA_DUMP_SIZE	16
 
+/**
+ * enum uart_error_code: Various error codes used by driver
+ * @UART_ERROR_DEFAULT: Default error code (no error)
+ * @UART_ERROR_INVALID_FW_LOADED: Invalid firmware loaded
+ * @UART_ERROR_CLK_GET_FAIL: Failed to get clock
+ * @UART_ERROR_SE_CLK_RATE_FAIL: Failed to find suitable clock rate
+ * @UART_ERROR_SE_RESOURCES_INIT_FAIL: Serial engine resources init failed
+ * @UART_ERROR_SE_RESOURCES_ON_FAIL: Serial engine resources on failed
+ * @UART_ERROR_SE_RESOURCES_OFF_FAIL: Serial engine resources off failed
+ * @UART_ERROR_TX_DMA_MAP_FAIL: TX DMA mapping failed
+ * @UART_ERROR_TX_CANCEL_FAIL: TX cancel command failed
+ * @UART_ERROR_TX_ABORT_FAIL: TX abort command failed
+ * @UART_ERROR_TX_FSM_RESET_FAIL: TX FSM reset failed
+ * @UART_ERROR_RX_CANCEL_FAIL: RX cancel command failed
+ * @UART_ERROR_RX_ABORT_FAIL: RX abort command failed
+ * @UART_ERROR_RX_FSM_RESET_FAIL: RX FSM reset failed
+ * @UART_ERROR_RX_TTY_INSERT_FAIL: Failed to insert data into TTY buffer
+ * @UART_ERROR_ILLEGAL_INTERRUPT: Illegal interrupt encountered
+ * @UART_ERROR_BUFFER_OVERRUN: RX FIFO buffer overrun
+ * @UART_ERROR_RX_PARITY_ERROR: RX parity error
+ * @UART_ERROR_RX_BREAK_ERROR: RX break error
+ * @UART_ERROR_RX_SBE_ERROR: RX single bit error (AHB bus error during DMA)
+ * @UART_ERROR_RTS_HIGH: Remote RTS/RFR is high, peer not ready to receive
+ * @UART_ERROR_FLOW_OFF: UART flow control is off (manual RFR enabled)
+ * @UART_ERROR_RX_FRAMING_ERR: RX framing error
+ * @UART_ERROR_RX_DMA_MAP_FAIL: RX DMA mapping failed
+ * @UART_ERROR_CODE_MAX: Keep last
+ */
+enum uart_error_code {
+	UART_ERROR_DEFAULT = 0,
+	UART_ERROR_INVALID_FW_LOADED = 1,
+	UART_ERROR_CLK_GET_FAIL = 2,
+	UART_ERROR_SE_CLK_RATE_FAIL = 3,
+	UART_ERROR_SE_RESOURCES_INIT_FAIL = 4,
+	UART_ERROR_SE_RESOURCES_ON_FAIL = 5,
+	UART_ERROR_SE_RESOURCES_OFF_FAIL = 6,
+	UART_ERROR_TX_DMA_MAP_FAIL = 7,
+	UART_ERROR_TX_CANCEL_FAIL = 8,
+	UART_ERROR_TX_ABORT_FAIL = 9,
+	UART_ERROR_TX_FSM_RESET_FAIL = 10,
+	UART_ERROR_RX_CANCEL_FAIL = 11,
+	UART_ERROR_RX_ABORT_FAIL = 12,
+	UART_ERROR_RX_FSM_RESET_FAIL = 13,
+	UART_ERROR_RX_TTY_INSERT_FAIL = 14,
+	UART_ERROR_ILLEGAL_INTERRUPT = 15,
+	UART_ERROR_BUFFER_OVERRUN = 16,
+	UART_ERROR_RX_PARITY_ERROR = 17,
+	UART_ERROR_RX_BREAK_ERROR = 18,
+	UART_ERROR_RX_SBE_ERROR = 19,
+	UART_ERROR_RTS_HIGH = 20,
+	UART_ERROR_FLOW_OFF = 21,
+	UART_ERROR_RX_FRAMING_ERR = 22,
+	UART_ERROR_RX_DMA_MAP_FAIL = 23,
+
+	/* keep last */
+	UART_ERROR_CODE_MAX,
+};
+
 struct qcom_geni_device_data {
 	bool console;
 	enum geni_se_xfer_mode mode;
@@ -185,6 +251,7 @@ struct qcom_geni_serial_port {
 
 	unsigned int tx_remaining;
 	unsigned int tx_queued;
+	unsigned int tx_stuck_count; /* consecutive stuck TX attempts */
 	int wakeup_irq;
 	bool rx_tx_swap;
 	bool cts_rts_swap;
@@ -204,6 +271,9 @@ struct qcom_geni_serial_port {
 	atomic_t sys_manual_resumed; /* 1 = manually resumed HW in system resume */
 	atomic_t flush_buffers;      /* 1 = flush_buffer() cancelled TX, block ISR re-arm */
 	struct mutex resource_lock;  /* Serializes SE resource vote with dependent HW access */
+
+	/* Error tracking */
+	enum uart_error_code uart_error;
 };
 
 static const struct uart_ops qcom_geni_console_pops;
@@ -258,9 +328,49 @@ static ssize_t uart_max_dump_size_store(struct device *dev,
 }
 static DEVICE_ATTR_RW(uart_max_dump_size);
 
+static ssize_t uart_error_code_show(struct device *dev,
+				    struct device_attribute *attr, char *buf)
+{
+	struct qcom_geni_serial_port *port = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%d\n", port->uart_error);
+}
+
+static ssize_t uart_error_code_store(struct device *dev,
+				     struct device_attribute *attr,
+				     const char *buf, size_t count)
+{
+	struct qcom_geni_serial_port *port = dev_get_drvdata(dev);
+
+	/* Allow clearing the error code by writing 0 */
+	if (!port->dev_data->console && count > 0 && buf[0] == '0')
+		port->uart_error = UART_ERROR_DEFAULT;
+
+	return count;
+}
+static DEVICE_ATTR_RW(uart_error_code);
+
 static inline struct qcom_geni_serial_port *to_dev_port(struct uart_port *uport)
 {
 	return container_of(uport, struct qcom_geni_serial_port, uport);
+}
+
+/**
+ * qcom_geni_update_uart_error_code - Update UART error code
+ * @port: Pointer to the serial port
+ * @error_code: Error code to set
+ *
+ * Updates the UART error code for non-console ports. This allows
+ * tracking of various error conditions for debugging and diagnostics.
+ */
+static void qcom_geni_update_uart_error_code(struct qcom_geni_serial_port *port,
+					     enum uart_error_code error_code)
+{
+	if (!port->dev_data->console) {
+		port->uart_error = error_code;
+		UART_DBG_LOG(LOG_LVL_DEBUG, port->uport.dev,
+			     "UART error code updated: %d\n", error_code);
+	}
 }
 
 static inline bool qcom_geni_serial_port_ready(struct qcom_geni_serial_port *port)
@@ -443,8 +553,16 @@ static unsigned int qcom_geni_serial_get_mctrl(struct uart_port *uport)
 		mctrl |= TIOCM_CTS;
 	} else {
 		geni_ios = readl(uport->membase + SE_GENI_IOS);
-		if (!(geni_ios & IO2_DATA_IN))
+		if (!(geni_ios & IO2_DATA_IN)) {
 			mctrl |= TIOCM_CTS;
+		} else {
+			/* CTS is high: remote peer is not ready to receive */
+			qcom_geni_update_uart_error_code(port, UART_ERROR_RTS_HIGH);
+			UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+				     "get_mctrl: CTS is high, geni_ios=0x%x\n",  geni_ios);
+		}
+		UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+			     "get_mctrl: geni_ios=0x%x, mctrl=0x%x\n", geni_ios, mctrl);
 	}
 
 	return mctrl;
@@ -475,6 +593,14 @@ static void qcom_geni_serial_set_mctrl(struct uart_port *uport,
 	if (!(mctrl & TIOCM_RTS) && !uport->suspended)
 		uart_manual_rfr = UART_MANUAL_RFR_EN | UART_RFR_NOT_READY;
 	writel(uart_manual_rfr, uport->membase + SE_UART_MANUAL_RFR);
+	if (uart_manual_rfr)
+		qcom_geni_update_uart_error_code(port, UART_ERROR_FLOW_OFF);
+	else if (port->uart_error == UART_ERROR_FLOW_OFF)
+		qcom_geni_update_uart_error_code(port, UART_ERROR_DEFAULT);
+
+	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+		     "set_mctrl: mctrl=0x%x, manual_rfr=0x%x, rts=%s, suspended=%d\n",
+		     mctrl, uart_manual_rfr, (mctrl & TIOCM_RTS) ? "ON" : "OFF", uport->suspended);
 }
 
 static const char *qcom_geni_serial_get_type(struct uart_port *uport)
@@ -578,15 +704,18 @@ static void qcom_geni_serial_poll_tx_done(struct uart_port *uport)
 	}
 }
 
-static void qcom_geni_serial_abort_rx(struct uart_port *uport)
+static bool qcom_geni_serial_abort_rx(struct uart_port *uport)
 {
 	u32 irq_clear = S_CMD_DONE_EN | S_CMD_ABORT_EN;
+	bool done;
 
 	writel(S_GENI_CMD_ABORT, uport->membase + SE_GENI_S_CMD_CTRL_REG);
-	qcom_geni_serial_poll_bit(uport, SE_GENI_S_CMD_CTRL_REG,
+	done = qcom_geni_serial_poll_bit(uport, SE_GENI_S_CMD_CTRL_REG,
 					S_GENI_CMD_ABORT, false);
 	writel(irq_clear, uport->membase + SE_GENI_S_IRQ_CLEAR);
 	writel(FORCE_DEFAULT, uport->membase + GENI_FORCE_DEFAULT_REG);
+
+	return done;
 }
 
 #ifdef CONFIG_CONSOLE_POLL
@@ -837,6 +966,7 @@ static void handle_rx_uart(struct uart_port *uport, u32 bytes)
 
 	ret = tty_insert_flip_string(tport, port->rx_buf, bytes);
 	if (ret != bytes) {
+		qcom_geni_update_uart_error_code(port, UART_ERROR_RX_TTY_INSERT_FAIL);
 		UART_ERR_LOG(LOG_LVL_ERROR, uport->dev, "failed to push data (%d < %u)\n",
 			     ret, bytes);
 	}
@@ -865,6 +995,140 @@ static unsigned int qcom_geni_serial_tx_empty(struct uart_port *uport)
 	return !readl(uport->membase + SE_GENI_TX_FIFO_STATUS);
 }
 
+/**
+ * qcom_geni_serial_dump_regs - Dump GENI SE UART registers for TX diagnosis
+ * @uport: UART port
+ * @context: label string identifying the call site (e.g. "tx_start", "tx_done")
+ *
+ * Reads and logs all GENI SE, DMA, and UART configuration registers relevant
+ * to TX DMA operation. NOTE: the dump only fires while pm_runtime_active()
+ * is true; the runtime_suspend/runtime_resume call sites below are no-ops
+ * under the current guard (status is RPM_SUSPENDING/RPM_RESUMING there, not
+ * RPM_ACTIVE) and do not currently capture post suspend/resume state.
+ * Only active for non-console (DMA mode) ports.
+ */
+static void qcom_geni_serial_dump_regs(struct uart_port *uport, const char *context)
+{
+	void __iomem *base = uport->membase;
+	u32 m_cmd0, m_irq_status, s_cmd0, s_irq_status, geni_status;
+	u32 geni_ios, dma_tx_irq, dma_rx_irq, rx_fifo_status;
+	u32 tx_fifo_status, m_cmd_ctrl, se_dma_tx_len, se_dma_tx_len_in;
+	u32 se_dma_rx_len, se_dma_rx_len_in, geni_m_irq_en, geni_s_irq_en;
+	u32 geni_dma_tx_irq_en, geni_dma_rx_irq_en, ser_m_clk_cfg, ser_s_clk_cfg;
+	u32 dma_mode_en, se_dma_dbg, tx_trans_cfg, manual_rfr;
+	u32 dma_tx_ptr_l, dma_tx_ptr_h, dma_tx_attr, dma_rx_ptr_l;
+	u32 dma_rx_ptr_h, dma_rx_attr, m_gp_length, s_gp_length;
+	u32 geni_clk_ctrl, fifo_if_disable, m_cmd_err, m_fw_err;
+	u32 loopback_cfg, io_macro_ctrl, rx_trans_cfg, tx_word_len;
+	u32 stop_bit_len, tx_trans_len, rx_word_len, rx_stale_cnt;
+	u32 tx_parity_cfg, rx_parity_cfg, tx_watermark, rx_watermark;
+	u32 rx_watermark_rfr, se_geni_general_cfg, dma_tx_max_burst;
+	u32 dma_rx_max_burst, dma_if_en, se_irq_en;
+
+	if (uart_console(uport) || !pm_runtime_active(uport->dev))
+		return;
+
+	m_cmd0             = readl(base + SE_GENI_M_CMD0);
+	m_irq_status       = readl(base + SE_GENI_M_IRQ_STATUS);
+	s_cmd0             = readl(base + SE_GENI_S_CMD0);
+	s_irq_status       = readl(base + SE_GENI_S_IRQ_STATUS);
+	geni_status        = readl(base + SE_GENI_STATUS);
+	geni_ios           = readl(base + SE_GENI_IOS);
+	dma_tx_irq         = readl(base + SE_DMA_TX_IRQ_STAT);
+	dma_rx_irq         = readl(base + SE_DMA_RX_IRQ_STAT);
+	rx_fifo_status     = readl(base + SE_GENI_RX_FIFO_STATUS);
+	tx_fifo_status     = readl(base + SE_GENI_TX_FIFO_STATUS);
+	se_dma_dbg         = readl(base + SE_DMA_DEBUG_REG0);
+	m_cmd_ctrl         = readl(base + SE_GENI_M_CMD_CTRL_REG);
+	se_dma_tx_len      = readl(base + SE_DMA_TX_LEN);
+	se_dma_tx_len_in   = readl(base + SE_DMA_TX_LEN_IN);
+	se_dma_rx_len      = readl(base + SE_DMA_RX_LEN);
+	se_dma_rx_len_in   = readl(base + SE_DMA_RX_LEN_IN);
+	geni_m_irq_en      = readl(base + SE_GENI_M_IRQ_EN);
+	geni_s_irq_en      = readl(base + SE_GENI_S_IRQ_EN);
+	geni_dma_tx_irq_en = readl(base + SE_DMA_TX_IRQ_EN);
+	geni_dma_rx_irq_en = readl(base + SE_DMA_RX_IRQ_EN);
+	ser_m_clk_cfg      = readl(base + GENI_SER_M_CLK_CFG);
+	ser_s_clk_cfg      = readl(base + GENI_SER_S_CLK_CFG);
+	dma_mode_en        = readl(base + SE_GENI_DMA_MODE_EN);
+	tx_trans_cfg       = readl(base + SE_UART_TX_TRANS_CFG);
+	manual_rfr         = readl(base + SE_UART_MANUAL_RFR);
+	dma_tx_ptr_l       = readl(base + SE_DMA_TX_PTR_L);
+	dma_tx_ptr_h       = readl(base + SE_DMA_TX_PTR_H);
+	dma_tx_attr        = readl(base + SE_DMA_TX_ATTR);
+	dma_rx_ptr_l       = readl(base + SE_DMA_RX_PTR_L);
+	dma_rx_ptr_h       = readl(base + SE_DMA_RX_PTR_H);
+	dma_rx_attr        = readl(base + SE_DMA_RX_ATTR);
+	m_gp_length        = readl(base + SE_GENI_M_GP_LENGTH);
+	s_gp_length        = readl(base + SE_GENI_S_GP_LENGTH);
+	geni_clk_ctrl      = readl(base + GENI_CLK_CTRL_RO);
+	fifo_if_disable    = readl(base + GENI_IF_DISABLE_RO);
+	m_cmd_err          = readl(base + M_CMD_ERR_STATUS);
+	m_fw_err           = readl(base + M_FW_ERR_STATUS);
+	loopback_cfg       = readl(base + SE_UART_LOOPBACK_CFG);
+	io_macro_ctrl      = readl(base + SE_UART_IO_MACRO_CTRL);
+	rx_trans_cfg       = readl(base + SE_UART_RX_TRANS_CFG);
+	tx_word_len        = readl(base + SE_UART_TX_WORD_LEN);
+	stop_bit_len       = readl(base + SE_UART_TX_STOP_BIT_LEN);
+	tx_trans_len       = readl(base + SE_UART_TX_TRANS_LEN);
+	rx_word_len        = readl(base + SE_UART_RX_WORD_LEN);
+	rx_stale_cnt       = readl(base + SE_UART_RX_STALE_CNT);
+	tx_parity_cfg      = readl(base + SE_UART_TX_PARITY_CFG);
+	rx_parity_cfg      = readl(base + SE_UART_RX_PARITY_CFG);
+	tx_watermark       = readl(base + SE_GENI_TX_WATERMARK_REG);
+	rx_watermark       = readl(base + SE_GENI_RX_WATERMARK_REG);
+	rx_watermark_rfr   = readl(base + SE_GENI_RX_RFR_WATERMARK_REG);
+	se_geni_general_cfg = readl(base + SE_GENI_GENERAL_CFG);
+	dma_tx_max_burst   = readl(base + SE_DMA_TX_MAX_BURST);
+	dma_rx_max_burst   = readl(base + SE_DMA_RX_MAX_BURST);
+	dma_if_en          = readl(base + SE_DMA_IF_EN);
+	se_irq_en          = readl(base + SE_IRQ_EN);
+
+	UART_DBG_LOG(LOG_LVL_INFO, uport->dev,
+		     "DUMP[%s]: m_cmd0=0x%x s_cmd0=0x%x geni_status=0x%x geni_ios=0x%x\n",
+		     context, m_cmd0, s_cmd0, geni_status, geni_ios);
+	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+		     "DUMP[%s]: m_irq_sts=0x%x s_irq_sts=0x%x m_irq_en=0x%x s_irq_en=0x%x\n",
+		     context, m_irq_status, s_irq_status, geni_m_irq_en, geni_s_irq_en);
+	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+		     "DUMP[%s]: dma_tx_irq=0x%x dma_rx_irq=0x%x dma_tx_irq_en=0x%x dma_rx_irq_en=0x%x\n",
+		     context, dma_tx_irq, dma_rx_irq, geni_dma_tx_irq_en, geni_dma_rx_irq_en);
+	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+		     "DUMP[%s]: dma_tx_len=0x%x dma_tx_len_in=0x%x dma_rx_len=0x%x dma_rx_len_in=0x%x\n",
+		     context, se_dma_tx_len, se_dma_tx_len_in, se_dma_rx_len, se_dma_rx_len_in);
+	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+		     "DUMP[%s]: dma_tx_ptr=0x%x:0x%x dma_tx_attr=0x%x dma_rx_ptr=0x%x:0x%x dma_rx_attr=0x%x\n",
+		     context, dma_tx_ptr_h, dma_tx_ptr_l, dma_tx_attr,
+		     dma_rx_ptr_h, dma_rx_ptr_l, dma_rx_attr);
+	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+		     "DUMP[%s]: m_cmd_ctrl=0x%x dma_mode_en=0x%x se_dma_dbg=0x%x\n",
+		     context, m_cmd_ctrl, dma_mode_en, se_dma_dbg);
+	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+		     "DUMP[%s]: ser_m_clk=0x%x ser_s_clk=0x%x tx_trans_cfg=0x%x manual_rfr=0x%x\n",
+		     context, ser_m_clk_cfg, ser_s_clk_cfg, tx_trans_cfg, manual_rfr);
+	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+		     "DUMP[%s]: tx_fifo_sts=0x%x rx_fifo_sts=0x%x m_gp_len=0x%x s_gp_len=0x%x\n",
+		     context, tx_fifo_status, rx_fifo_status, m_gp_length, s_gp_length);
+	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+		     "DUMP[%s]: clk_ctrl_ro=0x%x fifo_if_dis=0x%x m_cmd_err=0x%x m_fw_err=0x%x\n",
+		     context, geni_clk_ctrl, fifo_if_disable, m_cmd_err, m_fw_err);
+	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+		     "DUMP[%s]: loopback=0x%x io_macro=0x%x rx_trans_cfg=0x%x tx_word_len=0x%x\n",
+		     context, loopback_cfg, io_macro_ctrl, rx_trans_cfg, tx_word_len);
+	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+		     "DUMP[%s]: stop_bit=0x%x tx_trans_len=0x%x rx_word_len=0x%x rx_stale=0x%x\n",
+		     context, stop_bit_len, tx_trans_len, rx_word_len, rx_stale_cnt);
+	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+		     "DUMP[%s]: tx_parity=0x%x rx_parity=0x%x tx_wm=0x%x rx_wm=0x%x\n",
+		     context, tx_parity_cfg, rx_parity_cfg, tx_watermark, rx_watermark);
+	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+		     "DUMP[%s]: rx_rfr_wm=0x%x general_cfg=0x%x dma_tx_max_burst=0x%x\n",
+		     context, rx_watermark_rfr, se_geni_general_cfg, dma_tx_max_burst);
+	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+		     "DUMP[%s]: dma_rx_max_burst=0x%x dma_if_en=0x%x se_irq_en=0x%x\n",
+		     context, dma_rx_max_burst, dma_if_en, se_irq_en);
+}
+
 static void __qcom_geni_serial_stop_tx_dma(struct uart_port *uport)
 {
 	struct qcom_geni_serial_port *port = to_dev_port(uport);
@@ -887,11 +1151,14 @@ static void __qcom_geni_serial_stop_tx_dma(struct uart_port *uport)
 	done = qcom_geni_serial_poll_bit(uport, SE_GENI_M_IRQ_STATUS,
 					 M_CMD_CANCEL_EN, true);
 	if (!done) {
+		qcom_geni_update_uart_error_code(port, UART_ERROR_TX_CANCEL_FAIL);
 		geni_se_abort_m_cmd(&port->se);
 		done = qcom_geni_serial_poll_bit(uport, SE_GENI_M_IRQ_STATUS,
 						 M_CMD_ABORT_EN, true);
-		if (!done)
+		if (!done) {
+			qcom_geni_update_uart_error_code(port, UART_ERROR_TX_ABORT_FAIL);
 			dev_err_ratelimited(uport->dev, "M_CMD_ABORT_EN not set");
+		}
 		writel(M_CMD_ABORT_EN, uport->membase + SE_GENI_M_IRQ_CLEAR);
 	}
 
@@ -921,6 +1188,7 @@ static void qcom_geni_serial_start_tx_dma(struct uart_port *uport)
 	unsigned int xmit_size;
 	u8 *tail;
 	int ret;
+	u32 geni_ios;
 
 	/*
 	 * New data supersedes a stale flush_buffer() request. Only meaningful
@@ -929,14 +1197,24 @@ static void qcom_geni_serial_start_tx_dma(struct uart_port *uport)
 	 */
 	atomic_set(&port->flush_buffers, 0);
 
-	if (port->tx_dma_addr)
+	if (port->tx_dma_addr) {
+		port->tx_stuck_count++;
+		if (port->tx_stuck_count == 1 || (port->tx_stuck_count % 20) == 0)
+			qcom_geni_serial_dump_regs(uport, "tx_stuck");
 		return;
+	}
 
 	if (kfifo_is_empty(&tport->xmit_fifo))
 		return;
 
 	xmit_size = kfifo_out_linear_ptr(&tport->xmit_fifo, &tail,
 			UART_XMIT_SIZE);
+
+	geni_ios = readl(uport->membase + SE_GENI_IOS);
+	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+		     "start_tx_dma: size=%u, geni_ios=0x%x, cts=%s, cts_count=%u\n",
+		     xmit_size, geni_ios, (geni_ios & IO2_DATA_IN) ? "High" : "Low",
+		     uport->icount.cts);
 
 	/* Log TX data for debugging */
 	dump_ipc(uport, "DMA Tx", (char *)tail, 0, xmit_size);
@@ -945,9 +1223,10 @@ static void qcom_geni_serial_start_tx_dma(struct uart_port *uport)
 
 	qcom_geni_serial_setup_tx(uport, xmit_size);
 
-	ret = geni_se_tx_dma_prep(&port->se, tail, xmit_size,
-				  &port->tx_dma_addr);
+	ret = geni_se_tx_dma_prep(&port->se, tail, xmit_size, &port->tx_dma_addr);
 	if (ret) {
+		port->tx_dma_addr = 0;
+		qcom_geni_update_uart_error_code(port, UART_ERROR_TX_DMA_MAP_FAIL);
 		UART_ERR_LOG(LOG_LVL_ERROR, uport->dev, "unable to start TX SE DMA: %d\n", ret);
 		__qcom_geni_serial_stop_tx_dma(uport);
 		return;
@@ -1118,11 +1397,17 @@ static void __qcom_geni_serial_stop_rx_dma(struct uart_port *uport)
 		writel(RX_EOT | RX_DMA_DONE,
 				uport->membase + SE_DMA_RX_IRQ_CLR);
 	} else {
-		qcom_geni_serial_abort_rx(uport);
+		qcom_geni_update_uart_error_code(port, UART_ERROR_RX_CANCEL_FAIL);
+		if (!qcom_geni_serial_abort_rx(uport))
+			qcom_geni_update_uart_error_code(port, UART_ERROR_RX_ABORT_FAIL);
 
 		writel(1, uport->membase + SE_DMA_RX_FSM_RST);
-		qcom_geni_serial_poll_bit(uport, SE_DMA_RX_IRQ_STAT,
-				RX_RESET_DONE, true);
+		done = qcom_geni_serial_poll_bit(uport, SE_DMA_RX_IRQ_STAT, RX_RESET_DONE, true);
+		if (!done) {
+			qcom_geni_update_uart_error_code(port, UART_ERROR_RX_FSM_RESET_FAIL);
+			UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
+				     "RX DMA teardown failed: cancel/abort/FSM reset did not complete\n");
+		}
 		writel(RX_RESET_DONE | RX_DMA_DONE,
 				uport->membase + SE_DMA_RX_IRQ_CLR);
 	}
@@ -1185,6 +1470,8 @@ static void qcom_geni_serial_start_rx_dma(struct uart_port *uport)
 				  DMA_RX_BUF_SIZE,
 				  &port->rx_dma_addr);
 	if (ret) {
+		port->rx_dma_addr = 0;
+		qcom_geni_update_uart_error_code(port, UART_ERROR_RX_DMA_MAP_FAIL);
 		UART_ERR_LOG(LOG_LVL_ERROR, uport->dev, "unable to start RX SE DMA: %d\n", ret);
 		__qcom_geni_serial_stop_rx_dma(uport);
 	} else {
@@ -1211,7 +1498,7 @@ static void qcom_geni_serial_handle_rx_dma(struct uart_port *uport, bool drop)
 
 	rx_in = readl(uport->membase + SE_DMA_RX_LEN_IN);
 	if (!rx_in) {
-		UART_WARN_LOG(LOG_LVL_INFO, uport->dev,
+		UART_WARN_LOG(LOG_LVL_ERROR, uport->dev,
 			      "Serial engine reports 0 RX bytes in!\n");
 	} else if (!drop) {
 		handle_rx_uart(uport, rx_in);
@@ -1221,6 +1508,8 @@ static void qcom_geni_serial_handle_rx_dma(struct uart_port *uport, bool drop)
 				  DMA_RX_BUF_SIZE,
 				  &port->rx_dma_addr);
 	if (ret) {
+		port->rx_dma_addr = 0;
+		qcom_geni_update_uart_error_code(port, UART_ERROR_RX_DMA_MAP_FAIL);
 		UART_ERR_LOG(LOG_LVL_ERROR, uport->dev, "unable to start RX SE DMA: %d\n", ret);
 		__qcom_geni_serial_stop_rx_dma(uport);
 	}
@@ -1340,6 +1629,7 @@ static void qcom_geni_serial_handle_tx_dma(struct uart_port *uport)
 	geni_se_tx_dma_unprep(&port->se, port->tx_dma_addr, port->tx_remaining);
 	port->tx_dma_addr = 0;
 	port->tx_remaining = 0;
+	port->tx_stuck_count = 0;
 
 	/* Do not re-arm on a port that is closing/closed. serial_core clears
 	 * tty_port_initialized() before ->shutdown(), so a TX_DMA_DONE that
@@ -1400,12 +1690,17 @@ static irqreturn_t qcom_geni_serial_isr(int isr, void *dev)
 		UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
 			     "Illegal interrupt: m_irq=0x%x, s_irq=0x%x\n",
 			     m_irq_status, s_irq_status);
+		qcom_geni_update_uart_error_code(port, UART_ERROR_ILLEGAL_INTERRUPT);
 		goto out_unlock;
 	}
+
+	if (m_irq_status & (M_IO_DATA_ASSERT_EN | M_IO_DATA_DEASSERT_EN))
+		uport->icount.cts++;
 
 	if (s_irq_status & S_RX_FIFO_WR_ERR_EN) {
 		uport->icount.overrun++;
 		tty_insert_flip_char(tport, 0, TTY_OVERRUN);
+		qcom_geni_update_uart_error_code(port, UART_ERROR_BUFFER_OVERRUN);
 		if (!uart_console(uport)) {
 			UART_WARN_LOG(LOG_LVL_INFO, uport->dev,
 				      "RX FIFO overrun, icount.overrun=%u\n",
@@ -1416,6 +1711,7 @@ static irqreturn_t qcom_geni_serial_isr(int isr, void *dev)
 	if (s_irq_status & (S_GP_IRQ_0_EN | S_GP_IRQ_1_EN)) {
 		if (s_irq_status & S_GP_IRQ_0_EN) {
 			uport->icount.parity++;
+			qcom_geni_update_uart_error_code(port, UART_ERROR_RX_PARITY_ERROR);
 			if (!uart_console(uport)) {
 				UART_WARN_LOG(LOG_LVL_INFO, uport->dev,
 					      "Parity error, icount.parity=%u\n",
@@ -1426,6 +1722,7 @@ static irqreturn_t qcom_geni_serial_isr(int isr, void *dev)
 	} else if (s_irq_status & (S_GP_IRQ_2_EN | S_GP_IRQ_3_EN)) {
 		uport->icount.brk++;
 		port->brk = true;
+		qcom_geni_update_uart_error_code(port, UART_ERROR_RX_BREAK_ERROR);
 		if (!uart_console(uport)) {
 			UART_WARN_LOG(LOG_LVL_INFO, uport->dev,
 				      "Break condition, icount.brk=%u\n", uport->icount.brk);
@@ -1446,14 +1743,21 @@ static irqreturn_t qcom_geni_serial_isr(int isr, void *dev)
 			if (dma_rx_status & RX_DMA_PARITY_ERR) {
 				uport->icount.parity++;
 				drop_rx = true;
+				qcom_geni_update_uart_error_code(port, UART_ERROR_RX_PARITY_ERROR);
 				UART_WARN_LOG(LOG_LVL_INFO, uport->dev,
 					      "RX DMA parity error\n");
 			}
 
 			if (dma_rx_status & RX_DMA_BREAK) {
 				uport->icount.brk++;
+				qcom_geni_update_uart_error_code(port, UART_ERROR_RX_BREAK_ERROR);
 				UART_WARN_LOG(LOG_LVL_INFO, uport->dev,
 					      "RX DMA break\n");
+			}
+
+			if (dma_rx_status & RX_SBE) {
+				qcom_geni_update_uart_error_code(port, UART_ERROR_RX_SBE_ERROR);
+				UART_WARN_LOG(LOG_LVL_ERROR, uport->dev, "RX DMA SBE error\n");
 			}
 
 			if (dma_rx_status & (RX_DMA_DONE | RX_EOT)) {
@@ -1648,6 +1952,7 @@ static int qcom_geni_serial_port_setup(struct uart_port *uport)
 
 	proto = geni_se_read_proto(&port->se);
 	if (proto != GENI_SE_UART) {
+		qcom_geni_update_uart_error_code(port, UART_ERROR_INVALID_FW_LOADED);
 		UART_ERR_LOG(LOG_LVL_ERROR, uport->dev, "Invalid FW loaded, proto: %d\n", proto);
 		return -ENXIO;
 	}
@@ -1717,6 +2022,13 @@ static int qcom_geni_serial_startup(struct uart_port *uport)
 	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
 		     "startup: runtime_active=%d suspended=%d setup=%d\n",
 		     pm_runtime_active(uport->dev), uport->suspended, port->setup);
+
+	/*
+	 * Clear any error code latched by the previous session so a stale code
+	 * is not misread as belonging to this one. Console ports do not track
+	 * error codes, so the helper leaves them untouched.
+	 */
+	qcom_geni_update_uart_error_code(port, UART_ERROR_DEFAULT);
 
 	/*
 	 * Guarantee clocks are on before touching SE registers. resume_and_get()
@@ -1892,6 +2204,7 @@ static int geni_serial_set_rate(struct uart_port *uport, unsigned long baud)
 	clk_rate = get_clk_div_rate(port->se.clk, baud,
 		sampling_rate, &clk_div);
 	if (!clk_rate) {
+		qcom_geni_update_uart_error_code(port, UART_ERROR_SE_CLK_RATE_FAIL);
 		dev_err(port->se.dev,
 			"Couldn't find suitable clock rate for %lu\n",
 			baud * sampling_rate);
@@ -2069,11 +2382,14 @@ static void qcom_geni_serial_set_termios(struct uart_port *uport,
 		tx_trans_cfg |= UART_CTS_MASK;
 
 	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-		     "Config: bits=%u, stop=%u, parity=%s, flow_ctrl=%s\n",
+		     "Config: bits=%u, stop=%u, parity=%s, flow_ctrl=%s, tx_trans_cfg=0x%x\n",
 		     bits_per_char, stop_bit_len,
 		     (termios->c_cflag & PARENB) ?
 		     ((termios->c_cflag & PARODD) ? "odd" : "even") : "none",
-		     (termios->c_cflag & CRTSCTS) ? "enabled" : "disabled");
+		     (termios->c_cflag & CRTSCTS) ? "enabled" : "disabled", tx_trans_cfg);
+	if (tx_trans_cfg & UART_CTS_MASK)
+		UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+			     "CTS line signal is being ignored during TX\n");
 
 	if (baud) {
 		uart_update_timeout(uport, termios->c_cflag, baud);
@@ -2356,13 +2672,17 @@ static int geni_serial_resource_init(struct uart_port *uport)
 	port->se.clk = devm_clk_get(port->se.dev, "se");
 	if (IS_ERR(port->se.clk)) {
 		ret = PTR_ERR(port->se.clk);
+		qcom_geni_update_uart_error_code(port, UART_ERROR_CLK_GET_FAIL);
 		dev_err(port->se.dev, "Err getting SE Core clk %d\n", ret);
 		return ret;
 	}
 
 	ret = geni_icc_get(&port->se, is_console ? NULL : "qup-memory");
-	if (ret)
+	if (ret) {
+		qcom_geni_update_uart_error_code(port, UART_ERROR_SE_RESOURCES_INIT_FAIL);
+		dev_err(port->se.dev, "Failed to get ICC path: %d\n", ret);
 		return ret;
+	}
 
 	port->se.icc_paths[GENI_TO_CORE].avg_bw = GENI_DEFAULT_BW;
 	port->se.icc_paths[CPU_TO_GENI].avg_bw = GENI_DEFAULT_BW;
@@ -2372,16 +2692,23 @@ static int geni_serial_resource_init(struct uart_port *uport)
 
 	/* Set BW for register access */
 	ret = geni_icc_set_bw(&port->se);
-	if (ret)
+	if (ret) {
+		qcom_geni_update_uart_error_code(port, UART_ERROR_SE_RESOURCES_INIT_FAIL);
+		dev_err(port->se.dev, "Failed to set ICC bandwidth: %d\n", ret);
 		return ret;
+	}
 
 	ret = devm_pm_opp_set_clkname(port->se.dev, "se");
-	if (ret)
+	if (ret) {
+		qcom_geni_update_uart_error_code(port, UART_ERROR_SE_RESOURCES_INIT_FAIL);
+		dev_err(port->se.dev, "Failed to set OPP clk name: %d\n", ret);
 		return ret;
+	}
 
 	/* OPP table is optional */
 	ret = devm_pm_opp_of_add_table(port->se.dev);
 	if (ret && ret != -ENODEV) {
+		qcom_geni_update_uart_error_code(port, UART_ERROR_SE_RESOURCES_INIT_FAIL);
 		dev_err(port->se.dev, "invalid OPP table in device tree\n");
 		return ret;
 	}
@@ -2698,7 +3025,6 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 	ret = uart_get_rs485_mode(uport);
 	if (ret)
 		goto error;
-
 	ret = uart_add_one_port(drv, uport);
 	if (ret)
 		goto error;
@@ -2715,12 +3041,18 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 		UART_ERR_LOG(LOG_LVL_ERROR, &pdev->dev,
 			     "Failed to create uart_log_level sysfs entry ret:%d\n", ret);
 
-	/* Only create max_dump_size sysfs for non-console (DMA mode) */
+	/* Only create max_dump_size and error_code sysfs for non-console (DMA mode) */
 	if (!data->console) {
 		ret = device_create_file(&pdev->dev, &dev_attr_uart_max_dump_size);
 		if (ret)
 			UART_ERR_LOG(LOG_LVL_ERROR, &pdev->dev,
 				     "Failed to create uart_max_dump_size sysfs entry ret:%d\n",
+				     ret);
+
+		ret = device_create_file(&pdev->dev, &dev_attr_uart_error_code);
+		if (ret)
+			UART_ERR_LOG(LOG_LVL_ERROR, &pdev->dev,
+				     "Failed to create uart_error_code sysfs entry ret:%d\n",
 				     ret);
 	}
 
@@ -2751,9 +3083,11 @@ static void qcom_geni_serial_remove(struct platform_device *pdev)
 
 	device_remove_file(&pdev->dev, &dev_attr_uart_log_level);
 
-	/* Only remove max_dump_size sysfs for non-console */
-	if (!port->dev_data->console)
+	/* Only remove max_dump_size and error_code sysfs for non-console */
+	if (!port->dev_data->console) {
 		device_remove_file(&pdev->dev, &dev_attr_uart_max_dump_size);
+		device_remove_file(&pdev->dev, &dev_attr_uart_error_code);
+	}
 	if (port->wakeup_irq > 0) {
 		dev_pm_clear_wake_irq(&pdev->dev);
 		device_init_wakeup(&pdev->dev, false);
@@ -2795,6 +3129,11 @@ static int qcom_geni_serial_runtime_suspend(struct device *dev)
 		if (!suspended) {
 			writel(UART_MANUAL_RFR_EN | UART_RFR_NOT_READY,
 			       uport->membase + SE_UART_MANUAL_RFR);
+			if (port->uart_error == UART_ERROR_DEFAULT)
+				qcom_geni_update_uart_error_code(port, UART_ERROR_FLOW_OFF);
+			UART_INFO_LOG(LOG_LVL_INFO, uport->dev,
+				     "Runtime suspend: flow OFF (manual_rfr=0x%lx)\n",
+				     UART_MANUAL_RFR_EN | UART_RFR_NOT_READY);
 			geni_status = readl(uport->membase + SE_GENI_STATUS);
 			tx_active = geni_status & M_GENI_CMD_ACTIVE;
 		}
@@ -2826,6 +3165,10 @@ static int qcom_geni_serial_runtime_suspend(struct device *dev)
 		writel(UART_MANUAL_RFR_EN | UART_RFR_READY,
 		       uport->membase + SE_UART_MANUAL_RFR);
 		writel(0, uport->membase + SE_UART_MANUAL_RFR);
+		if (port->uart_error == UART_ERROR_FLOW_OFF)
+			qcom_geni_update_uart_error_code(port, UART_ERROR_DEFAULT);
+		UART_INFO_LOG(LOG_LVL_INFO, uport->dev,
+			     "Runtime suspend: flow ON, manual RFR override released\n");
 	}
 skip_hw:
 
@@ -2846,6 +3189,7 @@ skip_hw:
 
 	if (ret) {
 		/* Power state switch failed - undo IRQ changes to stay consistent */
+		qcom_geni_update_uart_error_code(port, UART_ERROR_SE_RESOURCES_OFF_FAIL);
 		if (qcom_geni_serial_port_ready(port) && !suspended) {
 			qcom_geni_serial_enable_main_irq(uport, "runtime suspend failed, restore");
 			/*
@@ -2937,6 +3281,7 @@ static int qcom_geni_serial_runtime_resume(struct device *dev)
 		/* Unlock: the re-armed wakeup IRQ re-enters via pm_runtime_forbid() */
 		mutex_unlock(&port->resource_lock);
 		/* Power-on failed - restore wakeup IRQ so device stays wakeable */
+		qcom_geni_update_uart_error_code(port, UART_ERROR_SE_RESOURCES_ON_FAIL);
 		if (qcom_geni_serial_has_wakeup_irq(port)) {
 			if (atomic_cmpxchg(&port->wakeup_irq_enabled, 0, 1) == 0) {
 				UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev, "Wakeup IRQ enabled\n");
