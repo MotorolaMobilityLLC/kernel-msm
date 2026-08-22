@@ -1952,6 +1952,7 @@ static int __maybe_unused geni_i2c_suspend_noirq(struct device *dev)
 		if (!gi2c->suspended) {
 			I2C_ERR_LOG(LOG_LVL_ERROR, gi2c->se.dev,
 				    "Wait for PM control client to invoke runtime suspend\n");
+			i2c_mark_adapter_resumed(&gi2c->adap);
 			return -EBUSY;
 		}
 		return 0;
