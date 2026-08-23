@@ -127,6 +127,7 @@ void walt_config(void)
 	soc_feat_set(SOC_ENABLE_PIPELINE_SWAPPING_BIT);
 	soc_feat_set(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
 	soc_feat_set(SOC_ENABLE_RTG_MVP_BOOST_BIT);
+	soc_feat_set(SOC_ENABLE_HIGH_YIELD_UTIL_BASED_FREQ_BIT);
 
 	pipeline_swap_util_th = 0;
 

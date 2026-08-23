@@ -123,6 +123,7 @@ enum freq_caps {
 #define SOC_ENABLE_SPREADING_BIT			BIT(13)
 #define SOC_ENABLE_RTG_MVP_BOOST_BIT			BIT(14)
 #define SOC_ENABLE_OVERRIDE_CORECTL_ASSIST		BIT(15)
+#define SOC_ENABLE_HIGH_YIELD_UTIL_BASED_FREQ_BIT	BIT(16)
 
 extern int soc_sched_lib_name_capacity;
 
