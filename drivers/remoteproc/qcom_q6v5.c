@@ -90,8 +90,6 @@ struct symbol_entry {
 	u32 addr;
 	const char *name;
 };
-
-static struct rb_root symbol_tree = RB_ROOT;
 #endif
 
 static int q6v5_load_state_toggle(struct qcom_q6v5 *q6v5, bool enable)
@@ -250,6 +248,17 @@ static char *read_symbol_file(struct qcom_q6v5 *q6v5, const char *path, size_t *
 	return buf;
 }
 
+static void free_symbol_tree(struct qcom_q6v5 *q6v5)
+{
+	struct symbol_entry *pos, *n;
+
+	rbtree_postorder_for_each_entry_safe(pos, n, &q6v5->symbol_tree, node) {
+		kfree(pos->name);
+		kfree(pos);
+	}
+	q6v5->symbol_tree = RB_ROOT;
+}
+
 static int parse_symbols(struct qcom_q6v5 *q6v5, const char *buf, size_t size)
 {
 	const char *cur = buf;
@@ -280,14 +289,14 @@ static int parse_symbols(struct qcom_q6v5 *q6v5, const char *buf, size_t size)
 		if (sscanf(line, "%x %63s", &addr, name) == 2) {
 			entry = kzalloc(sizeof(*entry), GFP_KERNEL);
 			if (!entry)
-				return -ENOMEM;
+				goto err_free_tree;
 			entry->addr = addr;
 			entry->name = kstrdup(name, GFP_KERNEL);
 			if (!entry->name) {
 				kfree(entry);
-				return -ENOMEM;
+				goto err_free_tree;
 			}
-			new = &symbol_tree.rb_node;
+			new = &q6v5->symbol_tree.rb_node;
 			parent = NULL;
 			while (*new) {
 				this = rb_entry(*new, struct symbol_entry, node);
@@ -298,16 +307,20 @@ static int parse_symbols(struct qcom_q6v5 *q6v5, const char *buf, size_t size)
 					new = &(*new)->rb_right;
 			}
 			rb_link_node(&entry->node, parent, new);
-			rb_insert_color(&entry->node, &symbol_tree);
+			rb_insert_color(&entry->node, &q6v5->symbol_tree);
 		}
 	}
 
 	return 0;
+
+err_free_tree:
+	free_symbol_tree(q6v5);
+	return -ENOMEM;
 }
 
-static const char *match_function(u32 addr)
+static const char *match_function(struct qcom_q6v5 *q6v5, u32 addr)
 {
-	struct rb_node *node = symbol_tree.rb_node;
+	struct rb_node *node = q6v5->symbol_tree.rb_node;
 	struct symbol_entry *entry;
 	const char *closest = "none";
 
@@ -360,15 +373,20 @@ static void symbol_loader_work(struct work_struct *work)
 	memcpy(uuid, msg + (len - (UUID_LEN + 1)), UUID_LEN);
 	uuid[UUID_LEN] = '\0';
 
-	snprintf(path, sizeof(path), "%s_symtab.txt", uuid);
-	buf = read_symbol_file(q6v5, path, &size);
-	if (IS_ERR(buf))
-		return;
-	ret = parse_symbols(q6v5, buf, size);
-	kvfree(buf);
-	if (ret) {
-		dev_err(q6v5->dev, "Failed to parse symbols\n");
-		return;
+	if (memcmp(uuid, q6v5->symtab_uuid, UUID_LEN)) {
+		snprintf(path, sizeof(path), "%s_symtab.txt", uuid);
+		buf = read_symbol_file(q6v5, path, &size);
+		if (IS_ERR(buf))
+			return;
+		free_symbol_tree(q6v5);
+		q6v5->symtab_uuid[0] = '\0';
+		ret = parse_symbols(q6v5, buf, size);
+		kvfree(buf);
+		if (ret) {
+			dev_err(q6v5->dev, "Failed to parse symbols\n");
+			return;
+		}
+		memcpy(q6v5->symtab_uuid, uuid, UUID_LEN + 1);
 	}
 
 	if (q6v5->crash_stack) {
@@ -388,7 +406,7 @@ static void symbol_loader_work(struct work_struct *work)
 				continue;
 
 			if (kstrtou32(token, 16, &addr) == 0) {
-				func = match_function(addr);
+				func = match_function(q6v5, addr);
 				dev_err(q6v5->dev, "%s (0x%08x)\n", func, addr);
 			}
 		}
@@ -851,6 +869,8 @@ int qcom_q6v5_init(struct qcom_q6v5 *q6v5, struct platform_device *pdev,
 	INIT_WORK(&q6v5->crash_handler, qcom_q6v5_crash_handler_work);
 
 #ifdef CONFIG_QCOM_CRASH_SYMBOL_MATCH
+	q6v5->symbol_tree = RB_ROOT;
+	q6v5->symtab_uuid[0] = '\0';
 	INIT_WORK(&q6v5->symbol_loader, symbol_loader_work);
 #endif
 	return 0;
@@ -865,6 +885,7 @@ void qcom_q6v5_deinit(struct qcom_q6v5 *q6v5)
 {
 #ifdef CONFIG_QCOM_CRASH_SYMBOL_MATCH
 	cancel_work_sync(&q6v5->symbol_loader);
+	free_symbol_tree(q6v5);
 #endif
 	qmp_put(q6v5->qmp);
 }
