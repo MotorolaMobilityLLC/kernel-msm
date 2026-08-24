@@ -462,6 +462,22 @@ enum gpi_pm_state {
 	MAX_PM_STATE
 };
 
+/**
+ * enum ev_priority - event processing priority for a channel
+ * @EV_PRIORITY_ISR: process transfer completion events inline from the
+ *		     interrupt handler. Avoids the tasklet scheduling and
+ *		     cross-core wakeup latency, at the cost of a slightly
+ *		     longer interrupt handler. Default.
+ * @EV_PRIORITY_TASKLET: defer event processing to a tasklet.
+ */
+enum ev_priority {
+	EV_PRIORITY_ISR,
+	EV_PRIORITY_TASKLET,
+};
+
+/* client supplied priority occupies the lowest bit of the DT priority cell */
+#define GPI_EV_PRIORITY_MASK	0x1
+
 #define REG_ACCESS_VALID(_pm_state) ((_pm_state) >= PREPARE_HARDWARE)
 
 static const char *const gpi_pm_state_str[MAX_PM_STATE] = {
@@ -589,6 +605,7 @@ struct gchan {
 	void *config;
 	/* pre-reserved pool for gpi_desc, sized to the channel's ring depth */
 	mempool_t *desc_pool;
+	enum ev_priority priority; /* comes from client's DT node */
 };
 
 struct gpii {
@@ -607,6 +624,7 @@ struct gpii {
 	bool configured_irq;
 	enum gpi_pm_state pm_state;
 	rwlock_t pm_lock;
+	enum ev_priority ev_priority;
 	struct gpi_ring ev_ring;
 	struct tasklet_struct ev_task; /* event processing tasklet */
 	struct completion cmd_completion;
@@ -1149,11 +1167,27 @@ static void gpi_process_ieob(struct gpii *gpii)
 
 	gpi_write_reg(gpii, gpii->ieob_clr_reg, BIT(0));
 
-	gpi_config_interrupts(gpii, MASK_IEOB_SETTINGS, 0);
-	tasklet_hi_schedule(&gpii->ev_task);
+	/*
+	 * Process events based on the priority requested by the client. Most
+	 * clients default to inline ISR processing; only a client that opts
+	 * into deferred processing (e.g. one issuing large numbers of small
+	 * descriptors, where a longer interrupt handler would hurt more than
+	 * the tasklet's scheduling and cross-core wakeup delay) takes the
+	 * tasklet path. Only the tasklet path masks IEOB, as the tasklet
+	 * itself is what unmasks it once the events are drained.
+	 */
+	if (unlikely(gpii->ev_priority >= EV_PRIORITY_TASKLET)) {
+		gpi_config_interrupts(gpii, MASK_IEOB_SETTINGS, 0);
+		tasklet_hi_schedule(&gpii->ev_task);
 
-	GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
-		    "IEOB interrupt processed and tasklet scheduled\n");
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+			    "IEOB interrupt processed and tasklet scheduled\n");
+	} else {
+		gpi_process_events(gpii);
+
+		GPI_DBG_LOG(LOG_LVL_DEBUG, gpii->gpi_dev->dev,
+			    "IEOB interrupt processed from isr\n");
+	}
 }
 
 /* process channel control interrupt */
@@ -2999,6 +3033,14 @@ static void gpi_free_chan_resources(struct dma_chan *chan)
 	gchan->pm_state = DISABLE_STATE;
 	write_unlock_irq(&gpii->pm_lock);
 
+	/*
+	 * Don't leave this channel's last-requested priority behind: if the
+	 * sibling channel is (re)allocated later without this one being
+	 * re-requested first, gpi_alloc_chan_resources() would otherwise
+	 * fold a stale value from this now-inactive channel into ev_priority.
+	 */
+	gchan->priority = EV_PRIORITY_ISR;
+
 	/* if other rings are still active exit */
 	for (i = 0; i < MAX_CHANNELS_PER_GPII; i++)
 		if (gpii->gchan[i].ch_ring.configured)
@@ -3069,6 +3111,19 @@ static int gpi_alloc_chan_resources(struct dma_chan *chan)
 		gchan->desc_pool = NULL;
 		goto ring_free_err;
 	}
+
+	/*
+	 * Events are processed per GPII, so adopt the more urgent of the two
+	 * channels' requests. EV_PRIORITY_ISR is the lower value, so min()
+	 * selects ISR processing if either channel asked for it. Update under
+	 * pm_lock, the same lock gpi_handle_irq() holds (read side) while
+	 * consuming ev_priority, so the interrupt handler never observes a
+	 * value from a half-finished recomputation.
+	 */
+	write_lock_irq(&gpii->pm_lock);
+	gpii->ev_priority = min(gpii->gchan[GPI_TX_CHAN].priority,
+				gpii->gchan[GPI_RX_CHAN].priority);
+	write_unlock_irq(&gpii->pm_lock);
 
 	mutex_unlock(&gpii->ctrl_lock);
 
@@ -3217,8 +3272,19 @@ static struct dma_chan *gpi_of_dma_xlate(struct of_phandle_args *args,
 
 	gchan->seid = seid;
 	gchan->protocol = args->args[2];
-	GPI_INFO_LOG(LOG_LVL_INFO, gpi_dev->dev, "gpii:%d chid:%d seid:%d protocol:%d\n",
-		     gpii, chid, gchan->seid, gchan->protocol);
+
+	/*
+	 * The priority cell is optional. Clients that do not supply it keep
+	 * the default inline ISR event processing.
+	 */
+	if (args->args_count > 3)
+		gchan->priority = args->args[3] & GPI_EV_PRIORITY_MASK;
+	else
+		gchan->priority = EV_PRIORITY_ISR;
+
+	GPI_INFO_LOG(LOG_LVL_INFO, gpi_dev->dev,
+		     "gpii:%d chid:%d seid:%d protocol:%d priority:%d\n",
+		     gpii, chid, gchan->seid, gchan->protocol, gchan->priority);
 
 	return dma_get_slave_channel(&gchan->vc.chan);
 }
@@ -3354,6 +3420,13 @@ static int gpi_probe(struct platform_device *pdev)
 			gchan->chid = chan;
 			gchan->gpii = gpii;
 			gchan->dir = GPII_CHAN_DIR[chan];
+			/*
+			 * Default both channels to inline ISR processing.
+			 * EV_PRIORITY_ISR is 0, so this matches the zeroed
+			 * value already left by devm_kzalloc() -- set
+			 * explicitly so the default doesn't rely on that.
+			 */
+			gchan->priority = EV_PRIORITY_ISR;
 		}
 		mutex_init(&gpii->ctrl_lock);
 		rwlock_init(&gpii->pm_lock);
@@ -3363,6 +3436,7 @@ static int gpi_probe(struct platform_device *pdev)
 		gpii->gpii_id = i;
 		gpii->regs = gpi_dev->ee_base;
 		gpii->gpi_dev = gpi_dev;
+		gpii->ev_priority = EV_PRIORITY_ISR;
 	}
 
 	platform_set_drvdata(pdev, gpi_dev);
