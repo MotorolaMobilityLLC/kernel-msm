@@ -15,8 +15,6 @@
 #include <linux/irq.h>
 #include <linux/percpu.h>
 #include <linux/of.h>
-#include <linux/of_address.h>
-#include <linux/io.h>
 #include <linux/cpu_pm.h>
 #include <linux/platform_device.h>
 #include <linux/wait.h>
@@ -649,8 +647,6 @@ void qcom_wdt_remove(struct platform_device *pdev)
 	if (wdog_dd->irq_ppi)
 		free_percpu((void __percpu *)wdog_dd->wdog_cpu_dd);
 	irq_dispose_mapping(wdog_dd->bark_irq);
-	if (wdog_dd->reset_trigger_id_addr)
-		iounmap(wdog_dd->reset_trigger_id_addr);
 	dev_info(wdog_dd->dev, "QCOM Apps Watchdog Exit - Deactivated\n");
 	timer_delete_sync(&wdog_dd->pet_timer);
 	if (wdog_dd->user_pet_enabled)
@@ -660,14 +656,6 @@ void qcom_wdt_remove(struct platform_device *pdev)
 	kthread_stop(wdog_dd->watchdog_task);
 }
 EXPORT_SYMBOL(qcom_wdt_remove);
-
-static void qcom_wdt_set_reset_trigger_id(void)
-{
-	if (!wdog_data || !wdog_data->reset_trigger_id_addr)
-		return;
-
-	iowrite32(0x1, wdog_data->reset_trigger_id_addr);
-}
 
 /**
  * qcom_wdt_trigger_bite - Executes a watchdog bite.
@@ -681,7 +669,6 @@ void qcom_wdt_trigger_bite(void)
 
 	qcom_sdei_shared_reset();
 	compute_irq_count();
-	qcom_wdt_set_reset_trigger_id();
 	dev_err(wdog_data->dev, "Causing a QCOM Apps Watchdog bite!\n");
 	wdog_data->ops->show_wdt_status(wdog_data);
 	wdog_data->ops->set_bite_time(1, wdog_data);
@@ -900,7 +887,6 @@ int qcom_wdt_register(struct platform_device *pdev,
 			struct msm_watchdog_data *wdog_dd,
 			char *wdog_dd_name)
 {
-	struct device_node *np_imem;
 	struct md_region md_entry;
 	int ret;
 
@@ -913,16 +899,6 @@ int qcom_wdt_register(struct platform_device *pdev,
 	wdog_data = wdog_dd;
 	wdog_dd->dev = &pdev->dev;
 	platform_set_drvdata(pdev, wdog_dd);
-
-	np_imem = of_find_compatible_node(NULL, NULL,
-			"qcom,msm-imem-reset-trigger-id");
-	if (np_imem) {
-		wdog_dd->reset_trigger_id_addr = of_iomap(np_imem, 0);
-		if (!wdog_dd->reset_trigger_id_addr)
-			dev_warn(&pdev->dev, "Unable to map reset-trigger-id\n");
-	} else
-		dev_warn(&pdev->dev, "Cannot find reset-trigger-id node\n");
-
 	cpumask_clear(&wdog_dd->alive_mask);
 	wdog_dd->watchdog_task = kthread_create(qcom_wdt_kthread, wdog_dd,
 						wdog_dd_name);
