@@ -2092,6 +2092,7 @@ extern u8 trailblazer_sync_cluster_b;
 extern u8 trailblazer_spread_cluster_a;
 extern u8 trailblazer_spread_cluster_b;
 extern bool assist_sync_cluster[MAX_CLUSTERS][MAX_CLUSTERS];
+extern unsigned int sysctl_assist_hyst_ms;
 
 /*
  * Multiply the pct value by 10 so that division by 100 can be converted

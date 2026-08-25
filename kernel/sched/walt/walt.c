@@ -5200,10 +5200,10 @@ adjust_smart_freq_capacities:
 }
 
 #define ASSIST_HYST_NS         100000000ULL  /* 100ms in nanoseconds */
-#define ASSIST_HYST_SHORT_NS    20000000ULL  /*  20ms in nanoseconds */
 #define IOWAIT_RUNNABLE_SUM_PERCENTAGE  100
 bool any_high_iowait;
 bool cluster_assist_active[MAX_CLUSTERS];
+unsigned int sysctl_assist_hyst_ms = 100;
 static u64 cluster_assist_deactivate_ns[MAX_CLUSTERS];
 static u64 cluster_assist_active_ts[MAX_CLUSTERS];
 static u64 cluster_assist_hyst_ns[MAX_CLUSTERS];
@@ -5262,15 +5262,17 @@ void check_assist(u64 window_start)
 				/*
 				 * Determine hysteresis for the next deactivation based on
 				 * the interval since the previous activation. If the interval
-				 * is >= 100ms (sparse assist), use a short 20ms hysteresis to
-				 * allow faster deactivation. If the interval is < 100ms
-				 * (frequent assist), use a longer 100ms hysteresis to avoid
-				 * rapid toggling.
+				 * is >= ASSIST_HYST_NS (sparse assist), use a short 1/4
+				 * hysteresis to allow faster deactivation. If the interval
+				 * is < ASSIST_HYST_NS (frequent assist), use the full
+				 * sysctl_assist_hyst_ms to avoid rapid toggling.
 				 */
 				if (last_ts && (window_start - last_ts) >= ASSIST_HYST_NS)
-					cluster_assist_hyst_ns[cluster->id] = ASSIST_HYST_SHORT_NS;
+					cluster_assist_hyst_ns[cluster->id] =
+						((u64)sysctl_assist_hyst_ms * MSEC_TO_NSEC) / 4;
 				else
-					cluster_assist_hyst_ns[cluster->id] = ASSIST_HYST_NS;
+					cluster_assist_hyst_ns[cluster->id] =
+						((u64)sysctl_assist_hyst_ms * MSEC_TO_NSEC);
 
 				cluster_assist_active_ts[cluster->id] = window_start;
 				cluster_assist_deactivate_ns[cluster->id] = 0;
