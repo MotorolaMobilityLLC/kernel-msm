@@ -459,6 +459,17 @@ static int geni_i3c_wait_for_hotjoin(struct geni_i3c_dev *gi3c);
 
 static void geni_i3c_dump_dbg_regs(struct geni_i3c_dev *gi3c, void __iomem *base)
 {
+	/*
+	 * In pm_ctrl_client mode the client owns the vote and can drop it
+	 * (put_sync) between our mutex_lock and this dump; reading a gated
+	 * SE register then faults with a NOC slave error. Peek the refcount
+	 * instead of assuming clocks are on.
+	 */
+	if (pm_runtime_get_if_in_use(gi3c->se.dev) <= 0) {
+		dev_warn(gi3c->se.dev, "%s: SE clocks off, skipping reg dump\n", __func__);
+		return;
+	}
+
 	geni_common_dump_dbg_regs(base, gi3c->se.dev, i3c_log_fn);
 
 	/* I3C-specific: Read and log additional TX pointer registers */
@@ -466,6 +477,8 @@ static void geni_i3c_dump_dbg_regs(struct geni_i3c_dev *gi3c, void __iomem *base
 		      "geni_dma_tx_ptr_l:0x%x, geni_dma_tx_ptr_h:0x%x\n",
 		      readl_relaxed(base + SE_DMA_TX_PTR_L),
 		      readl_relaxed(base + SE_DMA_TX_PTR_H));
+
+	pm_runtime_put_noidle(gi3c->se.dev);
 }
 
 static void i3c_gpi_cb_result(void *cb, const struct dmaengine_result *result)
@@ -3792,6 +3805,23 @@ static int geni_i3c_suspend_late(struct device *dev)
 	struct geni_i3c_dev *gi3c = dev_get_drvdata(dev);
 
 	i3c_trace_log(gi3c->se.dev, "System suspend start\n");
+
+	/*
+	 * With qcom,pm-ctrl-client the client owns the runtime PM vote, so a device that is
+	 * not runtime suspended still has the client's vote outstanding and may have a
+	 * transfer in flight. Decline the suspend and let the client call put_sync instead.
+	 */
+	if (gi3c->pm_ctrl_client) {
+		if (!pm_runtime_status_suspended(dev)) {
+			i3c_trace_log(gi3c->se.dev, "Wait for pm client to call put_sync\n");
+			return -EBUSY;
+		}
+
+		i3c_trace_log(gi3c->se.dev, "System suspend end - pm_ctrl_client\n");
+
+		return 0;
+	}
+
 	if (!pm_runtime_status_suspended(dev)) {
 		i3c_trace_log(gi3c->se.dev, "Force Suspend\n");
 		geni_i3c_runtime_suspend(dev);

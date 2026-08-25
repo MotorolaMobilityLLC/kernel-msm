@@ -417,8 +417,7 @@ static int find_heaviest_topapp(u64 window_start)
 	/* lazy enabling disabling until 100mS for colocation or heavy_nr change */
 	grp = lookup_related_thread_group(DEFAULT_CGROUP_COLOC_ID);
 	if (!grp || (!sysctl_sched_heavy_nr && !sysctl_sched_pipeline_util_thres) ||
-		cpumask_empty(&cpus_for_pipeline) || sched_boost_type ||
-		(sysctl_pipeline_force_config <= 0)) {
+		cpumask_empty(&cpus_for_pipeline) || (sysctl_pipeline_force_config <= 0)) {
 		if (have_heavy_list) {
 			raw_spin_lock_irqsave(&heavy_lock, flags);
 			for (i = 0; i < MAX_NR_PIPELINE; i++) {
@@ -1108,7 +1107,7 @@ static void rearrange_pipeline_preferred_cpus(u64 window_start)
 	if (num_sched_clusters < 2)
 		return;
 
-	if (!pipeline_nr || sched_boost_type)
+	if (!pipeline_nr)
 		goto out;
 
 	if (delay_rearrange(window_start, MANUAL_PIPELINE, false))

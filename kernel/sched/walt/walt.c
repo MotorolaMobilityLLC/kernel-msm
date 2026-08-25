@@ -4866,20 +4866,22 @@ static void check_obet(void)
 	}
 }
 
+#define OBET_HYST_WIN 2
+int obet_active_win;
+
 static void check_obet_set_boost(void)
 {
-	static bool prev_is_obet;
-	bool now_is_obet;
 	int cpu;
 
-	//Determine if core_ctl boost is needed
-	now_is_obet = is_obet;
-	if (prev_is_obet != now_is_obet) {
-		for_each_cpu(cpu, &sched_cluster[num_sched_clusters - 1]->cpus)
-			vote(unhalt_votable[cpu], UNHALT_OBET, 1, is_obet ? UNHALT : HALT);
+	if (is_obet) {
+		obet_active_win = OBET_HYST_WIN;
+	} else {
+		if (obet_active_win > 0)
+			obet_active_win--;
 	}
 
-	prev_is_obet = now_is_obet;
+	for_each_cpu(cpu, &sched_cluster[num_sched_clusters - 1]->cpus)
+		vote(unhalt_votable[cpu], UNHALT_OBET, 1, obet_active_win ? UNHALT : HALT);
 }
 
 #define CORE_UTIL_PERIOD 1000000000
@@ -5077,7 +5079,7 @@ static void walt_irq_work(struct irq_work *irq_work)
 #endif
 }
 
-#define HIGH_PERF_CAP_HYST_SEC 10 /*10 seconds of suppression */
+#define HIGH_PERF_CAP_HYST_NSEC 40000000
 void walt_rotation_checkpoint(u64 window_start, int nr_giant)
 {
 	int i;
@@ -5090,7 +5092,7 @@ void walt_rotation_checkpoint(u64 window_start, int nr_giant)
 	if (!hmp_capable())
 		return;
 
-	plenty_giant_tasks = nr_giant >= num_possible_cpus();
+	plenty_giant_tasks = nr_giant >= big_task_cnt;
 
 	if (!sysctl_sched_walt_rotate_big_tasks || sched_boost_type != NO_BOOST)
 		walt_rotation_enabled = 0;
@@ -5104,7 +5106,7 @@ void walt_rotation_checkpoint(u64 window_start, int nr_giant)
 	} else {
 		if (walt_rotation_stop_hyst_start_ts &&
 				(window_start - walt_rotation_stop_hyst_start_ts >=
-					HIGH_PERF_CAP_HYST_SEC * (u64)NSEC_PER_SEC))
+					WALT_ROTATION_STOP_HYST_SEC * (u64)NSEC_PER_SEC))
 			walt_rotation_stop_hyst_start_ts = 0;
 	}
 
@@ -5124,7 +5126,7 @@ void walt_rotation_checkpoint(u64 window_start, int nr_giant)
 	} else {
 		if (high_perf_state_hyst_start_ts &&
 				(window_start - high_perf_state_hyst_start_ts
-					>= HIGH_PERF_CAP_HYST_SEC * (u64)NSEC_PER_SEC)) {
+					>= HIGH_PERF_CAP_HYST_NSEC)) {
 			for (i = 0; i < num_sched_clusters; i++)
 				freq_cap[HIGH_PERF_CAP][i] = FREQ_QOS_MAX_DEFAULT_VALUE;
 			high_perf_state_hyst_start_ts = 0;

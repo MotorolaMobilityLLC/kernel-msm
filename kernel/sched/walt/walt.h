@@ -430,6 +430,7 @@ struct waltgov_policy {
 	bool			hispeed_flag;
 	bool			conservative_pl_flag;
 	unsigned int		gfr_boost_freq;
+	unsigned int		last_util_based_freq;
 };
 
 DECLARE_PER_CPU(struct walt_rq, walt_rq);
@@ -1000,9 +1001,6 @@ static inline bool pipeline_desired(void)
 
 static inline bool pipeline_in_progress(void)
 {
-	if (sched_boost_type)
-		return false;
-
 	if (pipeline_nr)
 		return true;
 
@@ -2091,6 +2089,7 @@ extern bool assist_sync_cluster[MAX_CLUSTERS][MAX_CLUSTERS];
  * to a simple bit shift operation, ie., divide by 1024 or shift right by 10.
  */
 #define GIANT_UTIL_THRESH_PCT 700
+#define WALT_ROTATION_STOP_HYST_SEC	10
 extern u64 walt_rotation_stop_hyst_start_ts;
 
 DECLARE_PER_CPU(int, aff_nr_running);
@@ -2293,7 +2292,7 @@ extern int walt_init_unhalt_voter(void);
 extern struct votable *halt_votable[WALT_NR_CPUS];
 extern struct votable *unhalt_votable[WALT_NR_CPUS];
 extern unsigned int last_nr_big;
-extern int sbt_active_win;
+extern int obet_active_win;
 extern bool core_ctl_cluster_has_assist_cpu_mask(int cluster_id);
 extern bool core_ctl_cluster_assist_needed(int cluster_id);
 extern unsigned int sysctl_core_ctl_assist_diff_threshold;
