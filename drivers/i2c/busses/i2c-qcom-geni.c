@@ -1249,9 +1249,6 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 		}
 
 		if (!gi2c->is_tx_multi_desc_xfer) {
-
-			reinit_completion(&gi2c->done);
-			smp_mb();
 			dma_async_issue_pending(gi2c->tx_c);
 			time_left = wait_for_completion_timeout(&gi2c->done, gi2c->xfer_timeout);
 			if (!time_left) {
@@ -1266,7 +1263,6 @@ static int geni_i2c_gpi_xfer(struct geni_i2c_dev *gi2c, struct i2c_msg msgs[], i
 		}
 
 		if (!gi2c->is_tx_multi_desc_xfer) {
-			dmaengine_terminate_sync(gi2c->tx_c);
 			geni_i2c_gpi_unmap(gi2c, &msgs[i], tx_buf, tx_addr, rx_buf, rx_addr);
 		} else if (gi2c->tx_irq_cnt != tx_multi_xfer->irq_cnt) {
 			gi2c->tx_irq_cnt = tx_multi_xfer->irq_cnt;
