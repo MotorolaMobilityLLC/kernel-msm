@@ -18,6 +18,15 @@
 unsigned int sched_boost_type;
 enum sched_boost_policy boost_policy;
 
+/*
+ * Tracks the GPU client's boost request placed through walt_gpu_boost(),
+ * which cannot be recovered from sched_boost_type: that holds the aggregated
+ * effective boost, so a higher priority one (FULL_THROTTLE_BOOST is taken by
+ * walt_boost_init() and normally never dropped) masks the GPU's
+ * RESTRAINED_BOOST for as long as it is held.
+ */
+bool walt_gpu_boost_active;
+
 static DEFINE_MUTEX(boost_mutex);
 
 void walt_init_tg(struct task_group *tg)
@@ -370,6 +379,13 @@ void walt_boost_init(void)
  */
 int walt_gpu_boost(bool enable)
 {
-	return sched_set_boost(enable ? RESTRAINED_BOOST : RESTRAINED_BOOST_DISABLE);
+	int ret = sched_set_boost(enable ? RESTRAINED_BOOST : RESTRAINED_BOOST_DISABLE);
+
+	if (!ret) {
+		walt_gpu_boost_active = enable;
+		prefetcher_gpu_boost_update();
+	}
+
+	return ret;
 }
 EXPORT_SYMBOL_GPL(walt_gpu_boost);

@@ -28,6 +28,54 @@
 #include "sysctl_walt_stats.h"
 #include "voter.h"
 
+/*
+ * cpucp_fast.ko loads after sched-walt.ko and depends on it, so it cannot
+ * be a build-time dependency of sched-walt without creating a circular
+ * dependency. cpucp_fast registers its HBPM mitigation reader here once
+ * it has probed; until then reads return 0.
+ */
+static int (*hbpm_mitigation_cb)(int clkdom);
+
+void walt_register_hbpm_mitigation_cb(int (*cb)(int clkdom))
+{
+	hbpm_mitigation_cb = cb;
+}
+EXPORT_SYMBOL_GPL(walt_register_hbpm_mitigation_cb);
+
+int walt_hbpm_mitigation_read(int clkdom)
+{
+	if (!hbpm_mitigation_cb)
+		return 0;
+
+	return hbpm_mitigation_cb(clkdom);
+}
+
+/*
+ * qcom_cpuctl registers its hint writer here once its adpt_hint
+ * fastchannel register is mapped; until then the hint is a no-op.
+ */
+static int (*cpuctl_hint_cb)(u8 enable);
+
+void walt_register_cpuctl_hint_cb(int (*cb)(u8 enable))
+{
+	cpuctl_hint_cb = cb;
+
+	/*
+	 * Votes taken before now were dropped for want of a callback, so push
+	 * the current aggregate rather than waiting for it to change again.
+	 */
+	prefetcher_resend_hint();
+}
+EXPORT_SYMBOL_GPL(walt_register_cpuctl_hint_cb);
+
+int walt_invoke_cpuctl_hint(u8 enable)
+{
+	if (!cpuctl_hint_cb)
+		return -ENODEV;
+
+	return cpuctl_hint_cb(enable);
+}
+
 const char *task_event_names[] = {
 	"PUT_PREV_TASK",
 	"PICK_NEXT_TASK",
@@ -4968,6 +5016,15 @@ DEFINE_PER_CPU(struct trace_inst_struct, trace_inst_data);
  * with common functionality, and on window rollover ask core control
  * to decide if it needs to adjust the active cpus.
  */
+/*
+ * Snapshot of the most recently computed wakeup_ctr_sum, taken while
+ * every online rq lock is held (see walt_irq_work() below). Consumers
+ * outside that locked region (e.g. prefetcher.c) should read this
+ * cached value instead of re-summing the per-cpu wakeup_ctr array,
+ * which would otherwise race with the reset performed here.
+ */
+unsigned int last_wakeup_ctr_sum;
+
 static void walt_irq_work(struct irq_work *irq_work)
 {
 	cpumask_t lock_cpus;
@@ -5037,6 +5094,8 @@ static void walt_irq_work(struct irq_work *irq_work)
 
 			walt_core_utilization(cpu);
 		}
+
+		last_wakeup_ctr_sum = wakeup_ctr_sum;
 
 		check_obet();
 		last_wakeup_ctr_sum = wakeup_ctr_sum;
@@ -6625,6 +6684,14 @@ static int walt_module_init(void)
 {
 	/* compile time checks for vendor data size */
 	WALT_VENDOR_DATA_SIZE_TEST(struct walt_task_group, struct task_group);
+
+	/*
+	 * Must happen here, not in walt_init(): that worker blocks on the first
+	 * scheduler tick, while walt_register_cpuctl_hint_cb() is already
+	 * callable from qcom_cpuctl as soon as these symbols are live. Creating
+	 * the prefetch votable up front closes that window.
+	 */
+	prefetcher_init();
 
 	register_trace_android_vh_update_topology_flags_workfn(
 			android_vh_update_topology_flags_workfn, NULL);

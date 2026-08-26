@@ -549,6 +549,7 @@ extern unsigned int sysctl_sched_early_up[MAX_MARGIN_LEVELS];
 extern unsigned int sysctl_sched_early_down[MAX_MARGIN_LEVELS];
 extern unsigned int sched_boost_type; /* currently activated sched boost */
 extern enum sched_boost_policy boost_policy;
+extern bool walt_gpu_boost_active; /* GPU client's walt_gpu_boost() request */
 extern unsigned int sysctl_input_boost_ms;
 extern unsigned int sysctl_input_boost_freq[WALT_NR_CPUS];
 extern unsigned int sysctl_sched_boost_on_input;
@@ -1798,9 +1799,15 @@ static inline bool is_large_cpu_cap_low(void)
 
 extern void update_smart_freq_capacities(void);
 extern void update_cpu_capacity_helper(int cpu);
+extern int walt_hbpm_mitigation_read(int clkdom);
+extern int walt_invoke_cpuctl_hint(u8 enable);
 extern void smart_freq_update_for_all_cluster(u64 wallclock, uint32_t reasons);
 extern void smart_freq_update_reason_common(u64 window_start, int nr_big, u32 wakeup_ctr_sum);
 extern void smart_freq_init(const char *name);
+extern void prefetcher_init(void);
+extern void prefetcher_window_rollover(void);
+extern void prefetcher_gpu_boost_update(void);
+extern void prefetcher_resend_hint(void);
 extern unsigned int get_cluster_ipc_level_freq(int curr_cpu, u64 time);
 extern void update_smart_freq_capacities_one_cluster(struct walt_sched_cluster *cluster);
 
@@ -1824,6 +1831,7 @@ void inc_rq_walt_stats(struct rq *rq, struct task_struct *p);
 void dec_rq_walt_stats(struct rq *rq, struct task_struct *p);
 
 extern bool is_obet;
+extern bool plenty_giant_tasks;
 extern int oscillate_cpu;
 extern int oscillate_period_ns;
 extern bool should_oscillate(unsigned int busy_cpu, int *no_oscillate_reason);
@@ -2287,7 +2295,8 @@ enum corectl_client {
 
 	MAX_CORECTL_CLIENT,
 };
-
+extern unsigned int last_wakeup_ctr_sum;
+extern int sbt_active_win;
 extern int walt_init_unhalt_voter(void);
 extern struct votable *halt_votable[WALT_NR_CPUS];
 extern struct votable *unhalt_votable[WALT_NR_CPUS];
