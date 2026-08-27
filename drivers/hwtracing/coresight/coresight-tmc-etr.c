@@ -1457,6 +1457,27 @@ int __tmc_etr_qmi_enable_hw(struct tmc_drvdata *drvdata)
 {
 	struct etr_buf *etr_buf = drvdata->etr_buf;
 	int rc = 0;
+	u64 ffcr = 0;
+
+ /*
+ * Before (re)enabling the ETR via QMI, make sure there is no flush
+ * still in progress from the previous session. FFCR bit 6 (FlushMan)
+ * being set indicates the hardware has not finished the last flush;
+ * enabling in that state can leave the TMC pointers (RRP/RWP) in an
+ * inconsistent state and, in SG mode, cause the ETR to access an
+ * address that is not part of the current SG list. Bail out with an
+ * error so the caller does not enable on top of a stale flush.
+ */
+	rc = coresight_qmi_tmc_get_param(drvdata->tmc_id, CORESIGHT_QDCP_TMC_FFCR_V01, &ffcr);
+	if (rc)
+	return rc;
+
+	if (ffcr & BIT(TMC_FFCR_FLUSHMAN_BIT)) {
+	dev_err(&drvdata->csdev->dev,
+	"%s: FFCR FlushMan (bit %d) still set (FFCR=0x%llx), aborting enable\n",
+	__func__, TMC_FFCR_FLUSHMAN_BIT, ffcr);
+	return -EBUSY;
+	}
 
 	if (etr_buf->mode == ETR_MODE_ETR_SG) {
 		rc = coresight_qmi_tmc_set_param(drvdata->tmc_id,
