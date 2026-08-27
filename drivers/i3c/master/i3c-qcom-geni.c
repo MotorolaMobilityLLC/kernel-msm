@@ -1686,7 +1686,8 @@ static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 			return -EINVAL;
 		}
 
-		i3c_trace_log(gi3c->se.dev, "msg[%d].len:%d op:%d\n", i, len, op);
+		i3c_trace_log(gi3c->se.dev, "msg[%d].len:%d op:%d addr:0x%02x\n",
+			      i, len, op, peripheral.addr_slave);
 
 		reinit_completion(&gi3c->done);
 		/*
