@@ -49,6 +49,20 @@ static int qcom_reboot_reason_reboot(struct notifier_block *this,
 	struct poweroff_reason *reason;
 
 	if (!cmd)
+		pr_info("%s: only reboot, no cmd", __func__);
+	pr_info("%s: sys_restart_mode [%s]\n", __func__, sys_restart_mode);
+	if (!strcmp(sys_restart_mode, "panic")) {
+		/* Trigger a real panic on debug setting */
+		BUG();
+	}
+	if (!strcmp(sys_restart_mode, "recovery_panic")) {
+		if (cmd && !strcmp(cmd, "recovery")) {
+			/* Trigger a real panic on debug setting */
+			BUG();
+		}
+	}
+
+	if (!cmd)
 		return NOTIFY_OK;
 	for (reason = reasons; reason->cmd; reason++) {
 		if (!strcmp(cmd, reason->cmd)) {
@@ -59,17 +73,7 @@ static int qcom_reboot_reason_reboot(struct notifier_block *this,
 		}
 	}
 
-	pr_info("%s: sys_restart_mode [%s]\n", __func__, sys_restart_mode);
-	if (!strcmp(sys_restart_mode, "panic")) {
-		/* Trigger a real panic on debug setting */
-		BUG();
-	}
-	if (!strcmp(sys_restart_mode, "recovery_panic")) {
-		if (!strcmp(cmd, "recovery")) {
-			/* Trigger a real panic on debug setting */
-			BUG();
-		}
-	}
+
 	return NOTIFY_OK;
 }
 
