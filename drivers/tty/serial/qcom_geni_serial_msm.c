@@ -109,6 +109,10 @@
 #define UART_OVERSAMPLING		32
 #define STALE_TIMEOUT			16
 #define DEFAULT_BITS_PER_CHAR		10
+#define STALE_COUNT			(DEFAULT_BITS_PER_CHAR * STALE_TIMEOUT)
+#define SEC_TO_USEC			(1000000)
+#define SYSTEM_DELAY			(500) /* 500 usec */
+#define STALE_DELAY_MAX			(10000) /* 10 msec */
 #define GENI_UART_CONS_PORTS		1
 #define GENI_UART_PORTS			3
 #define DEF_FIFO_DEPTH_WORDS		16
@@ -248,6 +252,7 @@ struct qcom_geni_serial_port {
 	void *rx_buf;
 	u32 loopback;
 	bool brk;
+	unsigned int cur_baud;
 
 	unsigned int tx_remaining;
 	unsigned int tx_queued;
@@ -284,6 +289,7 @@ static struct uart_driver qcom_geni_uart_driver;
 static void __qcom_geni_serial_cancel_tx_cmd(struct uart_port *uport);
 static void qcom_geni_serial_cancel_tx_cmd(struct uart_port *uport);
 static int qcom_geni_serial_port_setup(struct uart_port *uport);
+static void qcom_geni_serial_handle_rx_dma(struct uart_port *uport, bool drop);
 
 static ssize_t uart_log_level_show(struct device *dev,
 				   struct device_attribute *attr, char *buf)
@@ -1384,11 +1390,64 @@ static void __qcom_geni_serial_stop_rx_dma(struct uart_port *uport)
 {
 	struct qcom_geni_serial_port *port = to_dev_port(uport);
 	bool done;
+	u32 stale_delay;
+	u32 dma_rx_status, s_irq_status;
+	u32 status;
+	int ret;
 
 	if (!qcom_geni_serial_secondary_active(uport))
 		return;
 
 	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev, "Stopping RX DMA\n");
+
+	if (!uart_console(uport) && port->cur_baud) {
+		/*
+		 * Wait for the stale timeout to happen if there is any data
+		 * pending in the rx fifo.
+		 * Have a safety factor of 2 to include the interrupt and
+		 * system latencies, add 500usec delay for interrupt latency
+		 * or system delay.
+		 * This will help to handle incoming rx data in stop_rx for
+		 * interrupt latency or system delay cases.
+		 */
+		stale_delay = (STALE_COUNT * SEC_TO_USEC) / port->cur_baud;
+		stale_delay = (2 * stale_delay) + SYSTEM_DELAY;
+		if (stale_delay > STALE_DELAY_MAX)
+			stale_delay = STALE_DELAY_MAX;
+		UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+			     "stale_delay = %d usecs\n", stale_delay);
+
+		ret = readl_poll_timeout_atomic(
+				uport->membase + SE_DMA_RX_IRQ_STAT,
+				status, status & RX_DMA_DONE, 10, stale_delay);
+		if (ret)
+			UART_WARN_LOG(LOG_LVL_INFO, uport->dev,
+				      "Timed out waiting for RX DMA completion: %#x\n", status);
+		/*
+		 * The transfer is completed at HW level and the completion
+		 * interrupt is delayed. So process the transfer completion
+		 * before issuing the cancel command to resolve the race
+		 * btw cancel RX and completion interrupt.
+		 */
+		dma_rx_status = readl(uport->membase + SE_DMA_RX_IRQ_STAT);
+		if (dma_rx_status & (RX_DMA_DONE | RX_EOT)) {
+			s_irq_status = readl(uport->membase + SE_GENI_S_IRQ_STATUS);
+			writel(s_irq_status, uport->membase + SE_GENI_S_IRQ_CLEAR);
+			qcom_geni_serial_dump_regs(uport, "stop_rx_dma");
+			UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+				     "Interrupt delay\n");
+			qcom_geni_serial_handle_rx_dma(uport, true);
+			/*
+			 * handle_rx_dma() re-arms RX DMA for the next transfer,
+			 * but this path is stopping RX, so tear it back down.
+			 */
+			if (port->rx_dma_addr) {
+				geni_se_rx_dma_unprep(&port->se, port->rx_dma_addr,
+						      DMA_RX_BUF_SIZE);
+				port->rx_dma_addr = 0;
+			}
+		}
+	}
 
 	geni_se_cancel_s_cmd(&port->se);
 	done = qcom_geni_serial_poll_bit(uport, SE_DMA_RX_IRQ_STAT,
@@ -2338,6 +2397,8 @@ static void qcom_geni_serial_set_termios(struct uart_port *uport,
 			     "set_rate failed for baud=%u, ret=%d\n", baud, ret);
 		goto out_put;
 	}
+
+	port->cur_baud = baud;
 
 	/* parity */
 	tx_trans_cfg = readl(uport->membase + SE_UART_TX_TRANS_CFG);
