@@ -840,8 +840,6 @@ int waltgov_register(void);
 
 extern void walt_lb_init(void);
 extern bool walt_rotation_enabled;
-extern bool plenty_giant_tasks;
-extern u64 high_perf_state_hyst_start_ts;
 
 extern bool walt_is_idle_task(struct task_struct *p);
 
