@@ -703,8 +703,6 @@ static DEFINE_RAW_SPINLOCK(walt_lb_migration_lock);
 void walt_lb_tick(struct rq *rq)
 {
 	int prev_cpu = rq->cpu, new_cpu, ret, storage_balance = false;
-	int i;
-	bool has_idle_cpu;
 	struct task_struct *p = rq->curr;
 	unsigned long flags;
 	struct walt_rq *prev_wrq = &per_cpu(walt_rq, cpu_of(rq));
@@ -738,19 +736,6 @@ void walt_lb_tick(struct rq *rq)
 		walt_lb_check_for_rotation(rq);
 		goto out_unlock;
 	}
-
-	/* No point calling walt_find_energy_efficient_cpu if there are
-	 * no idle CPUs available to migrate to.
-	 */
-	has_idle_cpu = false;
-	for_each_possible_cpu(i) {
-		if (available_idle_cpu(i)) {
-			has_idle_cpu = true;
-			break;
-		}
-	}
-	if (!has_idle_cpu)
-		goto out_unlock;
 
 	rcu_read_lock();
 	new_cpu = walt_find_energy_efficient_cpu(p, prev_cpu, 0, 1);
