@@ -774,6 +774,14 @@ int mhi_download_rddm_image(struct mhi_controller *mhi_cntrl, bool in_panic);
 int mhi_force_rddm_mode(struct mhi_controller *mhi_cntrl);
 
 /**
+ * mhi_force_sys_err - Force device into SYS_ERR state
+ * @mhi_cntrl: MHI controller
+ *
+ * Return: 0 if the request was issued, -EIO if device registers are inaccessible
+ */
+int mhi_force_sys_err(struct mhi_controller *mhi_cntrl);
+
+/**
  * mhi_get_exec_env - Get BHI execution environment of the device
  * @mhi_cntrl: MHI controller
  */

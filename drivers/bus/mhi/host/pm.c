@@ -1392,6 +1392,22 @@ int mhi_force_rddm_mode(struct mhi_controller *mhi_cntrl)
 }
 EXPORT_SYMBOL_GPL(mhi_force_rddm_mode);
 
+int mhi_force_sys_err(struct mhi_controller *mhi_cntrl)
+{
+	struct device *dev = &mhi_cntrl->mhi_dev->dev;
+
+	if (!MHI_REG_ACCESS_VALID(mhi_cntrl->pm_state)) {
+		MHI_ERR(dev, "Device registers not accessible\n");
+		return -EIO;
+	}
+
+	MHI_VERB(dev, "Triggering SYS_ERR on the endpoint device\n");
+	mhi_set_mhi_state(mhi_cntrl, MHI_STATE_SYS_ERR);
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(mhi_force_sys_err);
+
 void mhi_device_get(struct mhi_device *mhi_dev)
 {
 	struct mhi_controller *mhi_cntrl = mhi_dev->mhi_cntrl;
