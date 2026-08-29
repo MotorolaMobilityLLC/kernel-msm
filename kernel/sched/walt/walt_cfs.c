@@ -637,7 +637,7 @@ static void walt_find_best_target(struct sched_domain *sd,
 
 	/* fast path for giant prev_cpu */
 	if ((plenty_giant_tasks || high_perf_state_hyst_start_ts) &&
-	    walt_flag_test(p, WALT_GIANT_BIT)) {
+	    task_util(p) == (1 << SCHED_CAPACITY_SHIFT)) {
 		if (select_prev_cpu_fastpath(prev_cpu, start_cpu, order_index, p,
 					     GIANT_PREV_CPU_FASTPATH)) {
 			fbt_env->fastpath = GIANT_PREV_CPU_FASTPATH;
