@@ -1625,7 +1625,6 @@ TRACE_EVENT(update_cpu_capacity,
 		__field(unsigned long, thermal_cap)
 		__field(unsigned long, max_possible_freq)
 		__field(unsigned long, max_freq)
-		__field(int, hbpm_mitigation)
 	),
 
 	TP_fast_assign(
@@ -1639,14 +1638,13 @@ TRACE_EVENT(update_cpu_capacity,
 					arch_scale_hw_pressure(cpu);
 		__entry->max_freq = cluster->max_freq;
 		__entry->max_possible_freq = cluster->max_possible_freq;
-		__entry->hbpm_mitigation = walt_hbpm_mitigation_read(cluster->id);
 	),
 
-	TP_printk("cpu=%d arch_capacity=%lu thermal_cap=%lu fmax_capacity=%lu max_freq=%lu max_possible_freq=%lu rq_cpu_capacity_orig=%lu hbpm_mitigation=%d",
+	TP_printk("cpu=%d arch_capacity=%lu thermal_cap=%lu fmax_capacity=%lu max_freq=%lu max_possible_freq=%lu rq_cpu_capacity_orig=%lu",
 			__entry->cpu, __entry->arch_capacity,
 			__entry->thermal_cap, __entry->fmax_capacity,
 			__entry->max_freq, __entry->max_possible_freq,
-			__entry->rq_cpu_capacity_orig, __entry->hbpm_mitigation)
+			__entry->rq_cpu_capacity_orig)
 );
 
 
