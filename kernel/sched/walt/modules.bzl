@@ -44,6 +44,7 @@ def register_modules(registry):
             "kernel/sched/walt/smart_freq.c",
             "kernel/sched/walt/walt_storage_lb.c",
             "kernel/sched/walt/mvp_locking.c",
+            "kernel/sched/walt/prefetcher.c",
             "kernel/sched/walt/perf_trace_counters.h",
             "kernel/sched/walt/trace.h",
             "kernel/sched/walt/walt.h",
