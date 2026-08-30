@@ -154,6 +154,8 @@ static u64 get_frame_time(void)
 		return FRAME120_WINDOW_NSEC;
 	if (sched_ravg_window == SCHED_RAVG_12MS_WINDOW)
 		return FRAME90_WINDOW_NSEC;
+	if (sched_ravg_window >= SCHED_RAVG_32MS_WINDOW)
+		return FRAME30_WINDOW_NSEC;
 	if (sched_ravg_window >= SCHED_RAVG_16MS_WINDOW)
 		return FRAME60_WINDOW_NSEC;
 	return 0;
@@ -238,15 +240,27 @@ void account_yields(u64 wallclock)
  */
 
 DEFINE_PER_CPU(unsigned int, walt_yield_to_sleep);
+atomic64_t yield_state_ts = ATOMIC64_INIT(0);
 static void inject_sleep(struct walt_task_struct *wts)
 {
 	struct rq *rq = task_rq(current);
 	struct rq_flags rf;
-	u64 current_ts = 0;
+	u64 current_ts;
 	u64 frame = 0, delta = 0, sleep_nsec = 0;
 
+	/*
+	 * updating and reading clock will not hurt here as this cpu is
+	 * already in yield cycle not doing anything significant.
+	 */
+	rq_lock_irqsave(rq, &rf);
+	update_rq_clock(rq);
+	current_ts = rq->clock;
+	rq_unlock_irqrestore(rq, &rf);
 	/* special handling for sleep injection without frame calculations */
 	if (!sysctl_force_frequent_yielder) {
+		if (!pipeline_in_progress())
+			atomic64_set(&yield_state_ts, current_ts);
+
 		per_cpu(walt_yield_to_sleep, raw_smp_processor_id())++;
 		wts->yield_state |= YIELD_INDUCED_SLEEP;
 		total_sleep_cnt++;
@@ -255,14 +269,6 @@ static void inject_sleep(struct walt_task_struct *wts)
 		return;
 	}
 
-	/*
-	 * updating and reading clock will not hurt here as this cpu is
-	 * already in yield cycle not doing anything significant.
-	 */
-	rq_lock_irqsave(rq, &rf);
-	update_rq_clock(rq);
-	rq_unlock_irqrestore(rq, &rf);
-	current_ts = rq->clock;
 	if (current_ts > wts->yield_ts + MIN_FRAME_YIELD_INTERVAL_NSEC) {
 		frame = get_frame_time();
 		delta = current_ts - wts->yield_ts;

@@ -189,7 +189,13 @@ unsigned long walt_map_util_freq(unsigned long util,
 	}
 
 	util = min(MAX_UTIL, util);
+
 	fmax = wg_policy->policy->cpuinfo.max_freq;
+	if (atomic64_read(&yield_state_ts)) {
+		util_boost_factor = fmax;
+		goto out;
+	}
+
 	util_boost_factor = (fmax + (fmax >> 2));
 	/*
 	 * We are updating util_boost_factor to a set value for a specific utilization if it falls
@@ -204,7 +210,7 @@ unsigned long walt_map_util_freq(unsigned long util,
 			break;
 		}
 	}
-
+out:
 	return (util_boost_factor * util/cap);
 }
 
@@ -349,6 +355,14 @@ static unsigned int get_next_freq(struct waltgov_policy *wg_policy,
 	raw_freq = walt_map_util_freq(util, wg_policy, max, wg_driv_cpu->cpu);
 	mod_adap_freq = raw_freq;
 
+	/* TODO: golbal exit is fine ? */
+	if (atomic64_read(&yield_state_ts)) {
+
+		freq = mod_adap_freq;
+		reset_need_freq_update = true;
+		goto resolve;
+	}
+
 	if (wg_policy->rtg_boost_flag == true) {
 		for_each_cpu(j, policy->cpus) {
 			struct waltgov_cpu *j_wg_cpu = &per_cpu(waltgov_cpu, j);
@@ -466,6 +480,7 @@ static unsigned int get_next_freq(struct waltgov_policy *wg_policy,
 
 	reset_need_freq_update = true;
 
+resolve:
 	final_freq = cpufreq_driver_resolve_freq(policy, freq);
 
 	if (!waltgov_update_next_freq(wg_policy, time, final_freq, freq))
@@ -551,6 +566,10 @@ static void waltgov_walt_adjust(struct waltgov_cpu *wg_cpu, unsigned long cpu_ut
 	unsigned long pl = wg_cpu->walt_load.pl;
 	unsigned long nbl = wg_cpu->walt_load.non_boosted_load;
 	unsigned long min_util = *util;
+
+	/* TODO: blanket return */
+	if (atomic64_read(&yield_state_ts))
+		return;
 
 	/* for uclamped cpu ignore adjustments */
 	if (is_uclamped_cpu(wg_cpu->cpu)) {
@@ -683,7 +702,8 @@ static void waltgov_update_freq(struct waltgov_callback *cb, u64 time,
 		return;
 	}
 
-	if (!wg_policy->tunables->pl && flags & WALT_CPUFREQ_PL_BIT)
+	if ((!wg_policy->tunables->pl || atomic64_read(&yield_state_ts)) &&
+					(flags & WALT_CPUFREQ_PL_BIT))
 		return;
 
 	if (cpus) {

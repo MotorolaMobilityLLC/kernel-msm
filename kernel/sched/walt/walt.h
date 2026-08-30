@@ -1777,10 +1777,15 @@ static inline int walt_find_and_choose_cluster_packing_cpu(int start_cpu, struct
 static inline bool any_large_above_util_threshold(unsigned long util)
 {
 	int cpu;
+	struct walt_rq *wrq;
 
-	for_each_cpu(cpu, &cpu_array[0][num_sched_clusters - 1])
-		if (cpu_util(cpu) > util)
+	for_each_cpu(cpu, &cpu_array[0][num_sched_clusters - 1]) {
+		wrq = &per_cpu(walt_rq, cpu);
+		if ((scale_time_to_util(wrq->curr_runnable_sum) > util) ||
+			(scale_time_to_util(wrq->prev_runnable_sum) > util) ||
+			(cpu_util(cpu) > util))
 			return true;
+	}
 
 	return false;
 }
@@ -2006,7 +2011,9 @@ extern bool move_storage_load(struct rq *rq);
 #define FRAME120_WINDOW_NSEC			8333333
 #define FRAME90_WINDOW_NSEC			11111111
 #define FRAME60_WINDOW_NSEC			16666666
+#define FRAME30_WINDOW_NSEC			33333333
 
+extern atomic64_t yield_state_ts;
 extern unsigned int sysctl_frame_rate;
 extern unsigned int frame_lrpb_active_threshold_ms;
 extern u64 frame_size_ns;

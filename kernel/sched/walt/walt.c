@@ -947,6 +947,8 @@ static bool enable_load_sync(int cpu)
 	int i = cluster->id;
 	int j;
 
+	if (atomic64_read(&yield_state_ts))
+		return false;
 	/*
 	 * Check if this cpu's cluster needs to sync with any other cluster by
 	 * inspecting the load_sync votables. Use get_effective_result_locked()
@@ -4556,12 +4558,20 @@ static inline void update_freq_policy_load(struct rq *rq)
 	u64 aggr_grp_load = cluster->aggr_grp_load;
 	u64 load, tt_load = 0;
 	unsigned int reason;
+	bool in_yield = atomic64_read(&yield_state_ts);
 
 	if (walt_rotation_enabled) {
 		wrq->recent_util = SCHED_CAPACITY_SCALE;
 		wrq->recent_non_boosted_util = SCHED_CAPACITY_SCALE;
 		wrq->recent_util_reason = CPUFREQ_REASON_BTR_BIT;
 		return;
+	}
+
+	if (in_yield) {
+		load = wrq->prev_runnable_sum +
+			mult_frac(wrq->grp_time.prev_runnable_sum, sysctl_topapp_weight_pct, 100);
+		reason = CPUFREQ_REASON_LOAD;
+		goto out;
 	}
 
 	if (sched_freq_aggr_en) {
@@ -4579,11 +4589,13 @@ static inline void update_freq_policy_load(struct rq *rq)
 		reason = CPUFREQ_REASON_TT_LOAD_BIT;
 	}
 
+out:
 	wrq->recent_util = scale_time_to_util(load);
 
 	wrq->recent_non_boosted_util = wrq->recent_util;
-	if (sysctl_walt_feat(WALT_FEAT_TOPAPP_BASED_HISPEED))
+	if (!in_yield && sysctl_walt_feat(WALT_FEAT_TOPAPP_BASED_HISPEED))
 		wrq->recent_non_boosted_util = scale_time_to_util(wrq->grp_time.prev_runnable_sum);
+
 	wrq->recent_util_reason = reason;
 }
 
@@ -4721,8 +4733,17 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 	 */
 	if (!is_migration) {
 		u64 effective_new_sched_ravg_window;
+		u64 y_ts;
+
 		spin_lock_irqsave(&sched_ravg_window_lock, flags);
-		if (plenty_giant_tasks || walt_rotation_stop_hyst_start_ts)
+		y_ts = atomic64_read(&yield_state_ts);
+		if (y_ts && wc > (y_ts + (4 * sched_ravg_window))) {
+			atomic64_set(&yield_state_ts, 0);
+			y_ts = 0;
+		}
+		if (y_ts)
+			effective_new_sched_ravg_window = SCHED_RAVG_32MS_WINDOW;
+		else if (plenty_giant_tasks || walt_rotation_stop_hyst_start_ts)
 			effective_new_sched_ravg_window = mult_frac(2, NSEC_PER_SEC, HZ);
 		else
 			effective_new_sched_ravg_window = new_sched_ravg_window;
