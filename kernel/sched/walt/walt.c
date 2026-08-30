@@ -28,28 +28,6 @@
 #include "sysctl_walt_stats.h"
 #include "voter.h"
 
-/*
- * cpucp_fast.ko loads after sched-walt.ko and depends on it, so it cannot
- * be a build-time dependency of sched-walt without creating a circular
- * dependency. cpucp_fast registers its HBPM mitigation reader here once
- * it has probed; until then reads return 0.
- */
-static int (*hbpm_mitigation_cb)(int clkdom);
-
-void walt_register_hbpm_mitigation_cb(int (*cb)(int clkdom))
-{
-	hbpm_mitigation_cb = cb;
-}
-EXPORT_SYMBOL_GPL(walt_register_hbpm_mitigation_cb);
-
-int walt_hbpm_mitigation_read(int clkdom)
-{
-	if (!hbpm_mitigation_cb)
-		return 0;
-
-	return hbpm_mitigation_cb(clkdom);
-}
-
 const char *task_event_names[] = {
 	"PUT_PREV_TASK",
 	"PICK_NEXT_TASK",
@@ -4888,22 +4866,20 @@ static void check_obet(void)
 	}
 }
 
-#define OBET_HYST_WIN 2
-int obet_active_win;
-
 static void check_obet_set_boost(void)
 {
+	static bool prev_is_obet;
+	bool now_is_obet;
 	int cpu;
 
-	if (is_obet) {
-		obet_active_win = OBET_HYST_WIN;
-	} else {
-		if (obet_active_win > 0)
-			obet_active_win--;
+	//Determine if core_ctl boost is needed
+	now_is_obet = is_obet;
+	if (prev_is_obet != now_is_obet) {
+		for_each_cpu(cpu, &sched_cluster[num_sched_clusters - 1]->cpus)
+			vote(unhalt_votable[cpu], UNHALT_OBET, 1, is_obet ? UNHALT : HALT);
 	}
 
-	for_each_cpu(cpu, &sched_cluster[num_sched_clusters - 1]->cpus)
-		vote(unhalt_votable[cpu], UNHALT_OBET, 1, obet_active_win ? UNHALT : HALT);
+	prev_is_obet = now_is_obet;
 }
 
 #define CORE_UTIL_PERIOD 1000000000

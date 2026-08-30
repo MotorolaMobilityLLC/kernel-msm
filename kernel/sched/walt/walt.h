@@ -1798,7 +1798,6 @@ static inline bool is_large_cpu_cap_low(void)
 
 extern void update_smart_freq_capacities(void);
 extern void update_cpu_capacity_helper(int cpu);
-extern int walt_hbpm_mitigation_read(int clkdom);
 extern void smart_freq_update_for_all_cluster(u64 wallclock, uint32_t reasons);
 extern void smart_freq_update_reason_common(u64 window_start, int nr_big, u32 wakeup_ctr_sum);
 extern void smart_freq_init(const char *name);
@@ -2293,7 +2292,7 @@ extern int walt_init_unhalt_voter(void);
 extern struct votable *halt_votable[WALT_NR_CPUS];
 extern struct votable *unhalt_votable[WALT_NR_CPUS];
 extern unsigned int last_nr_big;
-extern int obet_active_win;
+extern int sbt_active_win;
 extern bool core_ctl_cluster_has_assist_cpu_mask(int cluster_id);
 extern bool core_ctl_cluster_assist_needed(int cluster_id);
 extern unsigned int sysctl_core_ctl_assist_diff_threshold;
