@@ -1392,21 +1392,29 @@ static int walt_pipeline_start_handler(const struct ctl_table *table, int write,
 				       loff_t *ppos)
 {
 	int ret;
-	bool start = false;
+	bool prev_enabled = false;
+	bool new_enabled = false;
 	static DEFINE_MUTEX(mutex);
 
 	mutex_lock(&mutex);
 	if (write) {
-		if ((sysctl_sched_heavy_nr == 0) && (sysctl_sched_pipeline_util_thres == 0))
-			start = true;
+		/* pipeline is enabled if any of these two sysctls is non-zero */
+		prev_enabled = (sysctl_sched_heavy_nr != 0) ||
+			       (sysctl_sched_pipeline_util_thres != 0);
 	}
 
 	ret = proc_douintvec_minmax(table, write, buffer, lenp, ppos);
 	if (!ret && write) {
-		if (start)
+		new_enabled = (sysctl_sched_heavy_nr != 0) ||
+			      (sysctl_sched_pipeline_util_thres != 0);
+
+		if (!prev_enabled && new_enabled) {
+			/* transition: disabled -> enabled */
 			WRITE_ONCE(global_frame_ns, sched_clock());
-		else
+		} else if (prev_enabled && !new_enabled) {
+			/* transition: enabled -> disabled */
 			WRITE_ONCE(global_frame_ns, 0);
+		}
 	}
 
 	mutex_unlock(&mutex);
