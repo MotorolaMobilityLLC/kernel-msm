@@ -1196,10 +1196,12 @@ static int cpu_mpam_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	ret = cpu_mpam_cdev_init(pdev, mpam_msc_cnt, mpam_mon_base);
-	if (ret)
-		dev_err(&pdev->dev,
+	if (can_monitor) {
+		ret = cpu_mpam_cdev_init(pdev, mpam_msc_cnt, mpam_mon_base);
+		if (ret)
+			dev_err(&pdev->dev,
 			"Error registering cpu_mpam_misc device %d\n", ret);
+	}
 
 	return ret;
 }
