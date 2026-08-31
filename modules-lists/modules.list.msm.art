@@ -95,7 +95,7 @@ ufs-qcom.ko
 phy-qcom-ufs-qrbtc-sdm845.ko
 phy-qcom-ufs.ko
 phy-qcom-ufs-qmp-v5-art.ko
-phy-qcom-ufs-qmp-v5-niobe.ko
+phy-qcom-ufs-qmp-v4-niobe.ko
 sg.ko
 gh_arm_drv.ko
 gh_dbl.ko
