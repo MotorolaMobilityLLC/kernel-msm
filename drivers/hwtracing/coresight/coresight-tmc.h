@@ -143,6 +143,7 @@ enum etr_mode {
 	ETR_MODE_FLAT,		/* Uses contiguous flat buffer */
 	ETR_MODE_ETR_SG,	/* Uses in-built TMC ETR SG mechanism */
 	ETR_MODE_CATU,		/* Use SG mechanism in CATU */
+	ETR_MODE_CMA,		/* Uses CMA buffer */
 	ETR_MODE_AUTO,		/* Use the default mechanism */
 };
 
