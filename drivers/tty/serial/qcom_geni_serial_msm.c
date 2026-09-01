@@ -133,6 +133,10 @@
 #define DMA_RX_BUF_SIZE		2048
 #define DATA_BYTES_PER_LINE	32
 
+#define WAIT_XFER_MAX_ITER		2
+#define WAIT_XFER_MIN_TIMEOUT_US	100
+#define WAIT_XFER_MAX_TIMEOUT_US	150
+
 static DEFINE_IDA(port_ida);
 #define DOMAIN_IDX_POWER	0
 #define DOMAIN_IDX_PERF		1
@@ -1378,6 +1382,42 @@ static void qcom_geni_serial_start_rx_fifo(struct uart_port *uport)
 	irq_en = readl(uport->membase + SE_GENI_M_IRQ_EN);
 	irq_en |= M_RX_FIFO_WATERMARK_EN | M_RX_FIFO_LAST_EN;
 	writel(irq_en, uport->membase + SE_GENI_M_IRQ_EN);
+}
+
+static bool qcom_geni_serial_check_transfers_inflight(struct uart_port *uport)
+{
+	struct qcom_geni_serial_port *port = to_dev_port(uport);
+	struct tty_port *tport = &uport->state->port;
+	bool tx_active = qcom_geni_serial_main_active(uport) || port->tx_dma_addr;
+	bool rx_active = readl(uport->membase + SE_DMA_RX_LEN_IN) != 0;
+	bool tx_pending = !kfifo_is_empty(&tport->xmit_fifo);
+
+	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+		     "Inflight: tx_active=%d rx_active=%d tx_pending=%d\n",
+		      tx_active, rx_active, tx_pending);
+
+	return tx_active || rx_active || !kfifo_is_empty(&tport->xmit_fifo);
+}
+
+static int qcom_geni_serial_wait_for_transfers_inflight(struct uart_port *uport)
+{
+	int iter = 0;
+
+	while (iter < WAIT_XFER_MAX_ITER) {
+		if (!qcom_geni_serial_check_transfers_inflight(uport))
+			break;
+		usleep_range(WAIT_XFER_MIN_TIMEOUT_US, WAIT_XFER_MAX_TIMEOUT_US);
+		iter++;
+	}
+
+	if (qcom_geni_serial_check_transfers_inflight(uport)) {
+		UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
+			     "wait_for_transfers_inflight geni_status=0x%x\n",
+			     readl(uport->membase + SE_GENI_STATUS));
+		return -EBUSY;
+	}
+
+	return 0;
 }
 
 static void __qcom_geni_serial_stop_rx_dma(struct uart_port *uport)
@@ -3114,6 +3154,13 @@ static int qcom_geni_serial_runtime_suspend(struct device *dev)
 
 	if (qcom_geni_serial_port_ready(port)) {
 		u32 geni_status;
+
+		ret = qcom_geni_serial_wait_for_transfers_inflight(uport);
+		if (ret) {
+			UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+				     "Runtime suspend: transfers inflight, deferring: %d\n", ret);
+			return ret;
+		}
 
 		/*
 		 * Only the register state that needs mutual exclusion (the RFR
