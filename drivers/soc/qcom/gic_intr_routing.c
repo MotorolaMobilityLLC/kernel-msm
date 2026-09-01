@@ -8,6 +8,7 @@
 #include <linux/bits.h>
 #include <linux/cpuhotplug.h>
 #include <linux/cpumask.h>
+#include <linux/cpu_phys_log_map.h>
 #include <linux/module.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
@@ -26,8 +27,6 @@
 
 #include <linux/irqchip/arm-gic-v3.h>
 #include <trace/hooks/gic_v3.h>
-
-#include <asm/smp_plat.h>
 
 #include "irq_internals.h"
 
@@ -122,20 +121,39 @@ struct gic_quirk {
 static struct dentry *debugfs_dir;
 static char debugfs_buf[NR_CPUS];
 
-static int process_cpu_index(int cpu_index, int clss)
+static int process_cpu_index(struct device_node *np, int cpu_index, int clss)
 {
-	u64 mpidr;
+	struct device_node *dev_phandle;
+	const __be32 *reg;
+	u32 cpu_mpidr = 0;
 	int ret;
+	int pcpu;
 
-	if (cpu_index < 0 || cpu_index >= nr_cpu_ids || !cpu_possible(cpu_index))
+	pcpu = cpu_logical_to_phys(cpu_index);
+	if (pcpu < 0)
+		return pcpu;
+
+	dev_phandle = of_parse_phandle(np, "qcom,gic-cpulist", pcpu);
+	if (!dev_phandle) {
+		pr_err("Invalid CPU index: %d\n", pcpu);
 		return -EINVAL;
+	}
+	reg = of_get_property(dev_phandle, "reg", NULL);
+	if (!reg) {
+		pr_err("Failed to get reg property for CPU%d\n", pcpu);
+		ret = -EINVAL;
+		goto dec_node;
+	}
+	cpu_mpidr = be32_to_cpu(reg[1]);
+	ret = qcom_scm_set_gic_cpuclass(cpu_mpidr, clss);
+	if (ret) {
+		pr_err("Runtime CPU configuration for GIC failed for CPU%d at address 0x%x\n",
+				pcpu, cpu_mpidr);
+	}
 
-	mpidr = cpu_logical_map(cpu_index);
 
-	ret = qcom_scm_set_gic_cpuclass((u32)mpidr, clss);
-	if (ret)
-		pr_err("Runtime CPU configuration for GIC failed for CPU%d MPIDR=0x%llx\n",
-				cpu_index, mpidr);
+dec_node:
+	of_node_put(dev_phandle);
 	return ret;
 }
 
@@ -147,6 +165,7 @@ static ssize_t cpu_select_read(struct file *file, char __user *buf, size_t count
 static ssize_t cpu_select_write(struct file *file, const char __user *buf, size_t count,
 		loff_t *ppos)
 {
+	struct device_node *np = file->f_inode->i_private;
 	int num_cpus = cpumask_weight(cpu_possible_mask);
 	int valid_cpu_count = 0;
 	char *kbuf;
@@ -203,7 +222,7 @@ static ssize_t cpu_select_write(struct file *file, const char __user *buf, size_
 	for (i = 0; i < num_cpus; i++) {
 		if (valid_cpus[i] == 1 &&
 				!cpumask_test_cpu(i, &gic_routing_data.gic_routing_class0_cpus)) {
-			ret = process_cpu_index(i, 0);
+			ret = process_cpu_index(np, i, 0);
 			if (ret < 0) {
 				count = ret;
 				goto unlock;
@@ -212,7 +231,7 @@ static ssize_t cpu_select_write(struct file *file, const char __user *buf, size_
 			cpumask_clear_cpu(i, &gic_routing_data.gic_routing_class1_cpus);
 		} else if (valid_cpus[i] == -1 && cpumask_test_cpu(i, cpu_online_mask) &&
 				!cpumask_test_cpu(i, &gic_routing_data.gic_routing_class1_cpus)) {
-			ret = process_cpu_index(i, 1);
+			ret = process_cpu_index(np, i, 1);
 			if (ret < 0) {
 				count = ret;
 				goto unlock;
@@ -823,7 +842,7 @@ static int gic_intr_routing_probe(struct platform_device *pdev)
 			cpu = of_cpu_node_to_id(dev_phandle);
 			if (cpu >= 0) {
 				if (gic_routing_data.runtime_cpu_class_en) {
-					rc = process_cpu_index(cpu, 0);
+					rc = process_cpu_index(pdev->dev.of_node, cpu, 0);
 					if (rc < 0)
 						return rc;
 				}
@@ -856,7 +875,7 @@ static int gic_intr_routing_probe(struct platform_device *pdev)
 			cpu = of_cpu_node_to_id(dev_phandle);
 			if (cpu >= 0) {
 				if (gic_routing_data.runtime_cpu_class_en) {
-					rc = process_cpu_index(cpu, 1);
+					rc = process_cpu_index(pdev->dev.of_node, cpu, 1);
 					if (rc < 0)
 						return rc;
 				}
