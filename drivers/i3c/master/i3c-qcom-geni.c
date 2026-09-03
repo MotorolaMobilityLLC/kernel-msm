@@ -513,7 +513,7 @@ static void i3c_gpi_cb_result(void *cb, const struct dmaengine_result *result)
 				      "xfer failed err:%d irq_msg_cnt:%d, signalling waiter\n",
 				      gi3c->err, tx_multi_xfer->irq_msg_cnt);
 			complete(&gi3c->done);
-			return;
+			goto unlock;
 		}
 		/*
 		 * Send Completion for last message or multiple of
@@ -530,6 +530,7 @@ static void i3c_gpi_cb_result(void *cb, const struct dmaengine_result *result)
 		}
 	}
 
+unlock:
 	/*
 	 * Ensure complete() above is visible to all CPUs before the
 	 * unlock, so that a rendezvous on gi3c->irq_lock in i3c transfer
