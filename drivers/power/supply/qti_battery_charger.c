@@ -2860,11 +2860,13 @@ static int battery_chg_reboot_notify(struct notifier_block *nb, unsigned long co
 	if (rc < 0)
 		pr_err("Failed to send shutdown notification rc=%d\n", rc);
 
-	if (!bcdev->ship_mode_en)
+	if (!bcdev->ship_mode_en) {
 		return NOTIFY_DONE;
+	}
 
-	if (code == SYS_POWER_OFF && !bcdev->ship_mode_immediate)
+	if (code == SYS_POWER_OFF && !bcdev->ship_mode_immediate) {
 		battery_chg_ship_mode(bcdev);
+	}
 
 	return NOTIFY_DONE;
 }
@@ -3392,7 +3394,11 @@ static void battery_chg_remove(struct platform_device *pdev)
 }
 
 static struct battery_charger_config default_config = {
+#ifdef CONFIG_BC_SHUTDOWN_NOTIFY_V2
+	.opcode = BC_SHUTDOWN_NOTIFY_V2
+#else
 	.opcode = BC_SHUTDOWN_NOTIFY
+#endif
 };
 
 static struct battery_charger_config canoe_config = {

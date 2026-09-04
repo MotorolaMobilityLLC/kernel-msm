@@ -14,6 +14,14 @@ config QTI_BATTERY_CHARGER
 	  To compile the driver as a module, choose M here: the module will be
 	  called qti_battery_charger.
 
+config BC_SHUTDOWN_NOTIFY_V2
+	bool "Support battery charger shutdown notify version 2"
+	depends on QTI_BATTERY_CHARGER
+	default n
+	help
+	  Say 'y' here to enable battery charger shutdown notify version 2
+	  which uses opcode 0x22 instead of 0x47.
+
 config CHARGER_QCOM_SMBB
 	tristate "Qualcomm Switch-Mode Battery Charger and Boost"
 	depends on MFD_SPMI_PMIC || COMPILE_TEST
