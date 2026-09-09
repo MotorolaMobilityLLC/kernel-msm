@@ -123,7 +123,6 @@ enum freq_caps {
 #define SOC_ENABLE_SPREADING_BIT			BIT(13)
 #define SOC_ENABLE_RTG_MVP_BOOST_BIT			BIT(14)
 #define SOC_ENABLE_OVERRIDE_CORECTL_ASSIST		BIT(15)
-#define SOC_ENABLE_HIGH_YIELD_UTIL_BASED_FREQ_BIT	BIT(16)
 
 extern int soc_sched_lib_name_capacity;
 
@@ -550,7 +549,6 @@ extern unsigned int sysctl_sched_early_up[MAX_MARGIN_LEVELS];
 extern unsigned int sysctl_sched_early_down[MAX_MARGIN_LEVELS];
 extern unsigned int sched_boost_type; /* currently activated sched boost */
 extern enum sched_boost_policy boost_policy;
-extern bool walt_gpu_boost_active; /* GPU client's walt_gpu_boost() request */
 extern unsigned int sysctl_input_boost_ms;
 extern unsigned int sysctl_input_boost_freq[WALT_NR_CPUS];
 extern unsigned int sysctl_sched_boost_on_input;
@@ -1778,15 +1776,10 @@ static inline int walt_find_and_choose_cluster_packing_cpu(int start_cpu, struct
 static inline bool any_large_above_util_threshold(unsigned long util)
 {
 	int cpu;
-	struct walt_rq *wrq;
 
-	for_each_cpu(cpu, &cpu_array[0][num_sched_clusters - 1]) {
-		wrq = &per_cpu(walt_rq, cpu);
-		if ((scale_time_to_util(wrq->curr_runnable_sum) > util) ||
-			(scale_time_to_util(wrq->prev_runnable_sum) > util) ||
-			(cpu_util(cpu) > util))
+	for_each_cpu(cpu, &cpu_array[0][num_sched_clusters - 1])
+		if (cpu_util(cpu) > util)
 			return true;
-	}
 
 	return false;
 }
@@ -1810,10 +1803,6 @@ extern int walt_invoke_cpuctl_hint(u8 enable);
 extern void smart_freq_update_for_all_cluster(u64 wallclock, uint32_t reasons);
 extern void smart_freq_update_reason_common(u64 window_start, int nr_big, u32 wakeup_ctr_sum);
 extern void smart_freq_init(const char *name);
-extern void prefetcher_init(void);
-extern void prefetcher_window_rollover(void);
-extern void prefetcher_gpu_boost_update(void);
-extern void prefetcher_resend_hint(void);
 extern unsigned int get_cluster_ipc_level_freq(int curr_cpu, u64 time);
 extern void update_smart_freq_capacities_one_cluster(struct walt_sched_cluster *cluster);
 
@@ -1837,7 +1826,6 @@ void inc_rq_walt_stats(struct rq *rq, struct task_struct *p);
 void dec_rq_walt_stats(struct rq *rq, struct task_struct *p);
 
 extern bool is_obet;
-extern bool plenty_giant_tasks;
 extern int oscillate_cpu;
 extern int oscillate_period_ns;
 extern bool should_oscillate(unsigned int busy_cpu, int *no_oscillate_reason);
@@ -2012,9 +2000,7 @@ extern bool move_storage_load(struct rq *rq);
 #define FRAME120_WINDOW_NSEC			8333333
 #define FRAME90_WINDOW_NSEC			11111111
 #define FRAME60_WINDOW_NSEC			16666666
-#define FRAME30_WINDOW_NSEC			33333333
 
-extern atomic64_t yield_state_ts;
 extern unsigned int sysctl_frame_rate;
 extern unsigned int frame_lrpb_active_threshold_ms;
 extern u64 frame_size_ns;
@@ -2308,8 +2294,7 @@ extern int walt_init_unhalt_voter(void);
 extern struct votable *halt_votable[WALT_NR_CPUS];
 extern struct votable *unhalt_votable[WALT_NR_CPUS];
 extern unsigned int last_nr_big;
-extern unsigned int last_wakeup_ctr_sum;
-extern int obet_active_win;
+extern int sbt_active_win;
 extern bool core_ctl_cluster_has_assist_cpu_mask(int cluster_id);
 extern bool core_ctl_cluster_assist_needed(int cluster_id);
 extern unsigned int sysctl_core_ctl_assist_diff_threshold;

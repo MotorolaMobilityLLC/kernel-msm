@@ -41,7 +41,7 @@ enum fast_get_param_ids {
 	PARAM_GET_HBPM_HYSTERESIS = 9,
 	PARAM_GET_HBPM_OFFSET = 10,
 	PARAM_GET_HBPM_VOTE_TRACE = 11,
-	PARAM_GET_HBPM_CLKDOM_MASK = 12,
+	/* 12: reserved */
 };
 
 #define PARAM_TRH_START_STOP	1
@@ -59,26 +59,6 @@ struct fast_config {
 	uint32_t time_interval_ms;
 } __packed;
 
-/* Per-clkdom HBPM tunable SET/GET wire format (mirrors firmware's
- * fast_scmi_hbpm_set_cmd / fast_scmi_hbpm_get_cmd).
- */
-struct fast_hbpm_set_cmd {
-	u32 clkdom;
-	u32 value;
-} __packed;
-
-struct fast_hbpm_get_cmd {
-	u32 clkdom;
-} __packed;
-
-/* Response to PARAM_GET_HBPM_CLKDOM_MASK: bit N of enabled_mask set means
- * clkdom N has HBPM enabled on the firmware side.
- */
-struct fast_hbpm_clkdom_mask {
-	u8 max_clkdoms;
-	u32 enabled_mask;
-} __packed;
-
 static struct scmi_protocol_handle *ph;
 static const struct qcom_scmi_vendor_ops *scmi_ops;
 static struct scmi_device *sdev;
@@ -86,18 +66,24 @@ static struct scmi_device *sdev;
 /* DEBUGFS Handlers
  * Store the SCMI GET param ID directly as the debugfs data pointer so
  * get_hbpm_param() needs no translation table.  The SET param ID is
- * derived by the same offset from the GET base. clkdom addresses the
- * specific core group this instance controls (unused by hbpm_param_start,
- * which stays global).
+ * derived by the same offset from the GET base.
  */
 struct hbpm_param {
 	u32 get_id;
 	u32 set_id;
-	u32 clkdom;
 };
 
+static struct hbpm_param hbpm_param_threshold = {
+	PARAM_GET_HBPM_THRESHOLD, PARAM_SET_HBPM_THRESHOLD
+};
+static struct hbpm_param hbpm_param_hysteresis = {
+	PARAM_GET_HBPM_HYSTERESIS, PARAM_SET_HBPM_HYSTERESIS
+};
+static struct hbpm_param hbpm_param_offset = {
+	PARAM_GET_HBPM_OFFSET, PARAM_SET_HBPM_OFFSET
+};
 static struct hbpm_param hbpm_param_start = {
-	PARAM_GET_HBPM_ENABLED, 0, 0
+	PARAM_GET_HBPM_ENABLED, 0
 };
 
 /* FAST internals */
@@ -111,10 +97,7 @@ struct qcom_cpucp_fast {
 	struct mbox_client cl;
 	struct mbox_chan *ch;
 	void __iomem **hbpm_reg;
-	uint8_t num_hbpm_cg; /* HBPM vote-trace core groups (qcom_fast_setup_hbpm_channels) */
-	uint8_t num_hbpm_dbgfs_cg; /* enabled clkdoms with debugfs tunables created */
-	struct hbpm_param *hbpm_params; /* num_hbpm_dbgfs_cg * 3: threshold, hysteresis, offset */
-	u32 hbpm_clkdom_mask; /* bit N set => clkdomN debugfs entries created */
+	uint8_t num_hbpm_cg;
 };
 
 #define FAST_VERSION_MIN 0x10000
@@ -197,162 +180,65 @@ static int set_hbpm_start(void *data, u64 val)
 static int set_hbpm_param(void *data, u64 val)
 {
 	struct hbpm_param *p = data;
-	struct fast_hbpm_set_cmd cmd = {
-		.clkdom = p->clkdom,
-		.value = (u32)val,
-	};
+	u32 uval = (u32)val;
 	int ret;
 
-	ret = scmi_ops->set_param(ph, &cmd, FAST_ALGO_STR, p->set_id, sizeof(cmd));
+	ret = scmi_ops->set_param(ph, &uval, FAST_ALGO_STR, p->set_id, sizeof(u32));
 	if (ret < 0)
-		pr_err("FAST: failed to set HBPM param %u clkdom %u, ret=%d\n",
-			p->set_id, p->clkdom, ret);
+		pr_err("FAST: failed to set HBPM param %u, ret=%d\n", p->set_id, ret);
 	return ret;
 }
 
 static int get_hbpm_param(void *data, u64 *val)
 {
 	struct hbpm_param *p = data;
-	struct fast_hbpm_get_cmd req = {
-		.clkdom = p->clkdom,
-	};
-	uint32_t result;
+	uint32_t result = 0;
 	int ret;
 
-	/* get_param() reuses the same buffer for the tx request (clkdom) and
-	 * the rx response (value), so it must be sized for the larger of
-	 * the two.
-	 */
-	BUILD_BUG_ON(sizeof(req) < sizeof(result));
-
-	ret = scmi_ops->get_param(ph, &req, FAST_ALGO_STR, p->get_id, sizeof(req), sizeof(result));
-	if (ret < 0) {
-		pr_err("FAST: failed to get HBPM param %u clkdom %u, ret=%d\n",
-			p->get_id, p->clkdom, ret);
-		return ret;
-	}
-
-	memcpy(&result, &req, sizeof(result));
-	*val = result;
+	ret = scmi_ops->get_param(ph, &result, FAST_ALGO_STR, p->get_id, 0, sizeof(u32));
+	if (ret < 0)
+		pr_err("FAST: failed to get HBPM param %u, ret=%d\n", p->get_id, ret);
+	else
+		*val = result;
 	return ret;
 }
 
 DEFINE_DEBUGFS_ATTRIBUTE(fast_hbpm_start_ops, get_hbpm_param, set_hbpm_start, "%llu\n");
 DEFINE_DEBUGFS_ATTRIBUTE(fast_hbpm_ops, get_hbpm_param, set_hbpm_param, "%llu\n");
 
-static int qcom_fast_query_hbpm_clkdoms(struct device *dev, u32 *enabled_mask)
-{
-	struct fast_hbpm_clkdom_mask resp;
-	cpumask_t seen;
-	int cpu, num_domains = 0;
-	int ret;
-
-	cpumask_clear(&seen);
-	for_each_possible_cpu(cpu) {
-		struct cpufreq_policy *p = cpufreq_cpu_get(cpu);
-
-		if (!p)
-			continue;
-		if (!cpumask_test_cpu(cpu, &seen)) {
-			cpumask_or(&seen, &seen, p->related_cpus);
-			num_domains++;
-		}
-		cpufreq_cpu_put(p);
-	}
-
-	if (!num_domains) {
-		dev_err(dev, "FAST: no cpufreq domains found for HBPM\n");
-		return 0;
-	}
-
-	ret = scmi_ops->get_param(ph, &resp, FAST_ALGO_STR, PARAM_GET_HBPM_CLKDOM_MASK,
-			0, sizeof(resp));
-	if (ret < 0) {
-		dev_err(dev, "FAST: failed to get HBPM clkdom mask, ret=%d\n", ret);
-		return 0;
-	}
-
-	/* Clamp to what this kernel can actually see cpufreq domains for. */
-	if (!resp.max_clkdoms) {
-		*enabled_mask = 0;
-		return 0;
-	}
-
-	*enabled_mask = resp.enabled_mask &
-			GENMASK(min_t(u8, resp.max_clkdoms, num_domains) - 1, 0);
-
-	return hweight32(*enabled_mask);
-}
-
-static int qcom_fast_create_debug_entries(struct device *dev)
+static int qcom_fast_create_debug_entries(void)
 {
 	static const struct {
 		const char *name;
-		u32 get_id;
-		u32 set_id;
-	} cg_entries[] = {
-		{ "hbpm_threshold",  PARAM_GET_HBPM_THRESHOLD,  PARAM_SET_HBPM_THRESHOLD  },
-		{ "hbpm_hysteresis", PARAM_GET_HBPM_HYSTERESIS, PARAM_SET_HBPM_HYSTERESIS },
-		{ "hbpm_offset",     PARAM_GET_HBPM_OFFSET,     PARAM_SET_HBPM_OFFSET    },
+		void *data;
+		const struct file_operations *fops;
+	} entries[] = {
+		{ "hbpm_threshold",  &hbpm_param_threshold,  &fast_hbpm_ops       },
+		{ "hbpm_hysteresis", &hbpm_param_hysteresis, &fast_hbpm_ops       },
+		{ "hbpm_offset",     &hbpm_param_offset,     &fast_hbpm_ops       },
+		{ "hbpm_start",      &hbpm_param_start,      &fast_hbpm_start_ops },
 	};
 	struct qcom_cpucp_fast *data = &fast_data;
-	struct dentry *dir, *cg_dir, *f;
-	unsigned long clkdom_mask = data->hbpm_clkdom_mask;
-	char cg_name[16];
-	int cg, i, idx = 0;
+	struct dentry *dir, *f;
+	int i;
 
 	dir = debugfs_create_dir("cpucp_fast", 0);
 	if (IS_ERR(dir)) {
-		dev_err(dev, "Debugfs cpucp dir creation failed\n");
+		dev_err(data->cl.dev, "Debugfs cpucp dir creation failed\n");
 		return -ENOENT;
 	}
 
-	f = debugfs_create_file("hbpm_start", 0644, dir, &hbpm_param_start,
-				&fast_hbpm_start_ops);
-	if (IS_ERR(f)) {
-		dev_err(dev, "Failed to create debugfs entry: hbpm_start\n");
-		debugfs_remove_recursive(dir);
-		return -ENOENT;
-	}
-
-	if (!data->num_hbpm_dbgfs_cg)
-		return 0;
-
-	data->hbpm_params = devm_kcalloc(dev, data->num_hbpm_dbgfs_cg * ARRAY_SIZE(cg_entries),
-					sizeof(*data->hbpm_params), GFP_KERNEL);
-	if (!data->hbpm_params) {
-		debugfs_remove_recursive(dir);
-		return -ENOMEM;
-	}
-
-	for_each_set_bit(cg, &clkdom_mask, BITS_PER_TYPE(u32)) {
-		snprintf(cg_name, sizeof(cg_name), "clkdom%d", cg);
-		cg_dir = debugfs_create_dir(cg_name, dir);
-		if (IS_ERR(cg_dir)) {
-			dev_err(dev, "Failed to create debugfs dir: %s\n", cg_name);
+	for (i = 0; i < ARRAY_SIZE(entries); i++) {
+		f = debugfs_create_file(entries[i].name, 0644, dir,
+					entries[i].data, entries[i].fops);
+		if (IS_ERR(f)) {
+			dev_err(data->cl.dev, "Failed to create debugfs entry: %s\n",
+				entries[i].name);
 			debugfs_remove_recursive(dir);
 			return -ENOENT;
 		}
-
-		for (i = 0; i < ARRAY_SIZE(cg_entries); i++) {
-			struct hbpm_param *p =
-				&data->hbpm_params[idx * ARRAY_SIZE(cg_entries) + i];
-
-			p->get_id = cg_entries[i].get_id;
-			p->set_id = cg_entries[i].set_id;
-			p->clkdom = cg;
-
-			f = debugfs_create_file(cg_entries[i].name, 0644, cg_dir, p,
-						&fast_hbpm_ops);
-			if (IS_ERR(f)) {
-				dev_err(dev, "Failed to create debugfs entry: %s/%s\n",
-					cg_name, cg_entries[i].name);
-				debugfs_remove_recursive(dir);
-				return -ENOENT;
-			}
-		}
-		idx++;
 	}
+
 
 	return 0;
 }
@@ -540,9 +426,8 @@ static int qcom_cpucp_fast_probe(struct platform_device *pdev)
 	/* SCMI support */
 	ret = qcom_fast_scmi_discovery(pdev);
 	if (!ret) {
-		data->num_hbpm_dbgfs_cg = qcom_fast_query_hbpm_clkdoms(dev, &data->hbpm_clkdom_mask);
 
-		ret = qcom_fast_create_debug_entries(dev);
+		ret = qcom_fast_create_debug_entries();
 		if (ret)
 			dev_err(dev, "Not able to create debugfs entries(%d)\n", ret);
 

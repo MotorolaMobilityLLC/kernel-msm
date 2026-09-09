@@ -59,12 +59,6 @@ static int (*cpuctl_hint_cb)(u8 enable);
 void walt_register_cpuctl_hint_cb(int (*cb)(u8 enable))
 {
 	cpuctl_hint_cb = cb;
-
-	/*
-	 * Votes taken before now were dropped for want of a callback, so push
-	 * the current aggregate rather than waiting for it to change again.
-	 */
-	prefetcher_resend_hint();
 }
 EXPORT_SYMBOL_GPL(walt_register_cpuctl_hint_cb);
 
@@ -947,8 +941,6 @@ static bool enable_load_sync(int cpu)
 	int i = cluster->id;
 	int j;
 
-	if (atomic64_read(&yield_state_ts))
-		return false;
 	/*
 	 * Check if this cpu's cluster needs to sync with any other cluster by
 	 * inspecting the load_sync votables. Use get_effective_result_locked()
@@ -4558,20 +4550,12 @@ static inline void update_freq_policy_load(struct rq *rq)
 	u64 aggr_grp_load = cluster->aggr_grp_load;
 	u64 load, tt_load = 0;
 	unsigned int reason;
-	bool in_yield = atomic64_read(&yield_state_ts);
 
 	if (walt_rotation_enabled) {
 		wrq->recent_util = SCHED_CAPACITY_SCALE;
 		wrq->recent_non_boosted_util = SCHED_CAPACITY_SCALE;
 		wrq->recent_util_reason = CPUFREQ_REASON_BTR_BIT;
 		return;
-	}
-
-	if (in_yield) {
-		load = wrq->prev_runnable_sum +
-			mult_frac(wrq->grp_time.prev_runnable_sum, sysctl_topapp_weight_pct, 100);
-		reason = CPUFREQ_REASON_LOAD;
-		goto out;
 	}
 
 	if (sched_freq_aggr_en) {
@@ -4589,13 +4573,11 @@ static inline void update_freq_policy_load(struct rq *rq)
 		reason = CPUFREQ_REASON_TT_LOAD_BIT;
 	}
 
-out:
 	wrq->recent_util = scale_time_to_util(load);
 
 	wrq->recent_non_boosted_util = wrq->recent_util;
-	if (!in_yield && sysctl_walt_feat(WALT_FEAT_TOPAPP_BASED_HISPEED))
+	if (sysctl_walt_feat(WALT_FEAT_TOPAPP_BASED_HISPEED))
 		wrq->recent_non_boosted_util = scale_time_to_util(wrq->grp_time.prev_runnable_sum);
-
 	wrq->recent_util_reason = reason;
 }
 
@@ -4733,17 +4715,8 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 	 */
 	if (!is_migration) {
 		u64 effective_new_sched_ravg_window;
-		u64 y_ts;
-
 		spin_lock_irqsave(&sched_ravg_window_lock, flags);
-		y_ts = atomic64_read(&yield_state_ts);
-		if (y_ts && wc > (y_ts + (4 * sched_ravg_window))) {
-			atomic64_set(&yield_state_ts, 0);
-			y_ts = 0;
-		}
-		if (y_ts)
-			effective_new_sched_ravg_window = SCHED_RAVG_32MS_WINDOW;
-		else if (plenty_giant_tasks || walt_rotation_stop_hyst_start_ts)
+		if (plenty_giant_tasks || walt_rotation_stop_hyst_start_ts)
 			effective_new_sched_ravg_window = mult_frac(2, NSEC_PER_SEC, HZ);
 		else
 			effective_new_sched_ravg_window = new_sched_ravg_window;
@@ -4935,22 +4908,20 @@ static void check_obet(void)
 	}
 }
 
-#define OBET_HYST_WIN 2
-int obet_active_win;
-
 static void check_obet_set_boost(void)
 {
+	static bool prev_is_obet;
+	bool now_is_obet;
 	int cpu;
 
-	if (is_obet) {
-		obet_active_win = OBET_HYST_WIN;
-	} else {
-		if (obet_active_win > 0)
-			obet_active_win--;
+	//Determine if core_ctl boost is needed
+	now_is_obet = is_obet;
+	if (prev_is_obet != now_is_obet) {
+		for_each_cpu(cpu, &sched_cluster[num_sched_clusters - 1]->cpus)
+			vote(unhalt_votable[cpu], UNHALT_OBET, 1, is_obet ? UNHALT : HALT);
 	}
 
-	for_each_cpu(cpu, &sched_cluster[num_sched_clusters - 1]->cpus)
-		vote(unhalt_votable[cpu], UNHALT_OBET, 1, obet_active_win ? UNHALT : HALT);
+	prev_is_obet = now_is_obet;
 }
 
 #define CORE_UTIL_PERIOD 1000000000
@@ -5037,15 +5008,6 @@ DEFINE_PER_CPU(struct trace_inst_struct, trace_inst_data);
  * with common functionality, and on window rollover ask core control
  * to decide if it needs to adjust the active cpus.
  */
-/*
- * Snapshot of the most recently computed wakeup_ctr_sum, taken while
- * every online rq lock is held (see walt_irq_work() below). Consumers
- * outside that locked region (e.g. prefetcher.c) should read this
- * cached value instead of re-summing the per-cpu wakeup_ctr array,
- * which would otherwise race with the reset performed here.
- */
-unsigned int last_wakeup_ctr_sum;
-
 static void walt_irq_work(struct irq_work *irq_work)
 {
 	cpumask_t lock_cpus;
@@ -5115,8 +5077,6 @@ static void walt_irq_work(struct irq_work *irq_work)
 
 			walt_core_utilization(cpu);
 		}
-
-		last_wakeup_ctr_sum = wakeup_ctr_sum;
 
 		check_obet();
 		last_wakeup_ctr_sum = wakeup_ctr_sum;
@@ -6705,14 +6665,6 @@ static int walt_module_init(void)
 {
 	/* compile time checks for vendor data size */
 	WALT_VENDOR_DATA_SIZE_TEST(struct walt_task_group, struct task_group);
-
-	/*
-	 * Must happen here, not in walt_init(): that worker blocks on the first
-	 * scheduler tick, while walt_register_cpuctl_hint_cb() is already
-	 * callable from qcom_cpuctl as soon as these symbols are live. Creating
-	 * the prefetch votable up front closes that window.
-	 */
-	prefetcher_init();
 
 	register_trace_android_vh_update_topology_flags_workfn(
 			android_vh_update_topology_flags_workfn, NULL);
