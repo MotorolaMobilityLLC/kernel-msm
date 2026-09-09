@@ -28,7 +28,6 @@ static DEFINE_PER_CPU(u64, nr_max);
 
 static DEFINE_PER_CPU(spinlock_t, nr_lock) = __SPIN_LOCK_UNLOCKED(nr_lock);
 static s64 last_get_time;
-static u64 trailblazer_giant_hyst_end_ns;
 
 static DEFINE_PER_CPU(atomic64_t, busy_hyst_end_time) = ATOMIC64_INIT(0);
 
@@ -67,8 +66,6 @@ unsigned int sched_get_cluster_util_pct(struct walt_sched_cluster *cluster)
 	return cluster_util_pct;
 }
 
-#define TRAILBLAZER_GIANT_HYST_SEC 10 /*10 seconds of no trailblazer_mpm */
-u64 trailblazer_mpm_state_ns;
 u64 trailblazer_boost_state_ns;
 /**
  * sched_get_nr_running_avg
@@ -91,9 +88,7 @@ struct sched_avg_stats *sched_get_nr_running_avg(void)
 	bool any_hyst_time = false;
 	struct walt_sched_cluster *cluster;
 	bool trailblazer_boost_cpu = false;
-	bool trailblazer_mpm = false;
 	bool large_cpu_cap_low = is_large_cpu_cap_low();
-	int total_giant = 0;
 
 	if (unlikely(walt_disabled))
 		return NULL;
@@ -158,8 +153,7 @@ struct sched_avg_stats *sched_get_nr_running_avg(void)
 		trace_sched_get_nr_running_avg(cpu, stats[cpu].nr,
 				stats[cpu].nr_misfit, stats[cpu].nr_max,
 				stats[cpu].nr_scaled, stats[cpu].nr_giant,
-				trailblazer_boost_cpu, curr_time,
-				trailblazer_giant_hyst_end_ns);
+				trailblazer_boost_cpu);
 
 		per_cpu(last_time, cpu) = curr_time;
 		per_cpu(last_time_cpu, cpu) = raw_smp_processor_id();
@@ -172,23 +166,8 @@ struct sched_avg_stats *sched_get_nr_running_avg(void)
 		spin_unlock_irqrestore(&per_cpu(nr_lock, cpu), flags);
 	}
 
-	trailblazer_mpm = trailblazer_boost_cpu;
-	for_each_possible_cpu(cpu)
-		total_giant += stats[cpu].nr_giant;
-
-	if (total_giant >= big_task_cnt) {
-		trailblazer_giant_hyst_end_ns = curr_time + TRAILBLAZER_GIANT_HYST_SEC *
-			(u64)NSEC_PER_SEC;
-		trailblazer_mpm = false;
-	} else if (curr_time < trailblazer_giant_hyst_end_ns) {
-		trailblazer_mpm = false;
-	}
-
 	if (trailblazer_boost_cpu)
-		trailblazer_boost_state_ns = curr_time;
-
-	if (trailblazer_mpm)
-		walt_set_trailblazer_mpm_state(curr_time);
+		walt_set_trailblazer_boost_state(curr_time);
 
 	if (trailblazer_sync_cluster_a != trailblazer_sync_cluster_b &&
 	    trailblazer_sync_cluster_a < num_sched_clusters &&

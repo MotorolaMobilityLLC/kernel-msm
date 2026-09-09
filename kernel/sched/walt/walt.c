@@ -2627,12 +2627,12 @@ static inline u32 scale_util_to_time(u16 util)
 	return util * walt_scale_demand_divisor;
 }
 
-void walt_set_trailblazer_mpm_state(u64 ns)
+void walt_set_trailblazer_boost_state(u64 ns)
 {
-	bool was = !!trailblazer_mpm_state_ns;
+	bool was = !!trailblazer_boost_state_ns;
 	bool now = !!ns;
 
-	trailblazer_mpm_state_ns = ns;
+	trailblazer_boost_state_ns = ns;
 
 	if (was != now) {
 		struct walt_trailblazer_change_cb *cb;
@@ -5134,10 +5134,7 @@ static void walt_irq_work(struct irq_work *irq_work)
 			update_smart_freq_legacy_reason_hyst_time(cluster);
 		}
 		if (trailblazer_boost_state_ns + TRAILBLAZER_BOOST_THRESH_NS < wrq->window_start)
-			trailblazer_boost_state_ns = 0;
-
-		if (trailblazer_mpm_state_ns + TRAILBLAZER_BOOST_THRESH_NS < wrq->window_start)
-			walt_set_trailblazer_mpm_state(0);
+			walt_set_trailblazer_boost_state(0);
 
 		if (now_is_sbt) {
 			sbt_boost_ns = wrq->window_start;

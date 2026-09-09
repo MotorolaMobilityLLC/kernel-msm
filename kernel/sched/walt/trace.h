@@ -637,11 +637,10 @@ TRACE_EVENT(core_ctl_sbt,
  */
 TRACE_EVENT(sched_get_nr_running_avg,
 	TP_PROTO(int cpu, int nr, int nr_misfit, int nr_max, int nr_scaled, int nr_giant,
-		 bool trailblazer_boost_cpu, u64 curr_time,
-		 u64 trailblazer_giant_hyst_end_ns),
+		 bool trailblazer_boost_cpu),
 
 	TP_ARGS(cpu, nr, nr_misfit, nr_max, nr_scaled, nr_giant,
-		trailblazer_boost_cpu, curr_time, trailblazer_giant_hyst_end_ns),
+		trailblazer_boost_cpu),
 
 	TP_STRUCT__entry(
 		__field(int, cpu)
@@ -651,8 +650,6 @@ TRACE_EVENT(sched_get_nr_running_avg,
 		__field(int, nr_scaled)
 		__field(int, nr_giant)
 		__field(bool, trailblazer_boost_cpu)
-		__field(u64, curr_time)
-		__field(u64, trailblazer_giant_hyst_end_ns)
 	),
 
 	TP_fast_assign(
@@ -663,15 +660,12 @@ TRACE_EVENT(sched_get_nr_running_avg,
 		__entry->nr_scaled	= nr_scaled;
 		__entry->nr_giant	= nr_giant;
 		__entry->trailblazer_boost_cpu	= trailblazer_boost_cpu;
-		__entry->curr_time	= curr_time;
-		__entry->trailblazer_giant_hyst_end_ns = trailblazer_giant_hyst_end_ns;
 	),
 
-	TP_printk("cpu=%d nr=%d nr_misfit=%d nr_max=%d nr_scaled=%d nr_giant=%d trailblazer_boost_cpu=%d curr_time=%llu trailblazer_giant_hyst_end_ns=%llu",
+	TP_printk("cpu=%d nr=%d nr_misfit=%d nr_max=%d nr_scaled=%d nr_giant=%d trailblazer_boost_cpu=%d",
 		__entry->cpu, __entry->nr, __entry->nr_misfit, __entry->nr_max,
 		__entry->nr_scaled, __entry->nr_giant,
-		__entry->trailblazer_boost_cpu, __entry->curr_time,
-		__entry->trailblazer_giant_hyst_end_ns)
+		__entry->trailblazer_boost_cpu)
 );
 
 TRACE_EVENT(sched_busy_hyst_time,
