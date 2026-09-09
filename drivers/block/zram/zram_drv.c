@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Compressed RAM block device
  *
@@ -3217,18 +3216,15 @@ static ssize_t disksize_store(struct device *dev, struct device_attribute *attr,
 	if (!disksize)
 		return -EINVAL;
 
-	down_write(&zram->init_lock);
+	guard(rwsem_write)(&zram->init_lock);
 	if (init_done(zram)) {
 		pr_info("Cannot change disksize for initialized device\n");
-		up_write(&zram->init_lock);
 		return -EBUSY;
 	}
 
 	disksize = PAGE_ALIGN(disksize);
-	if (!zram_meta_alloc(zram, disksize)) {
-		up_write(&zram->init_lock);
+	if (!zram_meta_alloc(zram, disksize))
 		return -ENOMEM;
-	}
 
 	zram_prefetch_cache_init(zram);
 
@@ -3260,14 +3256,12 @@ static ssize_t disksize_store(struct device *dev, struct device_attribute *attr,
 	}
 	zram->disksize = disksize;
 	set_capacity_and_notify(zram->disk, zram->disksize >> SECTOR_SHIFT);
-	up_write(&zram->init_lock);
 
 	return len;
 
 out_free_comps:
 	zram_destroy_comps(zram);
 	zram_meta_free(zram, disksize);
-	up_write(&zram->init_lock);
 	return err;
 }
 
