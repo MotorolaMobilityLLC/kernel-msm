@@ -1249,8 +1249,7 @@ int walt_find_energy_efficient_cpu(struct task_struct *p, int prev_cpu,
 		goto unlock;
 	}
 
-	if ((task_util(p) < sysctl_sched_min_energy_util) ||
-				(!energy_eval_needed && !force_energy_eval)) {
+	if (!energy_eval_needed && !force_energy_eval) {
 		int max_spare_cpu = first_cpu;
 
 		for_each_cpu(cpu, candidates) {
