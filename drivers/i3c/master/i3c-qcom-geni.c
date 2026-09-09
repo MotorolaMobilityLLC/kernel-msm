@@ -484,6 +484,8 @@ static void i3c_gpi_cb_result(void *cb, const struct dmaengine_result *result)
 		local_result.residue = FIELD_GET(GPI_RESULT_RESIDUE, local_result.residue);
 		gi3c->read_len = gi3c->cur_len - local_result.residue;
 		geni_i3c_handle_err(gi3c, status);
+		if (!gi3c->err)
+			gi3c->err = -EIO;
 		i3c_trace_log(gi3c->se.dev, "DMA txn failed:0x%x gi3c->err:%d read_len:%d\n",
 			      result->result, gi3c->err, gi3c->read_len);
 	} else if (result->residue) {
@@ -495,11 +497,25 @@ static void i3c_gpi_cb_result(void *cb, const struct dmaengine_result *result)
 		complete(&gi3c->done);
 	} else {
 		tx_multi_xfer = &gi3c->i3c_multi_desc_config;
+		tx_multi_xfer->irq_msg_cnt++;
+		/*
+		 * A failed transfer halts the channel, so no further messages
+		 * are retired and the batch condition below can never be
+		 * satisfied. Wake the waiter now, otherwise it sleeps for the
+		 * full transfer timeout and reports a timeout instead of the
+		 * error that actually occurred.
+		 */
+		if (gi3c->err) {
+			i3c_trace_log(gi3c->se.dev,
+				      "xfer failed err:%d irq_msg_cnt:%d, signalling waiter\n",
+				      gi3c->err, tx_multi_xfer->irq_msg_cnt);
+			complete(&gi3c->done);
+			return;
+		}
 		/*
 		 * Send Completion for last message or multiple of
 		 * QCOM_I3C_GPI_NUM_MSGS_PER_IRQ.
 		 */
-		tx_multi_xfer->irq_msg_cnt++;
 		if ((tx_multi_xfer->irq_msg_cnt == gi3c->num_msgs) ||
 		    (!(tx_multi_xfer->irq_msg_cnt % QCOM_I3C_GPI_NUM_MSGS_PER_IRQ))) {
 			tx_multi_xfer->irq_cnt++;
@@ -711,59 +727,81 @@ static void qcom_geni_i3c_conf(struct geni_i3c_dev *gi3c, enum i3c_bus_phase bus
 
 static void geni_i3c_handle_err(struct geni_i3c_dev *gi3c, u32 status)
 {
+	const char *reason = NULL;
+
 	dev_dbg(gi3c->se.dev, "len:%d, %s\n",
 		gi3c->cur_len, gi3c->cur_is_write ? "write" : "read");
 
 	if (status & M_GP_IRQ_0_EN) {
 		gi3c->err = -ENODATA;
+		reason = "slave early read termination";
 		dev_dbg(gi3c->se.dev, "I3C slave early read termination\n");
 	}
 
 	if (status & M_GP_IRQ_1_EN) {
 		gi3c->err = -ENOTCONN;
+		reason = "NACK: slave unresponsive";
 		dev_dbg(gi3c->se.dev, "NACK: slave unresponsive, check power/reset\n");
 	}
 
 	if (status & M_GP_IRQ_2_EN) {
 		gi3c->err = -EINVAL;
+		reason = "CRC or parity error";
 		dev_dbg(gi3c->se.dev, "CRC or parity error\n");
 	}
 
 	if (status & M_GP_IRQ_3_EN) {
 		gi3c->err = -EPROTO;
+		reason = "bus proto error, noisy/unexpected start/stop";
 		dev_dbg(gi3c->se.dev, "Bus proto Error, noisy/unexpected start/stop\n");
 	}
 
 	if (status & M_GP_IRQ_4_EN) {
 		gi3c->err = -EBUSY;
+		reason = "NACK on 7E";
 		dev_dbg(gi3c->se.dev, "NACK on 7E, unexpected protocol error\n");
 	}
 
 	if (status & M_GP_IRQ_5_EN) {
 		gi3c->err = -EINVAL;
+		reason = "NACK on IBI";
 		dev_dbg(gi3c->se.dev, "NACK on IBI\n");
 	}
 
 	if (status & M_CMD_OVERRUN_EN) {
 		gi3c->err = -EIO;
+		reason = "cmd overrun";
 		dev_dbg(gi3c->se.dev, "Cmd overrun, check GENI cmd-state machine\n");
 	}
 
 	if (status & M_ILLEGAL_CMD_EN) {
 		gi3c->err = -EILSEQ;
+		reason = "illegal cmd";
 		dev_dbg(gi3c->se.dev, "Illegal cmd, check GENI cmd-state machine\n");
 	}
 
 	if (status & M_CMD_ABORT_EN) {
 		gi3c->err = -ETIMEDOUT;
+		reason = "cmd abort after timeout";
 		dev_dbg(gi3c->se.dev, "Abort after timeout successful\n");
 	}
 
 	if (status == GENI_TIMEOUT) {
 		gi3c->err = -ETIMEDOUT;
+		reason = "transaction timeout";
 		dev_dbg(gi3c->se.dev, "I3C transaction timed out\n");
 	}
-	i3c_trace_log(gi3c->se.dev, "status:0x%x gi3c_>err:%d\n", status, gi3c->err);
+	/*
+	 * The checks above are not mutually exclusive, so reason names the
+	 * condition that decided gi3c->err. When more than one bit is set the
+	 * raw status still carries the rest.
+	 */
+	if (reason)
+		i3c_trace_log(gi3c->se.dev, "status:0x%x gi3c_>err:%d reason:%s\n",
+			      status, gi3c->err, reason);
+	else
+		i3c_trace_log(gi3c->se.dev, "status:0x%x gi3c_>err:%d\n",
+			      status, gi3c->err);
 }
 
 static void geni_i3c_disable_free_running_clock(struct geni_i3c_dev *gi3c)
@@ -1131,6 +1169,13 @@ static int geni_i3c_gpi_multi_xfer_timeout_handler(struct geni_i3c_dev *gi3c,
 				geni_i3c_dump_dbg_regs(gi3c, gi3c->se.base);
 				return -ETIMEDOUT;
 			}
+			/*
+			 * Woken by a failed transfer. Return the error the
+			 * callback recorded instead of waiting for batches
+			 * that the halted channel will never complete.
+			 */
+			if (gi3c->err)
+				return gi3c->err;
 		}
 		if (gi3c->num_msgs > multi_xfer->msg_idx_cnt)
 			return 0;
@@ -1189,13 +1234,105 @@ static int geni_i3c_prep_multi_desc_buf_and_submit(struct geni_i3c_dev *gi3c, vo
 		ret = geni_i3c_gpi_multi_xfer_timeout_handler(gi3c, gi3c_gpi_xfer, XFER_TIMEOUT,
 							      &gi3c->done);
 		if (ret) {
-			gi3c->err = ret;
+			/*
+			 * Keep the error recorded by the callback. Overwriting
+			 * it here hides the bus error behind the timeout code.
+			 */
+			if (!gi3c->err)
+				gi3c->err = ret;
 			dev_err(gi3c->se.dev,
-				"I3C multi write msg transfer timeout: %d\n", ret);
-			i3c_trace_log(gi3c->se.dev, "Error:%d msg_idx_cnt:%d\n",
-				      ret, gi3c_gpi_xfer->msg_idx_cnt);
-			return ret;
+				"I3C multi write msg transfer failed: %d\n", gi3c->err);
+			i3c_trace_log(gi3c->se.dev, "Error:%d ret:%d msg_idx_cnt:%d\n",
+				      gi3c->err, ret, gi3c_gpi_xfer->msg_idx_cnt);
+			return gi3c->err;
 		}
+	}
+
+	return 0;
+}
+
+static int geni_i3c_gpi_get_xfer_params(struct geni_i3c_dev *gi3c,
+					 struct geni_i3c_xfer_ccc_params *xfers,
+					 void *xfer, struct gpi_i3c_config *peripheral,
+					 unsigned int *op, u16 *len, void **dma_buf,
+					 enum dma_data_direction *map_dirn,
+					 enum dma_transfer_direction *dma_dirn)
+{
+	switch (xfers->is_cmd_xfer) {
+	case I3C_XFER: {
+		struct i3c_priv_xfer *pxfer = xfer;
+
+		if (!pxfer)
+			return -EINVAL;
+		*len = pxfer->len;
+		*dma_buf = (*op == I3C_PRIVATE_WRITE) ?
+			   (u8 *)pxfer->data.out : (u8 *)pxfer->data.in;
+		*map_dirn = (*op == I3C_PRIVATE_WRITE) ? DMA_TO_DEVICE : DMA_FROM_DEVICE;
+		*dma_dirn = (*op == I3C_PRIVATE_WRITE) ? DMA_MEM_TO_DEV : DMA_DEV_TO_MEM;
+		break;
+	}
+	case I2C_XFER: {
+		struct i2c_msg *msg = xfer;
+
+		if (!msg)
+			return -EINVAL;
+		*len = msg->len;
+		*dma_buf = msg->buf;
+		*map_dirn = (*op == I3C_I2C_WRITE) ? DMA_TO_DEVICE : DMA_FROM_DEVICE;
+		*dma_dirn = (*op == I3C_I2C_WRITE) ? DMA_MEM_TO_DEV : DMA_DEV_TO_MEM;
+		break;
+	}
+	case CCC_CMD: {
+		struct i3c_ccc_cmd *cmd = xfer;
+
+		*len = cmd->dests->payload.len;
+		*dma_buf = cmd->dests->payload.data;
+		*map_dirn = gi3c->cur_is_write ? DMA_TO_DEVICE : DMA_FROM_DEVICE;
+		*dma_dirn = gi3c->cur_is_write ? DMA_MEM_TO_DEV : DMA_DEV_TO_MEM;
+		break;
+	}
+	case DAA_OPS:
+		if (gi3c->cur_len == DAA_PID_LEN)
+			gi3c->cur_is_write = false;
+		else
+			gi3c->cur_is_write = true;
+
+		*dma_buf = gi3c->cur_buf;
+		*map_dirn = gi3c->cur_is_write ? DMA_TO_DEVICE : DMA_FROM_DEVICE;
+		*dma_dirn = gi3c->cur_is_write ? DMA_MEM_TO_DEV : DMA_DEV_TO_MEM;
+		*len = gi3c->cur_len;
+		break;
+
+	default:
+		if (gi3c->cur_len == DAA_PID_LEN) {
+			*len = DAA_PID_LEN;
+			peripheral->is_write = 0;
+			gi3c->cur_is_write = false;
+			*op = I3C_I2C_READ;
+		} else {
+			gi3c->cur_is_write = true;
+			*op = I3C_I2C_WRITE;
+			*len = gi3c->cur_len;
+			peripheral->is_write = 1;
+
+			peripheral->chain_bit = (*len > 0);
+			peripheral->ieot = (*len == 0);
+			peripheral->ieob = 0;
+			if (*len)
+				peripheral->set_dma_tre = 1;
+
+			peripheral->i3c_nack_ibi = 1;
+			peripheral->i2c_bypass_addr_phase = 1;
+			peripheral->stop_stretch = 1;
+
+			peripheral->i3c_cont_mode = 0;
+			peripheral->use_7e = 0;
+		}
+
+		*dma_buf = gi3c->cur_buf;
+		*map_dirn = gi3c->cur_is_write ? DMA_TO_DEVICE : DMA_FROM_DEVICE;
+		*dma_dirn = gi3c->cur_is_write ? DMA_MEM_TO_DEV : DMA_DEV_TO_MEM;
+		break;
 	}
 
 	return 0;
@@ -1215,86 +1352,16 @@ static int geni_i3c_gpi_exec_xfer(struct geni_i3c_dev *gi3c, struct geni_i3c_xfe
 	struct dma_async_tx_descriptor *desc;
 	dma_cookie_t cookie;
 	u32 msg_idx;
+	bool tracked = false;
 	int ret;
 	u16 len;
 
 	peripheral = config->peripheral_config;
 
-	switch (xfers->is_cmd_xfer) {
-	case I3C_XFER: {
-		struct i3c_priv_xfer *pxfer = xfer;
-
-		if (!pxfer)
-			return -EINVAL;
-		len = pxfer->len;
-		dma_buf = (op == I3C_PRIVATE_WRITE) ? (u8 *)pxfer->data.out : (u8 *)pxfer->data.in;
-		map_dirn = (op == I3C_PRIVATE_WRITE) ? DMA_TO_DEVICE : DMA_FROM_DEVICE;
-		dma_dirn = (op == I3C_PRIVATE_WRITE) ? DMA_MEM_TO_DEV : DMA_DEV_TO_MEM;
-		break;
-	}
-	case I2C_XFER: {
-		struct i2c_msg *msg = xfer;
-
-		if (!msg)
-			return -EINVAL;
-		len = msg->len;
-		dma_buf = msg->buf;
-		map_dirn = (op == I3C_I2C_WRITE) ? DMA_TO_DEVICE : DMA_FROM_DEVICE;
-		dma_dirn = (op == I3C_I2C_WRITE) ? DMA_MEM_TO_DEV : DMA_DEV_TO_MEM;
-		break;
-	}
-	case CCC_CMD: {
-		struct i3c_ccc_cmd *cmd = xfer;
-
-		len = cmd->dests->payload.len;
-		dma_buf = cmd->dests->payload.data;
-		map_dirn = gi3c->cur_is_write ? DMA_TO_DEVICE : DMA_FROM_DEVICE;
-		dma_dirn = gi3c->cur_is_write ? DMA_MEM_TO_DEV : DMA_DEV_TO_MEM;
-		break;
-	}
-	case DAA_OPS:
-		if (gi3c->cur_len == DAA_PID_LEN)
-			gi3c->cur_is_write = false;
-		else
-			gi3c->cur_is_write = true;
-
-		dma_buf = gi3c->cur_buf;
-		map_dirn = gi3c->cur_is_write ? DMA_TO_DEVICE : DMA_FROM_DEVICE;
-		dma_dirn = gi3c->cur_is_write ? DMA_MEM_TO_DEV : DMA_DEV_TO_MEM;
-		len = gi3c->cur_len;
-		break;
-
-	default:
-		if (gi3c->cur_len == DAA_PID_LEN) {
-			len = DAA_PID_LEN;
-			peripheral->is_write = 0;
-			gi3c->cur_is_write = false;
-			op = I3C_I2C_READ;
-		} else {
-			gi3c->cur_is_write = true;
-			op = I3C_I2C_WRITE;
-			len = gi3c->cur_len;
-			peripheral->is_write = 1;
-
-			peripheral->chain_bit = (len > 0);
-			peripheral->ieot = (len == 0);
-			peripheral->ieob = 0;
-			if (len)
-				peripheral->set_dma_tre = 1;
-
-			peripheral->i3c_nack_ibi = 1;
-			peripheral->i2c_bypass_addr_phase = 1;
-			peripheral->stop_stretch = 1;
-
-			peripheral->i3c_cont_mode = 0;
-			peripheral->use_7e = 0;
-		}
-
-		dma_buf = gi3c->cur_buf;
-		map_dirn = gi3c->cur_is_write ? DMA_TO_DEVICE : DMA_FROM_DEVICE;
-		dma_dirn = gi3c->cur_is_write ? DMA_MEM_TO_DEV : DMA_DEV_TO_MEM;
-		break;
-	}
+	ret = geni_i3c_gpi_get_xfer_params(gi3c, xfers, xfer, peripheral, &op, &len,
+					   &dma_buf, &map_dirn, &dma_dirn);
+	if (ret)
+		return ret;
 
 	if (!dma_buf)
 		return -ENOMEM;
@@ -1360,6 +1427,12 @@ static int geni_i3c_gpi_exec_xfer(struct geni_i3c_dev *gi3c, struct geni_i3c_xfe
 	}
 
 	if (gi3c->is_tx_multi_desc_xfer) {
+		/*
+		 * The buffer is recorded in the tracking array as soon as
+		 * this is entered, so ownership passes to the caller's
+		 * cleanup even when the call below fails.
+		 */
+		tracked = true;
 		ret = geni_i3c_prep_multi_desc_buf_and_submit(gi3c, dma_buf, addr, len);
 		if (ret)
 			goto err_unmap;
@@ -1373,7 +1446,13 @@ static int geni_i3c_gpi_exec_xfer(struct geni_i3c_dev *gi3c, struct geni_i3c_xfe
 
 err_unmap:
 	i3c_trace_log(gi3c->se.dev, "Error:%d, jumped to err_unmap\n", gi3c->err);
-	if (len)
+	/*
+	 * Once recorded, the buffer is owned by
+	 * geni_i3c_gpi_multi_desc_unmap(), which the caller runs on the error
+	 * path, and releasing it here as well would free the same mapping
+	 * twice. Before that it is still ours, so release it.
+	 */
+	if (len && !tracked)
 		dma_unmap_single(gi3c->se.dev->parent, addr, len, map_dirn);
 
 	if (gi3c->err)
@@ -1607,7 +1686,8 @@ static int geni_i3c_gpi_prep_xfer(struct geni_i3c_dev *gi3c,
 			return -EINVAL;
 		}
 
-		i3c_trace_log(gi3c->se.dev, "msg[%d].len:%d op:%d\n", i, len, op);
+		i3c_trace_log(gi3c->se.dev, "msg[%d].len:%d op:%d addr:0x%02x\n",
+			      i, len, op, peripheral.addr_slave);
 
 		reinit_completion(&gi3c->done);
 		/*
@@ -3783,6 +3863,23 @@ static int geni_i3c_suspend_late(struct device *dev)
 	struct geni_i3c_dev *gi3c = dev_get_drvdata(dev);
 
 	i3c_trace_log(gi3c->se.dev, "System suspend start\n");
+
+	/*
+	 * With qcom,pm-ctrl-client the client owns the runtime PM vote, so a device that is
+	 * not runtime suspended still has the client's vote outstanding and may have a
+	 * transfer in flight. Decline the suspend and let the client call put_sync instead.
+	 */
+	if (gi3c->pm_ctrl_client) {
+		if (!pm_runtime_status_suspended(dev)) {
+			i3c_trace_log(gi3c->se.dev, "Wait for pm client to call put_sync\n");
+			return -EBUSY;
+		}
+
+		i3c_trace_log(gi3c->se.dev, "System suspend end - pm_ctrl_client\n");
+
+		return 0;
+	}
+
 	if (!pm_runtime_status_suspended(dev)) {
 		i3c_trace_log(gi3c->se.dev, "Force Suspend\n");
 		geni_i3c_runtime_suspend(dev);

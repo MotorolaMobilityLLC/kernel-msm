@@ -126,6 +126,7 @@
 #define SMMU_STATS_PTW_CNTR				0xD0
 #define SMMU_STATS_PTWQ_2BY4_1BY4_CNTR	0xD4
 #define SMMU_STATS_PTWQ_4BY4_3BY4_CNTR	0xD8
+#define SMMU_STATS_END			(SMMU_STATS_PTWQ_4BY4_3BY4_CNTR + 1)
 
 static int cpuhp_state_num;
 
@@ -148,6 +149,7 @@ struct smmu_pmu {
 	u64 counter_present_mask;
 	u64 counter_mask;
 	bool reg_size_32;
+	bool stats_frozen;
 };
 
 #define to_smmu_pmu(p) (container_of(p, struct smmu_pmu, pmu))
@@ -233,6 +235,7 @@ static void smmu_pmu_reset(struct smmu_pmu *smmu_pmu)
 		smmu_pmu_interrupt_disable(smmu_pmu, i);
 	}
 	smmu_pmu_disable(&smmu_pmu->pmu);
+	smmu_pmu->stats_frozen = false;
 }
 
 static inline void smmu_pmu_set_evtyper(struct smmu_pmu *smmu_pmu, u32 idx,
@@ -298,8 +301,11 @@ static void smmu_pmu_event_update(struct perf_event *event)
 
 	/* handle overflow. */
 	delta = now - prev;
-	delta &= smmu_pmu->counter_mask;
 
+	if (event_id >= SMMU_STATS_START)
+		delta &= GENMASK_ULL(31, 0);
+	else
+		delta &= smmu_pmu->counter_mask;
 	local64_add(delta, &event->count);
 }
 
@@ -375,6 +381,26 @@ static unsigned int smmu_pmu_get_event_idx(struct smmu_pmu *smmu_pmu, int tbu)
 	set_bit(idx, smmu_pmu->used_counters);
 
 	return idx;
+}
+
+static unsigned int smmu_pmu_get_active_stats_events(struct smmu_pmu *smmu_pmu)
+{
+	unsigned int idx;
+	unsigned int num_active = 0;
+
+	for (idx = SMMU_STATS_START; idx < SMMU_STATS_END; idx++) {
+		struct perf_event *event = smmu_pmu->events[idx];
+
+		if (!event)
+			continue;
+
+		if (event->hw.state & PERF_HES_STOPPED)
+			continue;
+
+		num_active++;
+	}
+
+	return num_active;
 }
 
 /*
@@ -496,6 +522,7 @@ static void smmu_pmu_event_start(struct perf_event *event, int flags)
 				__func__, ret);
 			return;
 		}
+		smmu_pmu->stats_frozen = false;
 		smmu_pmu_set_period(smmu_pmu, hwc);
 		return;
 	}
@@ -523,29 +550,38 @@ static void smmu_pmu_event_stop(struct perf_event *event, int flags)
 	int counters_per_tbu = (int)(smmu_pmu->num_counters / smmu_pmu->num_countergroups);
 	int ret;
 	u32 event_id;
+	unsigned int active_stats_events = 0;
+	bool is_stats_event;
 
 	if (hwc->state & PERF_HES_STOPPED)
 		return;
 
 	event_id = get_event(event);
+	is_stats_event = event_id >= SMMU_STATS_START;
 
-	if (event_id < SMMU_STATS_START) {
+	if (!is_stats_event) {
 		smmu_pmu_interrupt_disable(smmu_pmu, idx);
 		smmu_pmu_counter_disable(smmu_pmu, idx);
 		smmu_pmu_disable_cgcr(smmu_pmu, (int)(idx / counters_per_tbu));
+	} else {
+		active_stats_events = smmu_pmu_get_active_stats_events(smmu_pmu);
+
+		if (!smmu_pmu->stats_frozen) {
+			ret = qcom_scm_io_writel(smmu_pmu->tcu_base_start + SMMU_STATS_CFG, 2);
+			if (ret) {
+				dev_err(&smmu_pmu->pdev->dev,
+					"%s: Failed to write to TCU STATS CFG! rc: %d\n",
+					__func__, ret);
+				return;
+			}
+			smmu_pmu->stats_frozen = true;
+		}
 	}
 
 	if (flags & PERF_EF_UPDATE)
 		smmu_pmu_event_update(event);
 	hwc->state |= PERF_HES_STOPPED | PERF_HES_UPTODATE;
-	if (event_id >= SMMU_STATS_START) {
-		ret = qcom_scm_io_writel(smmu_pmu->tcu_base_start + SMMU_STATS_CFG, 2);
-		if (ret) {
-			dev_err(&smmu_pmu->pdev->dev,
-				"%s: Failed to write to TCU STATS CFG! rc: %d\n",
-				__func__, ret);
-			return;
-		}
+	if (is_stats_event && active_stats_events == 1) {
 		ret = qcom_scm_io_writel(smmu_pmu->tcu_base_start + SMMU_STATS_CB_CFG, 0x30000);
 		if (ret) {
 			dev_err(&smmu_pmu->pdev->dev,

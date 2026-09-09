@@ -698,9 +698,37 @@ void early_walt_config(void)
 
 }
 
+/*
+ * The pipeline cpumask originates from a userspace sysctl write and is used to
+ * index per-cpu data (via cpu_cluster()). Reject empty masks or masks that
+ * reference cpus which are not present / whose cluster is not initialized,
+ * otherwise cpumask_first()/cpumask_last() may return an out-of-range cpu id
+ * and the subsequent per-cpu dereference faults.
+ */
+static bool pipeline_cpus_valid(const cpumask_t *tmp)
+{
+	int first, last;
+
+	if (cpumask_empty(tmp) || !cpumask_subset(tmp, cpu_present_mask))
+		return false;
+
+	first = cpumask_first(tmp);
+	last = cpumask_last(tmp);
+	if (first >= nr_cpu_ids || last >= nr_cpu_ids)
+		return false;
+
+	if (!cpu_cluster(first) || !cpu_cluster(last))
+		return false;
+
+	return true;
+}
+
 static int single_pipeline_config(cpumask_t *tmp)
 {
 	cpumask_t gold_mask, prime_mask;
+
+	if (!pipeline_cpus_valid(tmp))
+		return -EINVAL;
 
 	cpumask_and(&gold_mask, tmp,
 		    &sched_cluster[cpu_cluster(cpumask_first(tmp))->id]->cpus);
@@ -719,6 +747,9 @@ static int single_pipeline_config(cpumask_t *tmp)
 static int two_pipeline_config(cpumask_t *tmp)
 {
 	cpumask_t gold_mask, prime_mask;
+
+	if (!pipeline_cpus_valid(tmp))
+		return -EINVAL;
 
 	cpumask_and(&gold_mask, tmp,
 		    &sched_cluster[cpu_cluster(cpumask_first(tmp))->id]->cpus);

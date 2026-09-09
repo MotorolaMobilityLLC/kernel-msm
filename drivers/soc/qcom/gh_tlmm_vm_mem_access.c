@@ -633,5 +633,6 @@ static __exit void gh_tlmm_vm_mem_access_exit(void)
 }
 module_exit(gh_tlmm_vm_mem_access_exit);
 
+MODULE_SOFTDEP("post: gh_guest_pops");
 MODULE_DESCRIPTION("Qualcomm Technologies, Inc. TLMM VM Memory Access Driver");
 MODULE_LICENSE("GPL");

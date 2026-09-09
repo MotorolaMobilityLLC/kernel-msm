@@ -9,6 +9,8 @@
 #include <linux/kernel.h>
 #include <linux/atomic.h>
 #include <linux/completion.h>
+#include <linux/rbtree.h>
+#include <linux/uuid.h>
 #include <linux/soc/qcom/qcom_aoss.h>
 
 struct icc_path;
@@ -34,6 +36,7 @@ struct qcom_q6v5 {
 
 	struct icc_path *path;
 	struct icc_path *crypto_path;
+	struct icc_path *cnoc_path;
 
 	unsigned int stop_bit;
 	unsigned int ping_bit;
@@ -50,6 +53,8 @@ struct qcom_q6v5 {
 
 	struct work_struct crash_handler;
 	struct work_struct symbol_loader;
+	struct rb_root symbol_tree;
+	char symtab_uuid[UUID_STRING_LEN + 1];
 
 	bool handover_issued;
 

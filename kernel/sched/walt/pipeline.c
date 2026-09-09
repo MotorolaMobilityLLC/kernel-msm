@@ -237,9 +237,19 @@ void remove_special_task(void)
 void set_special_task(struct task_struct *pipeline_special_local)
 {
 	unsigned long flags;
+	struct walt_task_struct *wts;
 
+	if (!pipeline_special_local)
+		return;
 	raw_spin_lock_irqsave(&heavy_lock, flags);
+	if (pipeline_special_task == pipeline_special_local) {
+		raw_spin_unlock_irqrestore(&heavy_lock, flags);
+		return;
+	}
+	wts = (struct walt_task_struct *)android_task_vendor_data(pipeline_special_local);
 	pipeline_special_task = pipeline_special_local;
+	/* reset pipeline_cpu and let allocation reassign cpu */
+	wts->pipeline_cpu = -1;
 	raw_spin_unlock_irqrestore(&heavy_lock, flags);
 }
 
@@ -409,8 +419,7 @@ static int find_heaviest_topapp(u64 window_start)
 	/* lazy enabling disabling until 100mS for colocation or heavy_nr change */
 	grp = lookup_related_thread_group(DEFAULT_CGROUP_COLOC_ID);
 	if (!grp || (!sysctl_sched_heavy_nr && !sysctl_sched_pipeline_util_thres) ||
-		cpumask_empty(&cpus_for_pipeline) || sched_boost_type ||
-		(sysctl_pipeline_force_config <= 0)) {
+		cpumask_empty(&cpus_for_pipeline) || (sysctl_pipeline_force_config <= 0)) {
 		if (have_heavy_list) {
 			raw_spin_lock_irqsave(&heavy_lock, flags);
 			for (i = 0; i < MAX_NR_PIPELINE; i++) {
@@ -919,7 +928,7 @@ static void update_initial_pipeline_alloc(void)
 					num_cpus--;
 				} else {
 					status[i].cluster_id = cluster_id;
-					status[i].action = UPGRADE,
+					status[i].action = UPGRADE;
 					num_cpus--;
 				}
 			} else {
@@ -1078,7 +1087,7 @@ static void rearrange_pipeline_preferred_cpus(u64 window_start)
 	if (num_sched_clusters < 2)
 		return;
 
-	if (!pipeline_nr || sched_boost_type)
+	if (!pipeline_nr)
 		goto out;
 
 	if (delay_rearrange(window_start, MANUAL_PIPELINE, false))

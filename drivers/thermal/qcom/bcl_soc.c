@@ -22,11 +22,13 @@
 
 #define BCL_DRIVER_NAME       "bcl_soc_peripheral"
 #define RETRY_DELAY msecs_to_jiffies(1000)
-#define BOOT_SOCD_THRESHOLD 97
+#define BOOT_OCV_THRESHOLD 3500000
 #define MAX_STR_LEN 128
 
 static int boot_frequency = INT_MAX;
 module_param(boot_frequency, int, 0400);
+static int boot_min_frequency;
+module_param(boot_min_frequency, int, 0400);
 
 struct bcl_device {
 	struct device				*dev;
@@ -38,16 +40,19 @@ struct bcl_device {
 	bool					irq_enabled;
 	bool					psy_init_done;
 	bool					boot_limit_enabled;
+	bool					boot_min_limit_enabled;
 	char					batt_model_name[MAX_STR_LEN];
 	struct power_supply			*usb_psy;
 	struct power_supply			*batt_psy;
 	struct thermal_zone_device		*tz_dev;
 	struct thermal_zone_device_ops		ops;
 	struct delayed_work			register_work;
+	struct delayed_work			boot_min_limit_work;
 };
 
 static struct bcl_device *bcl_perph;
 static DEFINE_PER_CPU(struct freq_qos_request, cpu_qos_max_req);
+static DEFINE_PER_CPU(struct freq_qos_request, cpu_qos_min_req);
 
 static void bcl_soc_clear_cpu_boot_limit(void)
 {
@@ -56,6 +61,18 @@ static void bcl_soc_clear_cpu_boot_limit(void)
 
 	for_each_possible_cpu(cpu) {
 		qos_req = &per_cpu(cpu_qos_max_req, cpu);
+		if (freq_qos_request_active(qos_req))
+			freq_qos_remove_request(qos_req);
+	}
+}
+
+static void bcl_soc_clear_cpu_boot_min_limit(void)
+{
+	struct freq_qos_request *qos_req;
+	int cpu = 0;
+
+	for_each_possible_cpu(cpu) {
+		qos_req = &per_cpu(cpu_qos_min_req, cpu);
 		if (freq_qos_request_active(qos_req))
 			freq_qos_remove_request(qos_req);
 	}
@@ -91,6 +108,38 @@ static int bcl_soc_trigger_cpu_boot_limit(void)
 
 remove_qos_req:
 	bcl_soc_clear_cpu_boot_limit();
+	return ret;
+}
+
+static int bcl_soc_trigger_cpu_boot_min_limit(void)
+{
+	int ret = 0, cpu = 0;
+	struct cpufreq_policy *policy;
+	struct freq_qos_request *qos_req;
+
+	for_each_possible_cpu(cpu) {
+		policy = cpufreq_cpu_get(cpu);
+		if (!policy) {
+			pr_err("cpufreq policy not found for cpu%d\n", cpu);
+			ret = -ESRCH;
+			goto remove_min_qos_req;
+		}
+
+		qos_req = &per_cpu(cpu_qos_min_req, cpu);
+		ret = freq_qos_add_request(&policy->constraints, qos_req,
+				FREQ_QOS_MIN, boot_min_frequency);
+		if (ret < 0) {
+			pr_err("Failed to add min freq constraint (%d)\n", ret);
+			cpufreq_cpu_put(policy);
+			goto remove_min_qos_req;
+		}
+		cpufreq_cpu_put(policy);
+	}
+	pr_debug("Applied boot min freq limit with freq:%d\n", boot_min_frequency);
+	return 0;
+
+remove_min_qos_req:
+	bcl_soc_clear_cpu_boot_min_limit();
 	return ret;
 }
 
@@ -160,6 +209,27 @@ static int soc_read_usb_charger_type(void)
 	return ret.intval;
 }
 
+static int soc_read_voltage_ocv(void)
+{
+	union power_supply_propval ret = {0,};
+	int err = 0;
+
+	if (!bcl_perph->batt_psy)
+		bcl_perph->batt_psy = power_supply_get_by_name("battery");
+	if (bcl_perph->batt_psy) {
+		err = power_supply_get_property(bcl_perph->batt_psy,
+				POWER_SUPPLY_PROP_VOLTAGE_OCV, &ret);
+		if (err < 0) {
+			pr_err("usb charger type read error:%d\n",
+				err);
+			return err;
+		}
+	}
+	pr_debug("voltage_ocv:%duV\n", ret.intval);
+
+	return ret.intval;
+}
+
 static int bcl_read_soc(struct thermal_zone_device *tz, int *val)
 {
 	union power_supply_propval ret = {0,};
@@ -223,13 +293,61 @@ static int battery_supply_callback(struct notifier_block *nb,
 
 static void bcl_soc_remove(struct platform_device *pdev)
 {
+	cancel_delayed_work_sync(&bcl_perph->register_work);
+	cancel_delayed_work_sync(&bcl_perph->boot_min_limit_work);
 	power_supply_unreg_notifier(&bcl_perph->psy_nb);
 	flush_work(&bcl_perph->soc_eval_work);
+
+	/* Release power supply references */
+	if (bcl_perph->batt_psy)
+		power_supply_put(bcl_perph->batt_psy);
+	if (bcl_perph->usb_psy)
+		power_supply_put(bcl_perph->usb_psy);
+}
+
+static void boot_min_limit_check_work(struct work_struct *work)
+{
+	struct bcl_device *bcl_perph = container_of(work,
+						struct bcl_device,
+						boot_min_limit_work.work);
+	struct cpufreq_policy *policy;
+	int cpu;
+
+	if (!bcl_perph->boot_min_limit_enabled)
+		return;
+
+	for_each_possible_cpu(cpu) {
+		policy = cpufreq_cpu_get(cpu);
+		if (!policy) {
+			queue_delayed_work(system_highpri_wq,
+				&bcl_perph->boot_min_limit_work, RETRY_DELAY);
+			return;
+		}
+
+		/* skip sibling CPUs that share this policy */
+		if (cpu != cpumask_first(policy->related_cpus)) {
+			cpufreq_cpu_put(policy);
+			continue;
+		}
+
+		if (!policy->governor ||
+				strcmp(policy->governor->name, "walt")) {
+			cpufreq_cpu_put(policy);
+			queue_delayed_work(system_highpri_wq,
+				&bcl_perph->boot_min_limit_work, RETRY_DELAY);
+			return;
+		}
+		cpufreq_cpu_put(policy);
+	}
+
+	bcl_soc_clear_cpu_boot_min_limit();
+	bcl_perph->boot_min_limit_enabled = false;
+	pr_debug("Cleared boot min freq limit after walt governor detected\n");
 }
 
 static void power_supply_init_work(struct work_struct *work)
 {
-	int battery_depletion = 100, ret;
+	int batt_ocv, ret, charger_type;
 	static uint8_t retry_cnt = 20;
 	union power_supply_propval rc = {0,};
 	struct bcl_device *bcl_perph = container_of(work,
@@ -263,10 +381,13 @@ static void power_supply_init_work(struct work_struct *work)
 				PTR_ERR(bcl_perph->tz_dev));
 			ret = PTR_ERR(bcl_perph->tz_dev);
 			bcl_perph->tz_dev = NULL;
-			goto bcl_soc_probe_exit;
+			/* Cleanup on thermal zone registration failure */
+			power_supply_unreg_notifier(&bcl_perph->psy_nb);
+			flush_work(&bcl_perph->soc_eval_work);
+		} else {
+			thermal_zone_device_update(bcl_perph->tz_dev, THERMAL_DEVICE_UP);
+			schedule_work(&bcl_perph->soc_eval_work);
 		}
-		thermal_zone_device_update(bcl_perph->tz_dev, THERMAL_DEVICE_UP);
-		schedule_work(&bcl_perph->soc_eval_work);
 		bcl_perph->psy_init_done = true;
 		ret = power_supply_get_property(bcl_perph->batt_psy,
 				POWER_SUPPLY_PROP_MODEL_NAME, &rc);
@@ -275,31 +396,32 @@ static void power_supply_init_work(struct work_struct *work)
 	}
 
 	if (bcl_perph->boot_limit_enabled) {
-		if (bcl_read_soc(NULL, &battery_depletion) < 0)
-			battery_depletion = 100;
+		batt_ocv = soc_read_voltage_ocv();
+		if (batt_ocv  < 0)
+			batt_ocv = BOOT_OCV_THRESHOLD - 1;
 
-		if (soc_read_usb_charger_type() != POWER_SUPPLY_USB_TYPE_SDP ||
-			battery_depletion < BOOT_SOCD_THRESHOLD) {
-			/* Clear boot limit and exit */
+		charger_type = soc_read_usb_charger_type();
+		if (charger_type < 0) {
+			/* Charger backend not ready yet, retry later */
+			queue_delayed_work(system_highpri_wq,
+					   &bcl_perph->register_work, RETRY_DELAY);
+			return;
+		}
+
+		if ((charger_type != POWER_SUPPLY_USB_TYPE_SDP &&
+			charger_type != POWER_SUPPLY_USB_TYPE_CDP &&
+			charger_type != POWER_SUPPLY_USB_TYPE_APPLE_BRICK_ID) ||
+			(batt_ocv >= BOOT_OCV_THRESHOLD)) {
 			bcl_soc_clear_cpu_boot_limit();
 			bcl_perph->boot_limit_enabled = false;
 			pr_debug(
-			"Cleared boot cpu limit,socd:%d charger type:%d\n",
-				battery_depletion, soc_read_usb_charger_type());
+			"Cleared boot cpu limit,volt_ocv:%d charger type:%d\n",
+				batt_ocv, charger_type);
 			return;
 		}
 
 		queue_delayed_work(system_highpri_wq,
 			&bcl_perph->register_work, RETRY_DELAY);
-	}
-
-	return;
-bcl_soc_probe_exit:
-	power_supply_unreg_notifier(&bcl_perph->psy_nb);
-	flush_work(&bcl_perph->soc_eval_work);
-	if (bcl_perph->boot_limit_enabled) {
-		bcl_soc_clear_cpu_boot_limit();
-		bcl_perph->boot_limit_enabled = false;
 	}
 };
 
@@ -327,6 +449,16 @@ static int bcl_soc_probe(struct platform_device *pdev)
 
 	if (boot_frequency != INT_MAX)
 		bcl_soc_apply_bootup_cpu_limit(bcl_perph);
+
+	if (boot_min_frequency > 0) {
+		if (!bcl_soc_trigger_cpu_boot_min_limit()) {
+			bcl_perph->boot_min_limit_enabled = true;
+			INIT_DEFERRABLE_WORK(&bcl_perph->boot_min_limit_work,
+				boot_min_limit_check_work);
+			queue_delayed_work(system_highpri_wq,
+				&bcl_perph->boot_min_limit_work, 0);
+		}
+	}
 
 	bcl_perph->ops.get_temp = bcl_read_soc;
 	bcl_perph->ops.set_trips = bcl_set_soc;

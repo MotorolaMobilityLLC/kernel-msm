@@ -616,7 +616,7 @@ static void cpu_mpam_calibrate_monitor_data(struct cache_allocation *pdev)
 		ref = &pdev->cpu_mpam_ref[i];
 
 		for (j = 0; j < MONITOR_MAX; j++)
-			slc_fe_bytes = ref->mbw_mon_bw[j];
+			slc_fe_bytes += ref->mbw_mon_bw[j];
 
 		if (slc_fe_bytes > pdev->slc_mon_value[APPS].curr->slc_fe_bytes) {
 			pdev->slc_mon_value[APPS].curr->slc_be_bytes += slc_fe_bytes -
@@ -1494,7 +1494,7 @@ static ssize_t enable_monitor_store(struct device *dev,
 		pd->bw_mon_ratio_status = 0;
 		pd->fe_be_weight_gov_flag = false;
 		restore_gear_for_client(pd);
-		ret = cache_allocation_configure(pd, CLIENT_NUM_2);
+		ret = cache_allocation_configure(pd, CLIENT_MAX);
 		mutex_unlock(&pd->lock);
 		if (ret < 0)
 			WARN_ON(1);

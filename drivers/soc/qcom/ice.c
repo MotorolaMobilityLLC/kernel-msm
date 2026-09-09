@@ -63,6 +63,7 @@ union crypto_cfg {
 #define QCOM_ICE_REG_HWKM_TZ_KM_CTL		(HWKM_OFFSET + 0x1000)
 #define QCOM_ICE_HWKM_DISABLE_CRC_CHECKS_VAL	(BIT(1) | BIT(2))
 
+#define QTI_HWKM_ICE_RG_IPCAT_VERSION           0x0000
 #define QCOM_ICE_REG_HWKM_TZ_KM_STATUS		(HWKM_OFFSET + 0x1004)
 #define QCOM_ICE_HWKM_KT_CLEAR_DONE		BIT(0)
 #define QCOM_ICE_HWKM_BOOT_CMD_LIST0_DONE	BIT(1)
@@ -78,6 +79,10 @@ union crypto_cfg {
 #define QCOM_ICE_REG_HWKM_BANK0_BBAC_2		(HWKM_OFFSET + 0x5008)
 #define QCOM_ICE_REG_HWKM_BANK0_BBAC_3		(HWKM_OFFSET + 0x500C)
 #define QCOM_ICE_REG_HWKM_BANK0_BBAC_4		(HWKM_OFFSET + 0x5010)
+
+/* QCOM ICE HWKM version*/
+#define QCOM_ICE_HWKM_V2_0_0            0x02000000
+#define QCOM_ICE_HWKM_V2_1_0            0x02010000
 
 #define qcom_ice_writel(engine, val, reg)	\
 	writel((val), (engine)->base + (reg))
@@ -293,7 +298,17 @@ EXPORT_SYMBOL_GPL(qcom_ice_suspend);
 
 static unsigned int translate_hwkm_slot(struct qcom_ice *ice, unsigned int slot)
 {
-	return slot * 2;
+	int offset = 0;
+	u32 hwkm_version = 0;
+
+	if (!ice->use_hwkm)
+		return slot;
+	if (ice->hwkm_init_complete) {
+		hwkm_version = qcom_ice_readl(ice, HWKM_OFFSET + QTI_HWKM_ICE_RG_IPCAT_VERSION);
+		if (hwkm_version >= QCOM_ICE_HWKM_V2_0_0 && hwkm_version < QCOM_ICE_HWKM_V2_1_0)
+			offset = 10;
+	}
+	return (slot * 2) + offset;
 }
 
 static int qcom_ice_program_wrapped_key(struct qcom_ice *ice, unsigned int slot,

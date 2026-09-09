@@ -24,7 +24,7 @@
 #define QPACE_READY()    (false)
 #endif
 
-#define OVERFLOW_THRESHOLD	1024
+#define PENDING_THRESHOLD	1024
 
 /*
  * Support (1<<14)*4k=64MB of compression requests at the same time.
@@ -77,9 +77,9 @@ struct qpace_control {
 	qpace_queue_op qpace_queue_op;
 	int (*request_submit)(struct qpace_request_meta *zmeta);
 	struct mutex queue_lock;
-	struct list_head queue_overflow_list;
-	struct mutex queue_overflow_list_lock;
-	int overflow_list_count;
+	struct list_head queue_pending_list;
+	struct mutex queue_pending_list_lock;
+	int pending_list_count;
 	struct qpace_request_queue *output_queue;
 	struct delayed_work dwork;
 };
@@ -96,7 +96,7 @@ static struct qpace_request_meta *copy_out_queue[DESCRIPTORS_PER_RING];
 static DECLARE_WAIT_QUEUE_HEAD(qpace_compress_wait);
 
 static struct task_struct *qpace_thread;
-static void signal_comp_work_available(struct work_struct *work);
+static void pending_list_work_fn(struct work_struct *work);
 static int comp_request_submit(struct qpace_request_meta *zmeta);
 static int qpace_queue_compress_wrapper(int tr_num, struct page *bio_page,
 					struct page *tmp_output_page,
@@ -109,11 +109,11 @@ struct qpace_control comp_control = {
 	.qpace_queue_op = qpace_queue_compress_wrapper,
 	.request_submit = comp_request_submit,
 	.queue_lock = __MUTEX_INITIALIZER(comp_control.queue_lock),
-	.queue_overflow_list = LIST_HEAD_INIT(comp_control.queue_overflow_list),
-	.queue_overflow_list_lock = __MUTEX_INITIALIZER(comp_control.queue_overflow_list_lock),
-	.overflow_list_count = 0,
+	.queue_pending_list = LIST_HEAD_INIT(comp_control.queue_pending_list),
+	.queue_pending_list_lock = __MUTEX_INITIALIZER(comp_control.queue_pending_list_lock),
+	.pending_list_count = 0,
 	.output_queue = &comp_out_queue,
-	.dwork = __DELAYED_WORK_INITIALIZER(comp_control.dwork, signal_comp_work_available, 0),
+	.dwork = __DELAYED_WORK_INITIALIZER(comp_control.dwork, pending_list_work_fn, 0),
 };
 
 static ssize_t sw_fallback_show(struct device *dev,
@@ -121,11 +121,12 @@ static ssize_t sw_fallback_show(struct device *dev,
 				   char *buf)
 {
 	struct zram *zram = dev_to_zram(dev);
-	const char *comp = zram->comp_algs[ZRAM_FALLBACK_COMP];
+	const char *comp;
 	ssize_t sz;
 
-	comp = comp ? comp : "";
 	down_read(&zram->init_lock);
+	comp = zram->comp_algs[ZRAM_FALLBACK_COMP];
+	comp = comp ? comp : "";
 	sz = zcomp_available_show(comp, buf, 0);
 	up_read(&zram->init_lock);
 	return sz;
@@ -170,15 +171,15 @@ static long qpace_congestion_wait(unsigned long timeout)
 	return ret;
 }
 
-/* after enqueue_from_overflow_list, we get hw slot */
-static void clear_qpace_congested(int overflow_consumed)
+/* after enqueue_from_pending_list, we get hw slot */
+static void clear_qpace_congested(int pending_consumed)
 {
 	/*
 	 * avoid wake_up*() when no waiters, safe because missing wakeup
 	 * one time is fine.
 	 */
 	if (waitqueue_active(&qpace_compress_wait))
-		wake_up_nr(&qpace_compress_wait, overflow_consumed);
+		wake_up_nr(&qpace_compress_wait, pending_consumed);
 }
 
 static inline void do_end_bio(struct qpace_request_meta *zmeta)
@@ -215,7 +216,6 @@ static inline void zram_ring_increment(struct qpace_request_queue *queue)
 
 static inline void _signal_work_available(struct qpace_control *qpace_ctl)
 {
-	cancel_delayed_work(&qpace_ctl->dwork);
 	if (READ_ONCE(qpace_ctl->batch_size)) {
 		qpace_ctl->batch_size = 0;
 		/* last layer to trigger_tr is here, assert lock held */
@@ -224,11 +224,27 @@ static inline void _signal_work_available(struct qpace_control *qpace_ctl)
 	}
 }
 
-static void signal_comp_work_available(struct work_struct *work)
+static int enqueue_from_pending_list(struct qpace_control *qpace_ctl);
+
+static void pending_list_work_fn(struct work_struct *work)
 {
-	mutex_lock(&comp_control.queue_lock);
-	_signal_work_available(&comp_control);
-	mutex_unlock(&comp_control.queue_lock);
+	struct qpace_control *qpace_ctl =
+		container_of(work, struct qpace_control, dwork.work);
+
+	/* hold wakelock before touching HW ring */
+	get_qpace();
+	mutex_lock(&qpace_ctl->queue_lock);
+	enqueue_from_pending_list(qpace_ctl);
+
+	/*
+	 * If pending_list still has entries it means the HW ring was
+	 * full and enqueue_from_pending_list() stopped early.  Do NOT
+	 * reschedule here: the zram_qpace kthread will call
+	 * enqueue_from_pending_list() again after it consumes the ring,
+	 * which will drain the remainder naturally.
+	 */
+	mutex_unlock(&qpace_ctl->queue_lock);
+	put_qpace();
 }
 
 static inline int zram_compress_req_queue(struct qpace_control *qpace_ctl,
@@ -266,13 +282,11 @@ static inline int zram_compress_req_queue(struct qpace_control *qpace_ctl,
 	 * kicked already.
 	 */
 	qpace_ctl->batch_size++;
-	if (qpace_ctl->batch_size == 1) {
-		schedule_delayed_work(&qpace_ctl->dwork, 1);
 	/*
 	 * Carefully tune batch_size to avoid few reqeusts batch, now it is
 	 * 64, 63 which is fine.
 	 */
-	} else if (qpace_ctl->batch_size == DESCRIPTORS_PER_RING / 2 ||
+	if (qpace_ctl->batch_size == DESCRIPTORS_PER_RING / 2 ||
 		qpace_ctl->queue_size == DESCRIPTORS_PER_RING - 1) {
 		pr_debug("%s: queue_size %d batch_size %d\n", __func__,
 			qpace_ctl->queue_size, qpace_ctl->batch_size);
@@ -282,19 +296,19 @@ static inline int zram_compress_req_queue(struct qpace_control *qpace_ctl,
 	return 0;
 }
 
-static int _zram_comp_req_queue_overflow_list_insert(struct qpace_control *qpace_ctl,
+static int _zram_comp_req_queue_pending_list_insert(struct qpace_control *qpace_ctl,
 						 struct qpace_request_meta *zmeta)
 {
 	struct zram *zram = zmeta->zram;
 	bool allow_swfallback = zram->comp_algs[ZRAM_FALLBACK_COMP] != NULL;
 
-	if ((qpace_ctl->overflow_list_count == OVERFLOW_THRESHOLD) &&
+	if ((qpace_ctl->pending_list_count == PENDING_THRESHOLD) &&
 	     allow_swfallback)
 		return -EINVAL;
 
-	lockdep_assert_held(&qpace_ctl->queue_overflow_list_lock);
-	list_add(&zmeta->list_node, &qpace_ctl->queue_overflow_list);
-	qpace_ctl->overflow_list_count++;
+	lockdep_assert_held(&qpace_ctl->queue_pending_list_lock);
+	list_add(&zmeta->list_node, &qpace_ctl->queue_pending_list);
+	qpace_ctl->pending_list_count++;
 
 	return 0;
 }
@@ -316,51 +330,64 @@ static int comp_request_submit(struct qpace_request_meta *zmeta)
 
 	pr_debug("%s: queueing page for Qpace compression.\n", __func__);
 
-	mutex_lock(&comp_control.queue_lock);
-	ret = zram_compress_req_queue(&comp_control, zmeta);
-
 	/*
-	 * suspend errors are not placed on overflow_list
-	 * which will be handled by upper layer function
+	 * Always insert into the pending_list first. The dwork will
+	 * drain it into the HW ring in batches. This keeps the submit
+	 * path out of direct HW ring manipulation and avoids calling
+	 * dev_pm_qos_update_request() from direct-reclaim context.
 	 */
-	if (ret == -ENOMEM) {
-		mutex_lock(&comp_control.queue_overflow_list_lock);
-		ret = _zram_comp_req_queue_overflow_list_insert(&comp_control, zmeta);
-		mutex_unlock(&comp_control.queue_overflow_list_lock);
+	mutex_lock(&comp_control.queue_pending_list_lock);
+	ret = _zram_comp_req_queue_pending_list_insert(&comp_control, zmeta);
+	if (!ret) {
+		/*
+		 * Trigger immediately if we hit the batch threshold,
+		 * otherwise arm a 1-jiffie (≈4ms at HZ=250) timer so
+		 * that small bursts are coalesced before hitting the HW.
+		 */
+		if (comp_control.pending_list_count == DESCRIPTORS_PER_RING / 2)
+			mod_delayed_work(system_highpri_wq, &comp_control.dwork, 0);
+		else if (comp_control.pending_list_count == 1)
+			mod_delayed_work(system_highpri_wq, &comp_control.dwork, 1);
 	}
-	mutex_unlock(&comp_control.queue_lock);
+	mutex_unlock(&comp_control.queue_pending_list_lock);
 
+	/* fallback case && PENDING_THRESHOLD return -EINVAL*/
 	return ret;
 }
 
-static int enqueue_from_overflow_list(struct qpace_control *qpace_ctl)
+static int enqueue_from_pending_list(struct qpace_control *qpace_ctl)
 {
 	lockdep_assert_held(&qpace_ctl->queue_lock);
 	int consumed = 0;
 
 	/*
-	 * Check overflow list. Grab its contents and queue it up,
+	 * Check pending list. Grab its contents and queue it up,
 	 * oldest submissions are at the tail of the list.
 	 */
-	mutex_lock(&qpace_ctl->queue_overflow_list_lock);
+	mutex_lock(&qpace_ctl->queue_pending_list_lock);
 
-	if (!list_empty(&qpace_ctl->queue_overflow_list)) {
+	if (!list_empty(&qpace_ctl->queue_pending_list)) {
 		struct qpace_request_meta *zmeta, *tmp;
 
 		list_for_each_entry_safe_reverse(zmeta, tmp,
-				&qpace_ctl->queue_overflow_list,
+				&qpace_ctl->queue_pending_list,
 				list_node) {
 			if (qpace_ctl->queue_size == DESCRIPTORS_PER_RING - 1)
 				break;
 
 			/* wait lock hold, no need to check return value */
 			zram_compress_req_queue(qpace_ctl, zmeta);
-			qpace_ctl->overflow_list_count--;
+			qpace_ctl->pending_list_count--;
 			list_del(&zmeta->list_node);
 			consumed++;
 		}
 	}
-	mutex_unlock(&qpace_ctl->queue_overflow_list_lock);
+	if (!qpace_ctl->pending_list_count)
+		_signal_work_available(qpace_ctl);
+	mutex_unlock(&qpace_ctl->queue_pending_list_lock);
+
+	if (consumed)
+		clear_qpace_congested(consumed);
 
 	return consumed;
 }
@@ -609,7 +636,6 @@ static int zram_qpace(void *unused)
 {
 	int n_comp_entries_consumed;
 	int n_copy_entries_consumed;
-	int overflow_consumed;
 	bool triggered_copy;
 
 	struct sched_attr attr = {
@@ -622,7 +648,7 @@ static int zram_qpace(void *unused)
 	while (!kthread_should_stop()) {
 		qpace_wait_for_tr_consumption(COMPRESS_RING);
 
-		/* ensure qpace alive when queuing requests from overflow_list */
+		/* ensure qpace alive when queuing requests from pending_list */
 		get_qpace();
 		pr_debug("compress: compression done\n");
 
@@ -670,24 +696,19 @@ free_comp_ring:
 		/*
 		 *  Protects comp_control.queue_size and the compression
 		 *  queue itself, if we end up placing items into the
-		 *  queue from the overflow list. Grabbing this lock
+		 *  queue from the pending list. Grabbing this lock
 		 *  also prevents starvation for the requests coming
-		 *  from the overflow list, by preventing new
+		 *  from the pending list, by preventing new
 		 *  submissions going to the now-empty compression queue
-		 *  until we fully empty the overflow list.
+		 *  until we fully empty the pending list.
 		 *
 		 *  As get_qpace() called, it is holding wakelock.
 		 */
 		mutex_lock(&comp_control.queue_lock);
 		put_ring(COMPRESS_RING, n_comp_entries_consumed);
 		comp_control.queue_size -= n_comp_entries_consumed;
-		overflow_consumed = enqueue_from_overflow_list(&comp_control);
+		enqueue_from_pending_list(&comp_control);
 		mutex_unlock(&comp_control.queue_lock);
-
-		/* get sw slots in overflow_list now, wake up */
-		if (overflow_consumed)
-			clear_qpace_congested(overflow_consumed);
-
 		put_qpace();
 	}
 
@@ -956,13 +977,13 @@ static int qpace_zram_init(struct zram *zram)
 
 	if (sw_fallback_enabled) {
 		/*
-		 * Limit the value of qpace_pool_size to OVERFLOW_THRESHOLD +
+		 * Limit the value of qpace_pool_size to PENDING_THRESHOLD +
 		 * DESCRIPTORS_PER_RING if sw_fallback is enabled.
 		 * Since compressions will fallback to SW after these many
 		 * requests are queued, there is no need having a pool size
 		 * larger than this.
 		 */
-		qpace_pool_size = OVERFLOW_THRESHOLD + DESCRIPTORS_PER_RING;
+		qpace_pool_size = PENDING_THRESHOLD + DESCRIPTORS_PER_RING;
 	}
 
 	ret = mempool_init_kmalloc_pool(&zmeta_pool, qpace_pool_size,

@@ -329,10 +329,23 @@ static int walt_proc_pipeline_cpus_handler(const struct ctl_table *table,
 	bitmap_copy(sysctl_bitmap, bitmaskp, WALT_NR_CPUS);
 	cpumask_copy(&tmp, to_cpumask(sysctl_bitmap));
 
+	/* drop any bits that do not map to a present cpu before configuring */
+	cpumask_and(&tmp, &tmp, cpu_present_mask);
+
 	if (!walt_configure_pipeline_configs(&tmp)) {
 		cpumask_copy(&cpus_for_pipeline, &tmp);
+		/*
+		 * reflect the effective (present-cpu-filtered) mask back so a
+		 * read returns the cpus actually in effect, not the raw input
+		 */
+		sysctl_sched_pipeline_cpus = cpumask_bits(&tmp)[0];
 		written_once = true;
 	} else {
+		/*
+		 * invalid mask: restore the old value so a read reflects
+		 * the value actually in effect, not the rejected input
+		 */
+		sysctl_sched_pipeline_cpus = old_value;
 		ret = -EINVAL;
 	}
 
@@ -1379,21 +1392,29 @@ static int walt_pipeline_start_handler(const struct ctl_table *table, int write,
 				       loff_t *ppos)
 {
 	int ret;
-	bool start = false;
+	bool prev_enabled = false;
+	bool new_enabled = false;
 	static DEFINE_MUTEX(mutex);
 
 	mutex_lock(&mutex);
 	if (write) {
-		if ((sysctl_sched_heavy_nr == 0) && (sysctl_sched_pipeline_util_thres == 0))
-			start = true;
+		/* pipeline is enabled if any of these two sysctls is non-zero */
+		prev_enabled = (sysctl_sched_heavy_nr != 0) ||
+			       (sysctl_sched_pipeline_util_thres != 0);
 	}
 
 	ret = proc_douintvec_minmax(table, write, buffer, lenp, ppos);
 	if (!ret && write) {
-		if (start)
+		new_enabled = (sysctl_sched_heavy_nr != 0) ||
+			      (sysctl_sched_pipeline_util_thres != 0);
+
+		if (!prev_enabled && new_enabled) {
+			/* transition: disabled -> enabled */
 			WRITE_ONCE(global_frame_ns, sched_clock());
-		else
+		} else if (prev_enabled && !new_enabled) {
+			/* transition: enabled -> disabled */
 			WRITE_ONCE(global_frame_ns, 0);
+		}
 	}
 
 	mutex_unlock(&mutex);
