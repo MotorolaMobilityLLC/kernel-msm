@@ -4907,7 +4907,6 @@ static void walt_core_utilization(int cpu)
 }
 
 DEFINE_PER_CPU(u32, wakeup_ctr);
-u32 last_wakeup_ctr_sum;
 
 void waltgov_run_callback(struct rq *rq, unsigned int flags, struct cpumask *cpus)
 {
@@ -5037,7 +5036,6 @@ static void walt_irq_work(struct irq_work *irq_work)
 		}
 
 		check_obet();
-		last_wakeup_ctr_sum = wakeup_ctr_sum;
 	}
 
 	for_each_cpu(cpu, &lock_cpus)
