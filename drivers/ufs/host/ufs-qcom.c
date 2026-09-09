@@ -2251,9 +2251,11 @@ static int ufs_qcom_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
 	cancel_dwork_unvote_cpufreq(hba);
 	ufs_qcom_ice_suspend(host);
 
-	if (!err && ufs_qcom_is_link_off(hba)) {
+	if (!err) {
 		ufs_qcom_disable_esi_irq(host);
-		host->esi_enabled = false;
+		/* Mark ESI disabled if link has gone off */
+		if (ufs_qcom_is_link_off(hba))
+			host->esi_enabled = false;
 	}
 
 	ufs_qcom_log_str(host, "&,%d,%d,%d,%d,%d,%d\n",
