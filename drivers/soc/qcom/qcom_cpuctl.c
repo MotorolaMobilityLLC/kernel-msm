@@ -44,12 +44,10 @@
  * can't be passed to get_param() by accident.
  */
 enum cpuctl_set_param {
-	PARAM_SET_PREFETCH_THROTTLE   = 1,
-	PARAM_SET_LLCWB_CTL           = 2,
-	PARAM_SET_L2CG_MIN_FREQ       = 3,
-	PARAM_SET_L2CG_MAX_FREQ       = 4,
-	PARAM_SET_PREFETCH_RANGE_MIN  = 7,
-	PARAM_SET_PREFETCH_RANGE_MAX  = 8,
+	PARAM_SET_PREFETCH_THROTTLE = 1,
+	PARAM_SET_LLCWB_CTL         = 2,
+	PARAM_SET_L2CG_MIN_FREQ     = 3,
+	PARAM_SET_L2CG_MAX_FREQ     = 4,
 };
 
 /* GET-only, mirrors cpucp's CPUCTL_PARAM_GET_ADPT_HINT_ADDR */
@@ -63,13 +61,11 @@ enum cpuctl_set_param {
  * (modules/cpuctl/inc/cpuctl_scmi.h).
  */
 enum cpuctl_get_param {
-	PARAM_GET_PREFETCH_THROTTLE   = PARAM_SET_PREFETCH_THROTTLE,
-	PARAM_GET_LLCWB_CTL           = PARAM_SET_LLCWB_CTL,
-	PARAM_GET_L2CG_MIN_FREQ       = PARAM_SET_L2CG_MIN_FREQ,
-	PARAM_GET_L2CG_MAX_FREQ       = PARAM_SET_L2CG_MAX_FREQ,
-	PARAM_GET_PREFETCH_RANGE_MIN  = PARAM_SET_PREFETCH_RANGE_MIN,
-	PARAM_GET_PREFETCH_RANGE_MAX  = PARAM_SET_PREFETCH_RANGE_MAX,
-	PARAM_GET_ADPT_HINT_ADDR      = CPUCTL_PARAM_GET_ADPT_HINT_ADDR,
+	PARAM_GET_PREFETCH_THROTTLE = PARAM_SET_PREFETCH_THROTTLE,
+	PARAM_GET_LLCWB_CTL         = PARAM_SET_LLCWB_CTL,
+	PARAM_GET_L2CG_MIN_FREQ     = PARAM_SET_L2CG_MIN_FREQ,
+	PARAM_GET_L2CG_MAX_FREQ     = PARAM_SET_L2CG_MAX_FREQ,
+	PARAM_GET_ADPT_HINT_ADDR    = CPUCTL_PARAM_GET_ADPT_HINT_ADDR,
 };
 
 /* qcom_cpuctl_probe() only needs the SCMI *transport* to be up
@@ -298,74 +294,6 @@ static ssize_t show_l2cg_max_freq(struct kobject *kobj, struct attribute *attr,
 	return scnprintf(buf, SZ_4K, "%u\n", le32_to_cpu(value));
 }
 
-static ssize_t store_adpt_throttle_min(struct kobject *kobj, struct attribute *attr,
-					const char *buf, size_t count)
-{
-	u32 value;
-	int ret;
-
-	if (kstrtou32(buf, 0, &value) < 0)
-		return -EINVAL;
-
-	ret = cpuctl_set_param(PARAM_SET_PREFETCH_RANGE_MIN, value,
-				CPUCTL_PREFETCH_THROTTLE_MAX);
-
-	return (ret < 0) ? ret : count;
-}
-
-static ssize_t show_adpt_throttle_min(struct kobject *kobj, struct attribute *attr,
-				       char *buf)
-{
-	struct cpuctl_scmi_req req = {
-		.mpidr = CPUCTL_MPIDR_BROADCAST,
-	};
-	u32 value;
-	int ret;
-
-	ret = ops->get_param(ph, &req, CPUCTL_ALGO_STR, PARAM_GET_PREFETCH_RANGE_MIN,
-			      sizeof(req), sizeof(value));
-	if (ret < 0)
-		return ret;
-
-	memcpy(&value, &req, sizeof(value));
-
-	return scnprintf(buf, SZ_4K, "%u\n", le32_to_cpu(value));
-}
-
-static ssize_t store_adpt_throttle_max(struct kobject *kobj, struct attribute *attr,
-					const char *buf, size_t count)
-{
-	u32 value;
-	int ret;
-
-	if (kstrtou32(buf, 0, &value) < 0)
-		return -EINVAL;
-
-	ret = cpuctl_set_param(PARAM_SET_PREFETCH_RANGE_MAX, value,
-				CPUCTL_PREFETCH_THROTTLE_MAX);
-
-	return (ret < 0) ? ret : count;
-}
-
-static ssize_t show_adpt_throttle_max(struct kobject *kobj, struct attribute *attr,
-				       char *buf)
-{
-	struct cpuctl_scmi_req req = {
-		.mpidr = CPUCTL_MPIDR_BROADCAST,
-	};
-	u32 value;
-	int ret;
-
-	ret = ops->get_param(ph, &req, CPUCTL_ALGO_STR, PARAM_GET_PREFETCH_RANGE_MAX,
-			      sizeof(req), sizeof(value));
-	if (ret < 0)
-		return ret;
-
-	memcpy(&value, &req, sizeof(value));
-
-	return scnprintf(buf, SZ_4K, "%u\n", le32_to_cpu(value));
-}
-
 #define CPUCTL_KERNEL_HINT_PROFILE_OFF	0
 #define CPUCTL_KERNEL_HINT_PROFILE_ON	1
 
@@ -385,16 +313,12 @@ CPUCTL_ATTR_RW(prefetch_ctl);
 CPUCTL_ATTR_RW(llcwb_ctl);
 CPUCTL_ATTR_RW(l2cg_min_freq);
 CPUCTL_ATTR_RW(l2cg_max_freq);
-CPUCTL_ATTR_RW(adpt_throttle_min);
-CPUCTL_ATTR_RW(adpt_throttle_max);
 
 static struct attribute *cpuctl_settings_attrs[] = {
 	&prefetch_ctl.attr,
 	&llcwb_ctl.attr,
 	&l2cg_min_freq.attr,
 	&l2cg_max_freq.attr,
-	&adpt_throttle_min.attr,
-	&adpt_throttle_max.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(cpuctl_settings);
