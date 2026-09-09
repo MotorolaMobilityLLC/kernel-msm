@@ -3796,23 +3796,6 @@ static int geni_i3c_suspend_late(struct device *dev)
 	struct geni_i3c_dev *gi3c = dev_get_drvdata(dev);
 
 	i3c_trace_log(gi3c->se.dev, "System suspend start\n");
-
-	/*
-	 * With qcom,pm-ctrl-client the client owns the runtime PM vote, so a device that is
-	 * not runtime suspended still has the client's vote outstanding and may have a
-	 * transfer in flight. Decline the suspend and let the client call put_sync instead.
-	 */
-	if (gi3c->pm_ctrl_client) {
-		if (!pm_runtime_status_suspended(dev)) {
-			i3c_trace_log(gi3c->se.dev, "Wait for pm client to call put_sync\n");
-			return -EBUSY;
-		}
-
-		i3c_trace_log(gi3c->se.dev, "System suspend end - pm_ctrl_client\n");
-
-		return 0;
-	}
-
 	if (!pm_runtime_status_suspended(dev)) {
 		i3c_trace_log(gi3c->se.dev, "Force Suspend\n");
 		geni_i3c_runtime_suspend(dev);
