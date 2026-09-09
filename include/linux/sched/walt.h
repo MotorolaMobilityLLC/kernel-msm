@@ -172,7 +172,6 @@ struct walt_task_struct {
 	int				lst_state_counter;
 	bool				lst;
 	int				pipeline_activity_cnt;
-	int				pipeline_demotion_hyst;
 	atomic_t			event_windows;
 	int				prev_event_windows;
 	u8				lib_app_state;
