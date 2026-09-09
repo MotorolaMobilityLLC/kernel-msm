@@ -1647,7 +1647,8 @@ static bool do_ic_notif(struct rq *rq)
 	curr = scale_time_to_util(curr);
 	delta = curr > prev ? curr - prev : prev - curr;
 
-	return load_to_freq(rq, (unsigned int)delta) > sysctl_walt_migration_filter_khz;
+	/* 400 MHz filter for inter-cluster migrations. */
+	return load_to_freq(rq, (unsigned int)delta) > 400000;
 }
 
 static void migrate_busy_time_addition(struct task_struct *p, int new_cpu, u64 wallclock)
