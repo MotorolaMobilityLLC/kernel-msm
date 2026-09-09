@@ -361,7 +361,6 @@ void sched_update_nr_prod(int cpu, int enq)
 	unsigned long flags, nr_running;
 	u64 util_scale = 0;
 	u64 util;
-	struct rq *rq = cpu_rq(cpu);
 
 	if (walt_quiet_state)
 		return;
@@ -379,7 +378,7 @@ void sched_update_nr_prod(int cpu, int enq)
 	}
 	per_cpu(last_time, cpu) = curr_time;
 	per_cpu(last_time_cpu, cpu) = raw_smp_processor_id();
-	per_cpu(nr, cpu) = rq->nr_running - (rq->cfs.h_nr_queued - rq->cfs.h_nr_runnable) + enq;
+	per_cpu(nr, cpu) = cpu_rq(cpu)->nr_running + enq;
 
 	util = cpu_util(cpu);
 	per_cpu(cpu_util_scale, cpu) = div64_ul(util * 100, capacity_orig_of(cpu));
