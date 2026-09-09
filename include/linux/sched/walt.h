@@ -240,8 +240,6 @@ extern bool should_boost_bus_dcvs(void);
 extern cpumask_t walt_get_halted_cpus(void);
 extern void cpufreq_walt_gfr_boost(unsigned int cpufreq, unsigned int gfr_cluster_id);
 extern int walt_gpu_boost(bool enable);
-extern void walt_register_hbpm_mitigation_cb(int (*cb)(int clkdom));
-extern void walt_register_cpuctl_hint_cb(int (*cb)(u8 enable));
 #else
 static inline void sched_walt_oscillate(unsigned int busy_cpu) { }
 static inline int sched_lpm_disallowed_time(int cpu, u64 *timeout)
@@ -346,12 +344,6 @@ static inline void cpufreq_walt_gfr_boost(unsigned int cpufreq, unsigned int gfr
 static inline int walt_gpu_boost(bool enable)
 {
 	return -EINVAL;
-}
-static inline void walt_register_hbpm_mitigation_cb(int (*cb)(int clkdom))
-{
-}
-static inline void walt_register_cpuctl_hint_cb(int (*cb)(u8 enable))
-{
 }
 #endif
 

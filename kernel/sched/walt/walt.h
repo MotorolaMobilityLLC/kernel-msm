@@ -1798,8 +1798,6 @@ static inline bool is_large_cpu_cap_low(void)
 
 extern void update_smart_freq_capacities(void);
 extern void update_cpu_capacity_helper(int cpu);
-extern int walt_hbpm_mitigation_read(int clkdom);
-extern int walt_invoke_cpuctl_hint(u8 enable);
 extern void smart_freq_update_for_all_cluster(u64 wallclock, uint32_t reasons);
 extern void smart_freq_update_reason_common(u64 window_start, int nr_big, u32 wakeup_ctr_sum);
 extern void smart_freq_init(const char *name);

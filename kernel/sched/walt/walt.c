@@ -28,48 +28,6 @@
 #include "sysctl_walt_stats.h"
 #include "voter.h"
 
-/*
- * cpucp_fast.ko loads after sched-walt.ko and depends on it, so it cannot
- * be a build-time dependency of sched-walt without creating a circular
- * dependency. cpucp_fast registers its HBPM mitigation reader here once
- * it has probed; until then reads return 0.
- */
-static int (*hbpm_mitigation_cb)(int clkdom);
-
-void walt_register_hbpm_mitigation_cb(int (*cb)(int clkdom))
-{
-	hbpm_mitigation_cb = cb;
-}
-EXPORT_SYMBOL_GPL(walt_register_hbpm_mitigation_cb);
-
-int walt_hbpm_mitigation_read(int clkdom)
-{
-	if (!hbpm_mitigation_cb)
-		return 0;
-
-	return hbpm_mitigation_cb(clkdom);
-}
-
-/*
- * qcom_cpuctl registers its hint writer here once its adpt_hint
- * fastchannel register is mapped; until then the hint is a no-op.
- */
-static int (*cpuctl_hint_cb)(u8 enable);
-
-void walt_register_cpuctl_hint_cb(int (*cb)(u8 enable))
-{
-	cpuctl_hint_cb = cb;
-}
-EXPORT_SYMBOL_GPL(walt_register_cpuctl_hint_cb);
-
-int walt_invoke_cpuctl_hint(u8 enable)
-{
-	if (!cpuctl_hint_cb)
-		return -ENODEV;
-
-	return cpuctl_hint_cb(enable);
-}
-
 const char *task_event_names[] = {
 	"PUT_PREV_TASK",
 	"PICK_NEXT_TASK",
