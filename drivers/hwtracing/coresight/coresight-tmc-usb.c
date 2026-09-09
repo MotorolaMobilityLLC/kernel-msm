@@ -16,77 +16,13 @@
 #include "coresight-common.h"
 #include "coresight-tmc.h"
 
-/*
- * USB_BLK_SIZE is the amount of data represented by one byte-counter IRQ,
- * i.e. the threshold programmed into the CSR byte counter. Making this
- * larger (256KB) reduces the byte-cntr interrupt rate, which mitigates
- * edge-triggered IRQ coalescing under high trace bandwidth.
- *
- * USB_WRITE_SIZE is the granularity of each usb_qdss_write() submission.
- * Even though one IRQ now represents USB_BLK_SIZE (256KB) of data, the
- * data is still handed to the USB stack in USB_WRITE_SIZE (64KB) chunks,
- * so the per-request size stays the same as before; only the interrupt
- * frequency changes.
- */
-#define USB_BLK_SIZE (256 * 1024)
-#define USB_WRITE_SIZE 65536
-#define USB_SG_NUM (USB_WRITE_SIZE / PAGE_SIZE)
+#define USB_BLK_SIZE 65536
+#define USB_SG_NUM (USB_BLK_SIZE / PAGE_SIZE)
 #define USB_BUF_NUM 255
 #define USB_TIME_OUT (5 * HZ)
 
 #define TMC_AXICTL_VALUE	(0xf02)
 #define TMC_FFCR_VALUE		(0x133)
-
-/*
- * Period (in jiffies) at which usb_read_work_fn re-derives the number of
- * pending USB_BLK_SIZE blocks from the RWP write pointer and recalibrates
- * irq_cnt. The byte-cntr interrupt is edge-triggered and can be coalesced
- * under high trace bandwidth, so irq_cnt may under-count the data actually
- * written by the ETR. Periodically comparing the RWP offset against the
- * current read offset lets us recover the true pending count without
- * relying solely on the (possibly coalesced) interrupt count.
- */
-#define USB_IRQ_CALIB_PERIOD	(HZ * 3)
-
-/**
- * usb_recalibrate_irq_cnt - recompute pending block count from RWP and
- * bump irq_cnt if it has under-counted due to IRQ coalescing.
- * @drvdata: byte counter context.
- *
- * Reads the current RWP offset and computes how many USB_BLK_SIZE blocks
- * are pending between the current read offset and the write pointer. If
- * that number is larger than the current irq_cnt, irq_cnt is raised to
- * match so the reader will drain all of the data that has actually been
- * written.
- */
-static void usb_recalibrate_irq_cnt(struct byte_cntr *drvdata)
-{
-	struct tmc_drvdata *tmcdrvdata = drvdata->tmcdrvdata;
-	struct etr_buf *etr_buf = tmcdrvdata->sysfs_buf;
-	long w_offset;
-	size_t pending;
-	int pending_blocks, cur_blocks;
-
-	w_offset = tmc_get_rwp_offset(tmcdrvdata);
-	if (w_offset < 0) {
-		dev_err_ratelimited(&tmcdrvdata->csdev->dev,
-			"%s: RWP offset is invalid\n", __func__);
-		return;
-	}
-
-	pending = ((w_offset < drvdata->offset) ? etr_buf->size : 0) +
-			w_offset - drvdata->offset;
-
-	pending_blocks = pending / USB_BLK_SIZE;
-
-	cur_blocks = atomic_read(&drvdata->irq_cnt);
-	if (pending_blocks > atomic_read(&drvdata->irq_cnt)) {
-		dev_dbg(&tmcdrvdata->csdev->dev,
-			"recalibrate irq_cnt: %d -> %d (pending %zu bytes)\n",
-			cur_blocks, pending_blocks, pending);
-		atomic_add(pending_blocks - cur_blocks, &drvdata->irq_cnt);
-	}
-}
 
 static int usb_bypass_start(struct byte_cntr *byte_cntr_data)
 {
@@ -199,7 +135,6 @@ static int usb_transfer_small_packet(struct byte_cntr *drvdata, size_t *small_si
 	}
 
 	while (req_size > 0) {
-		size_t chunk = min_t(size_t, req_size, USB_WRITE_SIZE);
 
 		usb_req = kzalloc(sizeof(*usb_req), GFP_KERNEL);
 		if (!usb_req) {
@@ -208,7 +143,7 @@ static int usb_transfer_small_packet(struct byte_cntr *drvdata, size_t *small_si
 		}
 
 		actual = tmc_etr_buf_get_data(etr_buf, drvdata->offset,
-					chunk, &usb_req->buf);
+					req_size, &usb_req->buf);
 
 		if (actual <= 0 || actual > req_size) {
 			kfree(usb_req);
@@ -323,11 +258,10 @@ static void usb_read_work_fn(struct work_struct *work)
 {
 	int ret, i, seq = 0;
 	struct qdss_request *usb_req = NULL;
-	size_t block_left, req_size, req_sg_num, small_size = 0;
+	size_t req_size, req_sg_num, small_size = 0;
 	long actual;
 	ssize_t actual_total = 0;
 	char *buf;
-	unsigned long next_calib = jiffies + USB_IRQ_CALIB_PERIOD;
 	struct byte_cntr *drvdata =
 		container_of(work, struct byte_cntr, read_work);
 	struct tmc_drvdata *tmcdrvdata = drvdata->tmcdrvdata;
@@ -335,19 +269,6 @@ static void usb_read_work_fn(struct work_struct *work)
 
 	while (coresight_get_mode(tmcdrvdata->csdev) == CS_MODE_SYSFS
 		&& tmcdrvdata->out_mode == TMC_ETR_OUT_MODE_USB) {
-		/*
-		 * Every USB_IRQ_CALIB_PERIOD recompute the number of pending
-		 * blocks from the RWP write pointer and recalibrate irq_cnt.
-		 * This recovers any blocks lost to edge-triggered byte-cntr
-		 * IRQ coalescing under high trace bandwidth, so the reader
-		 * keeps draining all data actually written even if the
-		 * interrupt count under-counted.
-		 */
-		if (time_after_eq(jiffies, next_calib)) {
-			usb_recalibrate_irq_cnt(drvdata);
-			next_calib = jiffies + USB_IRQ_CALIB_PERIOD;
-		}
-
 		if (!atomic_read(&drvdata->irq_cnt)) {
 			ret = usb_wait_for_data(drvdata, &small_size);
 			if (ret == -EINTR)
@@ -364,21 +285,11 @@ static void usb_read_work_fn(struct work_struct *work)
 			dev_err_ratelimited(&tmcdrvdata->csdev->dev, "ETR data is overwritten.\n");
 		}
 
-		/*
-		 * One byte-cntr IRQ represents USB_BLK_SIZE (256KB) of data.
-		 * Rather than submitting the whole block in a single
-		 * usb_qdss_write(), split it into USB_WRITE_SIZE (64KB) chunks
-		 * and issue one usb_qdss_write() per chunk, keeping each USB
-		 * request at the original 64KB while allowing the byte-cntr
-		 * IRQ threshold to be larger.
-		 */
-		block_left = USB_BLK_SIZE - small_size;
+		req_size = USB_BLK_SIZE - small_size;
 		small_size = 0;
+		actual_total = 0;
 
-		while (block_left > 0) {
-			req_size = min_t(size_t, block_left, USB_WRITE_SIZE);
-			actual_total = 0;
-
+		if (req_size > 0) {
 			seq++;
 			req_sg_num = (req_size - 1) / PAGE_SIZE + 1;
 			usb_req = kzalloc(sizeof(*usb_req), GFP_KERNEL);
@@ -456,11 +367,6 @@ static void usb_read_work_fn(struct work_struct *work)
 				kfree(usb_req);
 				drvdata->usb_req = NULL;
 			}
-
-			if (actual_total <= 0)
-				break;
-
-			block_left -= actual_total;
 		}
 
 		if (atomic_read(&drvdata->irq_cnt) > 0)
