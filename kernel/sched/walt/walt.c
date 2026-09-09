@@ -59,12 +59,6 @@ static int (*cpuctl_hint_cb)(u8 enable);
 void walt_register_cpuctl_hint_cb(int (*cb)(u8 enable))
 {
 	cpuctl_hint_cb = cb;
-
-	/*
-	 * Votes taken before now were dropped for want of a callback, so push
-	 * the current aggregate rather than waiting for it to change again.
-	 */
-	prefetcher_resend_hint();
 }
 EXPORT_SYMBOL_GPL(walt_register_cpuctl_hint_cb);
 
@@ -5014,15 +5008,6 @@ DEFINE_PER_CPU(struct trace_inst_struct, trace_inst_data);
  * with common functionality, and on window rollover ask core control
  * to decide if it needs to adjust the active cpus.
  */
-/*
- * Snapshot of the most recently computed wakeup_ctr_sum, taken while
- * every online rq lock is held (see walt_irq_work() below). Consumers
- * outside that locked region (e.g. prefetcher.c) should read this
- * cached value instead of re-summing the per-cpu wakeup_ctr array,
- * which would otherwise race with the reset performed here.
- */
-unsigned int last_wakeup_ctr_sum;
-
 static void walt_irq_work(struct irq_work *irq_work)
 {
 	cpumask_t lock_cpus;
@@ -5092,8 +5077,6 @@ static void walt_irq_work(struct irq_work *irq_work)
 
 			walt_core_utilization(cpu);
 		}
-
-		last_wakeup_ctr_sum = wakeup_ctr_sum;
 
 		check_obet();
 		last_wakeup_ctr_sum = wakeup_ctr_sum;
@@ -6682,14 +6665,6 @@ static int walt_module_init(void)
 {
 	/* compile time checks for vendor data size */
 	WALT_VENDOR_DATA_SIZE_TEST(struct walt_task_group, struct task_group);
-
-	/*
-	 * Must happen here, not in walt_init(): that worker blocks on the first
-	 * scheduler tick, while walt_register_cpuctl_hint_cb() is already
-	 * callable from qcom_cpuctl as soon as these symbols are live. Creating
-	 * the prefetch votable up front closes that window.
-	 */
-	prefetcher_init();
 
 	register_trace_android_vh_update_topology_flags_workfn(
 			android_vh_update_topology_flags_workfn, NULL);
