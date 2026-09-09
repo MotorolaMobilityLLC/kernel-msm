@@ -430,7 +430,6 @@ struct waltgov_policy {
 	bool			hispeed_flag;
 	bool			conservative_pl_flag;
 	unsigned int		gfr_boost_freq;
-	unsigned int		last_util_based_freq;
 };
 
 DECLARE_PER_CPU(struct walt_rq, walt_rq);
