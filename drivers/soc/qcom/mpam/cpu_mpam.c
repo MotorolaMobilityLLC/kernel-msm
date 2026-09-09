@@ -77,7 +77,7 @@ static struct walt_trailblazer_change_cb mpam_tb_cb;
 #define TRAILBLAZER_OTHERS_PARTID  (PARTID_AVAILABLE - 2)
 
 static bool trailblazer_active;
-static bool trailblazer_enabled = true;
+static bool trailblazer_enabled;
 #define TB_MAIN_CPBM_DEFAULT	0xFFF0
 #define TB_OTHERS_CPBM_DEFAULT	0xF
 static uint32_t tb_main_cpbm = TB_MAIN_CPBM_DEFAULT;
