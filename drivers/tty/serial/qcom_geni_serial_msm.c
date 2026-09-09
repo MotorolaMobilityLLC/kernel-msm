@@ -12,7 +12,6 @@
 #include <linux/iopoll.h>
 #include <linux/irq.h>
 #include <linux/module.h>
-#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/pm_domain.h>
 #include <linux/pm_opp.h>
@@ -203,7 +202,6 @@ struct qcom_geni_serial_port {
 	atomic_t main_irq_enabled;   /* 1 = uport->irq currently enabled (balance guard) */
 	atomic_t sys_manual_resumed; /* 1 = manually resumed HW in system resume */
 	atomic_t flush_buffers;      /* 1 = flush_buffer() cancelled TX, block ISR re-arm */
-	struct mutex resource_lock;  /* Serializes SE resource vote with dependent HW access */
 };
 
 static const struct uart_ops qcom_geni_console_pops;
@@ -2652,7 +2650,6 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 	atomic_set(&port->wakeup_irq_enabled, 0);
 	atomic_set(&port->main_irq_enabled, 0);
 	atomic_set(&port->sys_manual_resumed, 0);
-	mutex_init(&port->resource_lock);
 
 	/* Initialize data dump control (non-console/DMA mode only uses it) */
 	spin_lock_init(&port->data_dump_lock);
@@ -2761,7 +2758,6 @@ static void qcom_geni_serial_remove(struct platform_device *pdev)
 	ida_free(&port_ida, uport->line);
 	uart_remove_one_port(drv, &port->uport);
 	dev_pm_domain_detach_list(port->pd_list);
-	mutex_destroy(&port->resource_lock);
 
 	UART_DBG_LOG(LOG_LVL_DEBUG, &pdev->dev, "Remove complete\n");
 }
@@ -2898,7 +2894,7 @@ static int qcom_geni_serial_runtime_resume(struct device *dev)
 	struct uart_port *uport = &port->uport;
 	int ret = 0;
 	u32 m_irq, s_irq;
-	bool manual_resumed;
+	bool manual_resumed = atomic_read(&port->sys_manual_resumed);
 
 	UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
 		     "Entry - Runtime resume: usage_count=%d suspended=%d setup=%d\n",
@@ -2921,12 +2917,6 @@ static int qcom_geni_serial_runtime_resume(struct device *dev)
 			     pm_runtime_active(uport->dev), atomic_read(&port->wakeup_ref_held));
 	}
 
-	/* After the disable_irq() above: it waits on the wakeup thread */
-	mutex_lock(&port->resource_lock);
-
-	/* Re-read: both blocking calls above can outlast the flag's validity */
-	manual_resumed = atomic_read(&port->sys_manual_resumed);
-
 	if (port->dev_data->geni_serial_switch_power_state && !manual_resumed)
 		ret = port->dev_data->geni_serial_switch_power_state(uport, true);
 	else if (manual_resumed)
@@ -2934,8 +2924,6 @@ static int qcom_geni_serial_runtime_resume(struct device *dev)
 			     "Runtime resume: skip RESOURCES ON (manual_resumed already)\n");
 
 	if (ret) {
-		/* Unlock: the re-armed wakeup IRQ re-enters via pm_runtime_forbid() */
-		mutex_unlock(&port->resource_lock);
 		/* Power-on failed - restore wakeup IRQ so device stays wakeable */
 		if (qcom_geni_serial_has_wakeup_irq(port)) {
 			if (atomic_cmpxchg(&port->wakeup_irq_enabled, 0, 1) == 0) {
@@ -3002,8 +2990,6 @@ static int qcom_geni_serial_runtime_resume(struct device *dev)
 			     atomic_read(&dev->power.usage_count));
 	}
 
-	mutex_unlock(&port->resource_lock);
-
 	return ret;
 }
 
@@ -3017,7 +3003,6 @@ static int qcom_geni_serial_suspend(struct device *dev)
 	bool clocks_turned_on = false;
 	bool was_manual_resumed;
 	bool irq_disabled_here = false;
-	bool lock_held = false;
 
 	was_manual_resumed = atomic_read(&port->sys_manual_resumed);
 
@@ -3074,13 +3059,9 @@ static int qcom_geni_serial_suspend(struct device *dev)
 	if (!uart_console(uport) && port->setup &&
 	    pm_runtime_status_suspended(dev) &&
 	    port->dev_data->geni_serial_switch_power_state) {
-		mutex_lock(&port->resource_lock);
-		lock_held = true;
 		if (!was_manual_resumed) {
 			ret = port->dev_data->geni_serial_switch_power_state(uport, true);
 			if (ret) {
-				mutex_unlock(&port->resource_lock);
-				lock_held = false;
 				UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
 					     "System suspend: clock-on failed: %d\n", ret);
 				if (irq_disabled_here)
@@ -3097,38 +3078,15 @@ static int qcom_geni_serial_suspend(struct device *dev)
 		clocks_turned_on = true;
 	}
 
-	/* uart_suspend_port() -> shutdown() -> pm_runtime_allow() re-enters this */
-	if (lock_held) {
-		mutex_unlock(&port->resource_lock);
-		lock_held = false;
-	}
-
 	ret = uart_suspend_port(private_data->drv, uport);
 
 	if (clocks_turned_on) {
-		power_off_ret = 0;
-		mutex_lock(&port->resource_lock);
-		lock_held = true;
-		/*
-		 * A runtime resume may have re-voted the SE on while the lock was
-		 * dropped; do not revoke a vote that path now owns.
-		 */
-		if (pm_runtime_status_suspended(dev)) {
-			power_off_ret =
-				port->dev_data->geni_serial_switch_power_state(uport, false);
-			if (power_off_ret)
-				UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
-					     "System suspend: clock-off failed: %d\n",
-					     power_off_ret);
-			UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
-				     "System suspend: clocks gated after uart_suspend_port\n");
-		}
-	}
-
-	/* pm_runtime_force_suspend() below can re-enter runtime_suspend() */
-	if (lock_held) {
-		mutex_unlock(&port->resource_lock);
-		lock_held = false;
+		power_off_ret = port->dev_data->geni_serial_switch_power_state(uport, false);
+		if (power_off_ret)
+			UART_ERR_LOG(LOG_LVL_ERROR, uport->dev,
+				     "System suspend: clock-off failed: %d\n", power_off_ret);
+		UART_DBG_LOG(LOG_LVL_DEBUG, uport->dev,
+			     "System suspend: clocks gated after uart_suspend_port\n");
 	}
 
 	if (ret) {
