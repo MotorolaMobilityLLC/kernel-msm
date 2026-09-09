@@ -561,14 +561,8 @@ static int qrtr_gunyah_vm_cb(struct notifier_block *nb, unsigned long cmd, void 
 	mutex_lock(&qdev->state_lock);
 	switch (cmd) {
 	case GH_VM_BEFORE_POWERUP:
-		spin_lock_irqsave(&qdev->dbl_lock, flags);
-		if (qdev->registered) {
-			spin_unlock_irqrestore(&qdev->dbl_lock, flags);
+		if (qdev->registered)
 			break;
-		} else {
-			spin_unlock_irqrestore(&qdev->dbl_lock, flags);
-		}
-
 		qrtr_gunyah_fifo_init(qdev);
 		if (qrtr_endpoint_register(&qdev->ep, QRTR_EP_NET_ID_AUTO, false, NULL)) {
 			dev_err(qdev->dev, "endpoint register failed\n");
@@ -587,15 +581,13 @@ static int qrtr_gunyah_vm_cb(struct notifier_block *nb, unsigned long cmd, void 
 	case GH_VM_POWERUP_FAIL:
 		fallthrough;
 	case GH_VM_EARLY_POWEROFF:
-		spin_lock_irqsave(&qdev->dbl_lock, flags);
 		if (qdev->registered) {
+			spin_lock_irqsave(&qdev->dbl_lock, flags);
 			qdev->registered = false;
 			spin_unlock_irqrestore(&qdev->dbl_lock, flags);
 
 			qrtr_endpoint_unregister(&qdev->ep);
 			qrtr_gunyah_unshare_mem(qdev, self_vmid, peer_vmid);
-		} else {
-			spin_unlock_irqrestore(&qdev->dbl_lock, flags);
 		}
 		break;
 	}
@@ -756,7 +748,6 @@ static int qrtr_gunyah_probe(struct platform_device *pdev)
 	struct device_node *node = pdev->dev.of_node;
 	struct qrtr_gunyah_dev *qdev;
 	enum gh_dbl_label dbl_label;
-	unsigned long flags;
 	int ret;
 
 	qdev = devm_kzalloc(&pdev->dev, sizeof(*qdev), GFP_KERNEL);
@@ -813,10 +804,6 @@ static int qrtr_gunyah_probe(struct platform_device *pdev)
 					     false, NULL);
 		if (ret)
 			goto register_fail;
-
-		spin_lock_irqsave(&qdev->dbl_lock, flags);
-		qdev->registered = true;
-		spin_unlock_irqrestore(&qdev->dbl_lock, flags);
 	}
 
 	qdev->rx_dbl = gh_dbl_rx_register(dbl_label, qrtr_gunyah_cb, qdev);
