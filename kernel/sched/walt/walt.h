@@ -1001,6 +1001,9 @@ static inline bool pipeline_desired(void)
 
 static inline bool pipeline_in_progress(void)
 {
+	if (sched_boost_type)
+		return false;
+
 	if (pipeline_nr)
 		return true;
 
