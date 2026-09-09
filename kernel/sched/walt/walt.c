@@ -5077,6 +5077,7 @@ static void walt_irq_work(struct irq_work *irq_work)
 #endif
 }
 
+#define WALT_ROTATION_STOP_HYST_SEC 10 /*10 seconds of suppression */
 #define HIGH_PERF_CAP_HYST_NSEC 40000000
 void walt_rotation_checkpoint(u64 window_start, int nr_giant)
 {
