@@ -258,8 +258,7 @@ static void inject_sleep(struct walt_task_struct *wts)
 	rq_unlock_irqrestore(rq, &rf);
 	/* special handling for sleep injection without frame calculations */
 	if (!sysctl_force_frequent_yielder) {
-		if (soc_feat(SOC_ENABLE_HIGH_YIELD_UTIL_BASED_FREQ_BIT) &&
-				!pipeline_in_progress())
+		if (!pipeline_in_progress())
 			atomic64_set(&yield_state_ts, current_ts);
 
 		per_cpu(walt_yield_to_sleep, raw_smp_processor_id())++;
