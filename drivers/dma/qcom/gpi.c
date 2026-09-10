@@ -2771,6 +2771,7 @@ gpi_prep_slave_sg(struct dma_chan *chan, struct scatterlist *sgl,
 	struct gpi_desc *gpi_desc;
 	u32 nr, nr_tre = 0;
 	u8 set_config;
+	volatile u32 dword[4];
 	int i;
 
 	GPI_DBG_LOG(LOG_LVL_DEBUG, dev,
@@ -2831,6 +2832,20 @@ gpi_prep_slave_sg(struct dma_chan *chan, struct scatterlist *sgl,
 	gpi_desc->len = sg_dma_len(sgl);
 	gpi_desc->num_tre  = i;
 
+	/*
+	 * Read the TREs back so the values that actually landed in memory are
+	 * observed, not what the compiler thinks it wrote. The barrier drains
+	 * the TRE stores made by gpi_create_*_tre() before the readback, and
+	 * the volatile destination keeps each load from being elided.
+	 */
+	wmb();
+	for (i = 0; i < gpi_desc->num_tre; i++) {
+		dword[0] = gpi_desc->tre[i].dword[0];
+		dword[1] = gpi_desc->tre[i].dword[1];
+		dword[2] = gpi_desc->tre[i].dword[2];
+		dword[3] = gpi_desc->tre[i].dword[3];
+	}
+
 	return vchan_tx_prep(&gchan->vc, &gpi_desc->vd, flags);
 }
 
@@ -2872,6 +2887,10 @@ static void gpi_issue_pending(struct dma_chan *chan)
 	}
 
 	gpi_desc->db = ch_ring->wp;
+
+	/* order the TRE writes above before the doorbell kick below */
+	wmb();
+
 	gpi_write_ch_db(gchan, &gchan->ch_ring, gpi_desc->db);
 	read_unlock_irqrestore(&gpii->pm_lock, pm_lock_flags);
 }
