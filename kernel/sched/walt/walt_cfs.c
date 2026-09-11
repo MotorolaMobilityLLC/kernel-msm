@@ -312,6 +312,7 @@ enum fastpaths {
 	NONE = 0,
 	SYNC_WAKEUP,
 	PREV_CPU_FASTPATH,
+	GIANT_PREV_CPU_FASTPATH,
 	CLUSTER_PACKING_FASTPATH,
 	PIPELINE_FASTPATH,
 	YIELD_FASTPATH,
@@ -357,7 +358,7 @@ static inline bool walt_should_reject_fbt_cpu(struct walt_rq *wrq, struct task_s
 }
 
 static bool select_prev_cpu_fastpath(int prev_cpu, int start_cpu, int order_index,
-		struct task_struct *p)
+		struct task_struct *p, int fastpath)
 {
 	struct walt_rq *prev_wrq = &per_cpu(walt_rq, prev_cpu);
 	struct walt_rq *start_wrq = &per_cpu(walt_rq, start_cpu);
@@ -378,11 +379,16 @@ static bool select_prev_cpu_fastpath(int prev_cpu, int start_cpu, int order_inde
 	if (is_reserved(prev_cpu))
 		return false;
 
-	if (cpumask_test_cpu(prev_cpu, &nonpreferred_cpu_mask))
-		return false;
+	if (fastpath != GIANT_PREV_CPU_FASTPATH) {
+		if (cpumask_test_cpu(prev_cpu, &nonpreferred_cpu_mask))
+			return false;
+	}
 
 	if (is_pipeline_cpu(prev_cpu))
 		return false;
+
+	if (fastpath == GIANT_PREV_CPU_FASTPATH)
+		return true;
 
 	valid_part_haltable_prev_cpu = cpumask_test_cpu(prev_cpu, &part_haltable_cpus) &&
 					((order_index == 0 && cpu_partial_halted(prev_cpu)) ||
@@ -629,8 +635,20 @@ static void walt_find_best_target(struct sched_domain *sd,
 		goto out;
 	}
 
+	/* fast path for giant prev_cpu */
+	if ((plenty_giant_tasks || high_perf_state_hyst_start_ts) &&
+	    walt_flag_test(p, WALT_GIANT_BIT)) {
+		if (select_prev_cpu_fastpath(prev_cpu, start_cpu, order_index, p,
+					     GIANT_PREV_CPU_FASTPATH)) {
+			fbt_env->fastpath = GIANT_PREV_CPU_FASTPATH;
+			cpumask_set_cpu(prev_cpu, candidates);
+			visited_clusters[cpu_cluster(prev_cpu)->id] = true;
+			goto out;
+		}
+	}
+
 	/* fast path for prev_cpu */
-	if (select_prev_cpu_fastpath(prev_cpu, start_cpu, order_index, p)) {
+	if (select_prev_cpu_fastpath(prev_cpu, start_cpu, order_index, p, PREV_CPU_FASTPATH)) {
 		fbt_env->fastpath = PREV_CPU_FASTPATH;
 		cpumask_set_cpu(prev_cpu, candidates);
 		visited_clusters[cpu_cluster(prev_cpu)->id] = true;

@@ -745,7 +745,7 @@ struct ufs_qcom_host {
 
 	bool enforce_high_irq_cpus;
 	u32 cap_hs_gear_max;
-
+	bool phy_retention;
 	bool bypass_pbl_rst_wa;
 	atomic_t cqhp_update_pending;
 	struct notifier_block ufs_qcom_panic_nb;
