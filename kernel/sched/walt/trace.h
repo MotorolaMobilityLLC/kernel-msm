@@ -637,10 +637,11 @@ TRACE_EVENT(core_ctl_sbt,
  */
 TRACE_EVENT(sched_get_nr_running_avg,
 	TP_PROTO(int cpu, int nr, int nr_misfit, int nr_max, int nr_scaled, int nr_giant,
-		 bool trailblazer_boost_cpu),
+		 bool trailblazer_boost_cpu, u64 curr_time,
+		 u64 trailblazer_giant_hyst_end_ns),
 
 	TP_ARGS(cpu, nr, nr_misfit, nr_max, nr_scaled, nr_giant,
-		trailblazer_boost_cpu),
+		trailblazer_boost_cpu, curr_time, trailblazer_giant_hyst_end_ns),
 
 	TP_STRUCT__entry(
 		__field(int, cpu)
@@ -650,6 +651,8 @@ TRACE_EVENT(sched_get_nr_running_avg,
 		__field(int, nr_scaled)
 		__field(int, nr_giant)
 		__field(bool, trailblazer_boost_cpu)
+		__field(u64, curr_time)
+		__field(u64, trailblazer_giant_hyst_end_ns)
 	),
 
 	TP_fast_assign(
@@ -660,12 +663,15 @@ TRACE_EVENT(sched_get_nr_running_avg,
 		__entry->nr_scaled	= nr_scaled;
 		__entry->nr_giant	= nr_giant;
 		__entry->trailblazer_boost_cpu	= trailblazer_boost_cpu;
+		__entry->curr_time	= curr_time;
+		__entry->trailblazer_giant_hyst_end_ns = trailblazer_giant_hyst_end_ns;
 	),
 
-	TP_printk("cpu=%d nr=%d nr_misfit=%d nr_max=%d nr_scaled=%d nr_giant=%d trailblazer_boost_cpu=%d",
+	TP_printk("cpu=%d nr=%d nr_misfit=%d nr_max=%d nr_scaled=%d nr_giant=%d trailblazer_boost_cpu=%d curr_time=%llu trailblazer_giant_hyst_end_ns=%llu",
 		__entry->cpu, __entry->nr, __entry->nr_misfit, __entry->nr_max,
 		__entry->nr_scaled, __entry->nr_giant,
-		__entry->trailblazer_boost_cpu)
+		__entry->trailblazer_boost_cpu, __entry->curr_time,
+		__entry->trailblazer_giant_hyst_end_ns)
 );
 
 TRACE_EVENT(sched_busy_hyst_time,
@@ -1625,6 +1631,7 @@ TRACE_EVENT(update_cpu_capacity,
 		__field(unsigned long, thermal_cap)
 		__field(unsigned long, max_possible_freq)
 		__field(unsigned long, max_freq)
+		__field(int, hbpm_mitigation)
 	),
 
 	TP_fast_assign(
@@ -1638,13 +1645,14 @@ TRACE_EVENT(update_cpu_capacity,
 					arch_scale_hw_pressure(cpu);
 		__entry->max_freq = cluster->max_freq;
 		__entry->max_possible_freq = cluster->max_possible_freq;
+		__entry->hbpm_mitigation = walt_hbpm_mitigation_read(cluster->id);
 	),
 
-	TP_printk("cpu=%d arch_capacity=%lu thermal_cap=%lu fmax_capacity=%lu max_freq=%lu max_possible_freq=%lu rq_cpu_capacity_orig=%lu",
+	TP_printk("cpu=%d arch_capacity=%lu thermal_cap=%lu fmax_capacity=%lu max_freq=%lu max_possible_freq=%lu rq_cpu_capacity_orig=%lu hbpm_mitigation=%d",
 			__entry->cpu, __entry->arch_capacity,
 			__entry->thermal_cap, __entry->fmax_capacity,
 			__entry->max_freq, __entry->max_possible_freq,
-			__entry->rq_cpu_capacity_orig)
+			__entry->rq_cpu_capacity_orig, __entry->hbpm_mitigation)
 );
 
 

@@ -1134,6 +1134,15 @@ static void update_running_avg(u64 window_start, u32 wakeup_ctr_sum)
 	check_assist(window_start);
 	/* Update the SMART freq configuration for NON-IPC reasons. */
 	smart_freq_update_reason_common(window_start, big_avg, wakeup_ctr_sum);
+	/*
+	 * Evaluated right here so the prefetcher sees the identical view of the
+	 * window as smart_freq_update_reason_common() above: last_nr_big and
+	 * plenty_giant_tasks are already updated for this window, while
+	 * prev_is_sbt (sbt_ctl_check(), later in core_ctl_check()) and
+	 * trailblazer_boost_state_ns (expiry clear, later in walt_irq_work())
+	 * are still the same values smart_freq consumed.
+	 */
+	prefetcher_window_rollover();
 }
 
 #define MAX_NR_THRESHOLD	4
@@ -1438,8 +1447,6 @@ out:
 	return ret;
 }
 
-#define SBT_HYST_WIN 3
-int sbt_active_win;
 bool now_is_sbt;
 /**
  * sbt_ctl_check
@@ -1454,14 +1461,6 @@ bool now_is_sbt;
 static void sbt_ctl_check(u32 wakeup_ctr_sum)
 {
 	now_is_sbt = core_ctl_is_sbt(wakeup_ctr_sum);
-
-	if (now_is_sbt) {
-		sbt_active_win = SBT_HYST_WIN;
-	} else {
-		if (sbt_active_win > 0)
-			sbt_active_win--;
-	}
-
 	prev_is_sbt = now_is_sbt;
 }
 

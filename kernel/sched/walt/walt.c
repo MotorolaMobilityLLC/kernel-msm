@@ -28,6 +28,54 @@
 #include "sysctl_walt_stats.h"
 #include "voter.h"
 
+/*
+ * cpucp_fast.ko loads after sched-walt.ko and depends on it, so it cannot
+ * be a build-time dependency of sched-walt without creating a circular
+ * dependency. cpucp_fast registers its HBPM mitigation reader here once
+ * it has probed; until then reads return 0.
+ */
+static int (*hbpm_mitigation_cb)(int clkdom);
+
+void walt_register_hbpm_mitigation_cb(int (*cb)(int clkdom))
+{
+	hbpm_mitigation_cb = cb;
+}
+EXPORT_SYMBOL_GPL(walt_register_hbpm_mitigation_cb);
+
+int walt_hbpm_mitigation_read(int clkdom)
+{
+	if (!hbpm_mitigation_cb)
+		return 0;
+
+	return hbpm_mitigation_cb(clkdom);
+}
+
+/*
+ * qcom_cpuctl registers its hint writer here once its adpt_hint
+ * fastchannel register is mapped; until then the hint is a no-op.
+ */
+static int (*cpuctl_hint_cb)(u8 enable);
+
+void walt_register_cpuctl_hint_cb(int (*cb)(u8 enable))
+{
+	cpuctl_hint_cb = cb;
+
+	/*
+	 * Votes taken before now were dropped for want of a callback, so push
+	 * the current aggregate rather than waiting for it to change again.
+	 */
+	prefetcher_resend_hint();
+}
+EXPORT_SYMBOL_GPL(walt_register_cpuctl_hint_cb);
+
+int walt_invoke_cpuctl_hint(u8 enable)
+{
+	if (!cpuctl_hint_cb)
+		return -ENODEV;
+
+	return cpuctl_hint_cb(enable);
+}
+
 const char *task_event_names[] = {
 	"PUT_PREV_TASK",
 	"PICK_NEXT_TASK",
@@ -2577,12 +2625,12 @@ static inline u32 scale_util_to_time(u16 util)
 	return util * walt_scale_demand_divisor;
 }
 
-void walt_set_trailblazer_boost_state(u64 ns)
+void walt_set_trailblazer_mpm_state(u64 ns)
 {
-	bool was = !!trailblazer_boost_state_ns;
+	bool was = !!trailblazer_mpm_state_ns;
 	bool now = !!ns;
 
-	trailblazer_boost_state_ns = ns;
+	trailblazer_mpm_state_ns = ns;
 
 	if (was != now) {
 		struct walt_trailblazer_change_cb *cb;
@@ -4866,20 +4914,22 @@ static void check_obet(void)
 	}
 }
 
+#define OBET_HYST_WIN 2
+int obet_active_win;
+
 static void check_obet_set_boost(void)
 {
-	static bool prev_is_obet;
-	bool now_is_obet;
 	int cpu;
 
-	//Determine if core_ctl boost is needed
-	now_is_obet = is_obet;
-	if (prev_is_obet != now_is_obet) {
-		for_each_cpu(cpu, &sched_cluster[num_sched_clusters - 1]->cpus)
-			vote(unhalt_votable[cpu], UNHALT_OBET, 1, is_obet ? UNHALT : HALT);
+	if (is_obet) {
+		obet_active_win = OBET_HYST_WIN;
+	} else {
+		if (obet_active_win > 0)
+			obet_active_win--;
 	}
 
-	prev_is_obet = now_is_obet;
+	for_each_cpu(cpu, &sched_cluster[num_sched_clusters - 1]->cpus)
+		vote(unhalt_votable[cpu], UNHALT_OBET, 1, obet_active_win ? UNHALT : HALT);
 }
 
 #define CORE_UTIL_PERIOD 1000000000
@@ -4966,6 +5016,15 @@ DEFINE_PER_CPU(struct trace_inst_struct, trace_inst_data);
  * with common functionality, and on window rollover ask core control
  * to decide if it needs to adjust the active cpus.
  */
+/*
+ * Snapshot of the most recently computed wakeup_ctr_sum, taken while
+ * every online rq lock is held (see walt_irq_work() below). Consumers
+ * outside that locked region (e.g. prefetcher.c) should read this
+ * cached value instead of re-summing the per-cpu wakeup_ctr array,
+ * which would otherwise race with the reset performed here.
+ */
+unsigned int last_wakeup_ctr_sum;
+
 static void walt_irq_work(struct irq_work *irq_work)
 {
 	cpumask_t lock_cpus;
@@ -5036,6 +5095,8 @@ static void walt_irq_work(struct irq_work *irq_work)
 			walt_core_utilization(cpu);
 		}
 
+		last_wakeup_ctr_sum = wakeup_ctr_sum;
+
 		check_obet();
 		last_wakeup_ctr_sum = wakeup_ctr_sum;
 	}
@@ -5052,7 +5113,10 @@ static void walt_irq_work(struct irq_work *irq_work)
 			update_smart_freq_legacy_reason_hyst_time(cluster);
 		}
 		if (trailblazer_boost_state_ns + TRAILBLAZER_BOOST_THRESH_NS < wrq->window_start)
-			walt_set_trailblazer_boost_state(0);
+			trailblazer_boost_state_ns = 0;
+
+		if (trailblazer_mpm_state_ns + TRAILBLAZER_BOOST_THRESH_NS < wrq->window_start)
+			walt_set_trailblazer_mpm_state(0);
 
 		if (now_is_sbt) {
 			sbt_boost_ns = wrq->window_start;
@@ -5136,10 +5200,10 @@ adjust_smart_freq_capacities:
 }
 
 #define ASSIST_HYST_NS         100000000ULL  /* 100ms in nanoseconds */
-#define ASSIST_HYST_SHORT_NS    20000000ULL  /*  20ms in nanoseconds */
 #define IOWAIT_RUNNABLE_SUM_PERCENTAGE  100
 bool any_high_iowait;
 bool cluster_assist_active[MAX_CLUSTERS];
+unsigned int sysctl_assist_hyst_ms = 100;
 static u64 cluster_assist_deactivate_ns[MAX_CLUSTERS];
 static u64 cluster_assist_active_ts[MAX_CLUSTERS];
 static u64 cluster_assist_hyst_ns[MAX_CLUSTERS];
@@ -5198,15 +5262,17 @@ void check_assist(u64 window_start)
 				/*
 				 * Determine hysteresis for the next deactivation based on
 				 * the interval since the previous activation. If the interval
-				 * is >= 100ms (sparse assist), use a short 20ms hysteresis to
-				 * allow faster deactivation. If the interval is < 100ms
-				 * (frequent assist), use a longer 100ms hysteresis to avoid
-				 * rapid toggling.
+				 * is >= ASSIST_HYST_NS (sparse assist), use a short 1/4
+				 * hysteresis to allow faster deactivation. If the interval
+				 * is < ASSIST_HYST_NS (frequent assist), use the full
+				 * sysctl_assist_hyst_ms to avoid rapid toggling.
 				 */
 				if (last_ts && (window_start - last_ts) >= ASSIST_HYST_NS)
-					cluster_assist_hyst_ns[cluster->id] = ASSIST_HYST_SHORT_NS;
+					cluster_assist_hyst_ns[cluster->id] =
+						((u64)sysctl_assist_hyst_ms * MSEC_TO_NSEC) / 4;
 				else
-					cluster_assist_hyst_ns[cluster->id] = ASSIST_HYST_NS;
+					cluster_assist_hyst_ns[cluster->id] =
+						((u64)sysctl_assist_hyst_ms * MSEC_TO_NSEC);
 
 				cluster_assist_active_ts[cluster->id] = window_start;
 				cluster_assist_deactivate_ns[cluster->id] = 0;
@@ -6623,6 +6689,14 @@ static int walt_module_init(void)
 {
 	/* compile time checks for vendor data size */
 	WALT_VENDOR_DATA_SIZE_TEST(struct walt_task_group, struct task_group);
+
+	/*
+	 * Must happen here, not in walt_init(): that worker blocks on the first
+	 * scheduler tick, while walt_register_cpuctl_hint_cb() is already
+	 * callable from qcom_cpuctl as soon as these symbols are live. Creating
+	 * the prefetch votable up front closes that window.
+	 */
+	prefetcher_init();
 
 	register_trace_android_vh_update_topology_flags_workfn(
 			android_vh_update_topology_flags_workfn, NULL);

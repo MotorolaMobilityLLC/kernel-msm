@@ -5801,7 +5801,10 @@ static void ufs_qcom_dump_dbg_regs(struct ufs_hba *hba)
 	host->err_occurred = true;
 
 	ufs_qcom_print_pwr_info(hba);
-	ufs_qcom_print_clk_freqs(hba);
+
+	/* clk_get_rate() takes clk_prepare_lock (sleeps); skip in atomic context */
+	if (in_task())
+		ufs_qcom_print_clk_freqs(hba);
 
 	dev_err(hba->dev, "HW_H8_ENTER_CNT=%d\n", ufshcd_readl(hba, REG_UFS_HW_H8_ENTER_CNT));
 	dev_err(hba->dev, "HW_H8_EXIT_CNT=%d\n", ufshcd_readl(hba, REG_UFS_HW_H8_EXIT_CNT));

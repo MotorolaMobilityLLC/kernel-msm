@@ -1,7 +1,7 @@
 parrot_tuivm_config = {
     # keep sorted
-    "CONFIG_ARCH_QTI_VM": "y",
     "CONFIG_ARCH_PARROT": "y",
+    "CONFIG_ARCH_QTI_VM": "y",
     "CONFIG_ARM_SMMU": "m",
     "CONFIG_COMMON_CLK_QCOM": "m",
     "CONFIG_GH_ARM64_DRV": "m",
@@ -54,6 +54,7 @@ parrot_tuivm_config = {
     "CONFIG_QCOM_SI_CORE_WQ": "y",
     "CONFIG_QCOM_TLMM_VM_IRQCHIP": "m",
     "CONFIG_QCOM_TZMEM": "m",
+    "CONFIG_QCOM_TZMEM_LOW_MEMORY": "y",
     "CONFIG_QCOM_TZMEM_MODE_SHMBRIDGE": "y",
     "CONFIG_QCOM_VM_ALIVE_LOG_DUMPER": "y",
     "CONFIG_QCOM_VM_DMESG_DUMPER": "m",
