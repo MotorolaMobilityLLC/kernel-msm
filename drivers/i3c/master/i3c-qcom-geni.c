@@ -472,6 +472,9 @@ static void i3c_gpi_cb_result(void *cb, const struct dmaengine_result *result)
 {
 	struct geni_i3c_dev *gi3c = cb;
 	struct geni_i3c_gpi_multi_desc_xfer *tx_multi_xfer;
+	unsigned long flags;
+
+	spin_lock_irqsave(&gi3c->irq_lock, flags);
 
 	i3c_trace_log(gi3c->se.dev, "GSI DMA callback result:0x%x residue:0x%x\n",
 		      result->result, result->residue);
@@ -526,6 +529,15 @@ static void i3c_gpi_cb_result(void *cb, const struct dmaengine_result *result)
 			complete(&gi3c->done);
 		}
 	}
+
+	/*
+	 * Ensure complete() above is visible to all CPUs before the
+	 * unlock, so that a rendezvous on gi3c->irq_lock in i3c transfer
+	 * cannot observe reinit_completion() as having happened before
+	 * this completion.
+	 */
+	smp_mb();
+	spin_unlock_irqrestore(&gi3c->irq_lock, flags);
 }
 
 static void geni_i3c_gpi_unmap(struct geni_i3c_dev *gi3c, int len,
@@ -2714,6 +2726,19 @@ geni_i3c_master_priv_xfers(struct i3c_dev_desc *dev, struct i3c_priv_xfer *xfers
 	struct geni_i3c_xfer_ccc_params ops_xfers = {};
 	unsigned long long start_time_xfer = sched_clock();
 	int ret;
+	unsigned long flags;
+
+	/*
+	 * Rendezvous with i3c_gpi_cb_result(): if a completion callback for
+	 * the previous transfer is still executing, block here until it
+	 * releases gi3c->irq_lock. This guarantees reinit_completion() below
+	 * can never run concurrently with, or be reordered ahead of, a
+	 * complete(&gi3c->done) that belongs to the transfer that just
+	 * ended - closing the window where a late completion from transfer
+	 * N is consumed by transfer N+1's wait_for_completion_timeout().
+	 */
+	spin_lock_irqsave(&gi3c->irq_lock, flags);
+	spin_unlock_irqrestore(&gi3c->irq_lock, flags);
 
 	if (gi3c->pm_ctrl_client && !gi3c->is_aon_client_probe_done)
 		gi3c->is_aon_client_probe_done = true;

@@ -430,6 +430,7 @@ struct waltgov_policy {
 	bool			hispeed_flag;
 	bool			conservative_pl_flag;
 	unsigned int		gfr_boost_freq;
+	unsigned int		last_util_based_freq;
 };
 
 DECLARE_PER_CPU(struct walt_rq, walt_rq);
@@ -521,10 +522,9 @@ extern unsigned int sysctl_sched_idle_enough;
 extern unsigned int sysctl_sched_cluster_util_thres_pct;
 extern unsigned int sysctl_sched_idle_enough_clust[MAX_CLUSTERS];
 extern unsigned int sysctl_sched_cluster_util_thres_pct_clust[MAX_CLUSTERS];
-extern unsigned int sf_misfit_delay_low_cap[MAX_CLUSTERS];
-extern unsigned int sf_misfit_delay_high_cap[MAX_CLUSTERS];
-/* deep-throttle boundary: cap_orig at/below this % of pre_cap is "deep" */
-#define SF_MISFIT_DEEP_CAP_PCT 40
+extern unsigned int sysctl_sched_sf_misfit_delay_ms_clust[MAX_CLUSTERS];
+extern unsigned int sysctl_sf_misfit_low_wakeup_threshold;
+extern u32 last_wakeup_ctr_sum;
 
 /* 1ms default for 20ms window size scaled to 1024 */
 extern unsigned int sysctl_sched_min_task_util_for_boost;
@@ -560,6 +560,7 @@ extern unsigned int sysctl_ed_boost_pct;
 extern unsigned int sysctl_em_inflate_pct;
 extern unsigned int sysctl_em_inflate_thres;
 extern unsigned int sysctl_sched_heavy_nr;
+extern unsigned int sysctl_sched_min_energy_util;
 
 extern int cpufreq_walt_set_adaptive_freq(unsigned int cpu, unsigned int adaptive_level_1,
 					  unsigned int adaptive_low_freq,
@@ -940,12 +941,6 @@ static inline unsigned int walt_get_idle_exit_latency(struct rq *rq)
 		return idle->exit_latency;
 
 	return 0; /* CPU is not idle */
-}
-
-static inline bool rt_boost_on_big(void)
-{
-	return sched_boost_type == FULL_THROTTLE_BOOST ?
-			(boost_policy == SCHED_BOOST_ON_BIG) : false;
 }
 
 static inline bool is_full_throttle_boost(void)
@@ -1367,23 +1362,18 @@ static inline bool task_fits_capacity(struct task_struct *p,
 	unsigned long pre_cap  = cluster->pre_smart_freq_capacity;
 	bool fits;
 	u64 now;
-	u32 dw;
+	u64 dw;
 
 	fits = __task_fits_capacity(p, dst_cpu, cap_orig);
 
 	/*
-	 * Two-tier delay window based on throttle depth:
-	 *   cap_orig <= 40% of pre_cap  (low remaining cap)  -> sf_misfit_delay_low_cap
-	 *   cap_orig >  40% of pre_cap  (high remaining cap) -> sf_misfit_delay_high_cap
-	 *
-	 * Values are stored in nanoseconds and are independent of the window
-	 * size. A value of 0 disables the delay entirely (non-ART default).
-	 * The tier is re-evaluated on every call so transitions are handled
-	 * automatically without extra per-task state.
+	 * Flat per-cluster upmigration delay, tunable at runtime via the
+	 * sched_sf_misfit_delay_ms_clust sysctl. The node value is in
+	 * milliseconds; 0 disables the delay entirely (default). The delay
+	 * is applied regardless of how deeply smart_freq has throttled the
+	 * cluster -- there is no throttle-depth tiering.
 	 */
-	dw = (cap_orig * 100 <= pre_cap * SF_MISFIT_DEEP_CAP_PCT)
-	     ? sf_misfit_delay_low_cap[cluster->id]
-	     : sf_misfit_delay_high_cap[cluster->id];
+	dw = (u64)sysctl_sched_sf_misfit_delay_ms_clust[cluster->id] * NSEC_PER_MSEC;
 
 	if (!dw)
 		return fits;
@@ -1430,6 +1420,15 @@ static inline bool task_fits_capacity(struct task_struct *p,
 	 */
 	fits = __task_fits_capacity(p, dst_cpu, pre_cap);
 	if (!fits)
+		return false;
+
+	/*
+	 * Low wakeup count indicates a large single-thread scenario.
+	 * In this performance-oriented case, skip the smart_freq misfit
+	 * delay and upmigrate immediately without waiting for the delay
+	 * window to expire.
+	 */
+	if (last_wakeup_ctr_sum < sysctl_sf_misfit_low_wakeup_threshold)
 		return false;
 
 	/*
@@ -2074,6 +2073,7 @@ extern unsigned long walt_map_util_freq(unsigned long util,
 		struct waltgov_policy *wg_policy, unsigned long cap, int cpu);
 extern void early_walt_config(void);
 extern unsigned int sysctl_topapp_weight_pct;
+extern unsigned int sysctl_walt_migration_filter_khz;
 extern u64 trailblazer_boost_state_ns;
 extern void walt_set_trailblazer_boost_state(u64 ns);
 extern unsigned int trailblazer_boost_thresh_ipc;
@@ -2089,6 +2089,7 @@ extern bool assist_sync_cluster[MAX_CLUSTERS][MAX_CLUSTERS];
  * to a simple bit shift operation, ie., divide by 1024 or shift right by 10.
  */
 #define GIANT_UTIL_THRESH_PCT 700
+#define WALT_ROTATION_STOP_HYST_SEC	10
 extern u64 walt_rotation_stop_hyst_start_ts;
 
 DECLARE_PER_CPU(int, aff_nr_running);

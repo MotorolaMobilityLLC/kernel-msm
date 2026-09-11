@@ -95,6 +95,7 @@ unsigned int sysctl_sched_idle_enough;
 unsigned int sysctl_sched_cluster_util_thres_pct;
 unsigned int sysctl_sched_idle_enough_clust[MAX_CLUSTERS];
 unsigned int sysctl_sched_cluster_util_thres_pct_clust[MAX_CLUSTERS];
+unsigned int sysctl_sched_sf_misfit_delay_ms_clust[MAX_CLUSTERS];
 unsigned int sysctl_ed_boost_pct;
 unsigned int sysctl_em_inflate_pct;
 unsigned int sysctl_em_inflate_thres;
@@ -157,6 +158,9 @@ unsigned int sysctl_walt_features;
 unsigned int sysctl_pipeline_force_config = 1;
 unsigned int sysctl_topapp_weight_pct;
 unsigned int sysctl_core_ctl_assist_diff_threshold;
+unsigned int sysctl_walt_migration_filter_khz = 400000;
+unsigned int sysctl_sched_min_energy_util;
+unsigned int sysctl_sf_misfit_low_wakeup_threshold = 45;
 
 /* range is [1 .. INT_MAX] */
 static int sysctl_task_read_pid = 1;
@@ -1135,6 +1139,36 @@ static int sched_idle_enough_clust_handler(const struct ctl_table *table, int wr
 
 unlock_mutex:
 	mutex_unlock(&idle_enough_mutex);
+
+	return ret;
+}
+
+static DEFINE_MUTEX(sf_misfit_delay_mutex);
+
+static int sched_sf_misfit_delay_ms_clust_handler(const struct ctl_table *table, int write,
+						  void __user *buffer, size_t *lenp,
+						  loff_t *ppos)
+{
+	int ret;
+	struct ctl_table local_table = *table;
+	struct ctl_table tmp = {
+		.mode	= table->mode,
+	};
+
+	if (num_sched_clusters <= 0)
+		return -EINVAL;
+
+	mutex_lock(&sf_misfit_delay_mutex);
+
+	if (!write) {
+		tmp.maxlen = sizeof(unsigned int) * num_sched_clusters;
+		tmp.data = table->data;
+		ret = proc_dointvec(&tmp, write, buffer, lenp, ppos);
+	} else {
+		ret = proc_dointvec_minmax(&local_table, write, buffer, lenp, ppos);
+	}
+
+	mutex_unlock(&sf_misfit_delay_mutex);
 
 	return ret;
 }
@@ -2294,6 +2328,15 @@ static struct ctl_table walt_table[] = {
 		.extra2		= SYSCTL_INT_MAX,
 	},
 	{
+		.procname	= "sched_sf_misfit_delay_ms_clust",
+		.data		= &sysctl_sched_sf_misfit_delay_ms_clust,
+		.maxlen		= sizeof(unsigned int) * MAX_CLUSTERS,
+		.mode		= 0644,
+		.proc_handler	= sched_sf_misfit_delay_ms_clust_handler,
+		.extra1		= SYSCTL_ZERO,
+		.extra2		= SYSCTL_INT_MAX,
+	},
+	{
 		.procname	= "sched_long_running_rt_task_ms",
 		.data		= &sysctl_sched_long_running_rt_task_ms,
 		.maxlen		= sizeof(unsigned int),
@@ -2568,6 +2611,33 @@ static struct ctl_table walt_table[] = {
 		.maxlen		= sizeof(unsigned int),
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec_minmax,
+		.extra1		= SYSCTL_ZERO,
+		.extra2		= SYSCTL_INT_MAX,
+	},
+	{
+		.procname	= "sched_walt_migration_filter_khz",
+		.data		= &sysctl_walt_migration_filter_khz,
+		.maxlen		= sizeof(unsigned int),
+		.mode		= 0644,
+		.proc_handler	= proc_douintvec_minmax,
+		.extra1		= SYSCTL_ZERO,
+		.extra2		= SYSCTL_INT_MAX,
+	},
+	{
+		.procname	= "sched_min_energy_util",
+		.data		= &sysctl_sched_min_energy_util,
+		.maxlen		= sizeof(unsigned int),
+		.mode		= 0644,
+		.proc_handler	= proc_douintvec_minmax,
+		.extra1		= SYSCTL_ZERO,
+		.extra2		= &one_thousand_twenty_four,
+	},
+	{
+		.procname	= "sf_misfit_low_wakeup_threshold",
+		.data		= &sysctl_sf_misfit_low_wakeup_threshold,
+		.maxlen		= sizeof(unsigned int),
+		.mode		= 0644,
+		.proc_handler	= proc_douintvec_minmax,
 		.extra1		= SYSCTL_ZERO,
 		.extra2		= SYSCTL_INT_MAX,
 	},

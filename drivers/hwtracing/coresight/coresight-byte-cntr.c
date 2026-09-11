@@ -58,7 +58,16 @@ static irqreturn_t etr_handler(int irq, void *data)
 	struct tmc_drvdata *tmcdrvdata = byte_cntr_data->tmcdrvdata;
 
 	if (tmcdrvdata->out_mode == TMC_ETR_OUT_MODE_USB) {
-		atomic_inc(&byte_cntr_data->irq_cnt);
+		/*
+		 * While usb_recalibrate_irq_cnt() is recomputing irq_cnt from
+		 * the RWP write pointer, do not increment irq_cnt here to avoid
+		 * double-counting the block this IRQ represents (the
+		 * recalibration already accounts for it via the RWP offset).
+		 * Once recalibration finishes, resume incrementing irq_cnt.
+		 * The reader is still woken up so it can make progress.
+		 */
+		if (!atomic_read(&byte_cntr_data->usb_recalibrating))
+			atomic_inc(&byte_cntr_data->irq_cnt);
 		wake_up(&byte_cntr_data->usb_wait_wq);
 	} else if (tmcdrvdata->out_mode == TMC_ETR_OUT_MODE_MEM) {
 		atomic_inc(&byte_cntr_data->irq_cnt);
@@ -449,6 +458,7 @@ struct byte_cntr *byte_cntr_init(struct device *dev,
 	byte_cntr_data->csr = drvdata->csr;
 	byte_cntr_data->tmcdrvdata = drvdata;
 	atomic_set(&byte_cntr_data->irq_cnt, 0);
+	atomic_set(&byte_cntr_data->usb_recalibrating, 0);
 	init_waitqueue_head(&byte_cntr_data->wq);
 	mutex_init(&byte_cntr_data->byte_cntr_lock);
 

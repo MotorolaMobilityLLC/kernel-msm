@@ -34,6 +34,7 @@ u32 least_pipeline_demand;
 #define FIND_HEAVY_SUCCESS 1
 #define CONFIG1 1
 #define CONFIG2 2
+#define PIPELINE_DEMOTION_HYST_MAX 5
 
 enum pipeline_cpu_action {
 	CPU_ALLOCATED, /* pipeline cpu is allocated for task */
@@ -205,6 +206,7 @@ void remove_heavy(struct walt_task_struct *wts)
 	for (i = 0; i < MAX_NR_PIPELINE; i++) {
 		if (wts == heavy_wts[i]) {
 			wts->low_latency &= ~WALT_LOW_LATENCY_HEAVY_BIT;
+			wts->pipeline_demotion_hyst = 0;
 			if (wts->pipeline_cpu > -1)
 				have_heavy_list--;
 			heavy_wts[i] = NULL;
@@ -426,6 +428,7 @@ static int find_heaviest_topapp(u64 window_start)
 				if (heavy_wts[i]) {
 					heavy_wts[i]->low_latency &= ~WALT_LOW_LATENCY_HEAVY_BIT;
 					heavy_wts[i]->pipeline_cpu = -1;
+					heavy_wts[i]->pipeline_demotion_hyst = 0;
 					heavy_wts[i] = NULL;
 				}
 			}
@@ -659,6 +662,7 @@ static int find_heaviest_topapp(u64 window_start)
 		if (reset) {
 			heavy_wts_to_drop[i]->low_latency &= ~WALT_LOW_LATENCY_HEAVY_BIT;
 			heavy_wts_to_drop[i]->pipeline_cpu = -1;
+			heavy_wts_to_drop[i]->pipeline_demotion_hyst = 0;
 			if (heavy_wts_to_drop[i]->prev_event_windows < min_activity_cnt)
 				heavy_wts_to_drop[i]->pipeline_activity_cnt =
 					max(heavy_wts_to_drop[i]->pipeline_activity_cnt -
@@ -838,7 +842,7 @@ static void assign_single_cluster_pipeline_cpus(void)
  * with other tasks in the array and it there is a delta greater than swap threshold
  * then only tasks are swapped.
  */
-static void update_initial_pipeline_alloc(void)
+static void update_initial_pipeline_alloc(int min_cluster)
 {
 	int i, num_cpus, cluster_id = 0;
 	int prev_cluster = -1;
@@ -914,6 +918,10 @@ static void update_initial_pipeline_alloc(void)
 						status[i].action = CPU_ALLOCATED;
 						cpumask_clear_cpu(cpu,
 							  &available_pipeline_cpus[cluster_id]);
+						if ((cluster_id > min_cluster) &&
+							(heavy_wts[i]->pipeline_demotion_hyst <
+								    PIPELINE_DEMOTION_HYST_MAX))
+							heavy_wts[i]->pipeline_demotion_hyst++;
 					} else {
 						// treat task as new as cpu is not available in
 						// desired cluster.
@@ -947,6 +955,7 @@ static void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 	int i, j, nr, last_cluster = 0;
 	int cpu, prev_cluster;
 	struct walt_sched_cluster *cluster;
+	int min_cluster = -1;
 
 	if ((found_topapp == FIND_HEAVY_FAIL) || (found_topapp == FIND_HEAVY_WAIT))
 		return;
@@ -962,6 +971,8 @@ static void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 			cpumask_and(&available_pipeline_cpus[cluster->id], cpu_online_mask,
 					&available_pipeline_cpus[cluster->id]);
 			i++;
+			if (min_cluster == -1)
+				min_cluster = cluster->id;
 		}
 	}
 
@@ -970,7 +981,7 @@ static void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 		goto out;
 	}
 
-	update_initial_pipeline_alloc();
+	update_initial_pipeline_alloc(min_cluster);
 
 	/* update unassigned tasks */
 	for (i = MAX_NR_PIPELINE - 1; i >= 0; i--) {
@@ -1003,6 +1014,23 @@ static void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
 					status[i].action = CPU_ALLOCATED;
 					cpumask_clear_cpu(cpu,
 							  &available_pipeline_cpus[prev_cluster]);
+					if (heavy_wts[i]->pipeline_demotion_hyst <
+								    PIPELINE_DEMOTION_HYST_MAX)
+						heavy_wts[i]->pipeline_demotion_hyst++;
+				}
+			}
+
+			/* hysteresis: defer demotion while counter > 0 */
+			if (status[i].action == DOWNGRADE) {
+				if (heavy_wts[i]->pipeline_demotion_hyst > 0) {
+					if (cpumask_test_cpu(cpu,
+						     &available_pipeline_cpus[prev_cluster])) {
+						heavy_wts[i]->pipeline_demotion_hyst--;
+						status[i].cluster_id = prev_cluster;
+						status[i].action = CPU_ALLOCATED;
+						cpumask_clear_cpu(cpu,
+							  &available_pipeline_cpus[prev_cluster]);
+					}
 				}
 			}
 		}
