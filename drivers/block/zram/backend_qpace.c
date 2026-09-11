@@ -5,7 +5,7 @@
 
 
 #include "backend_qpace.h"
-#include "../../soc/qcom/qpace/qpace.h"
+#include "qpace.h"
 
 static int qpace_setup_lz4_params(struct zcomp_params *params)
 {

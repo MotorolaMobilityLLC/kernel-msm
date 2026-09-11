@@ -131,6 +131,8 @@ filegroup(
             "arch/arm/include/**/*.h",
             "include/uapi/**",
             "drivers/hwtracing/coresight/coresight-qmi.h",
+            "drivers/block/zram/*.h",
+            "drivers/soc/qcom/qpace/*.h",
         ],
         allow_empty = True,
     ),
@@ -148,6 +150,8 @@ ddk_headers(
         "arch/arm64/include/uapi",
         "include",
         "include/uapi",
+        "drivers/block/zram",
+        "drivers/soc/qcom/qpace",
     ],
     visibility = ["//visibility:public"],
 )

@@ -16,7 +16,7 @@
 #ifdef CONFIG_QPACE_INTEGRITY_DEBUG
 #include <linux/crc32.h>
 #endif
-#include "../../soc/qcom/qpace/qpace.h"
+#include "qpace.h"
 
 #if IS_ENABLED(CONFIG_QTI_PAGE_COMPRESSION_ENGINE)
 #define QPACE_READY() static_branch_likely(&qpace_drv_probed)

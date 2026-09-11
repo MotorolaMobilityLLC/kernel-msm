@@ -4,7 +4,7 @@
  */
 
 #include "backend_qpace.h"
-#include "../../soc/qcom/qpace/qpace.h"
+#include "qpace.h"
 
 static const struct zcomp_ops *qpace_backends[] = {
 #if IS_ENABLED(CONFIG_QTI_PAGE_COMPRESSION_ENGINE)
