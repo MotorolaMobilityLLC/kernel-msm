@@ -1,11 +1,16 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Copyright (c) 2024-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+/*
+* Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+*/
+
 arm_smmu.ko
 gic_intr_routing.ko
 llcc-qcom.ko
 cpu_phys_log_map.ko
 cambistmclkcc-art.ko
+cambistmclkcc-coast.ko
 camcc-art.ko
+camcc-coast.ko
 clk-dummy.ko
 clk-qcom.ko
 clk-rpmh.ko
@@ -27,9 +32,11 @@ gcc-art.ko
 gdsc-regulator.ko
 gpucc-art.ko
 tcsrcc-art.ko
+tcsrcc-coast.ko
 videocc-art.ko
 camcc-pebble.ko
 gcc-pebble.ko
+gcc-coast.ko
 smem.ko
 socinfo.ko
 icc-bcm-voter.ko
@@ -108,6 +115,8 @@ gunyah_loader.ko
 qrtr-gunyah.ko
 mdt_loader.ko
 qcom_wdt_core.ko
+qcom-cpufreq-hw.ko
+qcom-cpufreq-hw-debug.ko
 qcom_sdei.ko
 qcom_tzmem.ko
 icc-clk.ko
