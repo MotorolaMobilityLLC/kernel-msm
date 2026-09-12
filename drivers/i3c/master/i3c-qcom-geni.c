@@ -1066,7 +1066,7 @@ irqret:
 	return IRQ_HANDLED;
 }
 
-static int i3c_geni_runtime_get_mutex_lock(struct geni_i3c_dev *gi3c, u16 addr)
+static int i3c_geni_runtime_get_mutex_lock(struct geni_i3c_dev *gi3c)
 	__acquires(&gi3c->lock)
 {
 	int ret;
@@ -1077,30 +1077,6 @@ static int i3c_geni_runtime_get_mutex_lock(struct geni_i3c_dev *gi3c, u16 addr)
 		return 0;
 
 	if (gi3c->is_aon_client_probe_done && gi3c->pm_ctrl_client) {
-		/*
-		 * The AON client owns the runtime PM vote in this mode, so do
-		 * not take one of our own.
-		 *
-		 * Any caller that is not the vote owner - an i2c-over-i3c user of this bus, or a
-		 * second kernel client -  reaches here with no vote of its own, and returning 0
-		 * would let it drive an SE whose clocks, interconnect votes and GPI channels have
-		 * all been gated by runtime suspend. The transfer is then armed against hardware
-		 * that cannot run it resulting transfer timeout.
-		 *
-		 * Proceed only while the SE is already resident, and hold a reference for the
-		 * duration so the owner cannot suspend it underneath the transfer.
-		 * get_if_active() rather than get_if_in_use() so a transfer is still allowed
-		 * in the window where the owner has dropped its reference.
-		 */
-		if (pm_runtime_get_if_active(gi3c->se.dev) <= 0) {
-			dev_err(gi3c->se.dev,
-				"PM vote missing from Client, addr:0x%02x\n", addr);
-			i3c_trace_log(gi3c->se.dev,
-				      "PM vote missing from Client, addr:0x%02x\n", addr);
-			mutex_unlock(&gi3c->lock);
-			return -EBUSY;
-		}
-
 		dev_dbg(gi3c->se.dev, "client controls the PM, lock return\n");
 		return 0;
 	}
@@ -1122,11 +1098,6 @@ static void i3c_geni_runtime_put_mutex_unlock(struct geni_i3c_dev *gi3c)
 	__releases(&gi3c->lock)
 {
 	if (gi3c->is_aon_client_probe_done && gi3c->pm_ctrl_client) {
-		/*
-		 * Drop the reference taken by i3c_geni_runtime_get_mutex_lock(). put_noidle()
-		 * so the vote owner's power policy is left exactly as it was.
-		 */
-		pm_runtime_put_noidle(gi3c->se.dev);
 		dev_dbg(gi3c->se.dev, "client controls the PM, unlock return\n");
 		mutex_unlock(&gi3c->lock);
 		return;
@@ -2721,8 +2692,7 @@ static int geni_i3c_master_send_ccc_cmd(struct i3c_master_controller *m, struct 
 	memset(tx_multi_xfer, 0, sizeof(*tx_multi_xfer));
 	gi3c->is_tx_multi_desc_xfer = false;
 
-	/* a CCC is a bus-level command, cmd->id is logged instead of an address */
-	ret = i3c_geni_runtime_get_mutex_lock(gi3c, 0);
+	ret = i3c_geni_runtime_get_mutex_lock(gi3c);
 	if (ret) {
 		i3c_trace_log(gi3c->se.dev, "Failed get_mutex, usage_count:%d\n",
 			      atomic_read(&gi3c->se.dev->power.usage_count));
@@ -2774,7 +2744,7 @@ geni_i3c_master_priv_xfers(struct i3c_dev_desc *dev, struct i3c_priv_xfer *xfers
 	if (gi3c->pm_ctrl_client && !gi3c->is_aon_client_probe_done)
 		gi3c->is_aon_client_probe_done = true;
 
-	ret = i3c_geni_runtime_get_mutex_lock(gi3c, dev->info.dyn_addr);
+	ret = i3c_geni_runtime_get_mutex_lock(gi3c);
 	if (ret) {
 		i3c_trace_log(gi3c->se.dev, "Failed get_mutex, usage_count:%d\n",
 			      atomic_read(&gi3c->se.dev->power.usage_count));
@@ -2807,7 +2777,7 @@ static int geni_i3c_master_i2c_xfers(struct i2c_dev_desc *dev, struct i2c_msg *m
 	if (gi3c->pm_ctrl_client && !gi3c->is_aon_client_probe_done)
 		gi3c->is_aon_client_probe_done = true;
 
-	ret = i3c_geni_runtime_get_mutex_lock(gi3c, dev->addr);
+	ret = i3c_geni_runtime_get_mutex_lock(gi3c);
 	if (ret) {
 		i3c_trace_log(gi3c->se.dev, "Failed get_mutex, usage_count:%d\n",
 			      atomic_read(&gi3c->se.dev->power.usage_count));
@@ -3028,8 +2998,7 @@ static int geni_i3c_master_bus_init(struct i3c_master_controller *m)
 		return ret;
 	}
 
-	/* bus init is not directed at a device, no address to log */
-	ret = i3c_geni_runtime_get_mutex_lock(gi3c, 0);
+	ret = i3c_geni_runtime_get_mutex_lock(gi3c);
 	if (ret)
 		return ret;
 
