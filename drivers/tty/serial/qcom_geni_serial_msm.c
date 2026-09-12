@@ -3242,6 +3242,11 @@ static int qcom_geni_serial_runtime_suspend(struct device *dev)
 			UART_INFO_LOG(LOG_LVL_INFO, uport->dev,
 				     "Runtime suspend: flow OFF (manual_rfr=0x%lx)\n",
 				     UART_MANUAL_RFR_EN | UART_RFR_NOT_READY);
+			/*
+			 * Ensure that the manual flow on writes go through before
+			 * doing a stop_rx.
+			 */
+			mb();
 			geni_status = readl(uport->membase + SE_GENI_STATUS);
 			tx_active = geni_status & M_GENI_CMD_ACTIVE;
 		}
@@ -3275,8 +3280,13 @@ static int qcom_geni_serial_runtime_suspend(struct device *dev)
 		writel(0, uport->membase + SE_UART_MANUAL_RFR);
 		if (port->uart_error == UART_ERROR_FLOW_OFF)
 			qcom_geni_update_uart_error_code(port, UART_ERROR_DEFAULT);
+		/*
+		 * Ensure that the manual flow on writes go through.
+		 */
+		mb();
 		UART_INFO_LOG(LOG_LVL_INFO, uport->dev,
-			     "Runtime suspend: flow ON, manual RFR override released\n");
+			     "Runtime suspend: flow ON, manual RFR override released=0x%x\n",
+			     readl(uport->membase + SE_UART_MANUAL_RFR));
 	}
 skip_hw:
 
