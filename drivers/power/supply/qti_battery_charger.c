@@ -64,6 +64,7 @@
 #define WLS_FW_WAIT_TIME_MS		10000
 #define WLS_FW_UPDATE_TIME_MS		1000
 #define WLS_FW_BUF_SIZE			128
+#define WLS_FW_UPDATE_RETRY_MAX	3
 #define CPS_WLS_FW_BUF_SIZE		256
 #define DEFAULT_RESTRICT_FCC_UA		1000000
 #define RADIO_MAX_LEN 33
@@ -72,6 +73,12 @@ enum usb_connector_type {
 	USB_CONNECTOR_TYPE_TYPEC,
 	USB_CONNECTOR_TYPE_MICRO_USB,
 };
+typedef enum {
+	WLC_FW_TYPE_NONE = 0,
+	WLC_FW_TYPE_BIN = 1,
+	WLC_FW_TYPE_H = 2,
+} WLC_FW_TYPE;
+
 static bool wls_fw_updating = false;
 
 enum mmi_charger_sku_type
@@ -238,6 +245,8 @@ struct wireless_fw_check_req {
 	u32			fw_version;
 	u32			fw_size;
 	u32			fw_crc;
+	u32			force;
+	WLC_FW_TYPE		fw_type;
 };
 
 struct wireless_fw_check_resp {
@@ -864,9 +873,10 @@ static void handle_message(struct battery_chg_dev *bcdev, void *data,
 	case BC_WLS_FW_UPDATE_STATUS_RESP:
 		if (len == sizeof(*fw_update_msg)) {
 			fw_update_msg = data;
-			if (fw_update_msg->fw_update_done == 1)
+			if (fw_update_msg->fw_update_done == 1) {
 				complete(&bcdev->fw_update_ack);
-			else
+				pr_info("Wireless FW update done\n");
+			} else
 				pr_err("Wireless FW update not done %d\n",
 					(int)fw_update_msg->fw_update_done);
 		} else {
@@ -1956,7 +1966,7 @@ static int wireless_fw_send_firmware(struct battery_chg_dev *bcdev,
 }
 
 static int wireless_fw_check_for_update(struct battery_chg_dev *bcdev,
-					u32 version, size_t size)
+					u32 version, size_t size, WLC_FW_TYPE type, u32 force)
 {
 	struct wireless_fw_check_req req_msg = {};
 
@@ -1968,6 +1978,10 @@ static int wireless_fw_check_for_update(struct battery_chg_dev *bcdev,
 	req_msg.fw_version = version;
 	req_msg.fw_size = size;
 	req_msg.fw_crc = bcdev->wls_fw_crc;
+	req_msg.fw_type = type;
+	req_msg.force = force;
+
+	pr_info("wireless_fw_check_for_update: version %#x, size %zu, type %d, force %u\n", version, size, type, force);
 
 	return battery_chg_write(bcdev, &req_msg, sizeof(req_msg), BC_FW_VER_WAIT_TIME_MS);
 }
@@ -2006,12 +2020,14 @@ static u32 wireless_fw_version_get(struct battery_chg_dev *bcdev, const u8 *data
 	return version;
 }
 
-static int wireless_fw_update(struct battery_chg_dev *bcdev, bool force)
+static int wireless_fw_update(struct battery_chg_dev *bcdev, bool force, int fw_type)
 {
-	const struct firmware *fw;
+	const struct firmware *fw = NULL;
 	struct psy_state *pst;
 	u32 version;
 	int rc;
+
+	pr_info("wireless_fw_update start: force %d, fw_type %d\n", force, fw_type);
 
 	if (!bcdev->wls_fw_name) {
 		pr_err("wireless FW name is not specified\n");
@@ -2026,14 +2042,18 @@ static int wireless_fw_update(struct battery_chg_dev *bcdev, bool force)
 	 */
 	pst = &bcdev->psy_list[PSY_TYPE_USB];
 	rc = read_property_id(bcdev, pst, USB_ONLINE);
-	if (rc < 0)
+	if (rc < 0) {
+		pr_err("read USB_ONLINE failed %d\n", rc);
 		goto out;
+	}
 
 	if (!pst->prop[USB_ONLINE]) {
 		pst = &bcdev->psy_list[PSY_TYPE_BATTERY];
 		rc = read_property_id(bcdev, pst, BATT_CAPACITY);
-		if (rc < 0)
+		if (rc < 0) {
+			pr_err("read BATT_CAPACITY failed %d\n", rc);
 			goto out;
+		}
 
 		if ((pst->prop[BATT_CAPACITY] / 100) < 20) {
 			pr_err("Battery SOC should be at least 20%% or connect charger\n");
@@ -2048,14 +2068,29 @@ static int wireless_fw_update(struct battery_chg_dev *bcdev, bool force)
 	 */
 	pst = &bcdev->psy_list[PSY_TYPE_WLS];
 	rc = read_property_id(bcdev, pst, WLS_ONLINE);
-
-	if (rc < 0)
+	if (rc < 0) {
+		pr_err("read WLS_ONLINE failed %d\n", rc);
 		goto out;
+	}
 
 	if (pst->prop[WLS_ONLINE]) {
 		pr_err("Do not allow FW update when wireless charger is connected\n");
 		rc = -EINVAL;
 		goto out;
+	}
+
+	if (fw_type == WLC_FW_TYPE_H) {
+		wls_fw_updating = true;
+		wireless_fw_check_for_update(bcdev, 0, 0, WLC_FW_TYPE_H, force);
+		msleep(50);
+		if (bcdev->wls_fw_update_reqd) {
+			pr_info("Wireless FW update via header file in ADSP/SOCCP side\n");
+			reinit_completion(&bcdev->fw_update_ack);
+			goto wait_fw_update_ack;
+		} else {
+			pr_warn("Wireless FW update not required\n");
+			goto out;
+		}
 	}
 
 	rc = firmware_request_nowarn(&fw, bcdev->wls_fw_name, bcdev->dev);
@@ -2079,9 +2114,9 @@ static int wireless_fw_update(struct battery_chg_dev *bcdev, bool force)
 	wls_fw_updating = true;
 	version = wireless_fw_version_get(bcdev, fw->data, force);
 
-	pr_err("FW size: %zu version: %#x\n", fw->size, version);
+	pr_info("FW size: %zu version: %#x\n", fw->size, version);
 
-	rc = wireless_fw_check_for_update(bcdev, version, fw->size);
+	rc = wireless_fw_check_for_update(bcdev, version, fw->size, WLC_FW_TYPE_BIN, force);
 	if (rc < 0) {
 		pr_err("Wireless FW update not needed, rc=%d\n", rc);
 		goto release_fw;
@@ -2102,7 +2137,8 @@ static int wireless_fw_update(struct battery_chg_dev *bcdev, bool force)
 		goto release_fw;
 	}
 
-	pr_debug("Waiting for fw_update_ack\n");
+wait_fw_update_ack:
+	pr_info("Waiting for fw_update_ack\n");
 	rc = wait_for_completion_timeout(&bcdev->fw_update_ack,
 				msecs_to_jiffies(bcdev->wls_fw_update_time_ms));
 	if (!rc) {
@@ -2110,7 +2146,7 @@ static int wireless_fw_update(struct battery_chg_dev *bcdev, bool force)
 		rc = -ETIMEDOUT;
 		goto release_fw;
 	} else {
-		pr_debug("Waited for %d ms\n",
+		pr_info("Waited for %d ms\n",
 			bcdev->wls_fw_update_time_ms - jiffies_to_msecs(rc));
 		rc = 0;
 	}
@@ -2119,7 +2155,9 @@ static int wireless_fw_update(struct battery_chg_dev *bcdev, bool force)
 
 release_fw:
 	bcdev->wls_fw_crc = 0;
-	release_firmware(fw);
+	if (fw != NULL) {
+		release_firmware(fw);
+	}
 out:
 	pm_relax(bcdev->dev);
 	wls_fw_updating = false;
@@ -2196,18 +2234,25 @@ static ssize_t wireless_fw_force_update_store(const struct class *c,
 {
 	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
 						battery_class);
-	bool val;
+	int val;
 	int rc;
 
-	if (kstrtobool(buf, &val) || !val)
+	if (kstrtoint(buf, 0, &val) ||
+		(val != WLC_FW_TYPE_BIN && val != WLC_FW_TYPE_H)) {
+		pr_err("Invalid FW update mode %d\n", val);
 		return -EINVAL;
+	}
 
-	if (wls_fw_updating)
+	if (wls_fw_updating) {
+		pr_err("busy wls_fw_updating\n");
 		return -EBUSY;
+	}
 
-	rc = wireless_fw_update(bcdev, true);
-	if (rc < 0)
+	rc = wireless_fw_update(bcdev, true, val);
+	if (rc < 0) {
+		pr_err("FW update failed rc = %d, mode = %d\n", rc, val);
 		return rc;
+	}
 
 	return count;
 }
@@ -2219,24 +2264,31 @@ static ssize_t wireless_fw_update_store(const struct class *c,
 {
 	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
 						battery_class);
-	bool val;
-	int rc = 0, retry = 3;
+	int val;
+	int rc = 0, retry = 0;
 
-	if (kstrtobool(buf, &val) || !val)
+	if (kstrtoint(buf, 0, &val) ||
+		(val != WLC_FW_TYPE_BIN && val != WLC_FW_TYPE_H)) {
+		pr_err("Invalid FW update mode %d\n", val);
 		return -EINVAL;
+	}
 
-	if (wls_fw_updating)
+	if (wls_fw_updating) {
+		pr_err("busy wls_fw_updating\n");
 		return -EBUSY;
+	}
 
 	do{
-		rc = wireless_fw_update(bcdev, false);
+		rc = wireless_fw_update(bcdev, false, val);
 		if (rc != -ETIMEDOUT && rc != -ECONNRESET)
 			break;
-		retry--;
-	} while(retry);
+		retry++;
+	} while(retry < WLS_FW_UPDATE_RETRY_MAX);
 
-	if (rc < 0)
+	if (rc < 0) {
+		pr_err("FW update failed rc = %d, mode = %d\n", rc, val);
 		return rc;
+	}
 
 	return count;
 }
