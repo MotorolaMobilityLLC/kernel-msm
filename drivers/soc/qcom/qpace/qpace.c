@@ -17,6 +17,7 @@
 #include <linux/of_device.h>
 #include <linux/iopoll.h>
 #include <linux/suspend.h>
+#include <linux/ktime.h>
 #include <dt-bindings/interconnect/qcom,icc.h>
 #include <linux/soc/qcom/llcc-qcom.h>
 
@@ -394,9 +395,14 @@ int qpace_urgent_decompress(phys_addr_t input_addr,
 	/* We have 8 cores and 8 urgent command registers */
 	int urg_reg_num;
 	u32 stat_reg, stat_reg_val;
+	u64 start = 0;
+	bool trace_enabled = trace_end_qpace_urgent_decompress_enabled();
 
 	trace_start_qpace_urgent_decompress((void *) input_addr,
 		(void *) output_addr, input_size);
+
+	if (trace_enabled)
+		start = ktime_get_ns();
 
 	urg_reg_num = get_cpu();
 	stat_reg = qpace_urgent_command_trigger(input_addr, output_addr, urg_reg_num,
@@ -408,19 +414,20 @@ int qpace_urgent_decompress(phys_addr_t input_addr,
 		pr_err("%s: register %d failed with %u\n",
 		       __func__, urg_reg_num, stat_reg_val);
 
-		trace_end_qpace_urgent_decompress((void *) input_addr,
-			(void *) output_addr, input_size, stat_reg_val);
+		if (trace_enabled)
+			trace_end_qpace_urgent_decompress((void *) input_addr,
+				(void *) output_addr, input_size, stat_reg_val, ktime_get_ns() - start);
 
 		return -EINVAL;
 	}
 
-	trace_end_qpace_urgent_decompress((void *) input_addr,
-		(void *) output_addr, input_size, stat_reg_val);
+	if (trace_enabled)
+		trace_end_qpace_urgent_decompress((void *) input_addr,
+			(void *) output_addr, input_size, stat_reg_val, ktime_get_ns() - start);
 
 	return FIELD_GET(URG_CMD_0_ED_STAT_SIZE, stat_reg);
 }
 EXPORT_SYMBOL_GPL(qpace_urgent_decompress);
-
 /*
  * =============================================================================
  * Ring init code
@@ -436,6 +443,7 @@ struct qpace_batch {
 	bool in_use;
 	/* nr of items in the batch */
 	int nr_items;
+	u64 start_time;
 };
 
 struct transfer_ring {
@@ -1012,6 +1020,10 @@ bool qpace_trigger_tr(int tr_num)
 	new_batch->expected_cycle_bit = !ev_ring->ring_buffer_start[td_index].cycle_bit;
 	new_batch->tr_num = tr_num;
 	new_batch->in_use = true;
+	new_batch->start_time = 0;
+	if (trace_end_qpace_compress_enabled())
+		new_batch->start_time = ktime_get_ns();
+
 	/* wrap around or just after initialization */
 	if (new_batch->ed_completion_ptr < prev_batch->ed_completion_ptr)
 		new_batch->nr_items = new_batch->ed_completion_ptr
@@ -1252,12 +1264,17 @@ static irqreturn_t event_or_word_error_interrupt_handler(int irq, void *unused)
 
 				if (current_batch->in_use &&
 				    current_batch->ed_completion_ptr->cycle_bit ==
-					current_batch->expected_cycle_bit) {
+				        current_batch->expected_cycle_bit) {
 
+				if (trace_end_qpace_compress_enabled()) {
+					u64 duration = 0;
+					if (current_batch->start_time)
+						duration = ktime_get_ns() - current_batch->start_time;
 					trace_end_qpace_compress(current_batch_idx,
-						current_batch->nr_items);
-					complete(&ev_rings[er_num].ring_has_events);
-					current_batch->in_use = false;
+						current_batch->nr_items, duration);
+				}
+				complete(&ev_rings[er_num].ring_has_events);
+				current_batch->in_use = false;
 
 					pr_debug("%s: batch_idx %d qpace compressed\n",
 								__func__, current_batch_idx);
