@@ -3059,7 +3059,11 @@ static const struct adsp_data art_mpss_resource = {
 	.sysmon_name = "modem",
 	.ssctl_id = 0x12,
 	.region_assign_idx = 3,
+#if defined(CONFIG_WUKONG_DTB)
+	.region_assign_count = 2,
+#else
 	.region_assign_count = 3,
+#endif
 	.region_assign_vmid = QCOM_SCM_VMID_MSS_MSA,
 	.dma_phys_below_32b = true,
 	.both_dumps = true,
