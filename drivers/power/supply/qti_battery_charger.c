@@ -77,6 +77,7 @@ typedef enum {
 	WLC_FW_TYPE_NONE = 0,
 	WLC_FW_TYPE_BIN = 1,
 	WLC_FW_TYPE_H = 2,
+	WLC_FW_TYPE_H_2ND = 3,
 } WLC_FW_TYPE;
 
 static bool wls_fw_updating = false;
@@ -385,6 +386,7 @@ struct battery_chg_dev {
 	u8				chg_ctrl_start_thr;
 	u8				chg_ctrl_end_thr;
 	bool				chg_ctrl_en;
+	bool				is_2nd_wls_fw;
 	/* To track the driver initialization status */
 	bool				initialized;
 	bool				notify_en;
@@ -620,7 +622,7 @@ static int read_property_id(struct battery_chg_dev *bcdev,
 
 	if (wls_fw_updating && prop_id != USB_ADAP_TYPE) {
 		pr_debug("wireless doing fw update, refuse to  read_property_id");
-		return -ETIMEDOUT;
+		return 0;
 	}
 
 	req_msg.property_id = prop_id;
@@ -2080,11 +2082,12 @@ static int wireless_fw_update(struct battery_chg_dev *bcdev, bool force, int fw_
 	}
 
 	if (fw_type == WLC_FW_TYPE_H) {
+		WLC_FW_TYPE h_type = bcdev->is_2nd_wls_fw ? WLC_FW_TYPE_H_2ND : WLC_FW_TYPE_H;
 		wls_fw_updating = true;
-		wireless_fw_check_for_update(bcdev, 0, 0, WLC_FW_TYPE_H, force);
+		wireless_fw_check_for_update(bcdev, 0, 0, h_type, force);
 		msleep(50);
 		if (bcdev->wls_fw_update_reqd) {
-			pr_info("Wireless FW update via header file in ADSP/SOCCP side\n");
+			pr_info("Wireless FW update via header file (type: %d) in ADSP/SOCCP side\n", h_type);
 			reinit_completion(&bcdev->fw_update_ack);
 			goto wait_fw_update_ack;
 		} else {
@@ -2941,6 +2944,7 @@ static void battery_chg_parse_2nd_wls_fw(struct battery_chg_dev *bcdev)
 				if (!strcmp(wls_coil_id_2nd, wls_coil_hw)) {
 					of_property_read_string(node, "qcom,wireless-fw-name-2nd",
 						&bcdev->wls_fw_name);
+					bcdev->is_2nd_wls_fw = true;
 				}
 			} else {
 				pr_err("Failed to get wireless coil hw id or it is NULL, rc=%d\n", rc);
@@ -2978,6 +2982,7 @@ static void battery_chg_parse_2nd_wls_fw(struct battery_chg_dev *bcdev)
 						pr_info("match sku[%d]: %02x\n", i, sku_use_2nd_fw[i]);
 						of_property_read_string(node, "qcom,wireless-fw-name-2nd",
 								&bcdev->wls_fw_name);
+						bcdev->is_2nd_wls_fw = true;
 						break;
 					}
 				}
