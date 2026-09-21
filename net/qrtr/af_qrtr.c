@@ -22,6 +22,7 @@
 #include <linux/pm_wakeup.h>
 #include <linux/completion.h>
 #include <linux/ipc_logging.h>
+#include <linux/atomic.h>
 
 #include <net/sock.h>
 #include <uapi/linux/sched/types.h>
@@ -255,6 +256,17 @@ static void qrtr_port_put(struct qrtr_sock *ipc);
 static int qrtr_parse_header(struct qrtr_cb *cb, size_t *hdrlen, unsigned int *size,
 			     const void *data);
 
+static atomic_t wakeup_source = ATOMIC_INIT(0);
+int get_qrtr_wakeup_source(void)
+{
+	return atomic_xchg(&wakeup_source, 0);
+}
+EXPORT_SYMBOL_GPL(get_qrtr_wakeup_source);
+static void set_qrtr_wakeup_source(int src_node, int src_port)
+{
+	atomic_set(&wakeup_source, src_node << 16 | src_port);
+}
+
 void qrtr_print_wakeup_reason(const void *data)
 {
 	struct qrtr_cb cb;
@@ -271,6 +283,7 @@ void qrtr_print_wakeup_reason(const void *data)
 
 	size = (sizeof(preview) > size) ? size : sizeof(preview);
 	memcpy(&preview, data + hdrlen, size);
+	set_qrtr_wakeup_source(cb.src_node, cb.src_port);
 
 	pr_info("%s: src[0x%x:0x%x] dst[0x%x:0x%x] [%08x %08x] service[0x%x]\n",
 		__func__,

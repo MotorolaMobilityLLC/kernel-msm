@@ -3,3 +3,4 @@
 
 #modules.vendor_blocklist.msm.art.moto.wukong
 blocklist zram
+blocklist sys_monitor
