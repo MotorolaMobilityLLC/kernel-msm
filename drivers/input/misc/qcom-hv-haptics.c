@@ -7911,7 +7911,7 @@ static int haptics_probe(struct platform_device *pdev)
 	if (of_property_read_bool(chip->dev->of_node, "moto,cal_again")) {
 		u32 t_lra_us_min, t_lra_us_max, f0_cal_count;
 		u32 cl_f_lra = USEC_PER_SEC / chip->config.cl_t_lra_us;
-		dev_err(chip->dev, "In XBL cal F0 is %d Hz\n", cl_f_lra);
+		dev_err(chip->dev, "In XBL cal F0 is %d Hz cal_count: %d\n", cl_f_lra, chip->config.rc_clk_cal_count);
 		rc = of_property_read_u32(chip->dev->of_node, "moto,lra-period-us-min", &t_lra_us_min);
 		if (rc < 0) {
 			dev_err(chip->dev, "Read T-LRA-min failed, rc=%d\n", rc);
@@ -7932,26 +7932,27 @@ static int haptics_probe(struct platform_device *pdev)
 			}
 			cl_f_lra = USEC_PER_SEC / chip->config.cl_t_lra_us;
 			dev_err(chip->dev, "Latest cal F0 is %d Hz\n", cl_f_lra);
+		}
 
-			/* If cal failed in kernel, force set manual freq */
-			if (chip->config.cl_t_lra_us < t_lra_us_min || chip->config.cl_t_lra_us > t_lra_us_max) {
-				rc = of_property_read_u32(chip->dev->of_node, "moto,lra-period-cal-count", &f0_cal_count);
-				if (rc < 0) {
-					dev_err(chip->dev, "Read cal-count failed, rc=%d\n", rc);
-					f0_cal_count = LRA_F0_CAL_COUNT;
-				}
-				dev_err(chip->dev, "Failure of all cal, set manual freq to %dHz, f0_count to %d\n",
-						cl_f_lra, f0_cal_count);
-
-				chip->config.cl_t_lra_us = chip->config.t_lra_us;
-				chip->config.rc_clk_cal_count = f0_cal_count;
-				rc = haptics_config_openloop_lra_period(chip, chip->config.cl_t_lra_us);
-				if (rc < 0)
-					dev_err(chip->dev, "Config manual freq failed, rc=%d\n", rc);
-				rc = haptics_set_manual_rc_clk_cal(chip);
-				if (rc < 0)
-					dev_err(chip->dev, "Config manual cal count failed, rc=%d\n", rc);
+		/* If cal failed in kernel, force set manual freq */
+		if (chip->config.cl_t_lra_us < t_lra_us_min || chip->config.cl_t_lra_us > t_lra_us_max || chip->config.rc_clk_cal_count == 0) {
+			rc = of_property_read_u32(chip->dev->of_node, "moto,lra-period-cal-count", &f0_cal_count);
+			if (rc < 0) {
+				dev_err(chip->dev, "Read cal-count failed, rc=%d\n", rc);
+				f0_cal_count = LRA_F0_CAL_COUNT;
 			}
+			cl_f_lra = USEC_PER_SEC / chip->config.t_lra_us;
+			dev_err(chip->dev, "Failure of all cal, set manual freq to %dHz, f0_count to %d\n",
+					cl_f_lra, f0_cal_count);
+
+			chip->config.cl_t_lra_us = chip->config.t_lra_us;
+			chip->config.rc_clk_cal_count = f0_cal_count;
+			rc = haptics_config_openloop_lra_period(chip, chip->config.cl_t_lra_us);
+			if (rc < 0)
+				dev_err(chip->dev, "Config manual freq failed, rc=%d\n", rc);
+			rc = haptics_set_manual_rc_clk_cal(chip);
+			if (rc < 0)
+				dev_err(chip->dev, "Config manual cal count failed, rc=%d\n", rc);
 		}
 	}
 
