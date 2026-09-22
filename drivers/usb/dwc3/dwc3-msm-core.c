@@ -6916,7 +6916,6 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 			.allow_userspace_control = true,
 		};
 
-		dwc3_msm_set_role(mdwc, USB_ROLE_NONE);
 		role_desc.fwnode = dev_fwnode(&pdev->dev);
 		mdwc->role_switch = usb_role_switch_register(mdwc->dev,
 								&role_desc);
@@ -6930,6 +6929,7 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 	if (ret)
 		goto put_dwc3;
 
+	dwc3_msm_set_role(mdwc, USB_ROLE_NONE);
 	return 0;
 
 put_dwc3:
@@ -6938,10 +6938,14 @@ put_dwc3:
 		icc_put(mdwc->icc_paths[i]);
 
 err:
-	msm_dwc3_perf_vote_enable(mdwc, false);
 	destroy_workqueue(mdwc->sm_usb_wq);
 	destroy_workqueue(mdwc->dwc3_wq);
+	msm_dwc3_perf_vote_enable(mdwc, false);
 	usb_put_redriver(mdwc->redriver);
+	if (pm_runtime_enabled(mdwc->dev)) {
+		pm_runtime_disable(mdwc->dev);
+		pm_runtime_set_suspended(mdwc->dev);
+	}
 put_pd:
 	dwc3_msm_modeled_domain_detach(mdwc);
 	return ret;
