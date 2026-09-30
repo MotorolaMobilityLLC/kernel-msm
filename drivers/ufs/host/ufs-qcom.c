@@ -3136,8 +3136,13 @@ static int ufs_qcom_apply_dev_quirks(struct ufs_hba *hba)
 	if (hba->dev_info.wmanufacturerid == UFS_VENDOR_MICRON)
 		hba->dev_quirks |= UFS_DEVICE_QUIRK_DELAY_BEFORE_LPM;
 
-	if (host->hw_ver.major >= 0x7)
+	if (host->hw_ver.major >= 0x7 && hba->dev_info.wmanufacturerid != UFS_VENDOR_SAMSUNG)
 		hba->dev_quirks &= ~UFS_DEVICE_QUIRK_HOST_PA_TACTIVATE;
+
+	if (hba->dev_quirks & UFS_DEVICE_QUIRK_HOST_PA_TACTIVATE) {
+		dev_info(hba->dev, "wmanufacturerid=0x%x set QUIRK_HOST_PA_TACTIVATE\n",
+			hba->dev_info.wmanufacturerid);
+	}
 
 	ufs_qcom_queue_fwork(host, host->boost_monitor_timer);
 
