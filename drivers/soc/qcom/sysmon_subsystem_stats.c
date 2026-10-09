@@ -2985,6 +2985,39 @@ static ssize_t show_clk_stats(struct kobject *kobj,
 		seq_buf_printf(&s, ", %10u", events_ptr->event_stats.QDSP6_clk);
 		seq_buf_printf(&s, ", %10u", events_ptr->event_stats.Sleep_latency > 0 ?
 				events_ptr->event_stats.Sleep_latency : U32_MAX);
+
+		/* Moto PT attribution: probe active clients via DSPPM Protection Domains */
+		if (g_sysmon_stats.dsppm_stats_adsp) {
+			int i;
+			bool has_client = false;
+
+			seq_buf_printf(&s, ", pd:[");
+			for (i = 0; i < DSPPMSTATS_NUMPD; i++) {
+				int pid = g_sysmon_stats.dsppm_stats_adsp->pd[i].pid;
+				u32 num_act = g_sysmon_stats.dsppm_stats_adsp->pd[i].num_active;
+
+				if (pid > 0 && num_act > 0) {
+					const char *pname = "OTHER";
+					int f_pid = pid & 0x7F;
+
+					if (f_pid == 1)
+						pname = "CORE";
+					else if (f_pid == 2)
+						pname = "AUDIO";
+					else if (f_pid == 3)
+						pname = "SENSOR";
+					else if (f_pid == 4)
+						pname = "FASTRPC";
+
+					seq_buf_printf(&s, "%s%s:%u",
+						has_client ? ";" : "", pname, num_act);
+					has_client = true;
+				}
+			}
+			if (!has_client)
+				seq_buf_printf(&s, "IDLE");
+			seq_buf_printf(&s, "]");
+		}
 	}
 
 failed:
@@ -3114,6 +3147,27 @@ static ssize_t show_hvxclk_in_time(struct kobject *kobj,
 				events_ptr->event_stats_ext.HMX_Power_state);
 			seq_buf_printf(&s, ", %10u",
 				events_ptr->event_stats_ext.HMX_clk);
+		}
+
+		/* Moto PT attribution: probe active clients via DSPPM Protection Domains for CDSP */
+		if (g_sysmon_stats.dsppm_stats_cdsp) {
+			int i;
+			bool has_client = false;
+
+			seq_buf_printf(&s, ", pd:[");
+			for (i = 0; i < DSPPMSTATS_NUMPD; i++) {
+				int pid = g_sysmon_stats.dsppm_stats_cdsp->pd[i].pid;
+				u32 num_act = g_sysmon_stats.dsppm_stats_cdsp->pd[i].num_active;
+
+				if (pid > 0 && num_act > 0) {
+					seq_buf_printf(&s, "%spd%d:%u",
+						has_client ? ";" : "", pid, num_act);
+					has_client = true;
+				}
+			}
+			if (!has_client)
+				seq_buf_printf(&s, "IDLE");
+			seq_buf_printf(&s, "]");
 		}
 	}
 
