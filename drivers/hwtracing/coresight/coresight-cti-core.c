@@ -1387,6 +1387,26 @@ static const struct dev_pm_ops cti_dev_pm_ops = {
 	.restore = cti_restore,
 #endif
 	SET_RUNTIME_PM_OPS(cti_runtime_suspend, cti_runtime_resume, NULL)
+	/*
+	 * Gate the clocks across system sleep by reusing the runtime PM
+	 * callbacks. A pm_runtime_put() cannot do it from a sleep callback: the
+	 * PM core holds a usage_count reference on every device from
+	 * device_prepare() until device_complete(), so the put stops at that
+	 * floor and ->runtime_suspend() is never invoked - the clocks would only
+	 * be gated after resume, which is useless for the sleep.
+	 *
+	 * pm_runtime_force_suspend() bypasses that check and calls the callback
+	 * directly. It resolves to the AMBA bus callback, so it gates both this
+	 * driver's atclk and the bus's own apb_pclk reference.
+	 *
+	 * These must stay in the "late" slot: pm_runtime_force_suspend() calls
+	 * pm_runtime_disable() and device_suspend_late() does too, matched by the
+	 * pm_runtime_enable() in device_resume_early() and in
+	 * pm_runtime_force_resume(). It also puts them after ->suspend() above,
+	 * which stops the hardware and releases the enable reference first.
+	 */
+	SET_LATE_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
+				     pm_runtime_force_resume)
 };
 
 static struct amba_cs_uci_id uci_id_cti[] = {

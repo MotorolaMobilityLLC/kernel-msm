@@ -1350,6 +1350,26 @@ static const struct dev_pm_ops stm_dev_pm_ops = {
 	.freeze  = stm_freeze,
 	.restore = stm_restore,
 #endif
+	/*
+	 * Gate the clocks across system sleep by reusing the runtime PM
+	 * callbacks. A pm_runtime_put() cannot do it from a sleep callback: the
+	 * PM core holds a usage_count reference on every device from
+	 * device_prepare() until device_complete(), so the put stops at that
+	 * floor and ->runtime_suspend() is never invoked - the clocks would only
+	 * be gated after resume, which is useless for the sleep.
+	 *
+	 * pm_runtime_force_suspend() bypasses that check and calls the callback
+	 * directly. On the AMBA path it resolves to the bus callback, so it gates
+	 * this driver's atclk/apb_pclk and the bus's own apb_pclk reference.
+	 *
+	 * These must stay in the "late" slot: pm_runtime_force_suspend() calls
+	 * pm_runtime_disable() and device_suspend_late() does too, matched by the
+	 * pm_runtime_enable() in device_resume_early() and in
+	 * pm_runtime_force_resume(). It also puts them after ->suspend() above,
+	 * which tears the trace path down first.
+	 */
+	SET_LATE_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
+				     pm_runtime_force_resume)
 };
 
 static const struct amba_id stm_ids[] = {

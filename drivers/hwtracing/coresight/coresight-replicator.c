@@ -444,6 +444,15 @@ static int replicator_runtime_resume(struct device *dev)
 static const struct dev_pm_ops replicator_dev_pm_ops = {
 	SET_RUNTIME_PM_OPS(replicator_runtime_suspend,
 			   replicator_runtime_resume, NULL)
+	/*
+	 * Reuse the runtime PM callbacks to gate the clocks across system
+	 * sleep. A put() from a sleep callback cannot reach ->runtime_suspend()
+	 * because the PM core holds a usage_count reference for the duration of
+	 * the transition; pm_runtime_force_suspend() bypasses that. Must stay in
+	 * the "late" slot so the pm_runtime_disable()/enable() calls balance.
+	 */
+	SET_LATE_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
+				     pm_runtime_force_resume)
 };
 
 static const struct of_device_id replicator_match[] = {

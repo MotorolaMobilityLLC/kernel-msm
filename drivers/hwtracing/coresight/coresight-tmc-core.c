@@ -1300,6 +1300,29 @@ static int tmc_runtime_resume(struct device *dev)
 
 static const struct dev_pm_ops tmc_dev_pm_ops = {
 	SET_RUNTIME_PM_OPS(tmc_runtime_suspend, tmc_runtime_resume, NULL)
+	/*
+	 * Gate the clocks across system sleep by reusing the runtime PM
+	 * callbacks. A plain pm_runtime_put() cannot do this from a sleep
+	 * callback: the PM core holds a usage_count reference on every device
+	 * from device_prepare() until device_complete(), so the put stops at
+	 * that floor and ->runtime_suspend() is never invoked - the clocks
+	 * would only be gated after resume, which is useless for the sleep.
+	 *
+	 * pm_runtime_force_suspend() bypasses that check and invokes the
+	 * callback directly. It resolves to the AMBA bus callback, which gates
+	 * both this driver's clocks and the bus's own apb_pclk reference.
+	 *
+	 * These must stay in the "late" slot: pm_runtime_force_suspend() calls
+	 * pm_runtime_disable() and device_suspend_late() does too, matched by
+	 * the pm_runtime_enable() in device_resume_early() and in
+	 * pm_runtime_force_resume().
+	 *
+	 * The trace path is torn down by the source's ->suspend(), which drops
+	 * the path's reference on every device along it, so by the time this
+	 * runs usage_count is back down to the PM core's floor of 1.
+	 */
+	SET_LATE_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
+				     pm_runtime_force_resume)
 };
 
 static struct amba_driver tmc_driver = {
