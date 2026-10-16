@@ -8,3 +8,27 @@ blocklist kheaders
 blocklist ptp_kvm
 blocklist zram
 blocklist zsmalloc
+
+# GKI KUnit modules
+blocklist binder_alloc_kunit
+blocklist clk-gate_test
+blocklist clk-test
+blocklist clk_kunit_helpers
+blocklist dev_addr_lists_test
+blocklist ext4-inode-test
+blocklist fat_test
+blocklist hid-uclogic-test
+blocklist iio-test-format
+blocklist input_test
+blocklist kunit
+blocklist kunit-example-test
+blocklist kunit-test
+blocklist of_kunit_helpers
+blocklist platform-test
+blocklist regmap-kunit
+blocklist regmap-ram
+blocklist regmap-raw-ram
+blocklist soc-topology-test
+blocklist soc-utils-test
+blocklist test_rtc_lib
+blocklist time_test
