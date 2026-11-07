@@ -690,3 +690,25 @@ prep_new_page
 
 # required by xiaomi new symbols
 memory_cgrp_subsys_on_dfl_key
+
+# required by custom network policy
+nf_sk_lookup_slow_v4
+xt_register_matches
+xt_unregister_matches
+xt_register_targets
+xt_unregister_targets
+
+# coredump check
+__tracepoint_android_vh_signal_coredump_check
+__traceiter_android_vh_signal_coredump_check
+
+#required by mi_io_stat.ko
+__traceiter_android_rvh_exit_read_taskinfo
+__tracepoint_android_rvh_exit_read_taskinfo
+
+#required by mi_io_monitor.ko
+blk_mq_in_flight_rw
+__traceiter_android_vh_io_schedule_profile
+__tracepoint_android_vh_io_schedule_profile
+__traceiter_android_vh_folio_wait_bit_profile
+__tracepoint_android_vh_folio_wait_bit_profile
